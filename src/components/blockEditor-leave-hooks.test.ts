@@ -60,8 +60,34 @@ describe('blockEditor leave-edit hooks', () => {
     ed.registerLeaveEditHook(1, () => Promise.reject(new Error('not saved')));
     await ed.toggleEditMode();
     expect(ed.editMode).toBe(true);
-    expect(ed.error).toBe('Some changes could not be saved. Try again.');
+    // The failed block shows its own alert, so the page banner stays out of it.
+    expect(ed.saveStatus[1]).toBe('error');
+    expect(ed.saveError[1]).toBe('not saved');
+    expect(ed.barNotice).toBe('Not saved: block 1. Retry or discard changes on the block.');
+    expect(ed.error).toBeNull();
     expect(ed._leavingEditMode).toBe(false);
+  });
+
+  it('uses the banner when the failed hook belongs to no block on screen', async () => {
+    const ed = editor();
+    ed.registerLeaveEditHook(99, () => Promise.reject(new Error('not saved')));
+    await ed.toggleEditMode();
+    expect(ed.editMode).toBe(true);
+    expect(ed.error).toBe('Some changes could not be saved. Try again.');
+  });
+
+  it('Retry on a block whose hook failed runs the hook again and clears the error', async () => {
+    const ed = editor();
+    let fail = true;
+    ed.registerLeaveEditHook(1, () => (fail ? Promise.reject(new Error('flush failed')) : Promise.resolve()));
+    await ed.toggleEditMode();
+    expect(ed.saveStatus[1]).toBe('error');
+    fail = false;
+    await ed.retrySave(1);
+    expect(ed.saveStatus[1]).toBe('saved');
+    expect(ed._failedHooks.size).toBe(0);
+    await ed.toggleEditMode();
+    expect(ed.editMode).toBe(false);
   });
 
   it('a hook that throws synchronously counts as a rejection', async () => {
@@ -82,7 +108,7 @@ describe('blockEditor leave-edit hooks', () => {
     const leaving = ed.toggleEditMode();
     await flush();
     expect(pending).toHaveLength(1);
-    pending[0].resolve(new Response(JSON.stringify({ error: 'boom' }), { status: 500 }));
+    pending[0].resolve(new Response(JSON.stringify({ error: 'boom' }), { status: 400 }));
     await flush();
     await flush();
     expect(ed._leavingEditMode).toBe(true);
@@ -90,7 +116,8 @@ describe('blockEditor leave-edit hooks', () => {
     await leaving;
     expect(ed._leavingEditMode).toBe(false);
     expect(ed.editMode).toBe(true);
-    expect(ed.error).toBe('boom');
+    expect(ed.saveError[1]).toBe('boom');
+    expect(ed.error).toBeNull();
   });
 
   it('does not call an unregistered hook', async () => {

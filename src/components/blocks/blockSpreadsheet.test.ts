@@ -537,3 +537,158 @@ describe('blockSpreadsheet toolbar', () => {
     expect(grid.readOnly).toBe(true);
   });
 });
+
+describe('blockSpreadsheet reporting to the block editor', () => {
+  let seen: any[];
+  let registration: any;
+  let abort: AbortController;
+
+  beforeEach(() => {
+    seen = [];
+    registration = null;
+    abort = new AbortController();
+    document.body.addEventListener('block-save-status', (e: any) => seen.push(e.detail), { signal: abort.signal });
+    document.body.addEventListener(
+      'block-save-handlers',
+      (e: any) => {
+        registration = e.detail;
+        e.detail.unregister = () => (registration = null);
+      },
+      { signal: abort.signal }
+    );
+  });
+  afterEach(() => abort.abort());
+
+  const statuses = () => seen.map((d) => d.status);
+
+  it('hands its Retry and Discard over when it starts, and takes them back when destroyed', async () => {
+    const c = await mount();
+    expect(registration.id).toBe(7);
+    expect(typeof registration.handlers.retry).toBe('function');
+    expect(typeof registration.handlers.discard).toBe('function');
+    c.destroy();
+    expect(registration).toBeNull();
+  });
+
+  it('reports saving, then saved, for a successful save', async () => {
+    vi.useFakeTimers();
+    await mount();
+    grid.change('0:0', 'a');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(seen).toEqual([{ id: 7, status: 'saving', message: undefined, http: undefined }]);
+    puts[0].resolve(ok(null));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(statuses()).toEqual(['saving', 'saved']);
+  });
+
+  it('reports a failed save with the message the error line shows', async () => {
+    vi.useFakeTimers();
+    await mount();
+    grid.change('0:0', 'a');
+    await vi.advanceTimersByTimeAsync(500);
+    puts[0].resolve(new Response(JSON.stringify({ error: 'boom' }), { status: 500 }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(statuses()).toEqual(['saving', 'error']);
+    expect(seen[1].message).toBe('boom');
+  });
+
+  it('says what to do about a 401 and a 403, and passes the status on', async () => {
+    vi.useFakeTimers();
+    const c = await mount();
+    grid.change('0:0', 'a');
+    await vi.advanceTimersByTimeAsync(500);
+    puts[0].resolve(new Response('{"error":"unauthorized"}', { status: 401 }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen[1]).toMatchObject({ status: 'error', message: "You're signed out. Sign in again in another tab, then Retry", http: 401 });
+    // The sheet's own error line keeps the server's words
+    expect(c.error).toBe('unauthorized');
+    registration.handlers.retry();
+    await vi.advanceTimersByTimeAsync(0);
+    puts[1].resolve(new Response('{"error":"forbidden"}', { status: 403 }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen[3]).toMatchObject({ status: 'error', message: "You can't edit this note any more", http: 403 });
+  });
+
+  it('a workbook that would not load again is an error with no saving before it', async () => {
+    vi.useFakeTimers();
+    await mount();
+    parseRejects = 'Invalid workbook: too long';
+    grid.change('0:0', 'a');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(statuses()).toEqual(['error']);
+    expect(seen[0].message).toBe('Invalid workbook: too long');
+  });
+
+  it('Retry saves the still-dirty workbook and ends in saved', async () => {
+    vi.useFakeTimers();
+    const c = await mount();
+    grid.change('0:0', 'a');
+    await vi.advanceTimersByTimeAsync(500);
+    puts[0].resolve(new Response('{"error":"boom"}', { status: 500 }));
+    await vi.advanceTimersByTimeAsync(0);
+    const retried = registration.handlers.retry();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(puts).toHaveLength(2);
+    expect(puts[1].body.content.sheets[0].cells['0:0'].rawValue).toBe('a');
+    puts[1].resolve(ok(null));
+    await retried;
+    expect(statuses()).toEqual(['saving', 'error', 'saving', 'saved']);
+    expect(c.error).toBe('');
+  });
+
+  it('Retry and the leave hook together send one request (they share the flush)', async () => {
+    vi.useFakeTimers();
+    await mount();
+    grid.change('0:0', 'a');
+    await vi.advanceTimersByTimeAsync(500);
+    puts[0].resolve(new Response('{"error":"boom"}', { status: 500 }));
+    await vi.advanceTimersByTimeAsync(0);
+    const both = Promise.all([registration.handlers.retry(), hook!()]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(puts).toHaveLength(2);
+    puts[1].resolve(ok(null));
+    await both;
+    expect(puts).toHaveLength(2);
+    expect(statuses()).toEqual(['saving', 'error', 'saving', 'saved']);
+  });
+
+  it('Discard puts the last saved workbook back and reports idle', async () => {
+    vi.useFakeTimers();
+    const c = await mount();
+    grid.change('0:0', 'a');
+    await vi.advanceTimersByTimeAsync(500);
+    puts[0].resolve(new Response('{"error":"boom"}', { status: 500 }));
+    await vi.advanceTimersByTimeAsync(0);
+    await registration.handlers.discard();
+    expect(grid.loads.at(-1)).toEqual(WORKBOOK);
+    expect(c.error).toBe('');
+    expect(statuses()).toEqual(['saving', 'error', 'idle']);
+    // Nothing is dirty any more: Done saves nothing
+    await hook!();
+    expect(puts).toHaveLength(1);
+  });
+
+  it('a workbook edited back to what is saved ends an earlier failure with idle', async () => {
+    vi.useFakeTimers();
+    await mount();
+    grid.change('0:0', 'a');
+    await vi.advanceTimersByTimeAsync(500);
+    puts[0].resolve(new Response('{"error":"boom"}', { status: 500 }));
+    await vi.advanceTimersByTimeAsync(0);
+    // The edit is undone by hand
+    grid.workbook = structuredClone(WORKBOOK);
+    grid.change('0:0', '', 'user');
+    delete grid.workbook.sheets[0].cells['0:0'];
+    await vi.advanceTimersByTimeAsync(500);
+    expect(puts).toHaveLength(1);
+    expect(statuses()).toEqual(['saving', 'error', 'idle']);
+  });
+
+  it('a save with nothing wrong reports nothing it did not send', async () => {
+    vi.useFakeTimers();
+    await mount({ editMode: false });
+    grid.change('0:0', 'filtered', 'user', 'filter-change');
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(seen).toEqual([]);
+  });
+});

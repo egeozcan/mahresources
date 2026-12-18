@@ -99,11 +99,14 @@ describe('blockEditor save queue', () => {
     const save = ed.updateBlockContent(7, { text: 'a' });
     const leave = ed.toggleEditMode();
     await flush();
-    pending[0].resolve(jsonResponse(500, { error: 'disk full' }));
+    pending[0].resolve(jsonResponse(400, { error: 'disk full' }));
     expect(await save).toBe(false);
     await leave;
     expect(ed.editMode).toBe(true);
-    expect(ed.error).toBe('disk full');
+    expect(ed.saveError[7]).toBe('disk full');
+    expect(ed.saveStatus[7]).toBe('error');
+    // The failure shows on the block, never in the page banner.
+    expect(ed.error).toBeNull();
   });
 
   it('leaves edit mode once every pending save succeeds', async () => {
@@ -278,7 +281,7 @@ describe('blockEditor save queue', () => {
     await vi.advanceTimersByTimeAsync(0);
     ed.updateBlockContentDebounced(7, { text: 'C' });
     await vi.advanceTimersByTimeAsync(600);
-    pending[1].resolve(jsonResponse(500, { error: 'nope' }));
+    pending[1].resolve(jsonResponse(400, { error: 'nope' }));
     await vi.advanceTimersByTimeAsync(0);
     expect(ed.blocks[0].content.text).toBe('B');
   });
@@ -291,7 +294,7 @@ describe('blockEditor save queue', () => {
     ed.updateBlockContentDebounced(7, { text: 'B' });
     pending[0].resolve(jsonResponse(200, { content: { text: 'A' } }));
     await vi.advanceTimersByTimeAsync(600); // B sent
-    pending[1].resolve(jsonResponse(500, { error: 'nope' }));
+    pending[1].resolve(jsonResponse(400, { error: 'nope' }));
     await vi.advanceTimersByTimeAsync(0);
     expect(ed.blocks[0].content.text).toBe('A');
   });
@@ -332,13 +335,14 @@ describe('blockEditor save queue', () => {
     await flush();
     pending[1].resolve(jsonResponse(200, { content: { text: 'b1' } }));
     await flush();
-    expect(ed.error).toBeNull();
+    expect(ed.saveStatus[7]).toBe('saving');
     const leave = ed.toggleEditMode();
     await flush();
-    pending[2].resolve(jsonResponse(500, { error: 'still down' }));
+    pending[2].resolve(jsonResponse(400, { error: 'still down' }));
     await leave;
     expect(ed.editMode).toBe(true);
-    expect(ed.error).toBe('still down');
+    expect(ed.saveError[7]).toBe('still down');
+    expect(ed.barNotice).toBe('Not saved: block 1. Retry or discard changes on the block.');
   });
 
   it('announces a save only when no newer edit for the block is unsaved', async () => {
@@ -354,5 +358,34 @@ describe('blockEditor save queue', () => {
     pending[1].resolve(jsonResponse(200, { content: { queryId: 3 } }));
     await flush();
     expect(heard).toEqual([7]);
+  });
+
+  it('Retry after a failed discard re-runs the discard fetch, and the block ends idle', async () => {
+    // A to-do tick whose state PATCH failed: nothing typed, so no content save to retry.
+    const ed = editor([{ id: 7, type: 'todos', content: { items: [] }, state: {} }]);
+    ed.focusBlockControls = () => {};
+    ed._failedSaves.add(7);
+    ed.saveError[7] = 'tick failed';
+
+    const first = ed._discardFetch(7);
+    await flush();
+    expect(pending).toHaveLength(1);
+    expect(pending[0].url).toContain('/v1/note/block?id=7');
+    pending[0].resolve(jsonResponse(500, { error: 'down' }));
+    expect(await first).toBe(false);
+    expect(ed._failedSaves.has(7)).toBe(true);
+    expect(ed.saveError[7]).toContain("Couldn't load the saved version");
+
+    const retried = ed.retrySave(7);
+    await flush();
+    expect(pending).toHaveLength(2);
+    expect(pending[1].url).toContain('/v1/note/block?id=7');
+    pending[1].resolve(jsonResponse(200, { id: 7, type: 'todos', content: { items: [] }, state: {} }));
+    await retried;
+    await flush();
+    expect(ed._failedSaves.has(7)).toBe(false);
+    expect(ed._discardFailed.has(7)).toBe(false);
+    expect(ed.saveError[7]).toBeUndefined();
+    expect(ed.saveStatus[7]).toBe('idle');
   });
 });

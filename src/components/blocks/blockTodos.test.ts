@@ -84,6 +84,26 @@ describe('to-do keys', () => {
     expect(keyOps.addTextBelow).toHaveBeenCalledTimes(1);
   });
 
+  test('Enter on an empty last item holds the typed keys before its save, and releases them if the save throws', async () => {
+    const { c, keyOps } = todos([{ id: 'a', label: 'one' }, { id: 'b', label: '' }]);
+    const order: string[] = [];
+    (keyOps as any).holdKeys = vi.fn(() => order.push('hold'));
+    (keyOps as any).releaseKeys = vi.fn(() => order.push('release'));
+    keyOps.addTextBelow.mockImplementation(() => order.push('add'));
+    c.onKeydown(key(field(''), 'Enter'), 1);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(order).toEqual(['hold', 'add']);
+
+    const failing = todos([{ id: 'a', label: 'one' }, { id: 'b', label: '' }]);
+    const ops: any = failing.keyOps;
+    ops.holdKeys = vi.fn();
+    ops.releaseKeys = vi.fn();
+    failing.c.saveContentFn = () => Promise.reject(new Error('down'));
+    await expect(failing.c.enter(field(''), 1)).rejects.toThrow('down');
+    expect(ops.releaseKeys).toHaveBeenCalledTimes(1);
+    expect(ops.addTextBelow).not.toHaveBeenCalled();
+  });
+
   test('Enter in the empty-list row does nothing', () => {
     const { c, keyOps } = todos([]);
     c.onKeydown(key(field(''), 'Enter'), -1);
@@ -133,6 +153,22 @@ describe('to-do keys', () => {
     c.startList({ target: el });
     expect(c.items.map((i: any) => i.label)).toEqual(['m']);
     expect(c._focusItem).toHaveBeenCalledWith(el.closest('.block-card'), 0, 1);
+  });
+
+  test('typing into the empty-list row during an IME composition makes no item until it ends', () => {
+    const { c } = todos([]);
+    const el = field('に');
+    c.startList({ target: el, isComposing: true });
+    expect(c.items).toHaveLength(0);
+    expect(c._focusItem).not.toHaveBeenCalled();
+    // The composition ends: the committed text becomes the first item, once.
+    c.startList({ target: el, type: 'compositionend', isComposing: false });
+    expect(c.items.map((i: any) => i.label)).toEqual(['に']);
+    expect(c._focusItem).toHaveBeenCalledTimes(1);
+    // A late non-composing input finds the list started and does nothing.
+    c.startList({ target: el, isComposing: false });
+    expect(c.items).toHaveLength(1);
+    expect(c._focusItem).toHaveBeenCalledTimes(1);
   });
 });
 

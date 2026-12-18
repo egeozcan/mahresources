@@ -22,7 +22,7 @@
                     {% if !preview %}{% process_shortcodes description|strip_template_comments|markdown2|render_mentions|sanitize_under_auth:authEnabled descriptionEntity untrusted=authEnabled %}{% endif %}
                     {% if preview %}{{ description|strip_template_comments|escape }}{% endif %}
                 {% else %}
-                    <p class="text-stone-500 italic">No description</p>
+                    <p class="{% if inSheet %}note-sheet-description-empty{% else %}text-stone-500 italic{% endif %}">No description</p>
                 {% endif %}
             {% endautoescape %}
         </div>

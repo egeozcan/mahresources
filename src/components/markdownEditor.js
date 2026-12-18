@@ -53,6 +53,10 @@ export function markdownEditor({
   // Kept out of the reactive state: Alpine would wrap the effect type in a proxy
   // and `effect.is(type)` compares identities.
   let remeasureEffect = null;
+  // The annotation setValue() tags its transaction with, and the history flag, for the
+  // same reason: both are compared by identity.
+  let resetAnnotation = null;
+  let noHistory = null;
   return {
     view: null,
     ready: false,
@@ -90,7 +94,7 @@ export function markdownEditor({
     async _mount() {
       const [
         { EditorView, keymap, drawSelection, placeholder },
-        { EditorState, Prec },
+        { EditorState, Prec, Annotation, Transaction },
         { defaultKeymap, history, historyKeymap },
         { syntaxHighlighting, defaultHighlightStyle },
         { autocompletion, completionKeymap, completionStatus },
@@ -115,6 +119,10 @@ export function markdownEditor({
       if (this._destroyed) return;
 
       this._completionStatus = completionStatus;
+      // Tags the transaction setValue() dispatches, so the update listener below does not
+      // take it for typing.
+      resetAnnotation = Annotation.define();
+      noHistory = Transaction.addToHistory.of(false);
       const source = this._source;
       const sources = [mentionCompletionSource(mentionTypes, (msg) => this._liveRegion?.announce(msg))];
       const shortcodeExtensions = [];
@@ -169,6 +177,9 @@ export function markdownEditor({
         EditorView.contentAttributes.of(liveAttributes),
         EditorView.updateListener.of((update) => {
           if (!update.docChanged) return;
+          // A reset (Discard, Restore) replaces the document and has already set the
+          // textarea: it is not an edit, so it starts no save.
+          if (update.transactions.some((tr) => tr.annotation(resetAnnotation))) return;
           source.value = update.state.doc.toString();
           source.dispatchEvent(new Event('input', { bubbles: true }));
         }),
@@ -253,6 +264,22 @@ export function markdownEditor({
         }
       }
       onMounted?.(this, { engaged });
+    },
+
+    /**
+     * Replace the whole document without it counting as typing: one transaction tagged
+     * with the reset annotation (the update listener skips its write-back and its
+     * `input` event) and kept out of the undo history. Before the editor has mounted
+     * the textarea holds the document, so setting it is enough.
+     */
+    setValue(text) {
+      if (this._source) this._source.value = text;
+      const view = this.view;
+      if (!view || view.state.doc.toString() === text) return;
+      view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert: text },
+        annotations: [resetAnnotation.of(true), noHistory],
+      });
     },
 
     // Whether a completion popup is open (it keeps Enter-family keys to itself).

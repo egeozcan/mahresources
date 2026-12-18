@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import { BLOCK_SHORTCUTS, barHint, barHintLead, touchHint, headingHint, todoHint, platformMod } from './blockShortcuts.js';
+import { BLOCK_SHORTCUTS, barHint, barHintLead, touchHint, headingHint, todoHint, platformMod, keyLabel } from './blockShortcuts.js';
 
 // The Shortcuts list and the menu's aria-keyshortcuts values are Pongo2 markup, so
 // the data module and the template are compared as text.
@@ -10,7 +10,7 @@ const tpl = readFileSync(resolve(__dirname, '../../templates/partials/blockEdito
 const list = tpl.slice(tpl.indexOf('id="note-shortcuts"'), tpl.indexOf('</ul>', tpl.indexOf('id="note-shortcuts"')));
 
 describe('BLOCK_SHORTCUTS against the Shortcuts list', () => {
-  const items = [...list.matchAll(/<li data-shortcut="([^"]+)">(.*?)<\/li>/g)].map((m) => ({ id: m[1], html: m[2] }));
+  const items = [...list.matchAll(/<li data-shortcut="([^"]+)" class="note-shortcut-row">(.*?)<\/li>/g)].map((m) => ({ id: m[1], html: m[2] }));
 
   test('every list item is an entry, in the same order, and no entry is missing', () => {
     expect(items.map((i) => i.id)).toEqual(BLOCK_SHORTCUTS.map((s) => s.id));
@@ -20,7 +20,9 @@ describe('BLOCK_SHORTCUTS against the Shortcuts list', () => {
 
   test('each item shows exactly the key names of its entry', () => {
     for (const item of items) {
-      const keys = [...item.html.matchAll(/<span class="font-semibold">([^<]+)<\/span>/g)].map((m) => m[1]);
+      const keys = [...item.html.matchAll(/<kbd class="note-kbd" x-text="keyLabel\('([^']+)'\)">([^<]+)<\/kbd>/g)].map((m) => m[1]);
+      // The text before Alpine runs is the name the label starts from.
+      for (const m of item.html.matchAll(/<kbd class="note-kbd" x-text="keyLabel\('([^']+)'\)">([^<]+)<\/kbd>/g)) expect(m[2], item.id).toBe(m[1]);
       expect(keys, item.id).toEqual(BLOCK_SHORTCUTS.find((s) => s.id === item.id)!.keys);
     }
   });
@@ -47,6 +49,12 @@ describe('the one-line hints', () => {
     expect(platformMod('iPhone')).toBe('\u2318');
     expect(platformMod('Win32')).toBe('Ctrl');
     expect(platformMod('Linux x86_64')).toBe('Ctrl');
+  });
+
+  test('keyLabel names the platform key for Mod and leaves other keys alone', () => {
+    expect(keyLabel('Mod+Enter', '\u2318')).toBe('\u2318+Enter');
+    expect(keyLabel('Mod+Shift+Enter', 'Ctrl')).toBe('Ctrl+Shift+Enter');
+    expect(keyLabel('Alt+F10', 'Ctrl')).toBe('Alt+F10');
   });
 
   test('the field hints say what Enter and the insert chord do, and carry no em dash', () => {

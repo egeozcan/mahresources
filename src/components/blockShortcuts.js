@@ -65,3 +65,8 @@ export function menuShortcut(kind, mod) {
     default: return '';
   }
 }
+
+/** A key name from BLOCK_SHORTCUTS as the list draws it: Mod is the platform's key (the Command symbol or Ctrl), as in the bar hint and the block menu. */
+export function keyLabel(name, mod) {
+  return name.replace(/^Mod\+/, `${mod}+`);
+}

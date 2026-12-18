@@ -1,5 +1,5 @@
 {# with noteId= blocks= note= [leadDescription=true | leadDescriptionWide=true]. leadDescription renders the note's own Description as the sheet's first section (so a note with no text block shows one surface, not two); leadDescriptionWide does the same with the wide display page's larger prose. A note type's CustomDetailDescription template is never moved: the page renders it above the sheet, as before. #}
-<div x-data="blockEditor({{ noteId }}, {{ blocks|json }})" class="block-editor relative" :class="{ 'show-handles': handlesAlways }">
+<div x-data="blockEditor({{ noteId }}, {{ blocks|json }})" class="block-editor relative" :class="{ 'show-handles': handlesAlways }" data-user-id="{% if currentUser %}{{ currentUser.UserID }}{% else %}0{% endif %}"{% if authEnabled %} data-auth-enabled{% endif %}>
     {# Text blocks rendered on the server for display; blockEditor.js reads them on init and refetches them after edits. #}
     <div hidden data-rendered-text-blocks>{% include "/partials/renderedTextBlocks.tpl" with note=note blocks=blocks %}</div>
     {# The mode bar: one row, 2.75rem tall in both modes. In edit mode it is a sticky labelled region under the site header (public/index.css, .note-mode-bar). The save status keeps today's wording; milestone 4 of docs/plans/2026-12-17-note-editing-ux.md changes it. #}
@@ -11,8 +11,27 @@
          :role="editMode ? 'region' : null"
          :aria-label="editMode ? 'Note editing' : null">
         <div x-show="editMode" x-cloak class="note-bar-status text-xs text-stone-600 font-sans flex items-center gap-1.5 min-w-0" data-testid="note-bar-status">
-            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536M9 13l6.5-6.5a2.5 2.5 0 013.5 3.5L12.5 16.5 8 18l1-5z"/></svg>
-            <span>Editing</span>
+            {# Ordinary text, not a live region: "All changes saved" is announced once per burst through the polite region instead, and Done's aria-describedby reads this when it takes focus. Exactly one of the two variants is in the DOM, so the id is never doubled. #}
+            <template x-if="failedCount === 0">
+                <span class="flex items-center gap-1.5 min-w-0">
+                    <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536M9 13l6.5-6.5a2.5 2.5 0 013.5 3.5L12.5 16.5 8 18l1-5z"/></svg>
+                    <span id="note-save-status" data-testid="note-save-status" class="truncate" x-text="saveSummary">Editing</span>
+                </span>
+            </template>
+            {# A failed save leads with the warning and is a button: it scrolls to the first block that did not save and focuses its Retry. #}
+            <template x-if="failedCount > 0">
+                <button type="button" data-testid="note-bar-failed"
+                        @click="focusFirstFailedBlock()"
+                        title="Go to the first block that did not save"
+                        class="note-bar-failed inline-flex items-center gap-1.5 min-w-0 min-h-6 px-1 -mx-1 rounded font-semibold text-red-700 hover:bg-red-50 focus-visible:ring-2 ring-amber-600 focus:outline-hidden">
+                    <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/></svg>
+                    <span id="note-save-status" data-testid="note-save-status" class="truncate" x-text="saveSummary"></span>
+                </button>
+            </template>
+            <button type="button" x-show="failedCount > 0" x-cloak
+                    @click="retryFailedSaves()"
+                    data-testid="note-bar-retry"
+                    class="shrink-0 px-2 min-h-6 text-xs rounded border border-red-300 bg-white text-red-700 hover:bg-red-50 focus-visible:ring-2 ring-amber-600 focus:outline-hidden">Retry</button>
         </div>
         {# The one-line hint, from md up and not on a touch screen, while the block toolbar is not docked in this slot (blockShortcuts.js, barHint; its widget lead only from 2xl, where the bar has room for it). Under the end button the touch wording shows wherever this does not, so the hint is never on screen twice. The full list is under Shortcuts. #}
         <p x-show="editMode && !toolbarDocked" x-cloak class="note-bar-hint hidden md:block flex-1 min-w-0 text-xs leading-snug text-stone-600 font-sans" data-testid="note-bar-hint"><span class="hidden 2xl:inline" x-text="barHintLeadText"></span><span x-text="barHintText"></span></p>
@@ -94,6 +113,7 @@
                 type="button"
                 x-ref="modeToggle"
                 data-testid="note-mode-toggle"
+                :aria-describedby="editMode ? 'note-save-status' : null"
                 @click="toggleEditMode()"
                 class="px-3 py-1 text-sm rounded border focus-visible:ring-2 ring-amber-600 focus:outline-hidden"
                 :class="editMode ? 'bg-amber-700 text-white border-amber-700' : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-50'"
@@ -109,18 +129,29 @@
              @resize.window="shortcutsOpen && fitShortcuts($el)"
              role="region" aria-label="Keyboard shortcuts"
              data-testid="note-shortcuts">
-            {# One list item per entry of BLOCK_SHORTCUTS (src/components/blockShortcuts.js), with its key names in bold spans: blockShortcuts.test.ts compares them. #}
-            <ul class="space-y-1.5">
-                <li data-shortcut="handle"><span class="font-semibold">Shift+Tab</span> from a block's editor reaches its handle (past its toolbar). <span class="font-semibold">Enter</span> there opens the block's menu.</li>
-                <li data-shortcut="menu"><span class="font-semibold">Shift+F10</span> or the <span class="font-semibold">ContextMenu</span> key in a block opens its menu.</li>
-                <li data-shortcut="insert"><span class="font-semibold">Mod+Enter</span> in a text, heading or to-do field, or on a block's handle, opens the insert picker below the block; <span class="font-semibold">Mod+Shift+Enter</span> opens it above. Type to find a type, <span class="font-semibold">Enter</span> to add it. The block menu's Insert above and Insert below do the same. Mod is Ctrl, or Command on a Mac.</li>
-                <li data-shortcut="enter"><span class="font-semibold">Enter</span> in a heading adds a text block below, wherever the caret is. In a to-do item it splits the item at the caret into a new one; on an empty last item it leaves the list for a text block below. Pasting several lines into an item makes an item of each.</li>
-                <li data-shortcut="backspace"><span class="font-semibold">Backspace</span> in an empty heading, text block or to-do item deletes it and puts the cursor at the end of the block or item before. A held key deletes one, and a note's only block stays.</li>
-                <li data-shortcut="slash"><span class="font-semibold">/</span> in an empty text block opens the picker, and the type you choose replaces the block. <span class="font-semibold">Escape</span> closes it and types the slash.</li>
-                <li data-shortcut="move"><span class="font-semibold">Alt+Up</span> and <span class="font-semibold">Alt+Down</span> move the block. On ChromeOS use Move up and Move down in the menu.</li>
-                <li data-shortcut="toolbar"><span class="font-semibold">Alt+F10</span> in a text block reaches its formatting toolbar, in a heading its level control. <span class="font-semibold">Escape</span> comes back. Where Alt+F10 is taken (GNOME) or needs Fn (a Mac laptop), the menu's Formatting toolbar item does the same.</li>
-                <li data-shortcut="escape"><span class="font-semibold">Escape</span> in a block moves to its handle. In a text block with selected text, press it twice.</li>
+            {# One list item per entry of BLOCK_SHORTCUTS (src/components/blockShortcuts.js), two columns (keys, what they do), each key name in a kbd whose text is the data module's name: blockShortcuts.test.ts compares them. keyLabel() swaps Mod for the platform's key. The longer notes sit under the details element. #}
+            <ul class="note-shortcut-list">
+                <li data-shortcut="handle" class="note-shortcut-row"><span class="note-shortcut-keys"><kbd class="note-kbd" x-text="keyLabel('Shift+Tab')">Shift+Tab</kbd></span><span>Reach the block's handle from its editor; <kbd class="note-kbd" x-text="keyLabel('Enter')">Enter</kbd> there opens its menu.</span></li>
+                <li data-shortcut="menu" class="note-shortcut-row"><span class="note-shortcut-keys"><kbd class="note-kbd" x-text="keyLabel('Shift+F10')">Shift+F10</kbd> <kbd class="note-kbd" x-text="keyLabel('ContextMenu')">ContextMenu</kbd></span><span>Open the block's menu from inside it.</span></li>
+                <li data-shortcut="insert" class="note-shortcut-row"><span class="note-shortcut-keys"><kbd class="note-kbd" x-text="keyLabel('Mod+Enter')">Mod+Enter</kbd> <kbd class="note-kbd" x-text="keyLabel('Mod+Shift+Enter')">Mod+Shift+Enter</kbd></span><span>Open the insert picker below or above the block, then <kbd class="note-kbd" x-text="keyLabel('Enter')">Enter</kbd> adds the type you found.</span></li>
+                <li data-shortcut="enter" class="note-shortcut-row"><span class="note-shortcut-keys"><kbd class="note-kbd" x-text="keyLabel('Enter')">Enter</kbd></span><span>In a heading, add a text block below. In a to-do item, split it or start a new one.</span></li>
+                <li data-shortcut="backspace" class="note-shortcut-row"><span class="note-shortcut-keys"><kbd class="note-kbd" x-text="keyLabel('Backspace')">Backspace</kbd></span><span>In an empty heading, text block or to-do item, delete it and go back one.</span></li>
+                <li data-shortcut="slash" class="note-shortcut-row"><span class="note-shortcut-keys"><kbd class="note-kbd" x-text="keyLabel('/')">/</kbd> <kbd class="note-kbd" x-text="keyLabel('Escape')">Escape</kbd></span><span>In an empty text block, open the picker to change its type; Escape types the slash instead.</span></li>
+                <li data-shortcut="move" class="note-shortcut-row"><span class="note-shortcut-keys"><kbd class="note-kbd" x-text="keyLabel('Alt+Up')">Alt+Up</kbd> <kbd class="note-kbd" x-text="keyLabel('Alt+Down')">Alt+Down</kbd></span><span>Move the block up or down.</span></li>
+                <li data-shortcut="toolbar" class="note-shortcut-row"><span class="note-shortcut-keys"><kbd class="note-kbd" x-text="keyLabel('Alt+F10')">Alt+F10</kbd> <kbd class="note-kbd" x-text="keyLabel('Escape')">Escape</kbd></span><span>Reach the block's toolbar; Escape comes back.</span></li>
+                <li data-shortcut="escape" class="note-shortcut-row"><span class="note-shortcut-keys"><kbd class="note-kbd" x-text="keyLabel('Escape')">Escape</kbd></span><span>Move from a block to its handle.</span></li>
             </ul>
+            <details class="note-shortcuts-notes">
+                <summary class="cursor-pointer text-xs text-stone-600 focus:outline-hidden focus-visible:ring-2 ring-amber-600">More about these keys</summary>
+                <div class="mt-1.5 space-y-1.5 text-xs text-stone-600">
+                    <p>The first key of the insert chords is Ctrl on Windows and Linux and Command on a Mac. They work in a text, heading or to-do field and on a block's handle; the block menu's Insert above and Insert below do the same.</p>
+                    <p>Enter in a heading adds a text block below, wherever the caret is. In a to-do item it splits the item at the caret; on an empty last item it leaves the list for a text block below. Pasting several lines into an item makes an item of each.</p>
+                    <p>Backspace in an empty item deletes it and puts the cursor at the end of the one before. A held key deletes one, and a note's only block stays.</p>
+                    <p>On ChromeOS, use Move up and Move down in the block's menu, since Alt+Up and Alt+Down are taken.</p>
+                    <p>Where Alt+F10 is taken (GNOME) or needs Fn (a Mac laptop), a text block's menu has a Formatting toolbar item that does the same; a heading's menu lists its levels.</p>
+                    <p>In a text block with selected text, press Escape twice to reach the handle.</p>
+                </div>
+            </details>
         </div>
     </div>
 
@@ -129,13 +160,20 @@
         Loading blocks...
     </div>
 
-    {# Error state #}
-    <div x-show="error" x-cloak role="alert" class="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm font-sans">
-        <div class="flex items-center justify-between">
-            <span x-text="error"></span>
-            <button @click="error = null" aria-label="Dismiss error" class="remove-target text-red-500 hover:text-red-800">&times;</button>
+    {# The page banner: structural failures only (add, move, delete, load). A failed content or state save shows on its block, so this leaves the DOM when empty and never doubles a block's own alert. #}
+    <template x-if="error">
+        <div role="alert" class="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm font-sans">
+            <div class="flex items-center justify-between gap-3">
+                <span x-text="error"></span>
+                <span class="flex items-center gap-2 shrink-0">
+                    {# Re-runs the failed add, move, delete or load against the order the editor has just reloaded. #}
+                    <button type="button" x-show="errorRetryable" @click="retryStructural()" data-testid="note-banner-retry"
+                            class="px-2 min-h-6 text-xs rounded border border-red-300 bg-white text-red-700 hover:bg-red-50 focus-visible:ring-2 ring-amber-600 focus:outline-hidden">Try again</button>
+                    <button @click="dismissError()" aria-label="Dismiss error" class="remove-target text-red-500 hover:text-red-800">&times;</button>
+                </span>
+            </div>
         </div>
-    </div>
+    </template>
 
     {# The sheet: every block lives on one surface that reads as a page. Its left padding is the gutter, reserved in both modes (public/index.css, .note-sheet). #}
     <div x-show="!loading" class="note-sheet" :class="{ 'is-editing': editMode, 'has-block-focus': focusBlockId !== null }" data-testid="note-sheet">
@@ -152,12 +190,13 @@
         {% endif %}
         {# In edit mode the blocks are a list: its only children are the cards (listitems); the picker, the empty state and the end button stay outside it. #}
         <div :role="editMode ? 'list' : null" :aria-label="editMode ? 'Blocks' : null">
-        <template x-for="(block, index) in blocks" :key="block.id">
+        <template x-for="(block, index) in blocks" :key="block.id + '.' + (resetNonce[block.id] || 0)">
             {# No overflow clipping on the card: a block body scrolls on its own (per type, in index.css), and a spreadsheet's menus open past its edges. #}
             <div class="block-card"
                  :data-block-id="block.id"
                  :data-block-type="block.type"
                  :data-block-anchor="anchorBlockId !== null && String(anchorBlockId) === String(block.id) ? 'true' : null"
+                 :data-save-status="saveStatus[block.id] || 'idle'"
                  :class="{ 'is-active': isBlockActive(block) }"
                  :role="editMode ? 'listitem' : null"
                  @pointerenter="if ($event.pointerType === 'mouse') { hoverBlockId = block.id; prefetchEdit(block.id) }"
@@ -166,6 +205,12 @@
                  @click="onBlockClick($event, block)">
                 {# The gutter: the block's handle (and its menu), in the card's reserved left padding. Mounted only in edit mode. #}
                 <div class="block-gutter" data-block-gutter data-block-menu-scope>
+                    {# The block's save status, under the handle: an amber dot once a save has taken 400ms, a check for 2s after it landed. aria-hidden: the bar and the block's alert carry the status for a screen reader. A failed block's red rule is the block-save-rule below. #}
+                    <span class="block-save-mark" aria-hidden="true" data-block-save-mark>
+                        <span x-show="saveDot[block.id] && saveStatus[block.id] !== 'error'" x-cloak class="block-save-dot" data-save-mark="saving" title="Saving"></span>
+                        <span x-show="saveStatus[block.id] === 'unsubmitted'" x-cloak class="block-save-hollow" data-save-mark="unsubmitted" title="Not submitted"></span>
+                        <svg x-show="saveCheck[block.id] && saveStatus[block.id] === 'saved'" x-cloak class="block-save-check" data-save-mark="saved" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><title>Saved</title><path d="M5 12l5 5L19 7"/></svg>
+                    </span>
                     {# An APG menu button. Drawn in full on the active or hovered block; otherwise clip-hidden (public/index.css, .block-handle) but still focusable and named, so keyboard and screen reader users reach every block. Focusing it makes its block active, which draws it before the ring paints. #}
                     <button type="button"
                             x-show="editMode" x-cloak
@@ -258,7 +303,7 @@
                 </div>
                 {# The active heading's level, in the right margin beside the block (the 32px of sheet padding from sm up): a pointer shortcut (tabindex -1) that opens the menu at its Heading level items. It is in the menu's scope so a click on it does not close the menu it just opened. Not drawn below sm. #}
                 <button type="button"
-                        x-show="editMode && block.type === 'heading' && isBlockActive(block)" x-cloak
+                        x-show="editMode && block.type === 'heading' && isBlockActive(block) && toolbarBlockId() !== String(block.id)" x-cloak
                         tabindex="-1"
                         class="block-level-chip focus-visible:ring-2 ring-amber-600 focus:outline-hidden"
                         data-block-level-chip data-block-menu-scope
@@ -316,6 +361,8 @@
                         <div class="block-text" data-text-block :data-text-stage="textStage(block.id)">
                             {# paintRenderedText, not x-html: x-html rebuilds whenever anything it reads changes, the block object included, which discards a widget someone is typing in. It initializes Alpine markup like x-html and, like it, runs no <script>. The stage argument makes it re-run when the block's editor takes over or is waited for. #}
                             <div class="prose max-w-none font-sans" data-text-block-rendered
+                                 :title="editMode ? null : 'Double-click to edit'"
+                                 @dblclick="onBlockDblClick($event, block)"
                                  x-init="registerTextRendering($el, block.id)"
                                  x-effect="paintRenderedText($el, renderedText[block.id], block.content?.text, renderedSource[block.id], textStage(block.id))"
                                  @pointerdown="onTextRenderingPress($event)"
@@ -330,7 +377,7 @@
                                      :inert="!textShown[block.id]"
                                      :aria-hidden="textShown[block.id] ? null : 'true'"
                                      x-init="registerTextEditorEl($el, block.id)"
-                                     x-data="blockText(block, (id, content) => updateBlockContent(id, content), (id, content) => updateBlockContentDebounced(id, content))"
+                                     x-data="blockText(block, (id, content) => updateBlockContent(id, content), (id, content) => updateBlockContentDebounced(id, content), (id, api) => registerBlockApi(id, api))"
                                      @click="textWrapperClick($event, block.id)"
                                      @focusout="if (!$el.contains($event.relatedTarget) && !$event.relatedTarget?.closest?.('[data-note-context-toolbar]')) { saveBlock(); releaseTextHeight(block.id) }">
                                     {# The markup of partials/form/markdownEditorCore.tpl, minus the preview pane: leaving edit mode is the preview. CodeMirror's own listbox ids are unique per editor. #}
@@ -365,7 +412,7 @@
                     <template x-if="block.type === 'heading'">
                         <div>
                             <template x-if="!editMode">
-                                <div>
+                                <div title="Double-click to edit" @dblclick="onBlockDblClick($event, block)">
                                     <h1 x-show="block.content?.level === 1" x-text="block.content?.text || ''" class="text-3xl font-bold"></h1>
                                     <h2 x-show="block.content?.level === 2 || !block.content?.level" x-text="block.content?.text || ''" class="text-2xl font-bold"></h2>
                                     <h3 x-show="block.content?.level === 3" x-text="block.content?.text || ''" class="text-xl font-bold"></h3>
@@ -407,7 +454,7 @@
 
                     {# Todos block #}
                     <template x-if="block.type === 'todos'">
-                        <div x-data="blockTodos(block, (id, content) => updateBlockContent(id, content), (id, state) => updateBlockState(id, state), () => editMode, (id, content) => updateBlockContentDebounced(id, content), (hook) => registerLeaveEditHook(block.id, hook), { addTextBelow: () => addTextBelow(block.id), deleteEmpty: () => removeEmptyBlock(block.id) })">
+                        <div x-data="blockTodos(block, (id, content) => updateBlockContent(id, content), (id, state) => updateBlockState(id, state), () => editMode, (id, content) => updateBlockContentDebounced(id, content), (hook) => registerLeaveEditHook(block.id, hook), { addTextBelow: () => addTextBelow(block.id), deleteEmpty: () => removeEmptyBlock(block.id), holdKeys: () => _holdKeys(), releaseKeys: () => _releaseKeys() }, (id, api) => registerBlockApi(id, api))">
                             {# WS6 finding 126: with no items this rendered an empty <ul>, so the #}
                             {# whole card collapsed to its padding — a zero-height blank box, while #}
                             {# gallery, references and table each say what is missing. Two sibling  #}
@@ -488,6 +535,7 @@
                                                     data-todo-row
                                                     x-init="fit($el)"
                                                     @input="startList($event)"
+                                                    @compositionend="startList($event)"
                                                     @keydown="onKeydown($event, -1)"
                                                     @paste="onPaste($event, -1)"
                                                     aria-label="To-do item 1"
@@ -645,7 +693,7 @@
                             <span hidden x-effect="setLinkedTables(blocks.filter(b => b.type === 'table'))"></span>
                             <p x-show="status === 'loading'" class="text-sm text-stone-500">Loading the spreadsheet…</p>
                             <p x-show="status === 'failed'" x-cloak x-text="loadError" role="status" class="text-sm text-stone-700"></p>
-                            <p x-show="error" x-cloak x-text="error" role="alert" class="mb-2 p-2 bg-red-50 border border-red-200 rounded text-sm text-red-700"></p>
+                            {# A failed save shows on the block's own error line (block-save-status), so the sheet keeps no second alert. #}
                             {# inert while Done saves, like the grid: a link added then would not be saved #}
                             <div x-show="blockEditing(block.id) && status === 'ready'" x-cloak class="mb-2 flex flex-wrap items-start gap-2"
                                  :inert="_leavingEditMode"
@@ -673,7 +721,7 @@
                                     </ul>
                                 </div>
                                 <p x-show="linkControl.reason" :id="'link-tables-reason-' + block.id" x-text="linkControl.reason" class="py-1.5 text-sm text-stone-600"></p>
-                                <p x-show="linkError" x-text="linkError" role="alert" class="py-1.5 text-sm text-red-700"></p>
+                                <template x-if="linkError"><p x-text="linkError" role="alert" class="py-1.5 text-sm text-red-700"></p></template>
                             </div>
                             {# inert while Done saves, so nothing changes the grid it is saving #}
                             <div data-spreadsheet-host class="spreadsheet-block-host" :inert="_leavingEditMode"></div>
@@ -1339,14 +1387,68 @@
                         </div>
                     </template>
                 </div>
+                {# A failed save shows here, in both modes (a state save fails in view mode too): a red rule in the gutter (a border, so it survives forced colors) and one line with the reason and Retry. The alert is inserted when the status enters error, so it is announced once; it is the only announcement of a failure. #}
+                <template x-if="saveStatus[block.id] === 'error'">
+                    <div class="block-save-error font-sans" role="alert" data-block-save-error>
+                        <span class="block-save-rule" aria-hidden="true"></span>
+                        <span><span class="font-semibold">Not saved.</span> <span data-block-save-detail x-text="saveError[block.id] || 'save failed'"></span></span>
+                        <button type="button" data-block-save-retry
+                                :aria-label="(retrying[block.id] ? 'Retrying, block ' : 'Retry, block ') + (index + 1)"
+                                :aria-disabled="retrying[block.id] ? 'true' : null"
+                                :class="retrying[block.id] && 'opacity-60 cursor-progress'"
+                                @click="retrySave(block.id)"
+                                class="block-save-retry focus-visible:ring-2 ring-amber-600 focus:outline-hidden"><span x-text="retrying[block.id] ? 'Retrying…' : 'Retry'">Retry</span></button>
+                        {# The typed text can always be taken out: it is only in the editor, and in the local draft. #}
+                        <button type="button" data-block-save-copy
+                                x-show="hasUnsavedText(block.id)"
+                                :aria-label="'Copy text, block ' + (index + 1)"
+                                @click="copyUnsaved(block.id)"
+                                class="block-save-retry focus-visible:ring-2 ring-amber-600 focus:outline-hidden">Copy text</button>
+                        {# The way out of a save the server will never accept. In view mode (a state save: a tick, a sort) there is no typed text to give up, so only Retry shows. #}
+                        <button type="button" data-block-save-discard
+                                x-show="editMode"
+                                :aria-label="'Discard changes, block ' + (index + 1)"
+                                @click="discardBlock(block.id, $el)"
+                                class="block-save-retry focus-visible:ring-2 ring-amber-600 focus:outline-hidden">Discard changes</button>
+                    </div>
+                </template>
+                <template x-if="saveRetrying[block.id] && saveStatus[block.id] !== 'error'">
+                    <p class="block-save-retrying font-sans" data-block-save-retrying>Retrying&hellip;</p>
+                </template>
+                {# Text typed on the last visit that never reached the server (a crash, a killed tab, a confirmed leave), kept in this browser. Restore puts it back and saves it; a draft whose block has changed since offers Copy text and Dismiss only, so it never overwrites a newer save. #}
+                <template x-if="drafts[block.id]">
+                    <div class="block-draft font-sans" role="group" aria-label="Unsaved text from your last visit" data-block-draft>
+                        <p class="block-draft-title" x-text="drafts[block.id].stale ? 'Unsaved text from your last visit. This block has changed since, so it can only be copied.' : 'Unsaved text from your last visit'"></p>
+                        <p class="block-draft-text" data-block-draft-text x-text="drafts[block.id].text"></p>
+                        <div class="block-draft-actions">
+                            <button type="button" data-block-draft-restore x-show="!drafts[block.id].stale"
+                                    :aria-label="'Restore, block ' + (index + 1)"
+                                    @click="restoreDraft(block.id)"
+                                    class="block-save-retry focus-visible:ring-2 ring-amber-600 focus:outline-hidden">Restore</button>
+                            <button type="button" data-block-draft-copy
+                                    :aria-label="'Copy text, block ' + (index + 1)"
+                                    @click="copyDraft(block.id)"
+                                    class="block-save-retry focus-visible:ring-2 ring-amber-600 focus:outline-hidden">Copy text</button>
+                            <button type="button" data-block-draft-dismiss
+                                    :aria-label="'Dismiss, block ' + (index + 1)"
+                                    @click="dismissDraft(block.id)"
+                                    class="block-save-retry focus-visible:ring-2 ring-amber-600 focus:outline-hidden">Dismiss</button>
+                        </div>
+                    </div>
+                </template>
             </div>
         </template>
         </div>
 
-        {# Empty state #}
-        <div x-show="blocks.length === 0 && !loading" class="text-center py-8 text-stone-500">
-            <p>No blocks yet.</p>
-            <p x-show="editMode" class="text-sm mt-2">Click "Add Block" below to get started.</p>
+        {# Empty state. A note with a description says "No blocks yet." (the description above it is content); without one the whole note is empty. In view mode "Start writing" enters edit mode and adds a text block; in edit mode the end inserter below is the way in. #}
+        <div x-show="blocks.length === 0 && !loading" class="text-center py-4 text-stone-600" data-testid="note-empty-state">
+            <p>{% if note.Description %}No blocks yet.{% else %}This note has no content yet.{% endif %}</p>
+            <button type="button"
+                    x-show="!editMode"
+                    @click="startWriting()"
+                    data-testid="note-start-writing"
+                    class="mt-3 px-3 py-1 text-sm font-sans rounded border bg-white text-stone-700 border-stone-300 hover:bg-stone-50 focus-visible:ring-2 ring-amber-600 focus:outline-hidden">Start writing</button>
+            <p x-show="editMode" class="text-sm mt-2">Add a block below to get started.</p>
         </div>
 
         {# The end inserter (edit mode only). The picker it opens is rendered once, at the end of .block-editor. #}
@@ -1438,7 +1540,7 @@
     <span id="note-block-hint-todo" class="sr-only" x-text="todoHintText">Enter adds an item. Alt+Up or Alt+Down moves the block.</span>
 
     {# Live region for screen reader announcements #}
-    <div x-ref="liveRegion" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+    <div x-ref="liveRegion" data-live-region class="sr-only" aria-live="polite" aria-atomic="true"></div>
 
 
 </div>

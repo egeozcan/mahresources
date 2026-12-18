@@ -95,6 +95,7 @@ import { customThumbnail } from './components/customThumbnail.js';
 import { imageActions } from './components/imageActions.js';
 import { textDiff } from './components/textDiff.js';
 import { blockEditor } from './components/blockEditor.js';
+import { installLogoutDraftClear } from './components/blockDrafts.js';
 import { blockText, blockHeading, blockDivider, blockTodos, blockGallery, blockReferences, blockTable, blockSpreadsheet, blockCalendar, eventModal, blockPlugin, blockApp } from './components/blocks/index.js';
 import { sharedTodos } from './components/sharedTodos.js';
 import { sharedCalendar } from './components/sharedCalendar.js';
@@ -264,6 +265,9 @@ Alpine.data('blockCalendar', blockCalendar);
 Alpine.data('eventModal', eventModal);
 Alpine.data('blockPlugin', blockPlugin);
 Alpine.data('blockApp', blockApp);
+// Signing out removes every locally kept block draft (templates/logout.tpl, which loads
+// no bundle, does the same through public/clearBlockDrafts.js).
+installLogoutDraftClear();
 Alpine.data('sharedTodos', sharedTodos);
 Alpine.data('sharedCalendar', sharedCalendar);
 Alpine.data('codeEditor', codeEditor);

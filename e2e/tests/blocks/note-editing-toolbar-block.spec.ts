@@ -300,10 +300,21 @@ test.describe('The block toolbar (milestone 2c)', () => {
     await expect.poll(async () => (await apiClient.getBlocks(noteId)).find((b: any) => b.type === 'heading')!.content.level).toBe(1);
   });
 
-  test('the level chip opens the block menu at the level items', async ({ page, apiClient }) => {
+  test('entering edit mode shows block 1 active only because focus moved to its handle', async ({ page, apiClient }) => {
+    await open(page, await fixture(apiClient));
+    await expect(handle(page, 1)).toBeFocused();
+    await expect(card(page, 1)).toHaveClass(/is-active/);
+    await expect(card(page, 2)).not.toHaveClass(/is-active/);
+    // Moving focus off the blocks clears it: the styling follows focus, it is not stuck on.
+    await page.getByTestId('note-shortcuts-button').focus();
+    await expect(card(page, 1)).not.toHaveClass(/is-active/);
+  });
+
+  test('the level chip opens the block menu at the level items, and is not drawn beside the level radiogroup', async ({ page, apiClient }) => {
     await open(page, await fixture(apiClient));
     await expect(card(page, 2).locator('[data-block-level-chip]')).toBeHidden();
-    await headingField(page, 1).click();
+    // Entering edit mode leaves focus on the handle: block 1 is active and no toolbar shows, so the chip does.
+    await expect(floating(page, 1)).toHaveCount(0);
     const chip = card(page, 1).getByRole('button', { name: 'Change heading level, currently H2' });
     await expect(chip).toBeVisible();
     await expect(chip).toHaveText('H2');
@@ -320,6 +331,14 @@ test.describe('The block toolbar (milestone 2c)', () => {
     await expect(menu.getByRole('menuitemradio', { name: /^H2/ })).toBeFocused();
     await menu.getByRole('menuitemradio', { name: /^H3/ }).click();
     await expect(card(page, 1).locator('[data-block-level-chip]')).toHaveText('H3');
+    // Working in the heading shows its level radiogroup, and the chip steps aside rather than doubling it, and
+    // the radiogroup keeps clear of the sheet's top border.
+    await headingField(page, 1).click();
+    await expect(floating(page, 1).getByRole('radiogroup')).toBeVisible();
+    await expect(card(page, 1).locator('[data-block-level-chip]')).toBeHidden();
+    const group = (await floating(page, 1).boundingBox())!;
+    const sheet = (await page.getByTestId('note-sheet').boundingBox())!;
+    expect(group.y - sheet.y).toBeGreaterThanOrEqual(3);
   });
 
   test('the menu item Formatting toolbar focuses the text toolbar, and a heading menu has none', async ({ page, apiClient }) => {
