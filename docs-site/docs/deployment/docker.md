@@ -106,6 +106,7 @@ services:
       - DB_DSN=host=postgres user=mahresources password=secretpassword dbname=mahresources sslmode=disable
       - FILE_SAVE_PATH=/app/files
       - BIND_ADDRESS=:8181
+      - JOB_REPLAY_KEY=<your key>     # openssl rand -base64 32, once; keep it
     depends_on:
       postgres:
         condition: service_healthy  # wait for DB to be ready

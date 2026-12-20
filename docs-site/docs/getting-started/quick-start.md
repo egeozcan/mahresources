@@ -57,12 +57,17 @@ This creates:
 ### PostgreSQL (For Larger Deployments)
 
 ```bash
-./mahresources \
+JOB_REPLAY_KEY="<your key>" ./mahresources \
   -db-type=POSTGRES \
   -db-dsn="host=localhost user=mah password=secret dbname=mahresources" \
   -file-save-path=/var/lib/mahresources/files \
   -bind-address=:8181
 ```
+
+PostgreSQL also needs `JOB_REPLAY_KEY`, the key that seals background Job
+input. Generate it once with `openssl rand -base64 32`, keep it with your
+database credentials, and set the same value on every start; startup refuses
+without it. See [Job Replay Key](../configuration/advanced.md#job-replay-key).
 
 ## Environment Variables
 

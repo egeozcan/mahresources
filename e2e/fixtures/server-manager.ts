@@ -300,10 +300,6 @@ function startServerProcessWithDatabase(
     HTTP_PROXY: 'http://127.0.0.1:9',
     NO_PROXY: 'localhost,127.0.0.1,::1',
     PLUGIN_COMMAND_PATH: deterministicCommandPath,
-    // This harness starts a fresh, single-process database, so no pre-fence
-    // writer can still be attached while the startup migration advances the
-    // writer epoch and retires legacy plaintext inputs.
-    JOB_MIGRATION_WRITERS_DRAINED: '1',
     // The Job control plane refuses to start a deployment that could accept
     // durable secret work with no replay key it will still hold after a restart:
     // PostgreSQL for the multi-process reason, and a persistent SQLite database
@@ -313,9 +309,6 @@ function startServerProcessWithDatabase(
     // test key is the honest configuration. It is a fixture value, never a
     // production key.
     JOB_REPLAY_KEY: 'ZTJlLWhhcm5lc3MtcmVwbGF5LWtleS0zMmJ5dGUhISE=',
-    // Each worker owns a new isolated database and has no older process to
-    // drain. Attest that fact so startup can complete plaintext retirement.
-    JOB_MIGRATION_WRITERS_DRAINED: '1',
   };
   if (opts.timezone) {
     childEnv.TZ = opts.timezone;

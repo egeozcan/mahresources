@@ -237,7 +237,7 @@ func LoadReplayKeyring(cfg ReplayKeyConfig) (*Keyring, error) {
 	if strings.EqualFold(cfg.Dialect, constants.DbTypePosgres) {
 		return nil, fmt.Errorf("%w: this deployment runs PostgreSQL, which several processes or hosts may "+
 			"write, so set JOB_REPLAY_KEY to one or more comma-separated base64-encoded 32-byte keys (the "+
-			"first is active, the rest are kept for reading older envelopes)", ErrReplayKeyRequired)
+			"first is active, the rest are kept for reading older envelopes); `openssl rand -base64 32` makes one", ErrReplayKeyRequired)
 	}
 
 	if cfg.KeyFilePath == "" {
