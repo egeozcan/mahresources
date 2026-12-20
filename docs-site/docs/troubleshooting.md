@@ -12,7 +12,7 @@ The server prints to stdout and also records warnings and errors in the applicat
 
 ### Server Won't Start
 
-Three startup failures abort the process before it binds a port.
+These startup failures abort the process before it binds a port.
 
 **`panic: stat <working-directory>/templates: no such file or directory`**
 - The server loads its templates from `./templates`, resolved against the working directory. Start it from the directory that holds `templates/` and `public/`, not from an arbitrary path.
@@ -22,6 +22,12 @@ Three startup failures abort the process before it binds a port.
 
 **`please set the DB_TYPE env var to SQLITE or POSTGRES`**
 - `-db-type` (or `DB_TYPE`) is unset or not one of the two values. The comparison is case-sensitive, so `sqlite` fails where `SQLITE` works.
+
+**`failed to load the job replay key: jobs: a stable replay key is required`**
+- PostgreSQL needs `JOB_REPLAY_KEY`. Generate it once with `openssl rand -base64 32` and set the same value on every start. See [Job Replay Key](./configuration/advanced.md#job-replay-key).
+
+**`job center cutover blocked: ... writer-epoch-not-retired`**
+- The database was opened with tables already in it, and the Job migration waits for the attestation that no server of an earlier release still writes it. Stop every older server process, then start once with `JOB_MIGRATION_WRITERS_DRAINED=1`. See [Job Writer Epoch and Safe Rollout](./configuration/advanced.md#job-writer-epoch-and-safe-rollout).
 
 ### "Database is locked" (SQLite)
 

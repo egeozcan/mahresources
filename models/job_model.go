@@ -730,6 +730,28 @@ func JobWriterEpochMinimum(db *gorm.DB) (uint64, error) {
 	return epoch.MinimumEpoch, nil
 }
 
+// DatabaseHasNoTables reports whether the database holds no tables at all: in
+// the connection's current schema on Postgres (read from pg_class, which lists
+// tables the role has no privileges on), or outside SQLite's own sqlite_
+// tables. Read before anything is migrated, it says that no earlier release
+// has written this database.
+func DatabaseHasNoTables(db *gorm.DB) (bool, error) {
+	var count int64
+	var err error
+	if db.Dialector.Name() == "postgres" {
+		err = db.Raw(
+			"SELECT count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace " +
+				"WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p')",
+		).Scan(&count).Error
+	} else {
+		err = db.Raw("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'").Scan(&count).Error
+	}
+	if err != nil {
+		return false, err
+	}
+	return count == 0, nil
+}
+
 // jobCoreTableExists reports whether a table exists, with the two dialects'
 // catalogues asked directly. It is used only by the preflight, which runs
 // before the schema is guaranteed to exist.

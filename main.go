@@ -791,8 +791,11 @@ func main() {
 		fail("failed to reconcile import command availability: %v", err)
 		return
 	}
+	// A new or process-private database has no older writer to drain, so it
+	// needs no attestation and the migration completes on its first start.
 	migration, err := context.RunJobMigrationToGate(application_context.JobMigrationOptions{
-		BatchSize: *jobMigrationBatchSize, MaxBatches: 20, WritersDrained: *jobMigrationWritersDrained,
+		BatchSize: *jobMigrationBatchSize, MaxBatches: 20,
+		WritersDrained: *jobMigrationWritersDrained || context.NoEarlierJobWriters(),
 	})
 	if err != nil {
 		fail("failed to run the bounded Job source migration: %v", err)

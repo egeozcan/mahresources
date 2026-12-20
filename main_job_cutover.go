@@ -29,8 +29,13 @@ var jobCenterCutoverKinds = []jobs.CommandFilterKind{
 
 func validateJobCenterCutover(service *jobs.Service, readiness application_context.JobMigrationReadiness) error {
 	if !readiness.Ready || readiness.WriterEpoch < models.JobWriterEpochRetiredPlaintext || readiness.Phase != models.JobMigrationPhaseComplete {
-		return fmt.Errorf("job center cutover blocked: migration phase %s, writer epoch %d, blockers %v",
-			readiness.Phase, readiness.WriterEpoch, readiness.Blockers)
+		hint := ""
+		if readiness.Blockers["writer-epoch-not-retired"] > 0 {
+			hint = "; once no server process of an earlier release writes this database, " +
+				"start once with JOB_MIGRATION_WRITERS_DRAINED=1 (\"Job Writer Epoch and Safe Rollout\" in the advanced configuration docs)"
+		}
+		return fmt.Errorf("job center cutover blocked: migration phase %s, writer epoch %d, blockers %v%s",
+			readiness.Phase, readiness.WriterEpoch, readiness.Blockers, hint)
 	}
 	if service == nil {
 		return errors.New("job center cutover blocked: control plane is unavailable")

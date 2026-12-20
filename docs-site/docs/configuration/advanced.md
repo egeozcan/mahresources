@@ -307,6 +307,14 @@ the migration reaches `complete` and the minimum writer epoch is 2. Do not set
 the attestation while an older writer is still connected. Later starts can
 read the completed barrier from the database.
 
+A new install needs no attestation. When the database holds no tables at the
+moment the server opens it, or is an in-memory database (`-memory-db`,
+`-ephemeral`), no earlier release can have written it, so the first start
+completes the migration and records writer epoch 2. On PostgreSQL, "no tables"
+means none in the connection's current schema. If that first start stops before
+the migration completes, the next start finds tables and asks for the
+attestation; set it once, since no older writer exists.
+
 During rollout, an administrator can inspect the current barrier through
 `GET /v1/admin/jobs/migration-readiness`. The response's `ready` field is true
 only when the migration barrier is satisfied; `writerEpoch` reports the
