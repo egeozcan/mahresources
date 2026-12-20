@@ -8,6 +8,7 @@ import (
 	"mahresources/models/types"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // This file holds the relational core of the Job control plane: the durable Job
@@ -728,6 +729,45 @@ func JobWriterEpochMinimum(db *gorm.DB) (uint64, error) {
 		return 0, fmt.Errorf("read job writer epoch: %w", err)
 	}
 	return epoch.MinimumEpoch, nil
+}
+
+// DatabaseHasNoTables reports whether the database holds no tables at all: in
+// the connection's current schema on Postgres (read from pg_class, which lists
+// tables the role has no privileges on), or outside SQLite's own sqlite_
+// tables. Read before anything is migrated, it says that no earlier release
+// has written this database.
+func DatabaseHasNoTables(db *gorm.DB) (bool, error) {
+	var count int64
+	var err error
+	if db.Dialector.Name() == "postgres" {
+		err = db.Raw(
+			"SELECT count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace " +
+				"WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p')",
+		).Scan(&count).Error
+	} else {
+		err = db.Raw("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'").Scan(&count).Error
+	}
+	if err != nil {
+		return false, err
+	}
+	return count == 0, nil
+}
+
+// SeedRetiredJobWriterEpoch records writer epoch 2 on a database that
+// DatabaseHasNoTables has just found empty, before any other table exists. No
+// earlier release has written such a database, so it starts past the drain
+// fence: an epoch-1 release refuses it, and a first start that fails partway
+// through leaves a database the next start still migrates without an operator
+// attestation. An epoch row that is already recorded is left as it is.
+func SeedRetiredJobWriterEpoch(db *gorm.DB) error {
+	if err := db.AutoMigrate(&JobWriterEpoch{}); err != nil {
+		return fmt.Errorf("job writer epoch seed: %w", err)
+	}
+	row := JobWriterEpoch{ID: JobWriterEpochRowID, MinimumEpoch: JobWriterEpochRetiredPlaintext}
+	if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
+		return fmt.Errorf("job writer epoch seed: %w", err)
+	}
+	return nil
 }
 
 // jobCoreTableExists reports whether a table exists, with the two dialects'

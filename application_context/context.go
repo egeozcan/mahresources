@@ -477,7 +477,10 @@ type MahresourcesContext struct {
 	// ephemeralDB is the scratch file behind -memory-db, released at shutdown by
 	// ReleaseEphemeralDatabase; nil for every other database.
 	ephemeralDB *ephemeralDatabase
-	Config      *MahresourcesConfig
+	// noEarlierJobWriters reports a database no earlier release can have
+	// written: private to this process, or empty when it was opened.
+	noEarlierJobWriters bool
+	Config              *MahresourcesConfig
 	// these are the alternative locations to look at files or import them from
 	altFileSystems map[string]afero.Fs
 	// groupio owns group import/export. Safe as a field because it holds only
@@ -766,6 +769,14 @@ func (ctx *MahresourcesContext) SetJobReplayKeyring(keyring *jobs.Keyring) {
 		return
 	}
 	ctx.jobReplayKeyring = keyring
+}
+
+// NoEarlierJobWriters reports that no process of an earlier release can write
+// this database: it is private to this process (-memory-db), or it held no
+// tables when this process opened it. The Job migration then needs no operator
+// attestation that older writers have drained (JobMigrationOptions.WritersDrained).
+func (ctx *MahresourcesContext) NoEarlierJobWriters() bool {
+	return ctx != nil && ctx.noEarlierJobWriters
 }
 
 // JobReplayKeyring returns the installed replay keyring, or nil when this
@@ -1912,6 +1923,22 @@ func OpenContextWithConfig(cfg *MahresourcesInputConfig) (*MahresourcesContext, 
 		return nil, nil, nil, err
 	}
 
+	// A database private to this process (-memory-db), or one that held no
+	// tables when it was opened, has no earlier-release writer to drain. An
+	// empty one is read here, before anything creates a table, and recorded at
+	// writer epoch 2 at once, so the fact survives a first start that fails.
+	empty, err := models.DatabaseHasNoTables(db)
+	if err == nil && empty {
+		err = models.SeedRetiredJobWriterEpoch(db)
+	}
+	if err != nil {
+		if sqlDB, closeErr := db.DB(); closeErr == nil {
+			_ = sqlDB.Close()
+		}
+		return nil, nil, nil, fmt.Errorf("record whether the database is new: %w", err)
+	}
+	noEarlierJobWriters := cfg.MemoryDB || empty
+
 	// Apply connection pool limits if configured (useful for SQLite under test load)
 	if cfg.MaxDBConnections > 0 {
 		sqlDB, err := db.DB()
@@ -2054,6 +2081,7 @@ func OpenContextWithConfig(cfg *MahresourcesInputConfig) (*MahresourcesContext, 
 	resolvedConfig.PluginCommandStagingTemporary = cfg.PluginCommandStagingTemporary
 	mahContext := NewMahresourcesContext(mainFs, db, readOnlyDb, resolvedConfig)
 	mahContext.ephemeralDB = ephemeral
+	mahContext.noEarlierJobWriters = noEarlierJobWriters
 	opened = true
 
 	// The slow-query logger exists before the context does, so its

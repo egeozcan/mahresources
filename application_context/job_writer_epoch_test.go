@@ -89,9 +89,10 @@ func TestJobWriterEpochPreflightRefusesADatabaseAdvancedByANewerRelease(t *testi
 }
 
 // TestJobWriterEpochFreshDatabaseBootsAndSeedsTheSupportedEpoch is the other
-// half: a database with no job tables at all is a fresh (or pre-Job) database
-// and is allowed, and the supported epoch is what startup records for the next
-// release to check.
+// half: a database with no tables at all is a fresh database and is allowed,
+// and opening it records the supported epoch for the next release to check.
+// No earlier release wrote it, so it starts past the drain fence, and the
+// startup seed that follows leaves that epoch as it is.
 func TestJobWriterEpochFreshDatabaseBootsAndSeedsTheSupportedEpoch(t *testing.T) {
 	dsn := filepath.Join(t.TempDir(), "fresh.db")
 
@@ -120,10 +121,13 @@ func TestJobWriterEpochFreshDatabaseBootsAndSeedsTheSupportedEpoch(t *testing.T)
 	if err := db.Where("id = ?", models.JobWriterEpochRowID).First(&epoch).Error; err != nil {
 		t.Fatalf("read seeded epoch: %v", err)
 	}
-	if epoch.MinimumEpoch != models.JobWriterEpochDualPublisher {
-		t.Fatalf("seeded epoch = %d, want %d", epoch.MinimumEpoch, models.JobWriterEpochDualPublisher)
+	if epoch.MinimumEpoch != models.JobWriterEpochSupported {
+		t.Fatalf("seeded epoch = %d, want %d", epoch.MinimumEpoch, models.JobWriterEpochSupported)
 	}
 	if err := models.CheckJobWriterEpoch(db); err != nil {
 		t.Fatalf("the seeded epoch must pass its own preflight: %v", err)
+	}
+	if !ctx.NoEarlierJobWriters() {
+		t.Fatal("a database that held no tables was not recorded as having no earlier writers")
 	}
 }

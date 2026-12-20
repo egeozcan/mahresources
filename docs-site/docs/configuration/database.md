@@ -85,13 +85,18 @@ PostgreSQL is recommended for multi-user deployments or when you need advanced d
 ### Basic Setup
 
 ```bash
-./mahresources \
+JOB_REPLAY_KEY="<your key>" ./mahresources \
   -db-type=POSTGRES \
   -db-dsn="host=localhost port=5432 user=mahresources password=secret dbname=mahresources sslmode=disable" \
   -file-save-path=./files
 ```
 
 The DSN follows standard PostgreSQL connection string format.
+
+PostgreSQL also needs `JOB_REPLAY_KEY`, the key that seals background Job
+input. Generate it once with `openssl rand -base64 32`, keep it with your
+database credentials, and set the same value on every start; startup refuses
+without it. See [Job Replay Key](../configuration/advanced.md#job-replay-key).
 
 ### With SSL
 

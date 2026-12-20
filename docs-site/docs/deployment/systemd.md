@@ -146,7 +146,10 @@ If using PostgreSQL instead of SQLite, update the environment file:
 ```bash
 DB_TYPE=POSTGRES
 DB_DSN=host=localhost user=mahresources password=yourpassword dbname=mahresources sslmode=disable
+JOB_REPLAY_KEY=<your key>
 ```
+
+Generate `JOB_REPLAY_KEY` once with `openssl rand -base64 32` and keep it; PostgreSQL startup refuses without it. See [Job Replay Key](../configuration/advanced.md#job-replay-key).
 
 And ensure the PostgreSQL service dependency is enabled in the unit file.
 
