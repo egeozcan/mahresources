@@ -566,7 +566,15 @@ end, so pass a `limit` when you expect many near-matches.
 `list_saved_mrql_queries` is the exception: its `name` is an **exact** match
 (saved query names are unique), so it returns the one query or an empty array,
 and `limit` and `offset` are ignored when `name` is given. Without `name` it
-returns the queries ordered by name.
+returns the queries ordered by name. The `name` is trimmed first, like a name
+given to `create_saved_mrql_query`, and it must be a string: any other type
+(a number, boolean or table) returns `nil, error_string` instead of being read as
+"no filter". An empty or whitespace-only `name` is no filter.
+
+`list_relation_types` returns the types ordered by name, then id, so `limit` and
+`offset` page stably. The list includes the reverse relation types that
+`create_relation_type` creates automatically from `reverse_name`, so a type
+created with a reverse name accounts for two rows.
 
 ### Query Functions
 
@@ -1079,7 +1087,9 @@ name, and the query is parsed and validated, so invalid MRQL returns
 
 `update_saved_mrql_query(id, opts)` is a partial update: a `name`, `query` or
 `description` you leave out keeps its current value (the REST route replaces all
-three). There is no separate `patch_` function. A missing id returns
+three). A value of the wrong type (for example a number for `name`) is ignored
+and the stored value kept, as in the other `patch_*` functions, rather than
+returned as an error. There is no separate `patch_` function. A missing id returns
 `nil, error_string` for update and delete, and `nil` with no error for the getter.
 
 Reads need `db:read`. The three writers need `db:write` and, like the REST

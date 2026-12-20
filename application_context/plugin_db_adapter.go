@@ -12,6 +12,7 @@ import (
 	"mahresources/constants"
 	"mahresources/hostfetch"
 	"mahresources/models"
+	"mahresources/models/database_scopes"
 	"mahresources/models/query_models"
 	"mahresources/plugin_system"
 	"math"
@@ -435,13 +436,21 @@ func (a *pluginDBAdapter) GetRelationTypeData(id uint) (map[string]any, error) {
 }
 
 // ListRelationTypes lists relation types by name (substring), description,
-// limit and offset, in the same shape GetRelationTypeData returns.
+// limit and offset, in the same shape GetRelationTypeData returns, ordered by
+// name then id.
 func (a *pluginDBAdapter) ListRelationTypes(filter map[string]any) ([]map[string]any, error) {
 	query := &query_models.RelationshipTypeQuery{
 		Name:        getStringOpt(filter, "name"),
 		Description: getStringOpt(filter, "description"),
 	}
-	types, err := a.ctx.GetRelationTypes(queryOffset(filter), queryLimit(filter), query)
+	// GetRelationTypes has no ORDER BY, so limit/offset paging over it is not
+	// stable. The plugin listing orders by name, then id, here; the REST reader
+	// is left as it is.
+	var types []*models.GroupRelationType
+	err := a.ctx.db.Scopes(database_scopes.RelationTypeQuery(query, a.ctx.listVisibility())).
+		Order("name ASC, id ASC").
+		Limit(queryLimit(filter)).Offset(queryOffset(filter)).
+		Find(&types).Error
 	if err != nil {
 		return nil, err
 	}
@@ -465,7 +474,18 @@ func (a *pluginDBAdapter) GetSavedMRQLQueryData(id uint) (map[string]any, error)
 // ListSavedMRQLQueries lists saved MRQL queries ordered by name. A name filter
 // is an exact match (names are unique), so it returns at most one row.
 func (a *pluginDBAdapter) ListSavedMRQLQueries(filter map[string]any) ([]map[string]any, error) {
-	if name := getStringOpt(filter, "name"); name != "" {
+	// A name that is present but not a string is an error, not "no filter":
+	// silently listing everything for name = 5 would hand back rows the
+	// caller meant to exclude. The name is trimmed as create and update trim it.
+	name := ""
+	if raw, present := filter["name"]; present && raw != nil {
+		s, ok := raw.(string)
+		if !ok {
+			return nil, errors.New("list_saved_mrql_queries: name must be a string")
+		}
+		name = strings.TrimSpace(s)
+	}
+	if name != "" {
 		q, err := a.ctx.GetSavedMRQLQueryByName(name)
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {

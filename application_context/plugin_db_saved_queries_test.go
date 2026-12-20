@@ -224,3 +224,110 @@ func TestPluginMRQLAdapterItemsCarryTaxonomyIds(t *testing.T) {
 	assert.Equal(t, float64(rcID), resources["r"]["resourceCategoryId"])
 	assert.Equal(t, "legacy", resources["r"]["category"], "the legacy string key is unchanged")
 }
+
+// Paging over the relation types needs a stable order. The rows are inserted
+// out of name order, so a listing in insertion order would fail this.
+func TestPluginDBAdapter_ListRelationTypesIsOrderedByNameThenId(t *testing.T) {
+	ctx := createTestContext(t)
+	adapter := &pluginDBAdapter{ctx: ctx}
+
+	from, err := adapter.CreateCategory(map[string]any{"name": "Person"})
+	require.NoError(t, err)
+	to, err := adapter.CreateCategory(map[string]any{"name": "Company"})
+	require.NoError(t, err)
+
+	for _, name := range []string{"zeta", "alpha", "mid"} {
+		_, err := adapter.CreateRelationType(map[string]any{
+			"name": name, "from_category": from["id"], "to_category": to["id"],
+		})
+		require.NoError(t, err)
+	}
+
+	all, err := adapter.ListRelationTypes(map[string]any{})
+	require.NoError(t, err)
+	require.Len(t, all, 3)
+	assert.Equal(t, []any{"alpha", "mid", "zeta"}, []any{all[0]["name"], all[1]["name"], all[2]["name"]})
+
+	page, err := adapter.ListRelationTypes(map[string]any{"limit": float64(1), "offset": float64(1)})
+	require.NoError(t, err)
+	require.Len(t, page, 1)
+	assert.Equal(t, "mid", page[0]["name"])
+}
+
+func TestPluginDBAdapter_ListSavedMRQLQueriesNameFilter(t *testing.T) {
+	ctx := createTestContext(t)
+	adapter := &pluginDBAdapter{ctx: ctx}
+
+	_, err := adapter.CreateSavedMRQLQuery(map[string]any{"name": "Groups", "query": "type = group"})
+	require.NoError(t, err)
+	_, err = adapter.CreateSavedMRQLQuery(map[string]any{"name": "Notes", "query": "type = note"})
+	require.NoError(t, err)
+
+	trimmed, err := adapter.ListSavedMRQLQueries(map[string]any{"name": "  Groups \t"})
+	require.NoError(t, err)
+	require.Len(t, trimmed, 1, "the name is trimmed as create and update trim it")
+	assert.Equal(t, "Groups", trimmed[0]["name"])
+
+	for _, bad := range []any{float64(5), true, map[string]any{}, []any{"Groups"}} {
+		got, err := adapter.ListSavedMRQLQueries(map[string]any{"name": bad})
+		require.Error(t, err, "a non-string name must not silently mean all (%T)", bad)
+		assert.Nil(t, got)
+	}
+}
+
+// The patch semantics are deliberate and shared with the sibling patch
+// functions (patchString): a value of the wrong type is ignored and the stored
+// value kept.
+func TestPluginDBAdapter_UpdateSavedMRQLQueryIgnoresWrongTypedFields(t *testing.T) {
+	ctx := createTestContext(t)
+	adapter := &pluginDBAdapter{ctx: ctx}
+
+	created, err := adapter.CreateSavedMRQLQuery(map[string]any{
+		"name": "Notes", "query": "type = note", "description": "d",
+	})
+	require.NoError(t, err)
+	id := uint(created["id"].(float64))
+
+	updated, err := adapter.UpdateSavedMRQLQuery(id, map[string]any{
+		"name": float64(1), "query": true, "description": map[string]any{},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "Notes", updated["name"])
+	assert.Equal(t, "type = note", updated["query"])
+	assert.Equal(t, "d", updated["description"])
+}
+
+func savedQueryTxPlugin(fail bool) string {
+	failLine := ""
+	if fail {
+		failLine = `error("changed my mind")`
+	}
+	return `plugin = { name = "sqtx", version = "1.0", description = "saves a query in a transaction" }
+function init()
+    mah.inject("page_bottom", function(ctx)
+        local ok, err = mah.db.transaction(function()
+            local q, qerr = mah.db.create_saved_mrql_query({ name = "tx-query", query = "type = note" })
+            if not q then error(qerr) end
+            ` + failLine + `
+        end)
+        if ok then return "committed" end
+        return "rolled back: " .. tostring(err)
+    end)
+end
+`
+}
+
+func TestPluginTransaction_SavedMRQLQueryCreateRollsBackOrCommits(t *testing.T) {
+	t.Run("rolls back when the transaction errors", func(t *testing.T) {
+		ctx := newTwoPluginContext(t, map[string]string{"sqtx": savedQueryTxPlugin(true)})
+		got := runSlot(ctx, "page_bottom")
+		require.Contains(t, got, "rolled back")
+		require.Contains(t, got, "changed my mind")
+		assert.EqualValues(t, 0, countRows(t, ctx, &models.SavedMRQLQuery{}, "name = ?", "tx-query"))
+	})
+	t.Run("commits otherwise", func(t *testing.T) {
+		ctx := newTwoPluginContext(t, map[string]string{"sqtx": savedQueryTxPlugin(false)})
+		require.Contains(t, runSlot(ctx, "page_bottom"), "committed")
+		assert.EqualValues(t, 1, countRows(t, ctx, &models.SavedMRQLQuery{}, "name = ?", "tx-query"))
+	})
+}
