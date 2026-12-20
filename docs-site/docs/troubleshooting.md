@@ -27,7 +27,7 @@ These startup failures abort the process before it binds a port.
 - PostgreSQL needs `JOB_REPLAY_KEY`. Generate it once with `openssl rand -base64 32` and set the same value on every start. See [Job Replay Key](./configuration/advanced.md#job-replay-key).
 
 **`job center cutover blocked: ... writer-epoch-not-retired`**
-- The database was opened with tables already in it, and the Job migration waits for the attestation that no server of an earlier release still writes it. Stop every older server process, then start once with `JOB_MIGRATION_WRITERS_DRAINED=1`. See [Job Writer Epoch and Safe Rollout](./configuration/advanced.md#job-writer-epoch-and-safe-rollout).
+- The database already had tables when this release first opened it, so an earlier release may still write it, and the Job migration waits for the attestation that none does. Stop every older server process, then start once with `JOB_MIGRATION_WRITERS_DRAINED=1`. See [Job Writer Epoch and Safe Rollout](./configuration/advanced.md#job-writer-epoch-and-safe-rollout).
 
 ### "Database is locked" (SQLite)
 

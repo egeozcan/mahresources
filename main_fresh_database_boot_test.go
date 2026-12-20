@@ -17,6 +17,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"mahresources/application_context"
+	"mahresources/constants"
 	"mahresources/models"
 )
 
@@ -57,10 +59,16 @@ func bootServer(t *testing.T, args []string, env ...string) bootOutcome {
 
 	args = append(append([]string{}, args...), "-bind-address="+address, "-skip-fts", "-plugin-command-path="+t.TempDir())
 	cmd := exec.Command(os.Args[0], "-test.run=^TestBootHelperProcess$", "-test.v")
-	cmd.Env = append(environmentWithout(bootHelperEnv, bootHelperArgsEnv, "JOB_MIGRATION_WRITERS_DRAINED",
-		"JOB_REPLAY_KEY", "DB_TYPE", "DB_DSN", "DB_READONLY_DSN", "FILE_SAVE_PATH", "EPHEMERAL", "MEMORY_DB",
-		"MEMORY_FS", "BIND_ADDRESS", "SHARE_PORT", "AUTH"),
-		append([]string{bootHelperEnv + "=1", bootHelperArgsEnv + "=" + strings.Join(args, "\x1f")}, env...)...)
+	// Set, not just removed: main loads ./.env, which never overrides a
+	// variable that is already set, so a developer's .env cannot leak in.
+	scrubbed := []string{"JOB_MIGRATION_WRITERS_DRAINED", "JOB_REPLAY_KEY", "DB_TYPE", "DB_DSN", "DB_READONLY_DSN",
+		"FILE_SAVE_PATH", "EPHEMERAL", "MEMORY_DB", "MEMORY_FS", "SEED_DB", "BIND_ADDRESS", "SHARE_PORT", "AUTH_ENABLED"}
+	cmd.Env = environmentWithout(append([]string{bootHelperEnv, bootHelperArgsEnv}, scrubbed...)...)
+	for _, key := range scrubbed {
+		cmd.Env = append(cmd.Env, key+"=")
+	}
+	// exec keeps the last value of a repeated key, so env overrides the above.
+	cmd.Env = append(cmd.Env, append([]string{bootHelperEnv + "=1", bootHelperArgsEnv + "=" + strings.Join(args, "\x1f")}, env...)...)
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
 	if err := cmd.Start(); err != nil {
@@ -128,8 +136,10 @@ func openSQLiteFile(t *testing.T, path string) *gorm.DB {
 	return db
 }
 
+// sqliteFileArgs keeps the file save path beside the database, so every start
+// of one database reads the same replay key file.
 func sqliteFileArgs(t *testing.T, path string) []string {
-	return []string{"-db-type=SQLITE", "-db-dsn=" + path, "-file-save-path=" + t.TempDir()}
+	return []string{"-db-type=SQLITE", "-db-dsn=" + path, "-file-save-path=" + filepath.Join(filepath.Dir(path), "files")}
 }
 
 // A new install on an empty SQLite file starts without the drain attestation:
@@ -147,6 +157,36 @@ func TestFreshSQLiteDatabaseStartsWithoutDrainAttestation(t *testing.T) {
 	if again := bootServer(t, sqliteFileArgs(t, path)); !again.served {
 		t.Fatalf("the second start of a fresh SQLite database failed:\n%s", again.output)
 	}
+}
+
+// A first start that fails after it has created tables leaves a database the
+// next start still migrates without the attestation: the writer epoch recorded
+// when the empty database was opened says no earlier release wrote it.
+func TestFreshSQLiteDatabaseStartsAfterAFailedFirstStart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "fresh.db")
+	files := t.TempDir()
+	ctx, db, _, err := application_context.OpenContextWithConfig(&application_context.MahresourcesInputConfig{
+		DbType: constants.DbTypeSqlite, DbDsn: path, FileSavePath: files,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateModels(db); err != nil {
+		t.Fatal(err)
+	}
+	if ctx.PluginManager() != nil {
+		ctx.PluginManager().Close()
+	}
+	ctx.DownloadManager().Shutdown()
+	if sqlDB, err := db.DB(); err == nil {
+		_ = sqlDB.Close()
+	}
+
+	args := []string{"-db-type=SQLITE", "-db-dsn=" + path, "-file-save-path=" + files}
+	if outcome := bootServer(t, args); !outcome.served {
+		t.Fatalf("the start after a failed first start did not serve:\n%s", outcome.output)
+	}
+	assertJobMigrationComplete(t, openSQLiteFile(t, path))
 }
 
 func TestFreshInMemoryDatabaseStartsWithoutDrainAttestation(t *testing.T) {

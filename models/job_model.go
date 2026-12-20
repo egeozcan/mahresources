@@ -8,6 +8,7 @@ import (
 	"mahresources/models/types"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // This file holds the relational core of the Job control plane: the durable Job
@@ -750,6 +751,23 @@ func DatabaseHasNoTables(db *gorm.DB) (bool, error) {
 		return false, err
 	}
 	return count == 0, nil
+}
+
+// SeedRetiredJobWriterEpoch records writer epoch 2 on a database that
+// DatabaseHasNoTables has just found empty, before any other table exists. No
+// earlier release has written such a database, so it starts past the drain
+// fence: an epoch-1 release refuses it, and a first start that fails partway
+// through leaves a database the next start still migrates without an operator
+// attestation. An epoch row that is already recorded is left as it is.
+func SeedRetiredJobWriterEpoch(db *gorm.DB) error {
+	if err := db.AutoMigrate(&JobWriterEpoch{}); err != nil {
+		return fmt.Errorf("job writer epoch seed: %w", err)
+	}
+	row := JobWriterEpoch{ID: JobWriterEpochRowID, MinimumEpoch: JobWriterEpochRetiredPlaintext}
+	if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
+		return fmt.Errorf("job writer epoch seed: %w", err)
+	}
+	return nil
 }
 
 // jobCoreTableExists reports whether a table exists, with the two dialects'

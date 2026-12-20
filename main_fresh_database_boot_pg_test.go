@@ -15,8 +15,8 @@ import (
 // replay-key refusal and reaches the Job migration.
 const bootTestReplayKey = "JOB_REPLAY_KEY=Ym9vdC10ZXN0LXJlcGxheS1rZXktMzItYnl0ZXMhISE="
 
-func postgresBootArgs(t *testing.T, dsn string) []string {
-	return []string{"-db-type=POSTGRES", "-db-dsn=" + dsn, "-file-save-path=" + t.TempDir()}
+func postgresBootArgs(files, dsn string) []string {
+	return []string{"-db-type=POSTGRES", "-db-dsn=" + dsn, "-file-save-path=" + files}
 }
 
 // A new install on an empty Postgres database starts without the drain
@@ -29,13 +29,14 @@ func TestFreshPostgresDatabaseStartsWithoutDrainAttestation(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = container.Stop(ctx) })
 	db, dsn := container.CreateTestDBWithDSN(t)
+	files := t.TempDir()
 
-	outcome := bootServer(t, postgresBootArgs(t, dsn), bootTestReplayKey)
+	outcome := bootServer(t, postgresBootArgs(files, dsn), bootTestReplayKey)
 	if !outcome.served {
 		t.Fatalf("a fresh Postgres database did not start:\n%s", outcome.output)
 	}
 	assertJobMigrationComplete(t, db)
-	if again := bootServer(t, postgresBootArgs(t, dsn), bootTestReplayKey); !again.served {
+	if again := bootServer(t, postgresBootArgs(files, dsn), bootTestReplayKey); !again.served {
 		t.Fatalf("the second start of a fresh Postgres database failed:\n%s", again.output)
 	}
 }
@@ -50,8 +51,9 @@ func TestPostgresStartWithoutReplayKeySaysHowToMakeOne(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = container.Stop(ctx) })
 	_, dsn := container.CreateTestDBWithDSN(t)
+	files := t.TempDir()
 
-	outcome := bootServer(t, postgresBootArgs(t, dsn))
+	outcome := bootServer(t, postgresBootArgs(files, dsn))
 	if outcome.served {
 		t.Fatalf("a Postgres start without JOB_REPLAY_KEY served:\n%s", outcome.output)
 	}
@@ -70,9 +72,10 @@ func TestExistingPostgresDatabaseStillRequiresDrainAttestation(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = container.Stop(ctx) })
 	db, dsn := container.CreateTestDBWithDSN(t)
+	files := t.TempDir()
 	seedEarlierReleaseDatabase(t, db, dsn)
 
-	blocked := bootServer(t, postgresBootArgs(t, dsn), bootTestReplayKey)
+	blocked := bootServer(t, postgresBootArgs(files, dsn), bootTestReplayKey)
 	if blocked.served {
 		t.Fatalf("an existing epoch-1 database started without the drain attestation:\n%s", blocked.output)
 	}
@@ -82,7 +85,7 @@ func TestExistingPostgresDatabaseStillRequiresDrainAttestation(t *testing.T) {
 	if epoch, err := models.JobWriterEpochMinimum(db); err != nil || epoch != models.JobWriterEpochDualPublisher {
 		t.Fatalf("the refused start changed the writer epoch: %d %v", epoch, err)
 	}
-	if attested := bootServer(t, postgresBootArgs(t, dsn), bootTestReplayKey, "JOB_MIGRATION_WRITERS_DRAINED=1"); !attested.served {
+	if attested := bootServer(t, postgresBootArgs(files, dsn), bootTestReplayKey, "JOB_MIGRATION_WRITERS_DRAINED=1"); !attested.served {
 		t.Fatalf("the attested start failed:\n%s", attested.output)
 	}
 	assertJobMigrationComplete(t, db)

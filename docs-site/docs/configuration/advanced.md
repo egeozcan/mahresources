@@ -308,12 +308,14 @@ the attestation while an older writer is still connected. Later starts can
 read the completed barrier from the database.
 
 A new install needs no attestation. When the database holds no tables at the
-moment the server opens it, or is an in-memory database (`-memory-db`,
-`-ephemeral`), no earlier release can have written it, so the first start
-completes the migration and records writer epoch 2. On PostgreSQL, "no tables"
-means none in the connection's current schema. If that first start stops before
-the migration completes, the next start finds tables and asks for the
-attestation; set it once, since no older writer exists.
+moment the server opens it, no earlier release has written it, so the server
+records writer epoch 2 before it creates any other table and the first start
+completes the migration. On PostgreSQL, "no tables" means none in the
+connection's current schema. Because the epoch is recorded first, a first start
+that fails partway leaves a database the next start still migrates without the
+attestation, and a release that supports only epoch 1 refuses it. A database
+private to the process (`-memory-db` or `-ephemeral`, with or without
+`-seed-db`) needs no attestation either: no other process can write it.
 
 During rollout, an administrator can inspect the current barrier through
 `GET /v1/admin/jobs/migration-readiness`. The response's `ready` field is true

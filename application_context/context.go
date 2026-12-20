@@ -1924,19 +1924,20 @@ func OpenContextWithConfig(cfg *MahresourcesInputConfig) (*MahresourcesContext, 
 	}
 
 	// A database private to this process (-memory-db), or one that held no
-	// tables when it was opened, has no earlier-release writer to drain. Read
-	// here, before anything creates a table.
-	noEarlierJobWriters := cfg.MemoryDB
-	if !noEarlierJobWriters {
-		empty, err := models.DatabaseHasNoTables(db)
-		if err != nil {
-			if sqlDB, closeErr := db.DB(); closeErr == nil {
-				_ = sqlDB.Close()
-			}
-			return nil, nil, nil, fmt.Errorf("check whether the database is new: %w", err)
-		}
-		noEarlierJobWriters = empty
+	// tables when it was opened, has no earlier-release writer to drain. An
+	// empty one is read here, before anything creates a table, and recorded at
+	// writer epoch 2 at once, so the fact survives a first start that fails.
+	empty, err := models.DatabaseHasNoTables(db)
+	if err == nil && empty {
+		err = models.SeedRetiredJobWriterEpoch(db)
 	}
+	if err != nil {
+		if sqlDB, closeErr := db.DB(); closeErr == nil {
+			_ = sqlDB.Close()
+		}
+		return nil, nil, nil, fmt.Errorf("record whether the database is new: %w", err)
+	}
+	noEarlierJobWriters := cfg.MemoryDB || empty
 
 	// Apply connection pool limits if configured (useful for SQLite under test load)
 	if cfg.MaxDBConnections > 0 {
