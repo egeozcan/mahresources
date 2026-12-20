@@ -170,9 +170,12 @@ func mrqlResourceToMap(r *models.Resource) map[string]any {
 		"originalName": r.OriginalName,
 		"hash":         r.Hash,
 		"category":     r.Category,
-		"entity_type":  "resource",
-		"createdAt":    r.CreatedAt.Format("2006-01-02T15:04:05Z07:00"),
-		"updatedAt":    r.UpdatedAt.Format("2006-01-02T15:04:05Z07:00"),
+		// resourceCategoryId is the id of the Resource Category (always set,
+		// defaulting to 1); "category" above is the legacy free-text string.
+		"resourceCategoryId": float64(r.ResourceCategoryId),
+		"entity_type":        "resource",
+		"createdAt":          r.CreatedAt.Format("2006-01-02T15:04:05Z07:00"),
+		"updatedAt":          r.UpdatedAt.Format("2006-01-02T15:04:05Z07:00"),
 	}
 	if r.OwnerId != nil {
 		m["ownerId"] = float64(*r.OwnerId)
@@ -198,6 +201,9 @@ func mrqlNoteToMap(n *models.Note) map[string]any {
 	}
 	if n.OwnerId != nil {
 		m["ownerId"] = float64(*n.OwnerId)
+	}
+	if n.NoteTypeId != nil {
+		m["noteTypeId"] = float64(*n.NoteTypeId)
 	}
 	if n.StartDate != nil {
 		m["startDate"] = n.StartDate.Format("2006-01-02T15:04:05Z07:00")
@@ -226,6 +232,9 @@ func mrqlGroupToMap(g *models.Group) map[string]any {
 	}
 	if g.OwnerId != nil {
 		m["ownerId"] = float64(*g.OwnerId)
+	}
+	if g.CategoryId != nil {
+		m["categoryId"] = float64(*g.CategoryId)
 	}
 	if g.URL != nil {
 		u := url.URL(*g.URL)

@@ -425,6 +425,78 @@ func (a *pluginDBAdapter) ListNoteTypes(filter map[string]any) ([]map[string]any
 	return results, nil
 }
 
+// GetRelationTypeData returns one relation type, or nil when it does not exist.
+func (a *pluginDBAdapter) GetRelationTypeData(id uint) (map[string]any, error) {
+	rt, err := a.ctx.GetRelationType(id)
+	if err != nil {
+		return nil, skipNotFound(err)
+	}
+	return relationTypeToMap(rt), nil
+}
+
+// ListRelationTypes lists relation types by name (substring), description,
+// limit and offset, in the same shape GetRelationTypeData returns.
+func (a *pluginDBAdapter) ListRelationTypes(filter map[string]any) ([]map[string]any, error) {
+	query := &query_models.RelationshipTypeQuery{
+		Name:        getStringOpt(filter, "name"),
+		Description: getStringOpt(filter, "description"),
+	}
+	types, err := a.ctx.GetRelationTypes(queryOffset(filter), queryLimit(filter), query)
+	if err != nil {
+		return nil, err
+	}
+	results := make([]map[string]any, len(types))
+	for i := range types {
+		results[i] = relationTypeToMap(types[i])
+	}
+	return results, nil
+}
+
+// GetSavedMRQLQueryData returns one saved MRQL query, or nil when it does not
+// exist.
+func (a *pluginDBAdapter) GetSavedMRQLQueryData(id uint) (map[string]any, error) {
+	q, err := a.ctx.GetSavedMRQLQuery(id)
+	if err != nil {
+		return nil, skipNotFound(err)
+	}
+	return savedMRQLQueryToMap(q), nil
+}
+
+// ListSavedMRQLQueries lists saved MRQL queries ordered by name. A name filter
+// is an exact match (names are unique), so it returns at most one row.
+func (a *pluginDBAdapter) ListSavedMRQLQueries(filter map[string]any) ([]map[string]any, error) {
+	if name := getStringOpt(filter, "name"); name != "" {
+		q, err := a.ctx.GetSavedMRQLQueryByName(name)
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return []map[string]any{}, nil
+			}
+			return nil, err
+		}
+		return []map[string]any{savedMRQLQueryToMap(q)}, nil
+	}
+	queries, err := a.ctx.GetSavedMRQLQueries(queryOffset(filter), queryLimit(filter))
+	if err != nil {
+		return nil, err
+	}
+	results := make([]map[string]any, len(queries))
+	for i := range queries {
+		results[i] = savedMRQLQueryToMap(&queries[i])
+	}
+	return results, nil
+}
+
+func savedMRQLQueryToMap(q *models.SavedMRQLQuery) map[string]any {
+	return map[string]any{
+		"id":          float64(q.ID),
+		"name":        q.Name,
+		"query":       q.Query,
+		"description": q.Description,
+		"created_at":  q.CreatedAt.Format(time.RFC3339),
+		"updated_at":  q.UpdatedAt.Format(time.RFC3339),
+	}
+}
+
 func (a *pluginDBAdapter) ListResourceCategories(filter map[string]any) ([]map[string]any, error) {
 	query := &query_models.ResourceCategoryQuery{
 		Name:        getStringOpt(filter, "name"),
@@ -2276,6 +2348,52 @@ func (a *pluginDBAdapter) PatchRelationType(opts map[string]any) (map[string]any
 		return nil, err
 	}
 	return relationTypeToMap(result), nil
+}
+
+// --- EntityWriter: Saved MRQL query CRUD ---
+
+func (a *pluginDBAdapter) CreateSavedMRQLQuery(opts map[string]any) (map[string]any, error) {
+	if err := a.ctx.requireWriteRole("create saved MRQL query"); err != nil {
+		return nil, err
+	}
+	q, err := a.ctx.CreateSavedMRQLQuery(
+		getStringOpt(opts, "name"),
+		getStringOpt(opts, "query"),
+		getStringOpt(opts, "description"),
+	)
+	if err != nil {
+		return nil, err
+	}
+	return savedMRQLQueryToMap(q), nil
+}
+
+// UpdateSavedMRQLQuery keeps any of name, query and description the caller
+// omits, because the application layer needs a non-empty name and query and a
+// replace-all variant would make every caller restate them.
+func (a *pluginDBAdapter) UpdateSavedMRQLQuery(id uint, opts map[string]any) (map[string]any, error) {
+	if err := a.ctx.requireWriteRole("update saved MRQL query"); err != nil {
+		return nil, err
+	}
+	current, err := a.ctx.GetSavedMRQLQuery(id)
+	if err != nil {
+		return nil, err
+	}
+	q, err := a.ctx.UpdateSavedMRQLQuery(id,
+		patchString(opts, "name", current.Name),
+		patchString(opts, "query", current.Query),
+		patchString(opts, "description", current.Description),
+	)
+	if err != nil {
+		return nil, err
+	}
+	return savedMRQLQueryToMap(q), nil
+}
+
+func (a *pluginDBAdapter) DeleteSavedMRQLQuery(id uint) error {
+	if err := a.ctx.requireWriteRole("delete saved MRQL query"); err != nil {
+		return err
+	}
+	return a.ctx.DeleteSavedMRQLQuery(id)
 }
 
 // --- EntityWriter: Series ---

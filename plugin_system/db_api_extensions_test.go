@@ -125,7 +125,14 @@ func (stubWriter) UpdateRelationType(map[string]any) (map[string]any, error) {
 func (stubWriter) PatchRelationType(map[string]any) (map[string]any, error) {
 	return nil, errStubWriter
 }
-func (stubWriter) DeleteRelationType(uint) error                     { return errStubWriter }
+func (stubWriter) DeleteRelationType(uint) error { return errStubWriter }
+func (stubWriter) CreateSavedMRQLQuery(map[string]any) (map[string]any, error) {
+	return nil, errStubWriter
+}
+func (stubWriter) UpdateSavedMRQLQuery(uint, map[string]any) (map[string]any, error) {
+	return nil, errStubWriter
+}
+func (stubWriter) DeleteSavedMRQLQuery(uint) error                   { return errStubWriter }
 func (stubWriter) AddTagsToEntity(string, uint, []uint) error        { return errStubWriter }
 func (stubWriter) RemoveTagsFromEntity(string, uint, []uint) error   { return errStubWriter }
 func (stubWriter) AddGroupsToEntity(string, uint, []uint) error      { return errStubWriter }
@@ -301,6 +308,8 @@ func TestDbApi_ListTaxonomy(t *testing.T) {
 		{"list_categories", "mah.db.list_categories({})", "Cat A"},
 		{"list_note_types", "mah.db.list_note_types({})", "Meeting"},
 		{"list_resource_categories", "mah.db.list_resource_categories({})", "Photos"},
+		{"list_relation_types", "mah.db.list_relation_types({})", "parent-of"},
+		{"list_saved_mrql_queries", "mah.db.list_saved_mrql_queries({})", "All notes"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

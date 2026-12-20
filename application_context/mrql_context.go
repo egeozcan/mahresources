@@ -1724,6 +1724,9 @@ func (ctx *MahresourcesContext) CompleteMRQLFilter(entity mrql.EntityType, query
 
 // CreateSavedMRQLQuery creates a new saved MRQL query.
 func (ctx *MahresourcesContext) CreateSavedMRQLQuery(name, query, description string) (*models.SavedMRQLQuery, error) {
+	if err := ctx.requireEditorRole("creating a saved MRQL query"); err != nil {
+		return nil, err
+	}
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil, errors.New("saved MRQL query name must be non-empty")
@@ -1799,6 +1802,9 @@ func (ctx *MahresourcesContext) GetSavedMRQLQueryByName(name string) (*models.Sa
 
 // UpdateSavedMRQLQuery updates an existing saved MRQL query.
 func (ctx *MahresourcesContext) UpdateSavedMRQLQuery(id uint, name, query, description string) (*models.SavedMRQLQuery, error) {
+	if err := ctx.requireEditorRole("editing a saved MRQL query"); err != nil {
+		return nil, err
+	}
 	var saved models.SavedMRQLQuery
 	if err := ctx.db.First(&saved, id).Error; err != nil {
 		return nil, err
@@ -1843,6 +1849,9 @@ func (ctx *MahresourcesContext) UpdateSavedMRQLQuery(id uint, name, query, descr
 
 // DeleteSavedMRQLQuery deletes a saved MRQL query by ID.
 func (ctx *MahresourcesContext) DeleteSavedMRQLQuery(id uint) error {
+	if err := ctx.requireEditorRole("deleting a saved MRQL query"); err != nil {
+		return err
+	}
 	var saved models.SavedMRQLQuery
 	if err := ctx.db.First(&saved, id).Error; err != nil {
 		return err

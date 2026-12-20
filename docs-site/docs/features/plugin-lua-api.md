@@ -361,7 +361,7 @@ answers rather than errors, so handle them like any other refusal:
   them, exactly as the equivalent HTTP endpoint does.
   `create_category`, `update_category`, `delete_category` and their
   resource-category equivalents need **admin**; the note-type functions, the
-  relation-type functions and the group-relation functions need **editor**. A plugin that creates a category
+  relation-type functions, the saved-MRQL-query functions and the group-relation functions need **editor**. A plugin that creates a category
   from a hook fired by an ordinary user's upload gets
   `nil, "creating a category: your role does not have permission to perform this operation"`.
 
@@ -415,6 +415,8 @@ local note = mah.db.get_note(1)  -- the error return is simply discarded
 | `mah.db.get_category(id)` | Category table, or `nil` |
 | `mah.db.get_note_type(id)` | Note Type table, or `nil` |
 | `mah.db.get_resource_category(id)` | Resource Category table, or `nil` |
+| `mah.db.get_relation_type(id)` | Relation Type table, or `nil` |
+| `mah.db.get_saved_mrql_query(id)` | Saved MRQL Query table, or `nil` |
 
 All IDs are numbers (float64 in Lua). A missing entity is `nil` with no error;
 a failed read is `nil, error_string`.
@@ -502,6 +504,22 @@ The Category fields above except `custom_own_entities`, plus
 `apply_templates_to_shares` (boolean). The latter
 opts the note type's safe template subset into public shares.
 
+#### Relation Type Fields
+
+`id` (number), `name` (string), `description` (string), and, when set,
+`from_category_id`, `to_category_id` and `back_relation_id` (numbers). A key
+with no value is absent from the table rather than `0`. `back_relation_id` is
+the id of the reverse relation type, which exists when the type was created with
+`reverse_name`. `create_relation_type`, `update_relation_type` and
+`patch_relation_type` return this same table.
+
+#### Saved MRQL Query Fields
+
+`id` (number), `name` (string), `query` (string, the MRQL text), `description`
+(string), `created_at` and `updated_at` (RFC 3339 strings). These are the
+snake_case keys the other `mah.db` tables use, not the camelCase of the REST
+JSON (`createdAt`, `updatedAt`).
+
 #### Resource Category Fields
 
 The Category fields above except `custom_own_entities`, plus `custom_preview`,
@@ -517,6 +535,8 @@ stylesheet field ending in `_css`, such as `custom_card_preview_css`.
 | `mah.db.list_categories(filter)` | `name`, `description`, `sort_by`, `limit`, `offset` | Array of Category tables |
 | `mah.db.list_note_types(filter)` | `name`, `description`, `limit`, `offset` | Array of Note Type tables |
 | `mah.db.list_resource_categories(filter)` | `name`, `description`, `limit`, `offset` | Array of Resource Category tables |
+| `mah.db.list_relation_types(filter)` | `name`, `description`, `limit`, `offset` | Array of Relation Type tables |
+| `mah.db.list_saved_mrql_queries(filter)` | `name`, `limit`, `offset` | Array of Saved MRQL Query tables |
 
 Taxonomies have no owner, so these take no scoping fields. **Limits**: default
 20, maximum 100. **Offset**: default 0, maximum 10,000.
@@ -542,6 +562,11 @@ end
 
 A name longer than the page limit's worth of substring matches can fall off the
 end, so pass a `limit` when you expect many near-matches.
+
+`list_saved_mrql_queries` is the exception: its `name` is an **exact** match
+(saved query names are unique), so it returns the one query or an empty array,
+and `limit` and `offset` are ignored when `name` is given. Without `name` it
+returns the queries ordered by name.
 
 ### Query Functions
 
@@ -616,6 +641,17 @@ local result, err = mah.db.mrql_query("type=resource AND name ~ $needle", {
 Runs an [MRQL](./mrql.md) query and returns a result table (`{entity_type, mode, items|rows|groups}`) or `nil, error_string`. The `params` table binds `$name` placeholders; values are stringified and coerced like typed literals. Every placeholder must be supplied or the call errors. Results are cached per `(query, resolved scope owner id, limit, buckets, params, acting user)`, where the scope owner id is the group id that `scope` resolves to for this entity, not the literal scope string. The cache lives for the duration of one request, so nothing is reused between requests.
 
 An aggregated query returns `mode = "aggregated"` and `rows`, one table per row keyed by the aggregate's output key. That covers `GROUP BY` queries with aggregates and summaries (aggregates with no `GROUP BY`, which return one row). The statistics aggregates (`MEDIAN`, `PERCENTILE`, `IQR`, `STDDEV`, `STDDEV_POP`, `VARIANCE`, `VARIANCE_POP`, `PERCENT`, `COUNT_IF`, `PERCENT_IF`) and `AS` aliases are available, and their keys appear as the row keys: `median_fileSize`, `p90_fileSize`, `percent`, `count_if_tags`, or the alias. A NULL value (an average over no rows, say) is a nil field. Plugin results have no `columns`, `columnInfo` or `truncated`. See [MRQL Statistics](./mrql-statistics.md).
+
+Each item in the result is a table with the keys below. A key marked "when set" is absent, not `0`, when the entity has no value for it.
+
+| Entity | Keys |
+|--------|------|
+| Resource | `id`, `name`, `description`, `contentType`, `fileSize`, `width`, `height`, `originalName`, `hash`, `category` (the legacy free-text string), `resourceCategoryId` (always present), `entity_type`, `createdAt`, `updatedAt`; `ownerId` and `meta` when set |
+| Note | `id`, `name`, `description`, `entity_type`, `createdAt`, `updatedAt`; `ownerId`, `noteTypeId`, `startDate`, `endDate` and `meta` when set |
+| Group | `id`, `name`, `description`, `entity_type`, `createdAt`, `updatedAt`; `ownerId`, `categoryId`, `url` and `meta` when set |
+
+`categoryId`, `noteTypeId` and `resourceCategoryId` are the ids that
+`mah.db.get_category`, `get_note_type` and `get_resource_category` accept.
 
 ### Resource File Access
 
@@ -1022,6 +1058,34 @@ local rt, err = mah.db.patch_relation_type({ id = rt.id, name = "blocked-by" })
 local ok, err = mah.db.delete_relation_type(rt.id)
 ```
 
+### Saved MRQL Query CRUD
+
+```lua
+local q, err = mah.db.create_saved_mrql_query({
+    name = "Open chores",            -- required, unique
+    query = "type = note AND noteType = 4",   -- required, MRQL
+    description = "Chores not yet done",      -- optional
+})
+local q, err = mah.db.update_saved_mrql_query(q.id, { description = "Still open" })
+local q, err = mah.db.get_saved_mrql_query(q.id)
+local all, err = mah.db.list_saved_mrql_queries({})
+local ok, err = mah.db.delete_saved_mrql_query(q.id)
+```
+
+The same rules as `POST /v1/mrql/saved` and `PUT /v1/mrql/saved` apply: the name
+and the query must be non-empty, the name must be unique and valid as an entity
+name, and the query is parsed and validated, so invalid MRQL returns
+`nil, "invalid MRQL syntax: ..."`.
+
+`update_saved_mrql_query(id, opts)` is a partial update: a `name`, `query` or
+`description` you leave out keeps its current value (the REST route replaces all
+three). There is no separate `patch_` function. A missing id returns
+`nil, error_string` for update and delete, and `nil` with no error for the getter.
+
+Reads need `db:read`. The three writers need `db:write` and, like the REST
+routes, an **editor** or **admin** acting user; a plain user or a guest gets
+`nil, "...: your role does not have permission to perform this operation"`.
+
 ### CRUD Summary
 
 Most entity types follow the `(id, opts)` pattern for update/patch:
@@ -1035,7 +1099,9 @@ Most entity types follow the `(id, opts)` pattern for update/patch:
 
 **Exceptions:** `group_relation` and `relation_type` use `(opts)` for update/patch with `id` embedded in opts (e.g., `mah.db.update_group_relation({ id = 1, name = "new" })`). Series exposes `create_series` and `patch_series` only; its application operation is partial and its slug is immutable, so a replace-all `update_series` would invent semantics the host does not have.
 
-Supported entity types: `series`, `group`, `note`, `tag`, `category`, `resource_category`, `note_type`, `group_relation`, `relation_type`, `resource` (no `create_resource`; use `create_resource_from_url` or `create_resource_from_data`).
+`saved_mrql_query` has `create`, `update` (partial, as described above) and `delete`, and no `patch`.
+
+Supported entity types: `series`, `group`, `note`, `tag`, `category`, `resource_category`, `note_type`, `group_relation`, `relation_type`, `saved_mrql_query`, `resource` (no `create_resource`; use `create_resource_from_url` or `create_resource_from_data`).
 
 Create, update and patch return a compact table rather than the getter shape: a resource comes back as `id`, `name`, `description`, `content_type`, `original_filename`, `hash`, `owner_id`; a group as `id`, `name`, `description`, `meta`, `owner_id`, `category_id`; a note as `id`, `name`, `description`, `meta`, `owner_id`, `note_type_id`. None of them carries tags, and the group and note carry a numeric id where the getter returns the category or note type name. Re-fetch with the getter when you need associations.
 

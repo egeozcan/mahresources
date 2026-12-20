@@ -44,6 +44,7 @@ func newRoleCapabilityTestContext(t *testing.T) *MahresourcesContext {
 		&models.TemplatePartial{},
 		&models.LogEntry{},
 		&models.User{},
+		&models.SavedMRQLQuery{},
 	); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
@@ -100,6 +101,11 @@ func TestTaxonomyOperations_RequireTheRoleTheHTTPLayerRequires(t *testing.T) {
 		t.Fatalf("seeding a relation type as the unbound singleton must work: %v", err)
 	}
 
+	savedQ, err := ctx.CreateSavedMRQLQuery("seed-saved", "type = note", "")
+	if err != nil {
+		t.Fatalf("seeding a saved MRQL query as the unbound singleton must work: %v", err)
+	}
+
 	// Each operation is named with the capability server/ requires for the route
 	// that calls it: admin for Category, ResourceCategory and TemplatePartial
 	// (isTaxonomyPath), editor for NoteType, relation types and relation edges
@@ -154,6 +160,15 @@ func TestTaxonomyOperations_RequireTheRoleTheHTTPLayerRequires(t *testing.T) {
 		{"DeleteRelationshipType", false, func(c *MahresourcesContext) error {
 			return c.DeleteRelationshipType(relType.ID)
 		}},
+		{"CreateSavedMRQLQuery", false, func(c *MahresourcesContext) error {
+			_, err := c.CreateSavedMRQLQuery("sq-"+randomSuffix(), "type = note", "")
+			return err
+		}},
+		{"UpdateSavedMRQLQuery", false, func(c *MahresourcesContext) error {
+			_, err := c.UpdateSavedMRQLQuery(savedQ.ID, "sq2-"+randomSuffix(), "type = note", "")
+			return err
+		}},
+		{"DeleteSavedMRQLQuery", false, func(c *MahresourcesContext) error { return c.DeleteSavedMRQLQuery(savedQ.ID) }},
 		{"AddRelation", false, func(c *MahresourcesContext) error {
 			_, err := c.AddRelation(1, 2, relType.ID, "rel-"+randomSuffix(), "")
 			return err

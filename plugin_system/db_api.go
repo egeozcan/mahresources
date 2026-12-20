@@ -35,6 +35,12 @@ type EntityQuerier interface {
 	ListCategories(filter map[string]any) ([]map[string]any, error)
 	ListNoteTypes(filter map[string]any) ([]map[string]any, error)
 	ListResourceCategories(filter map[string]any) ([]map[string]any, error)
+	// Relation types and saved MRQL queries. Like the other taxonomies they have
+	// no owner, so the filter carries only name, limit and offset.
+	GetRelationTypeData(id uint) (map[string]any, error)
+	ListRelationTypes(filter map[string]any) ([]map[string]any, error)
+	GetSavedMRQLQueryData(id uint) (map[string]any, error)
+	ListSavedMRQLQueries(filter map[string]any) ([]map[string]any, error)
 	// List queries with simple filters
 	QueryNotes(filter map[string]any) ([]map[string]any, error)
 	QueryResources(filter map[string]any) ([]map[string]any, error)
@@ -105,6 +111,9 @@ type EntityWriter interface {
 	UpdateRelationType(opts map[string]any) (map[string]any, error)
 	PatchRelationType(opts map[string]any) (map[string]any, error)
 	DeleteRelationType(id uint) error
+	CreateSavedMRQLQuery(opts map[string]any) (map[string]any, error)
+	UpdateSavedMRQLQuery(id uint, opts map[string]any) (map[string]any, error)
+	DeleteSavedMRQLQuery(id uint) error
 	AddTagsToEntity(entityType string, id uint, tagIds []uint) error
 	RemoveTagsFromEntity(entityType string, id uint, tagIds []uint) error
 	AddGroupsToEntity(entityType string, id uint, groupIds []uint) error
@@ -717,6 +726,10 @@ func (pm *PluginManager) registerDbModule(L *lua.LState, mahMod *lua.LTable, gra
 	registerGetter("get_resource_category", func(db EntityQuerier, id uint) (map[string]any, error) {
 		return db.GetResourceCategoryData(id)
 	})
+	registerGetter("get_relation_type", func(db EntityQuerier, id uint) (map[string]any, error) { return db.GetRelationTypeData(id) })
+	registerGetter("get_saved_mrql_query", func(db EntityQuerier, id uint) (map[string]any, error) {
+		return db.GetSavedMRQLQueryData(id)
+	})
 
 	// mah.db.query_notes({name = "meeting%", limit = 10}) -> array of tables
 	registerLister("query_notes", func(db EntityQuerier, f map[string]any) ([]map[string]any, error) { return db.QueryNotes(f) })
@@ -739,6 +752,12 @@ func (pm *PluginManager) registerDbModule(L *lua.LState, mahMod *lua.LTable, gra
 	})
 	registerLister("list_resource_categories", func(db EntityQuerier, f map[string]any) ([]map[string]any, error) {
 		return db.ListResourceCategories(f)
+	})
+	registerLister("list_relation_types", func(db EntityQuerier, f map[string]any) ([]map[string]any, error) {
+		return db.ListRelationTypes(f)
+	})
+	registerLister("list_saved_mrql_queries", func(db EntityQuerier, f map[string]any) ([]map[string]any, error) {
+		return db.ListSavedMRQLQueries(f)
 	})
 
 	// mah.db.count_*(filter) -> number or (nil, error)
@@ -1108,6 +1127,15 @@ func (pm *PluginManager) registerDbModule(L *lua.LState, mahMod *lua.LTable, gra
 	registerOptsWriter("update_relation_type", func(w EntityWriter, o map[string]any) (map[string]any, error) { return w.UpdateRelationType(o) })
 	registerOptsWriter("patch_relation_type", func(w EntityWriter, o map[string]any) (map[string]any, error) { return w.PatchRelationType(o) })
 	registerDelete("delete_relation_type", func(w EntityWriter, id uint) error { return w.DeleteRelationType(id) })
+
+	// Saved MRQL queries
+	registerOptsWriter("create_saved_mrql_query", func(w EntityWriter, o map[string]any) (map[string]any, error) {
+		return w.CreateSavedMRQLQuery(o)
+	})
+	registerIdOptsWriter("update_saved_mrql_query", func(w EntityWriter, id uint, o map[string]any) (map[string]any, error) {
+		return w.UpdateSavedMRQLQuery(id, o)
+	})
+	registerDelete("delete_saved_mrql_query", func(w EntityWriter, id uint) error { return w.DeleteSavedMRQLQuery(id) })
 
 	// Resource. Creation lives above (from URL or from base64 data), because it
 	// has to put bytes on a filesystem; edit and delete are ordinary writes.
