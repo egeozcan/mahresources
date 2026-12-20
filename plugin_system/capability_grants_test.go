@@ -91,6 +91,8 @@ function init() end
 	granted := []string{
 		"mah.db", "mah.db.query_resources", "mah.db.get_resource", "mah.db.get_series", "mah.db.count_notes",
 		"mah.db.mrql_query", "mah.db.get_resource_data", "mah.db.list_tags",
+		"mah.db.list_saved_mrql_queries", "mah.db.get_saved_mrql_query",
+		"mah.db.list_relation_types", "mah.db.get_relation_type",
 		"mah.shortcode", "mah.block_type", "mah.display_type",
 		// Always installed: none of these reads or writes anything outside the
 		// plugin itself.
@@ -107,6 +109,7 @@ function init() end
 	withheld := []string{
 		"mah.db.create_note", "mah.db.create_series", "mah.db.patch_series", "mah.db.update_resource", "mah.db.delete_group",
 		"mah.db.add_tags", "mah.db.create_resource_from_url",
+		"mah.db.create_saved_mrql_query", "mah.db.update_saved_mrql_query", "mah.db.delete_saved_mrql_query",
 		"mah.kv", "mah.http", "mah.image",
 		"mah.download", "mah.download.submit",
 		// Its own capability, not part of "image": mah.image transforms bytes

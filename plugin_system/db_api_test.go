@@ -100,6 +100,28 @@ func (m *mockQuerier) ListResourceCategories(filter map[string]any) ([]map[strin
 	return []map[string]any{{"id": float64(1), "name": "Photos"}}, nil
 }
 
+func (m *mockQuerier) GetRelationTypeData(id uint) (map[string]any, error) {
+	if id == 1 {
+		return map[string]any{"id": float64(1), "name": "parent-of", "from_category_id": float64(2)}, nil
+	}
+	return nil, nil
+}
+
+func (m *mockQuerier) ListRelationTypes(filter map[string]any) ([]map[string]any, error) {
+	return []map[string]any{{"id": float64(1), "name": "parent-of"}}, nil
+}
+
+func (m *mockQuerier) GetSavedMRQLQueryData(id uint) (map[string]any, error) {
+	if id == 1 {
+		return map[string]any{"id": float64(1), "name": "All notes", "query": "type = note"}, nil
+	}
+	return nil, nil
+}
+
+func (m *mockQuerier) ListSavedMRQLQueries(filter map[string]any) ([]map[string]any, error) {
+	return []map[string]any{{"id": float64(1), "name": "All notes"}}, nil
+}
+
 func (m *mockQuerier) QueryNotes(filter map[string]any) ([]map[string]any, error) {
 	return []map[string]any{
 		{"id": float64(1), "name": "Note 1"},

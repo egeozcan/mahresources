@@ -52,6 +52,7 @@ func createTestContext(t *testing.T) *MahresourcesContext {
 		&models.Series{},
 		&models.NoteBlock{},
 		&models.PluginKV{},
+		&models.SavedMRQLQuery{},
 	)
 	if err != nil {
 		t.Fatalf("Failed to migrate database: %v", err)

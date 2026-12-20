@@ -40,7 +40,7 @@ func TestTaxonomyOperationsCarryARoleGuard(t *testing.T) {
 	// Entities whose write operations the HTTP layer gates above capWrite.
 	// Stems, not whole words: BulkDeleteCategories is a mutation of the same
 	// table and "Category" does not appear in it.
-	entities := []string{"Categor", "NoteType", "Relation", "TemplatePartial"}
+	entities := []string{"Categor", "NoteType", "Relation", "TemplatePartial", "SavedMRQLQuery"}
 	// Prefixes that make a method a read. Anything else is treated as a
 	// mutation and must carry a guard.
 	readPrefixes := []string{"Get", "Is", "Has", "List", "Count", "Find", "Query", "Load", "Resolve", "Detect", "Search", "Suggest", "Export"}

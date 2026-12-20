@@ -66,6 +66,7 @@ func newPluginTestContextOn(t *testing.T, db *gorm.DB, pluginDir string) *Mahres
 		&models.Preview{},
 		&models.GroupRelation{},
 		&models.GroupRelationType{},
+		&models.SavedMRQLQuery{},
 		&models.ImageHash{},
 		&models.ResourceSimilarity{},
 		&models.ResourceReduction{}, &models.ReductionClusterRow{}, &models.ReductionMemberRow{}, &models.ReductionDeletedID{}, &models.ResourceCleanupManifest{}, &models.ReductionMigration{},

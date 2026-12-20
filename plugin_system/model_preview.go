@@ -50,7 +50,9 @@ var modelPreviewAllowed = map[string]bool{
 	"db.get_note": true, "db.get_note_type": true, "db.get_resource": true,
 	"db.get_resource_category": true, "db.get_resource_data": true, "db.get_series": true,
 	"db.get_tag": true, "db.list_categories": true, "db.list_note_types": true,
-	"db.list_resource_categories": true, "db.list_tags": true, "db.query_groups": true,
+	"db.list_resource_categories": true, "db.list_tags": true,
+	"db.get_relation_type": true, "db.list_relation_types": true,
+	"db.get_saved_mrql_query": true, "db.list_saved_mrql_queries": true, "db.query_groups": true,
 	"db.query_notes": true, "db.query_resources": true,
 
 	"json.array": true, "json.decode": true, "json.encode": true,
