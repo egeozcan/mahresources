@@ -15,7 +15,7 @@
         {# Show the description unless a text block already mirrors it (keeps it visible for notes that have only non-text blocks). #}
         {% if showDescription %}
         <div class="mt-4 prose prose-sm max-w-none text-stone-600 font-sans" data-share-item="description">
-            {{ note.Description|strip_template_comments|markdown2|sanitize_under_auth:authEnabled|safe }}
+            {{ note.Description|strip_template_comments|markdown2|sanitize_html|safe }}
         </div>
         {% endif %}
     </header>

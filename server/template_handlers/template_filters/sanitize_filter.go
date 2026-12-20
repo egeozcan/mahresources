@@ -42,6 +42,13 @@ func sanitizeUnderAuthFilter(in *pongo2.Value, param *pongo2.Value) (*pongo2.Val
 	return pongo2.AsValue(SanitizeUserHTML(in.String())), nil
 }
 
+// sanitizeHTMLFilter is the `sanitize_html` filter: SanitizeUserHTML with no
+// condition, for the share server, whose readers are anyone holding the link
+// whether auth is on or off.
+func sanitizeHTMLFilter(in *pongo2.Value, _ *pongo2.Value) (*pongo2.Value, error) {
+	return pongo2.AsValue(SanitizeUserHTML(in.String())), nil
+}
+
 // SanitizeUserHTML returns fragment with everything that could run script
 // removed. See the comment at the top of this file for the policy.
 func SanitizeUserHTML(fragment string) string {
