@@ -566,7 +566,7 @@ end, so pass a `limit` when you expect many near-matches.
 `list_saved_mrql_queries` is the exception: its `name` is an **exact** match
 (saved query names are unique), so it returns the one query or an empty array,
 and `limit` and `offset` are ignored when `name` is given. Without `name` it
-returns the queries ordered by name. The `name` is trimmed first, like a name
+returns the queries ordered by name; the order follows the database collation, which differs between SQLite and Postgres. The `name` is trimmed first, like a name
 given to `create_saved_mrql_query`, and it must be a string: any other type
 (a number, boolean or table) returns `nil, error_string` instead of being read as
 "no filter". An empty or whitespace-only `name` is no filter.
