@@ -23,7 +23,7 @@ The share URL is unguessable. Knowing one token does not help discover others. T
 
 When a note is shared, visitors can see:
 
-- **Note content** - The note's name, description, and text content
+- **Note content** - The note's name, description, and text content. Raw HTML in the description and text blocks is sanitized on the share page, even with authentication off: scripts, event handlers, embedded frames, forms and Alpine directives are removed, and ordinary formatting, links and images stay.
 - **Block content** - Every block type renders on the share page. Text, headings, dividers, todos, and galleries show their own content. A **calendar block** publishes only each calendar's id, name and colour, plus its proxied events (see [Shared Calendars](#shared-calendars)). A **references block** publishes the name, description, and category of each group it references. A **table block** backed by a saved query executes that query on the share server and renders the result rows (see [Interactive Blocks](#interactive-blocks-on-shared-notes)). A **spreadsheet block** publishes its whole workbook (see [Shared Spreadsheets](#shared-spreadsheets)).
 - **Embedded resources** - Images and files attached to the note
 

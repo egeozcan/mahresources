@@ -313,7 +313,6 @@ func (s *ShareServer) renderSharedAppNote(w http.ResponseWriter, template *pongo
 		"shareToken":   shareToken,
 		"assetVersion": template_context_providers.AssetVersion,
 		"exposure":     exposure,
-		"authEnabled":  s.appContext.AuthEnabled(),
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := template.ExecuteWriter(ctx, w); err != nil {

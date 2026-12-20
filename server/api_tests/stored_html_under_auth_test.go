@@ -213,7 +213,8 @@ func TestStoredHTML_AuthOn_MarkdownMentionsAndShortcodesSurvive(t *testing.T) {
 }
 
 // KAN-4 is unchanged with auth off: raw HTML in a Description and a text block
-// renders as written.
+// renders as written on the primary server. The share page sanitizes it anyway
+// (TestSharePage_AuthOff_StoredHTMLIsSanitized).
 func TestStoredHTML_AuthOff_RawHTMLStillRenders(t *testing.T) {
 	tc := SetupTestEnv(t)
 	descNote := &models.Note{Name: "raw-desc", Description: storedXSSPayload}
@@ -232,7 +233,6 @@ func TestStoredHTML_AuthOff_RawHTMLStillRenders(t *testing.T) {
 		require.Equal(t, http.StatusOK, rr.Code, path)
 		require.Len(t, liveStoredXSS(t, rr.Body.String()), 3, "%s: all three raw elements render with auth off", path)
 	}
-	require.Len(t, liveStoredXSS(t, renderShare(t, tc, descNote.ID)), 3, "share page, auth off")
 }
 
 // hostileValue is entity data a scoped user controls (a Name, a Meta value, a
