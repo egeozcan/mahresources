@@ -174,7 +174,9 @@ Strings are double-quoted. Escape sequences:
 - `\"` — literal quote
 - `\\` — literal backslash
 
-Example: `name = "O\"Brien"`, `originalName ~ "C:\\Users\\*"`.
+Example: `name = "O\"Brien"`, `originalName = "C:\\Users\\me\\a.jpg"`.
+
+In a `~` / `!~` pattern a backslash also makes the next character literal: `name ~ "\\*"` contains a literal `*`, and `originalName ~ "C:\\\\Users\\\\*"` starts with `C:\Users\`.
 
 ## SCOPE — Filter to Group Subtree
 

@@ -218,6 +218,40 @@ describe('MRQL list form synchronization', () => {
             .toEqual(['/archive/2026']);
     });
 
+    // Issue #239: a sidebar contains filter is a literal substring, so MRQL
+    // wildcards in it are escaped and edge whitespace is kept.
+    test('round-trips literal contains values with wildcards and edge whitespace', () => {
+        for (const [raw, expected] of [
+            ['*.jpg', 'name ~ "*\\\\*.jpg*"'],
+            [' a.jpg ', 'name ~ "* a.jpg *"'],
+            [' ', 'name ~ "* *"'],
+            ['a?b\\c', 'name ~ "*a\\\\?b\\\\\\\\c*"'],
+        ]) {
+            const values = new FormData();
+            values.set('Name', raw);
+            const query = formValuesToMRQL('resource', values);
+            expect(query).toBe(expected);
+            const translated = mrqlToFormValues('resource', query);
+            expect(translated.compatible).toBe(true);
+            expect(translated.values.get('Name')).toEqual([raw]);
+        }
+
+        const group = new FormData();
+        group.set('Name', '*.jpg');
+        group.set('SearchParentsForName', '1');
+        const groupQuery = formValuesToMRQL('group', group);
+        expect(groupQuery).toBe('(name ~ "*\\\\*.jpg*" OR parent.name ~ "*\\\\*.jpg*")');
+        expect(mrqlToFormValues('group', groupQuery).values.get('Name')).toEqual(['*.jpg']);
+        expect(mrqlToFormValues('group', 'name ~ "*\\\\*.jpg*"').values.get('Name')).toEqual(['*.jpg']);
+    });
+
+    test('rejects contains patterns that are not a literal substring', () => {
+        expect(mrqlToFormValues('resource', 'name ~ "*foo*bar*"').compatible).toBe(false);
+        expect(mrqlToFormValues('resource', 'name ~ "*fo?o*"').compatible).toBe(false);
+        expect(mrqlToFormValues('resource', 'name ~ "*foo\\\\*"').compatible).toBe(false);
+        expect(mrqlToFormValues('group', '(name ~ "*a*b*" OR parent.name ~ "*a*b*")').compatible).toBe(false);
+    });
+
     test('round-trips note schedule dates and shared-only toggle', () => {
         const values = new FormData();
         values.set('StartDateAfter', '2026-07-01');

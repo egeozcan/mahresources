@@ -2204,22 +2204,50 @@ func (tc *translateContext) likePattern(val interface{}) string {
 	return p
 }
 
-// convertMRQLWildcards converts MRQL wildcards (* → %, ? → _) after escaping
-// existing SQL wildcards in the value. If the value contains no MRQL wildcards,
-// it is wrapped with % on both sides so ~ acts as a "contains" match.
+// convertMRQLWildcards turns an MRQL pattern into a LIKE pattern for
+// `ESCAPE '\'`. MRQL wildcards become SQL ones (* → %, ? → _), and SQL
+// wildcards in the value are escaped. A backslash makes the next character
+// literal (`\*`, `\?`, `\\`), and a trailing backslash is a literal backslash.
+// If the value has no unescaped wildcard, it is wrapped with % on both sides
+// so ~ acts as a "contains" match.
 func convertMRQLWildcards(s string) string {
-	hasWildcards := strings.ContainsAny(s, "*?")
-	// First escape existing SQL wildcards
-	s = strings.ReplaceAll(s, "%", "\\%")
-	s = strings.ReplaceAll(s, "_", "\\_")
-	// Then convert MRQL wildcards to SQL wildcards
-	s = strings.ReplaceAll(s, "*", "%")
-	s = strings.ReplaceAll(s, "?", "_")
-	// If no wildcards were present, wrap with % for contains semantics
-	if !hasWildcards {
-		s = "%" + s + "%"
+	var sb strings.Builder
+	sb.Grow(len(s) + 2)
+	hasWildcards := false
+	// Every byte compared here is ASCII, so a multi-byte rune is copied whole.
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '\\' {
+			if i+1 == len(s) {
+				sb.WriteString(`\\`)
+				break
+			}
+			i++
+			c = s[i]
+			if c == '%' || c == '_' || c == '\\' {
+				sb.WriteByte('\\')
+			}
+			sb.WriteByte(c)
+			continue
+		}
+		switch c {
+		case '%', '_':
+			sb.WriteByte('\\')
+			sb.WriteByte(c)
+		case '*':
+			hasWildcards = true
+			sb.WriteByte('%')
+		case '?':
+			hasWildcards = true
+			sb.WriteByte('_')
+		default:
+			sb.WriteByte(c)
+		}
 	}
-	return s
+	if !hasWildcards {
+		return "%" + sb.String() + "%"
+	}
+	return sb.String()
 }
 
 // sanitizeFTS5 strips FTS5 operators and special characters from a search string,

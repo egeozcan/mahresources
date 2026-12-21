@@ -95,7 +95,9 @@ type = resource GROUP BY meta.camera_model LIMIT 10
 
 All string comparisons and pattern matches are case-insensitive, so `name = "Report"` also matches `report` and `REPORT`.
 
-Strings are double-quoted. `\"` is a literal quote and `\\` a literal backslash: `originalName ~ "C:\\Users\\*"`.
+Strings are double-quoted. `\"` is a literal quote and `\\` a literal backslash: `originalName = "C:\\Users\\me\\a.jpg"`.
+
+In a `~` or `!~` pattern a backslash also makes the next character literal, so a literal `*`, `?` or backslash in a pattern is written `\\*`, `\\?` or `\\\\`: `name ~ "\\*"` contains a `*`, `name ~ "what\\?*"` starts with `what?`, and `originalName ~ "C:\\\\Users\\\\*"` starts with `C:\Users\`. A backslash at the end of a pattern is a literal backslash.
 
 ## Relation Counts
 
