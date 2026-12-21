@@ -480,6 +480,50 @@ describe('MRQL list form synchronization', () => {
         expect(result.values.get('SortBy')).toEqual(['created_at desc']);
     });
 
+    // Issue #241: every sort the server applies survives an unchanged submit.
+    test('a bare sort column is ascending, as the server applies it', () => {
+        const values = new FormData();
+        values.append('SortBy', 'name');
+        expect(formValuesToMRQL('note', values)).toBe('ORDER BY name ASC');
+    });
+
+    test('round-trips id and other scalar columns MRQL can order by', () => {
+        const values = new FormData();
+        values.append('SortBy', 'created_at desc');
+        values.append('SortBy', 'id asc');
+        values.append('SortBy', 'content_type asc');
+        expect(formValuesToMRQL('resource', values)).toBe(
+            'ORDER BY created DESC, id ASC, contentType ASC',
+        );
+        expect(mrqlToFormValues('resource', 'ORDER BY created DESC, id ASC, contentType ASC')
+            .values.get('SortBy')).toEqual(['created_at desc', 'id asc', 'content_type asc']);
+        expect(mrqlToFormValues('note', 'ORDER BY startDate DESC, guid').values.get('SortBy'))
+            .toEqual(['start_date desc', 'guid asc']);
+        expect(mrqlToFormValues('group', 'ORDER BY category').values.get('SortBy'))
+            .toEqual(['category_id asc']);
+    });
+
+    test('drops sort values the server ignores or the entity lacks', () => {
+        const values = new FormData();
+        values.append('SortBy', 'name ASC');
+        values.append('SortBy', 'name\u00a0asc');
+        values.append('SortBy', 'content_type asc');
+        values.append('SortBy', 'updated_at desc');
+        expect(formValuesToMRQL('note', values)).toBe('ORDER BY updated DESC');
+        expect(mrqlToFormValues('note', 'ORDER BY contentType').compatible).toBe(false);
+    });
+
+    test('submit replaces a case-variant sort key instead of adding a second one', () => {
+        const assign = vi.fn();
+        vi.stubGlobal('window', {
+            location: { search: '?sortBy=name+asc&page=2', pathname: '/notes', assign },
+        });
+        const bar = mrqlBar({ entity: 'note', value: 'ORDER BY name ASC' });
+        bar.submit();
+        const url = new URL(assign.mock.calls[0][0], 'http://x');
+        expect([...url.searchParams.entries()]).toEqual([['SortBy', 'name asc']]);
+    });
+
     test('reflects free-field and schema metadata in canonical MRQL', () => {
         const values = new FormData();
         values.append('MetaQuery.0', 'keo:EQ:"meo"');
