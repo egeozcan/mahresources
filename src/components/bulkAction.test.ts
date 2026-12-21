@@ -13,6 +13,7 @@ describe('shared action eligibility', () => {
             $selection: {selectedIds:new Set([1,2]),selectedEntities:()=>[{ContentType:'image/png'},{ContentType:'application/pdf'}]},
         });
         expect(action.unavailableReason()).toContain('Every selected item');
+        expect(action.reasonIsQuiet()).toBe(true);
         expect(matchesActionFilters({ContentType:'image/png'}, {content_types:['image/png']})).toBe(true);
         expect(matchesActionFilters({ContentType:'image/png'}, {content_types:['image/*']})).toBe(false);
         expect(matchesActionFilters({ContentType:''}, {content_types:['']})).toBe(false);
@@ -20,6 +21,14 @@ describe('shared action eligibility', () => {
     it('keeps Compare unavailable for three selections', () => {
         const action=Object.assign(bulkAction({Min:2,Max:2,Label:'Compare'}),{$selection:{selectedIds:new Set([1,2,3])}});
         expect(action.unavailableReason()).toContain('exactly 2');
+        expect(action.reasonIsQuiet()).toBe(false);
+    });
+    it('keeps a count reason on the caption even when the filters would also fail', () => {
+        const action = Object.assign(bulkAction({Min:1, Max:1, Label:'Open', Filters:{note_type_ids:[3]}}), {
+            $selection: {selectedIds:new Set([1,2]),selectedEntities:()=>[{NoteTypeId:4},{NoteTypeId:4}]},
+        });
+        expect(action.unavailableReason()).toBe('Select exactly 1 item to open.');
+        expect(action.reasonIsQuiet()).toBe(false);
     });
 });
 

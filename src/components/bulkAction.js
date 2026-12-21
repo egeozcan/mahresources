@@ -1,3 +1,5 @@
+const FILTER_MISMATCH = 'Every selected item must meet this action’s requirements.';
+
 export function bulkAction(action) {
     return {
         action,
@@ -18,8 +20,15 @@ export function bulkAction(action) {
             if (!filters) return '';
             const entities = selection.selectedEntities();
             if (entities.length !== count && Object.values(filters).some(v => v?.length)) return 'Selection details are unavailable.';
-            if (entities.some(entity => !matchesActionFilters(entity, filters))) return 'Every selected item must meet this action’s requirements.';
+            if (entities.some(entity => !matchesActionFilters(entity, filters))) return FILTER_MISMATCH;
             return '';
+        },
+        // A filter mismatch says the action does not fit what is selected, and
+        // every filtered action says it: one non-task note put five identical
+        // lines under the bar, one per project-management action. That reason
+        // is the disabled button's tooltip and description, not a caption.
+        reasonIsQuiet() {
+            return this.unavailableReason() === FILTER_MISMATCH;
         },
         compare(entity) {
             if (this.unavailableReason()) return;

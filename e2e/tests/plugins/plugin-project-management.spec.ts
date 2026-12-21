@@ -826,6 +826,23 @@ test('native status controls agree with the board after reload', async ({page, r
   await pluginRequest(request, 'post', '/api/task/update', {id:pm.epicTask,status:'todo'}, baseURL);
 });
 
+test('a non-task note disables the task actions without a caption line for each', async ({page, apiClient}) => {
+  const note = await apiClient.createNote({name:`Plain PM bystander ${Date.now()}`});
+  try {
+    await page.goto(`/notes?Name=${encodeURIComponent(note.Name)}`);
+    await page.getByRole('checkbox',{name:`Select ${note.Name}`,exact:true}).check();
+    const action = page.locator('[data-bulk-action$="pm-set-status"]');
+    await expect(action.getByRole('button',{name:'Set task status',exact:true})).toBeDisabled();
+    const reason = action.locator('.bulk-action-reason');
+    await expect(reason).toHaveText('Every selected item must meet this action’s requirements.');
+    await expect(reason).toHaveClass(/\bsr-only\b/);
+    await expect(reason).not.toHaveAttribute('role', 'status');
+    await expect(action.locator('fieldset')).toHaveAttribute('aria-describedby', (await reason.getAttribute('id'))!);
+    await expect(action.locator('fieldset')).toHaveAttribute('title', 'Every selected item must meet this action’s requirements.');
+    await expect(page.locator('.bulk-editors [role="status"]').filter({hasText:'requirements'})).toHaveCount(0);
+  } finally { await apiClient.deleteNote(note.ID); }
+});
+
 test('notes list offers taxonomy-filtered bulk actions and saves each selected task', async ({page, request, baseURL, apiClient}) => {
   const one = await apiClient.createNote({name:'Bulk PM one',noteTypeId:pm.taskType,ownerId:pm.projectId});
   const two = await apiClient.createNote({name:'Bulk PM two',noteTypeId:pm.taskType,ownerId:pm.projectId});
