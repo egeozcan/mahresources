@@ -201,25 +201,37 @@ func TestFalAIPluginRegistersModels(t *testing.T) {
 		"adjust": {"adjust_v2": true, "white_balance": true},
 		// Topaz Transparent is fixed 4x PNG; Recraft exposes no scale/prompt controls.
 		"upscale": {"topaz_transparent": true, "recraft_crisp": true, "recraft_creative": true},
+		// Standard Recraft Vectorize takes only image_url.
+		"vectorize": {"recraft": true},
+	}
+	actionsWithOptionGroups := map[string]bool{
+		"upscale": true,
+		"restore": true,
+		"edit":    true,
 	}
 	for actionID, wantModels := range map[string][]string{
-		"colorize": {"ddcolor", "topaz_colorize"},
-		"adjust":   {"adjust_v2", "white_balance"},
-		"upscale":  {"clarity", "crystal", "esrgan", "creative", "seedvr", "bria", "bria_creative", "recraft_crisp", "recraft_creative", "topaz", "topaz_generative", "topaz_creative", "topaz_transparent", "drct", "aura_sr"},
-		"restore":  {"photo_restoration", "codeformer", "nafnet_denoise", "nafnet_deblur", "topaz_restore", "topaz_denoise"},
-		"edit":     {"flux2", "flux2pro", "flux2max", "flux2flash", "flux2flex", "flux3", "flux3klein", "nanobanana2", "nanobanana21", "nanobananapro", "nanobanana_lite", "gptimage25_flare", "gptimage25_sunburst", "gptimage2", "qwen3", "mai25", "mai25pro", "ideogram_v4", "seedream5lite", "seedream5", "grok2", "muse", "fibo15", "krea3", "flux1dev"},
-		"polish":   {"post_processing", "topaz_sharpen"},
+		"colorize":  {"ddcolor", "topaz_colorize"},
+		"adjust":    {"adjust_v2", "white_balance"},
+		"upscale":   {"topaz", "bria_exact", "bria", "seedvr", "recraft_crisp", "topaz_transparent", "nanobanana3_upsample", "topaz_generative", "topaz_creative", "clarity", "crystal", "creative", "bria_creative", "recraft_creative", "esrgan", "aura_sr"},
+		"restore":   {"photo_restoration", "topaz_restore", "topaz_denoise", "codeformer", "nafnet_denoise", "nafnet_deblur"},
+		"edit":      {"nanobanana3", "flux31", "flux31_fast", "gptimage26_sunburst", "gptimage26_flare", "seedream55", "muse2", "ideogram_v46", "mai27", "mai27_flash", "fibo2", "minimax_h3", "kling4", "flux3", "flux3klein", "krea3", "qwen3", "grok2", "nanobanana21", "nanobanana2", "nanobananapro", "nanobanana_lite", "gptimage25_sunburst", "gptimage25_flare", "gptimage2", "seedream5", "seedream5lite", "ideogram_v4", "muse", "fibo15", "flux2", "flux2pro", "flux2max", "flux2flash", "flux2flex", "flux1dev"},
+		"vectorize": {"recraft", "recraft_pro", "ideogram_vector"},
+		"polish":    {"post_processing", "topaz_sharpen"},
 	} {
 		action, ok := actions[actionID]
 		if !ok {
 			continue // already reported above
 		}
 		var selector *ActionParam
+		var extraImages *ActionParam
 		gated := map[string]bool{}
 		for i := range action.Params {
 			p := &action.Params[i]
 			if p.Name == "model" {
 				selector = p
+			}
+			if p.Name == "extra_images" {
+				extraImages = p
 			}
 			if p.Type == "info" {
 				continue
@@ -235,9 +247,15 @@ func TestFalAIPluginRegistersModels(t *testing.T) {
 		if len(selector.Options) != len(wantModels) {
 			t.Errorf("action %q: model options = %v, want %v", actionID, selector.Options, wantModels)
 		}
+		if actionsWithOptionGroups[actionID] && len(selector.OptionGroups) == 0 {
+			t.Errorf("action %q: expected option_groups on model selector", actionID)
+		}
 		offered := map[string]bool{}
 		for _, o := range selector.Options {
 			offered[o] = true
+			if selector.OptionLabels[o] == "" {
+				t.Errorf("action %q: model %q has no human-readable option_label", actionID, o)
+			}
 		}
 		for m := range modelsWithoutOwnControls[actionID] {
 			if !offered[m] {
@@ -253,6 +271,21 @@ func TestFalAIPluginRegistersModels(t *testing.T) {
 			}
 			if !gated[m] && !modelsWithoutOwnControls[actionID][m] {
 				t.Errorf("action %q: model %q has no parameter gated on it", actionID, m)
+			}
+		}
+		if actionID == "edit" && extraImages != nil {
+			singleImageModels := map[string]bool{"ideogram_v4": true, "flux1dev": true}
+			shownFor := map[string]bool{}
+			for _, m := range showWhenValues(extraImages, "model") {
+				shownFor[m] = true
+			}
+			for _, m := range wantModels {
+				if singleImageModels[m] && shownFor[m] {
+					t.Errorf("edit extra_images should not be shown for single-image model %q", m)
+				}
+				if !singleImageModels[m] && !shownFor[m] {
+					t.Errorf("edit extra_images is missing multi-image model %q in show_when", m)
+				}
 			}
 		}
 	}
@@ -284,18 +317,28 @@ func TestFalAIGeneratePageListsModels(t *testing.T) {
 	}
 
 	for _, model := range []string{
-		"nanobanana2", "nanobanana21", "nanobananapro", "nanobanana_lite", "flux3", "flux3klein", "krea3", "gptimage25_flare",
-		"gptimage25_sunburst", "gptimage2", "qwen3", "mai25", "mai25pro",
-		"ideogram_v4", "recraft_v4_style", "recraft_v4_style_pro", "krea2_style",
-		"seedream5lite", "seedream5", "grok2", "muse", "fibo15",
+		"nanobanana3", "flux31", "flux31_fast", "gptimage26_sunburst", "gptimage26_flare",
+		"seedream55", "muse2", "ideogram_v46", "mai27", "mai27_flash", "fibo2", "minimax_h3", "kling4",
+		"recraft_v41_flash", "recraft_v4_style", "recraft_v4_style_pro", "krea3", "krea2_style", "qwen3", "grok2",
+		"nanobanana21", "nanobanana2", "nanobananapro", "nanobanana_lite", "flux3", "flux3klein",
+		"gptimage25_sunburst", "gptimage25_flare", "gptimage2", "seedream5", "seedream5lite",
+		"ideogram_v4", "muse", "fibo15",
 	} {
 		if !strings.Contains(html, `<option value="`+model+`">`) {
 			t.Errorf("generate form is missing the %q model option", model)
 		}
 	}
+	for _, group := range []string{"Latest Flagships", "Style &amp; Design", "Previous Generation"} {
+		if !strings.Contains(html, `<optgroup label="`+group+`">`) {
+			t.Errorf("generate form is missing optgroup %q", group)
+		}
+	}
+	if !strings.Contains(html, `x-data="`) || !strings.Contains(html, `x-show="has(`) {
+		t.Error("generate form is missing Alpine dynamic control filtering")
+	}
 	// The first option is what an un-touched form submits.
-	if i := strings.Index(html, `<option value="`); i < 0 || !strings.HasPrefix(html[i:], `<option value="nanobanana2">`) {
-		t.Error("nanobanana2 is no longer the generate form's default model")
+	if i := strings.Index(html, `<option value="`); i < 0 || !strings.HasPrefix(html[i:], `<option value="nanobanana3">`) {
+		t.Error("nanobanana3 is no longer the generate form's default model")
 	}
 }
 

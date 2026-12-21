@@ -93,14 +93,16 @@ func TestFalUpscalerGuidesIncludeDatedPrices(t *testing.T) {
 			}
 		}
 		for model, fragments := range map[string][]string{
-			"seedvr":            {"$0.001/MP", "$0.0025/MP", "seamless"},
-			"topaz_generative":  {"started 8 output MP", "started 4 output MP", "Wonder 3/3.5"},
-			"topaz":             {"started 24 output MP"},
-			"topaz_transparent": {"started 24 output MP"},
-			"topaz_creative":    {"started 2 output MP"},
-			"esrgan":            {"compute second", "runtime"},
-			"creative":          {"compute second", "runtime"},
-			"aura_sr":           {"compute second", "runtime"},
+			"seedvr":               {"$0.001/MP", "$0.0025/MP", "seamless"},
+			"bria_exact":           {"started 24 output MP", "$0.08", "$0.16"},
+			"nanobanana3_upsample": {"Token-billed", "2K/4K/8K"},
+			"topaz_generative":     {"started 8 output MP", "started 4 output MP", "Wonder 3/3.5/4"},
+			"topaz":                {"started 24 output MP"},
+			"topaz_transparent":    {"started 24 output MP"},
+			"topaz_creative":       {"started 2 output MP"},
+			"esrgan":               {"compute second", "runtime"},
+			"creative":             {"compute second", "runtime"},
+			"aura_sr":              {"compute second", "runtime"},
 		} {
 			for _, fragment := range fragments {
 				if !strings.Contains(guides[model], fragment) {
@@ -111,4 +113,63 @@ func TestFalUpscalerGuidesIncludeDatedPrices(t *testing.T) {
 		return
 	}
 	t.Fatal("upscale action was not registered")
+}
+
+func TestFalNewUpscalersAndVectorizersMapLiveSchemas(t *testing.T) {
+	uri := encodeTestImage(t, 23, 17, color.RGBA{R: 100, A: 255})
+
+	t.Run("bria exact", func(t *testing.T) {
+		var submittedURL string
+		run := falPreparation(t, uri, &submittedURL)
+		payload, _, _ := run("upscale", `{model="bria_exact", bria_exact_upscale_factor=4, bria_exact_input_sharpness=0.75, bria_exact_preserve_alpha=true, bria_exact_output_format="auto", bria_exact_seed=12}`)
+		if submittedURL != "https://queue.fal.run/bria/upscale/image/exact" {
+			t.Fatalf("endpoint = %q", submittedURL)
+		}
+		if payload["upscale_factor"] != float64(4) || payload["input_sharpness"] != 0.75 || payload["preserve_alpha"] != true || payload["seed"] != float64(12) {
+			t.Errorf("unexpected payload: %v", payload)
+		}
+		if _, exists := payload["output_format"]; exists {
+			t.Errorf("auto output_format must be omitted, got %v", payload["output_format"])
+		}
+	})
+
+	t.Run("nano banana 3 upsample", func(t *testing.T) {
+		var submittedURL string
+		run := falPreparation(t, uri, &submittedURL)
+		payload, _, _ := run("upscale", `{model="nanobanana3_upsample", nanobanana3_upsample_resolution="4K", nanobanana3_upsample_output_format="webp", nanobanana3_upsample_safety_tolerance="5"}`)
+		if submittedURL != "https://queue.fal.run/google/nano-banana-3/upsample" {
+			t.Fatalf("endpoint = %q", submittedURL)
+		}
+		urls, ok := payload["image_urls"].([]any)
+		if !ok || len(urls) != 1 || urls[0] != uri {
+			t.Errorf("image_urls = %v, want single source URI", payload["image_urls"])
+		}
+		if payload["resolution"] != "4K" || payload["output_format"] != "webp" || payload["safety_tolerance"] != "5" {
+			t.Errorf("unexpected payload: %v", payload)
+		}
+	})
+
+	t.Run("recraft vectorize pro", func(t *testing.T) {
+		var submittedURL string
+		run := falPreparation(t, uri, &submittedURL)
+		payload, _, _ := run("vectorize", `{model="recraft_pro", recraft_pro_shape_stacking="cut_out", recraft_pro_enable_safety_checker=true}`)
+		if submittedURL != "https://queue.fal.run/recraft/vectorize/pro" {
+			t.Fatalf("endpoint = %q", submittedURL)
+		}
+		if payload["shape_stacking"] != "cut_out" || payload["enable_safety_checker"] != true || payload["image_url"] != uri {
+			t.Errorf("unexpected payload: %v", payload)
+		}
+	})
+
+	t.Run("ideogram vector", func(t *testing.T) {
+		var submittedURL string
+		run := falPreparation(t, uri, &submittedURL)
+		payload, _, _ := run("vectorize", `{model="ideogram_vector", ideogram_vector_mode="simple"}`)
+		if submittedURL != "https://queue.fal.run/ideogram/vector/image-to-vector" {
+			t.Fatalf("endpoint = %q", submittedURL)
+		}
+		if payload["mode"] != "simple" || payload["image_url"] != uri || len(payload) != 2 {
+			t.Errorf("unexpected payload: %v", payload)
+		}
+	})
 }

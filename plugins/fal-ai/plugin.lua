@@ -28,7 +28,7 @@ plugin = {
     },
     name = "fal-ai",
     label = "fal.ai",
-    version = "1.5.2",
+    version = "1.6.0",
     description = "AI-powered image processing using current fal.ai models for generation, editing, color, restoration, upscaling, and vectorization.",
     settings = {
         { name = "api_key", type = "password", label = "FAL.AI API Key" },
@@ -45,9 +45,11 @@ local FAL_ENDPOINTS = {
     seedvr = "fal-ai/seedvr/upscale/image",
     seedvr_seamless = "fal-ai/seedvr/upscale/image/seamless",
     bria = "bria/increase-resolution",
+    bria_exact = "bria/upscale/image/exact",
     bria_creative = "bria/upscale/creative",
     recraft_crisp = "fal-ai/recraft/upscale/crisp",
     recraft_creative = "fal-ai/recraft/upscale/creative",
+    nanobanana3_upsample = "google/nano-banana-3/upsample",
     topaz_precision = "topaz/upscale/image/precision",
     topaz_generative = "topaz/upscale/image/generative",
     topaz_creative = "topaz/upscale/image/creative",
@@ -60,7 +62,6 @@ local FAL_ENDPOINTS = {
     codeformer = "fal-ai/codeformer",
     nafnet_denoise = "fal-ai/nafnet/denoise",
     nafnet_deblur = "fal-ai/nafnet/deblur",
-    drct = "fal-ai/drct-super-resolution",
     aura_sr = "fal-ai/aura-sr",
     post_processing = "fal-ai/post-processing",
     flux2 = "fal-ai/flux-2/turbo/edit",
@@ -71,58 +72,84 @@ local FAL_ENDPOINTS = {
     flux1dev = "fal-ai/flux/dev/image-to-image",
     flux3 = "blackforestlabs/flux-3/edit-image",
     flux3klein = "blackforestlabs/flux-3/klein/edit-image",
+    flux31 = "blackforestlabs/flux-3.1/edit-image",
+    flux31_fast = "blackforestlabs/flux-3.1/fast/edit-image",
+    nanobanana3 = "google/nano-banana-3/edit",
     nanobanana21 = "google/nano-banana-2.1/edit",
     krea3 = "krea/v3/edit",
     nanobanana2 = "fal-ai/nano-banana-2/edit",
     nanobananapro = "fal-ai/nano-banana-pro/edit",
+    gptimage26_flare = "openai/gpt-image-2.6/flare/edit",
+    gptimage26_sunburst = "openai/gpt-image-2.6/sunburst/edit",
     gptimage25_flare = "openai/gpt-image-2.5/flare/edit",
     gptimage25_sunburst = "openai/gpt-image-2.5/sunburst/edit",
     gptimage2 = "openai/gpt-image-2/edit",
     qwen3 = "alibaba/qwen-image-3/edit",
-    mai25 = "microsoft/mai-image-2.5/edit",
-    mai25pro = "microsoft/mai-image-2.5-pro/edit",
+    mai27 = "microsoft/mai-image-2.7/edit",
+    mai27_flash = "microsoft/mai-image-2.7/flash/edit",
+    ideogram_v46 = "ideogram/v4.6/edit",
     ideogram_v4 = "ideogram/v4/image-to-image",
+    seedream55 = "bytedance/seedream/v5.5/edit",
     seedream5lite = "bytedance/seedream/v5/lite/edit",
     seedream5 = "bytedance/seedream/v5/pro/edit",
     grok2 = "xai/grok-imagine-image/v2.0/edit",
+    muse2 = "meta/muse-image-2/edit",
     muse = "meta/muse-image/edit",
+    fibo2 = "bria/fibo-2/edit",
     fibo15 = "bria/fibo-edit-1.5/edit",
+    minimax_h3 = "minimax/h3-image/edit",
+    kling4 = "kling/v4/image-to-image",
     nanobanana_lite = "google/nano-banana-lite/edit",
     vectorize = "fal-ai/recraft/vectorize",
+    recraft_vectorize_pro = "recraft/vectorize/pro",
+    ideogram_vector = "ideogram/vector/image-to-vector",
+    nanobanana3_generate = "google/nano-banana-3",
     nanobanana2_generate = "fal-ai/nano-banana-2",
     nanobanana21_generate = "google/nano-banana-2.1",
+    flux31_generate = "blackforestlabs/flux-3.1/text-to-image",
+    flux31_fast_generate = "blackforestlabs/flux-3.1/fast/text-to-image",
     flux3_generate = "blackforestlabs/flux-3/text-to-image",
     flux3klein_generate = "blackforestlabs/flux-3/klein/text-to-image",
     krea3_generate = "krea/v3/text-to-image",
     nanobananapro_generate = "fal-ai/nano-banana-pro",
+    gptimage26_flare_generate = "openai/gpt-image-2.6/flare/text-to-image",
+    gptimage26_sunburst_generate = "openai/gpt-image-2.6/sunburst/text-to-image",
     gptimage25_flare_generate = "openai/gpt-image-2.5/flare/text-to-image",
     gptimage25_sunburst_generate = "openai/gpt-image-2.5/sunburst/text-to-image",
     gptimage2_generate = "openai/gpt-image-2",
     qwen3_generate = "alibaba/qwen-image-3/text-to-image",
-    mai25_generate = "microsoft/mai-image-2.5",
-    mai25pro_generate = "microsoft/mai-image-2.5-pro",
+    mai27_generate = "microsoft/mai-image-2.7/text-to-image",
+    mai27_flash_generate = "microsoft/mai-image-2.7/flash/text-to-image",
+    ideogram_v46_generate = "ideogram/v4.6",
     ideogram_v4_generate = "ideogram/v4/instant",
+    recraft_v41_flash_generate = "recraft/v4.1/flash/v2/text-to-image",
     recraft_v4_style_generate = "recraft/v4/style/text-to-image",
     recraft_v4_style_pro_generate = "recraft/v4/style/pro/text-to-image",
     krea2_style_generate = "fal-ai/krea-2/turbo/style",
+    seedream55_generate = "bytedance/seedream/v5.5/text-to-image",
     seedream5lite_generate = "bytedance/seedream/v5/lite/text-to-image",
     seedream5_generate = "bytedance/seedream/v5/pro/text-to-image",
     grok2_generate = "xai/grok-imagine-image/v2.0/text-to-image",
+    muse2_generate = "meta/muse-image-2",
     muse_generate = "meta/muse-image/text-to-image",
+    fibo2_generate = "bria/fibo-2/generate",
     fibo15_generate = "bria/fibo-gen-1.5/text-to-image",
+    minimax_h3_generate = "minimax/h3-image/text-to-image",
+    kling4_generate = "kling/v4/text-to-image",
     nanobanana_lite_generate = "google/nano-banana-2-lite",
 }
 
--- Last verified 2026-10-17 against fal's model pages (no rate changed since
--- 2026-09-12). On that date the creative-upscaler and aura-sr pages displayed
--- "$0 per compute second", which reads as a page glitch rather than a free
--- model, so their previous rates are kept. Sources:
+-- Last verified 2026-12-21 against fal's model pages. On that date the esrgan,
+-- creative-upscaler, and aura-sr pages still reported `price: 0` for compute
+-- seconds in page metadata, which reads as a display glitch rather than a free
+-- model, so their previously published compute-second rates are kept. Sources:
 -- https://fal.ai/models/<endpoint from FAL_ENDPOINTS>
--- Topaz's pricing API exposes opaque "units"; use the model pages' documented
--- started-output-MP blocks instead. These are published rates, not job charges.
--- Keep this snapshot offline: opening an action must not need a key or a price
--- lookup. Update the date and all rates together when checking prices again.
-local UPSCALE_PRICE_CHECKED_AT = "2026-10-17"
+-- Topaz and Bria Exact expose opaque "units" in billing metadata; use the model
+-- pages' documented started-output-MP blocks instead. Nano Banana 3 Upsample is
+-- token-billed. These are published rates, not job charges. Keep this snapshot
+-- offline: opening an action must not need a key or a price lookup. Update the
+-- date and all rates together when checking prices again.
+local UPSCALE_PRICE_CHECKED_AT = "2026-12-21"
 local UPSCALE_PRICES = {
     clarity = "$0.03/MP",
     crystal = "$0.016/MP",
@@ -130,14 +157,15 @@ local UPSCALE_PRICES = {
     creative = "$0.00125/compute second; total depends on billed runtime",
     seedvr = "$0.001/MP; seamless endpoint $0.0025/MP",
     bria = "$0.04/image",
+    bria_exact = "$0.08 per started 24 output MP (up to 24 MP: $0.08; 24-48 MP: $0.16; 48-72 MP: $0.24)",
     bria_creative = "$0.04/image",
     recraft_crisp = "$0.004/image",
     recraft_creative = "$0.25/image",
+    nanobanana3_upsample = "Token-billed ($1.764/1M input tokens, $35.294/1M output image tokens); cost scales with resolution (2K/4K/8K)",
     topaz = "$0.08 per started 24 output MP (all Precision presets)",
-    topaz_generative = "$0.08 per started 8 output MP for Wonder 3/3.5; $0.08 per started 4 output MP for all other listed presets",
+    topaz_generative = "$0.08 per started 8 output MP for Wonder 3/3.5/4; $0.08 per started 4 output MP for all other listed presets",
     topaz_creative = "$0.08 per started 2 output MP",
     topaz_transparent = "$0.08 per started 24 output MP",
-    drct = "$0.0045/MP",
     aura_sr = "$0.0008/compute second; total depends on billed runtime",
 }
 
@@ -452,6 +480,26 @@ local function build_request(action_id, data_uri, params, resource_id, extra_dat
             apply_bool(payload, "preserve_color", params.bria_preserve_color)
             return FAL_ENDPOINTS.bria, payload
 
+        elseif model == "bria_exact" then
+            local payload = {image_url = data_uri}
+            apply_num(payload, "upscale_factor", params.bria_exact_upscale_factor)
+            apply_num(payload, "input_sharpness", params.bria_exact_input_sharpness)
+            apply_bool(payload, "preserve_alpha", params.bria_exact_preserve_alpha)
+            if params.bria_exact_output_format ~= "auto" then
+                apply_str(payload, "output_format", params.bria_exact_output_format)
+            end
+            apply_num(payload, "seed", params.bria_exact_seed)
+            mah.log("info", "[fal.ai] build_request: using Bria Upscale Exact, factor=" .. tostring(payload.upscale_factor))
+            return FAL_ENDPOINTS.bria_exact, payload
+
+        elseif model == "nanobanana3_upsample" then
+            local payload = {image_urls = {data_uri}}
+            apply_str(payload, "resolution", params.nanobanana3_upsample_resolution)
+            apply_str(payload, "output_format", params.nanobanana3_upsample_output_format)
+            apply_str(payload, "safety_tolerance", params.nanobanana3_upsample_safety_tolerance)
+            mah.log("info", "[fal.ai] build_request: using Nano Banana 3 Upsample, resolution=" .. tostring(payload.resolution))
+            return FAL_ENDPOINTS.nanobanana3_upsample, payload
+
         elseif model == "recraft_crisp" or model == "recraft_creative" then
             -- Both schemas accept a PNG image, with no prompt or scale control.
             return FAL_ENDPOINTS[model], {image_url = data_uri}
@@ -516,15 +564,6 @@ local function build_request(action_id, data_uri, params, resource_id, extra_dat
         elseif model == "topaz_transparent" then
             mah.log("info", "[fal.ai] build_request: using Topaz Transparent (fixed 4x PNG)")
             return FAL_ENDPOINTS.topaz_transparent, {image_url = data_uri, output_format = "png"}
-
-        elseif model == "drct" then
-            -- DRCT super-resolution: degradation-aware (trained on Real-ESRGAN-style
-            -- degradation pipeline), so it handles JPEG-compressed inputs better than
-            -- pure-SR models. Preserves aspect ratio (uniform upscale).
-            local payload = {image_url = data_uri}
-            apply_num(payload, "upscale_factor", params.drct_upscale_factor)
-            mah.log("info", "[fal.ai] build_request: using DRCT, factor=" .. tostring(payload.upscale_factor))
-            return FAL_ENDPOINTS.drct, payload
 
         elseif model == "aura_sr" then
             -- Aura SR: tile-based 4x GAN. The v2 checkpoint handles JPEG-degraded
@@ -622,11 +661,235 @@ local function build_request(action_id, data_uri, params, resource_id, extra_dat
         return FAL_ENDPOINTS.restore, payload
 
     elseif action_id == "edit" then
-        local model = params.model or "flux2"
+        local model = params.model or "flux31_fast"
         local prompt = params.prompt or ""
         mah.log("info", "[fal.ai] build_request: action=edit, model=" .. model .. ", prompt=" .. prompt:sub(1, 100))
 
-        if model == "flux1dev" then
+        if model == "nanobanana3" then
+            -- Nano Banana 3 Edit: up to 14 references, 1K-8K output, background
+            -- transparency, optional mask, thinking, web & image search.
+            local image_urls = edit_image_urls(data_uri, extra_data_uris)
+            if #image_urls > 14 then
+                error("Nano Banana 3 accepts at most 14 input images, but "
+                    .. #image_urls .. " were sent. Remove some from Additional Images.")
+            end
+            local payload = {
+                image_urls = image_urls,
+                prompt = prompt,
+            }
+            apply_str(payload, "aspect_ratio", params.nanobanana3_aspect_ratio)
+            apply_str(payload, "resolution", params.nanobanana3_resolution)
+            apply_str(payload, "background", params.nanobanana3_background)
+            apply_str(payload, "output_format", params.nanobanana3_output_format)
+            if payload.background == "transparent" and payload.output_format == "jpeg" then
+                payload.output_format = "png"
+            end
+            apply_str(payload, "safety_tolerance", params.nanobanana3_safety_tolerance)
+            apply_num(payload, "seed", params.nanobanana3_seed)
+            apply_str(payload, "thinking_level", params.nanobanana3_thinking_level)
+            apply_str(payload, "system_prompt", params.nanobanana3_system_prompt)
+            apply_str(payload, "mask_url", params.nanobanana3_mask_url)
+            apply_bool(payload, "enable_web_search", params.nanobanana3_enable_web_search)
+            apply_bool(payload, "enable_image_search", params.nanobanana3_enable_image_search)
+            apply_bool(payload, "limit_generations", params.nanobanana3_limit_generations)
+            mah.log("info", "[fal.ai] build_request: Nano Banana 3 edit mode, image_count=" .. #image_urls .. ", aspect=" .. tostring(payload.aspect_ratio) .. ", res=" .. tostring(payload.resolution))
+            return FAL_ENDPOINTS.nanobanana3, payload
+
+        elseif model == "flux31" or model == "flux31_fast" then
+            -- FLUX 3.1 / Fast Edit: up to 10 references, 1k/2k/4k resolution,
+            -- integer 0-4 safety tolerance, optional prompt expansion, no seed.
+            local image_urls = edit_image_urls(data_uri, extra_data_uris)
+            if #image_urls > 10 then
+                error("FLUX 3.1 accepts at most 10 input images, but "
+                    .. #image_urls .. " were sent. Remove some from Additional Images.")
+            end
+            local payload = {image_urls = image_urls, prompt = prompt}
+            apply_str(payload, "aspect_ratio", params.flux31_aspect_ratio)
+            apply_str(payload, "resolution", params.flux31_resolution)
+            apply_bool(payload, "enable_prompt_expansion", params.flux31_enable_prompt_expansion)
+            apply_num(payload, "safety_tolerance", params.flux31_safety_tolerance)
+            apply_str(payload, "output_format", params.flux31_output_format)
+            mah.log("info", "[fal.ai] build_request: " .. model .. " edit mode, image_count=" .. #image_urls .. ", aspect=" .. tostring(payload.aspect_ratio) .. ", res=" .. tostring(payload.resolution))
+            return FAL_ENDPOINTS[model], payload
+
+        elseif model == "gptimage26_flare" or model == "gptimage26_sunburst" then
+            -- GPT Image 2.6 Flare / Sunburst: up to 16 references, mask, six
+            -- quality tiers, independent reasoning_effort, transparency, safety
+            -- checker, and JPEG/WebP compression.
+            local image_urls = edit_image_urls(data_uri, extra_data_uris)
+            if #image_urls > 16 then
+                error("GPT Image 2.6 accepts at most 16 input images, but "
+                    .. #image_urls .. " were sent. Remove some from Additional Images.")
+            end
+            local payload = {
+                image_urls = image_urls,
+                prompt = prompt,
+            }
+            apply_str(payload, "mask_url", params.gptimage26_mask_url)
+            apply_str(payload, "image_size", params.gptimage26_image_size)
+            apply_str(payload, "quality", params.gptimage26_quality)
+            apply_str(payload, "reasoning_effort", params.gptimage26_reasoning_effort)
+            apply_str(payload, "background", params.gptimage26_background)
+            apply_str(payload, "output_format", params.gptimage26_output_format)
+            if payload.background == "transparent" and payload.output_format == "jpeg" then
+                payload.output_format = "png"
+            end
+            if payload.output_format == "jpeg" or payload.output_format == "webp" then
+                apply_num(payload, "output_compression", params.gptimage26_output_compression)
+            end
+            apply_bool(payload, "enable_safety_checker", params.gptimage26_enable_safety_checker)
+            mah.log("info", "[fal.ai] build_request: " .. model .. " edit mode, image_count=" .. #image_urls .. ", quality=" .. tostring(payload.quality) .. ", reasoning=" .. tostring(payload.reasoning_effort))
+            return FAL_ENDPOINTS[model], payload
+
+        elseif model == "seedream55" then
+            -- Seedream 5.5 Edit: up to 10 references, auto_1K/1.5K/2K or fixed
+            -- sizes, background transparency (forces PNG), boolean safety checker.
+            local image_urls = edit_image_urls(data_uri, extra_data_uris)
+            if #image_urls > 10 then
+                error("Seedream 5.5 accepts at most 10 input images, but "
+                    .. #image_urls .. " were sent. Remove some from Additional Images.")
+            end
+            local payload = {
+                image_urls = image_urls,
+                prompt = prompt,
+                watermark = false,
+            }
+            apply_str(payload, "image_size", params.seedream55_image_size)
+            apply_str(payload, "background", params.seedream55_background)
+            apply_str(payload, "output_format", params.seedream55_output_format)
+            if payload.background == "transparent" and payload.output_format == "jpeg" then
+                payload.output_format = "png"
+            end
+            apply_bool(payload, "enable_safety_checker", params.seedream55_enable_safety_checker)
+            mah.log("info", "[fal.ai] build_request: Seedream 5.5 edit mode, image_count=" .. #image_urls .. ", size=" .. tostring(payload.image_size))
+            return FAL_ENDPOINTS.seedream55, payload
+
+        elseif model == "muse2" then
+            -- Meta Muse Image 2 Edit: up to 10 references, custom aspect ratio,
+            -- JPEG/PNG/WebP output.
+            local image_urls = edit_image_urls(data_uri, extra_data_uris)
+            if #image_urls > 10 then
+                error("Muse Image 2 accepts at most 10 input images, but "
+                    .. #image_urls .. " were sent. Remove some from Additional Images.")
+            end
+            local payload = {
+                image_urls = image_urls,
+                prompt = prompt,
+            }
+            if params.muse2_aspect_ratio ~= "auto" then
+                apply_str(payload, "aspect_ratio", params.muse2_aspect_ratio)
+            end
+            apply_str(payload, "output_format", params.muse2_output_format)
+            mah.log("info", "[fal.ai] build_request: Muse Image 2 edit mode, image_count=" .. #image_urls)
+            return FAL_ENDPOINTS.muse2, payload
+
+        elseif model == "ideogram_v46" then
+            -- Ideogram 4.6 Edit takes one primary `image_url` plus up to 4
+            -- `reference_image_urls` (3 when a mask is provided).
+            local image_urls = edit_image_urls(data_uri, extra_data_uris)
+            local has_mask = params.ideogram_v46_mask_url ~= nil and params.ideogram_v46_mask_url ~= ""
+            local max_total = has_mask and 4 or 5
+            if #image_urls > max_total then
+                error("Ideogram 4.6 Edit accepts at most " .. max_total .. " input images"
+                    .. (has_mask and " when a mask is set" or "")
+                    .. ", but " .. #image_urls .. " were sent. Remove some from Additional Images.")
+            end
+            local payload = {
+                image_url = image_urls[1],
+                prompt = prompt,
+            }
+            if #image_urls > 1 then
+                local refs = {}
+                for i = 2, #image_urls do refs[#refs + 1] = image_urls[i] end
+                payload.reference_image_urls = refs
+            end
+            apply_str(payload, "edit_precision", params.ideogram_v46_edit_precision)
+            apply_str(payload, "quality", params.ideogram_v46_quality)
+            apply_str(payload, "mask_url", params.ideogram_v46_mask_url)
+            if payload.edit_precision ~= "high" then
+                if not has_mask then
+                    apply_str(payload, "image_size", params.ideogram_v46_image_size)
+                end
+                if params.ideogram_v46_background ~= "auto" then
+                    apply_str(payload, "background", params.ideogram_v46_background)
+                end
+            end
+            apply_num(payload, "seed", params.ideogram_v46_seed)
+            apply_bool(payload, "enable_safety_checker", params.ideogram_v46_enable_safety_checker)
+            mah.log("info", "[fal.ai] build_request: Ideogram 4.6 edit mode, image_count=" .. #image_urls .. ", precision=" .. tostring(payload.edit_precision))
+            return FAL_ENDPOINTS.ideogram_v46, payload
+
+        elseif model == "mai27" or model == "mai27_flash" then
+            -- Microsoft MAI-Image-2.7 / Flash Edit: up to 5 references, 1K/2K
+            -- resolution, optional preset image_size, opaque/transparent bg.
+            local image_urls = edit_image_urls(data_uri, extra_data_uris)
+            if #image_urls > 5 then
+                error("MAI-Image-2.7 accepts at most 5 input images, but "
+                    .. #image_urls .. " were sent. Remove some from Additional Images.")
+            end
+            local payload = {
+                image_urls = image_urls,
+                prompt = prompt,
+            }
+            if params.mai27_image_size ~= "auto" then
+                apply_str(payload, "image_size", params.mai27_image_size)
+            end
+            apply_str(payload, "resolution", params.mai27_resolution)
+            apply_str(payload, "background", params.mai27_background)
+            apply_str(payload, "output_format", params.mai27_output_format)
+            if payload.background == "transparent" and payload.output_format == "jpeg" then
+                payload.output_format = "png"
+            end
+            mah.log("info", "[fal.ai] build_request: " .. model .. " edit mode, image_count=" .. #image_urls .. ", res=" .. tostring(payload.resolution))
+            return FAL_ENDPOINTS[model], payload
+
+        elseif model == "fibo2" then
+            -- Bria Fibo 2.0 Edit: 1-4 references, free-form `instruction`,
+            -- optional mask, optional aspect ratio, deterministic seed.
+            local image_urls = edit_image_urls(data_uri, extra_data_uris)
+            if #image_urls > 4 then
+                error("Bria Fibo 2.0 accepts at most 4 input images, but "
+                    .. #image_urls .. " were sent. Remove some from Additional Images.")
+            end
+            local payload = {image_urls = image_urls, instruction = prompt}
+            if params.fibo2_aspect_ratio ~= "auto" then
+                apply_str(payload, "aspect_ratio", params.fibo2_aspect_ratio)
+            end
+            apply_str(payload, "mask_url", params.fibo2_mask_url)
+            apply_num(payload, "seed", params.fibo2_seed)
+            mah.log("info", "[fal.ai] build_request: Bria Fibo 2.0 edit mode, image_count=" .. #image_urls)
+            return FAL_ENDPOINTS.fibo2, payload
+
+        elseif model == "minimax_h3" then
+            -- MiniMax H3 Image Edit: up to 16 references, preset or auto size,
+            -- JPEG/PNG/WebP output.
+            local image_urls = edit_image_urls(data_uri, extra_data_uris)
+            if #image_urls > 16 then
+                error("MiniMax H3 Image accepts at most 16 input images, but "
+                    .. #image_urls .. " were sent. Remove some from Additional Images.")
+            end
+            local payload = {image_urls = image_urls, prompt = prompt, num_images = 1}
+            apply_str(payload, "image_size", params.minimax_h3_image_size)
+            apply_str(payload, "output_format", params.minimax_h3_output_format)
+            mah.log("info", "[fal.ai] build_request: MiniMax H3 edit mode, image_count=" .. #image_urls)
+            return FAL_ENDPOINTS.minimax_h3, payload
+
+        elseif model == "kling4" then
+            -- Kling Image V4 Image-to-Image: reference images, 2K/4K/8K, single
+            -- image output.
+            local image_urls = edit_image_urls(data_uri, extra_data_uris)
+            local payload = {
+                image_urls = image_urls,
+                prompt = prompt,
+                result_type = "single",
+                num_images = 1,
+            }
+            apply_str(payload, "aspect_ratio", params.kling4_aspect_ratio)
+            apply_str(payload, "resolution", params.kling4_resolution)
+            mah.log("info", "[fal.ai] build_request: Kling Image V4 edit mode, image_count=" .. #image_urls .. ", res=" .. tostring(payload.resolution))
+            return FAL_ENDPOINTS.kling4, payload
+
+        elseif model == "flux1dev" then
             -- flux1dev takes a single image_url, supports strength / steps / guidance / acceleration.
             -- BaseImageToInput has no safety_tolerance field — the schema-side switch is enable_safety_checker.
             local payload = {
@@ -736,18 +999,6 @@ local function build_request(action_id, data_uri, params, resource_id, extra_dat
             apply_str(payload, "output_format", params.qwen3_output_format)
             mah.log("info", "[fal.ai] build_request: Qwen Image 3 edit mode, image_count=" .. #image_urls)
             return FAL_ENDPOINTS.qwen3, payload
-
-        elseif model == "mai25" or model == "mai25pro" then
-            -- MAI Image 2.5 uses one singular image_url for editing, unlike
-            -- the multi-reference image models in this action.
-            local payload = {
-                image_url = data_uri,
-                prompt = prompt,
-            }
-            apply_str(payload, "aspect_ratio", params.mai25_aspect_ratio)
-            apply_str(payload, "output_format", params.mai25_output_format)
-            mah.log("info", "[fal.ai] build_request: " .. model .. " edit mode, aspect=" .. tostring(payload.aspect_ratio))
-            return FAL_ENDPOINTS[model], payload
 
         elseif model == "ideogram_v4" then
             -- Ideogram V4 image-to-image uses one source image and exposes
@@ -1041,6 +1292,19 @@ local function build_request(action_id, data_uri, params, resource_id, extra_dat
         return FAL_ENDPOINTS.post_processing, payload
 
     elseif action_id == "vectorize" then
+        local model = params.model or "recraft"
+        if model == "recraft_pro" then
+            local payload = {image_url = data_uri}
+            apply_str(payload, "shape_stacking", params.recraft_pro_shape_stacking)
+            apply_bool(payload, "enable_safety_checker", params.recraft_pro_enable_safety_checker)
+            mah.log("info", "[fal.ai] build_request: action=vectorize, endpoint=" .. FAL_ENDPOINTS.recraft_vectorize_pro)
+            return FAL_ENDPOINTS.recraft_vectorize_pro, payload
+        elseif model == "ideogram_vector" then
+            local payload = {image_url = data_uri}
+            apply_str(payload, "mode", params.ideogram_vector_mode)
+            mah.log("info", "[fal.ai] build_request: action=vectorize, endpoint=" .. FAL_ENDPOINTS.ideogram_vector)
+            return FAL_ENDPOINTS.ideogram_vector, payload
+        end
         mah.log("info", "[fal.ai] build_request: action=vectorize, endpoint=" .. FAL_ENDPOINTS.vectorize)
         return FAL_ENDPOINTS.vectorize, {image_url = data_uri}
 
@@ -1454,7 +1718,7 @@ local OUTPUT_MODE_PARAM = {
 
 -- The Generate form's aspect-ratio control mapped onto the `image_size` enum used
 -- by the text-to-image models that have no aspect_ratio field at all. 3:2 and 2:3
--- have no exact member, so they take the closest landscape / portrait size.
+-- have no exact member in the standard fal enum, so they take the closest preset.
 local GENERATE_IMAGE_SIZE = {
     ["1:1"]  = "square_hd",
     ["16:9"] = "landscape_16_9",
@@ -1465,7 +1729,18 @@ local GENERATE_IMAGE_SIZE = {
     ["2:3"]  = "portrait_4_3",
 }
 
-local RESOLUTION_RANK = {["0.5K"] = 1, ["1K"] = 2, ["2K"] = 3, ["4K"] = 4}
+-- Microsoft MAI-Image-2.7 declares explicit 3:2 / 2:3 presets too.
+local GENERATE_MAI27_IMAGE_SIZE = {
+    ["1:1"]  = "square_hd",
+    ["16:9"] = "landscape_16_9",
+    ["4:3"]  = "landscape_4_3",
+    ["3:2"]  = "landscape_3_2",
+    ["9:16"] = "portrait_16_9",
+    ["3:4"]  = "portrait_4_3",
+    ["2:3"]  = "portrait_3_2",
+}
+
+local RESOLUTION_RANK = {["0.5K"] = 1, ["1K"] = 2, ["2K"] = 3, ["4K"] = 4, ["8K"] = 5}
 
 local function optional_choice(value, omitted)
     if value == omitted or value == "" then return nil end
@@ -1529,133 +1804,53 @@ local GENERATE_SEEDREAM_LITE_IMAGE_SIZES = {
     auto_2K = true, auto_3K = true, auto_4K = true,
 }
 
--- Text-to-image models offered by the Generate page. The page renders one shared
--- form (prompt / resolution / aspect ratio / safety tolerance), but the schemas
--- behind it diverge: some models have no aspect_ratio and size their output with
--- an image_size enum, some have no resolution or a differently-cased one, and the
--- safety switch is a string tolerance on one model and a boolean on another. Each
--- entry therefore owns its endpoint and maps the shared controls onto its own
--- schema — a field the schema does not declare is never sent.
+-- Text-to-image models offered by the Generate page. The page renders a shared
+-- form whose controls dynamically filter to the selected model's `fields`, and
+-- each entry owns its endpoint and maps the shared controls onto its live
+-- fal.ai schema — a field the schema does not declare is never sent.
 --
--- Order matters: the first entry is the form's default selection.
+-- Order matters: the first entry is the form's default selection, and `group`
+-- organizes the dropdown into `<optgroup>`s.
+local GENERATE_MODEL_GROUPS = {
+    "Latest Flagships",
+    "Style & Design",
+    "Previous Generation",
+}
+
 local GENERATE_MODELS = {
+    -- Latest Flagships
     {
-        id = "nanobanana2", label = "Nano Banana 2",
-        info = "Google's quality-focused all-rounder: strong prompt reasoning, typography, optional web grounding, and 0.5K-4K output.",
-        endpoint = FAL_ENDPOINTS.nanobanana2_generate,
+        id = "nanobanana3", label = "Nano Banana 3 (Google)", group = "Latest Flagships",
+        info = "Google's latest flagship: 1K-8K output, transparent backgrounds, thinking levels (minimal/medium/high), optional web & image search grounding, and strong typography.",
+        endpoint = FAL_ENDPOINTS.nanobanana3_generate,
+        fields = {"resolution", "aspect_ratio", "safety_tolerance", "output_format", "background", "seed", "thinking_level", "system_prompt", "enable_web_search", "enable_image_search"},
         build = function(o)
-            return {
-                prompt = o.prompt,
-                aspect_ratio = o.aspect_ratio,
-                resolution = o.resolution,
-                safety_tolerance = o.safety_tolerance,
-                output_format = o.output_format,
-                seed = o.seed,
-                thinking_level = optional_choice(o.thinking_level, "off"),
-                system_prompt = optional_choice(o.system_prompt, ""),
-                enable_web_search = o.enable_web_search,
-            }
-        end,
-    },
-    {
-        id = "nanobanana21", label = "Nano Banana 2.1",
-        info = "Google's update to Nano Banana 2 with better character consistency, 1K-4K output, web grounding, and thinking that cannot be turned off (Off sends minimal).",
-        endpoint = FAL_ENDPOINTS.nanobanana21_generate,
-        build = function(o)
-            -- No 0.5K tier, and thinking is minimal|medium|high: the form's
-            -- "off" maps to the lowest level the schema has.
+            local format = o.output_format
+            if o.background == "transparent" and format == "jpeg" then format = "png" end
             local thinking = o.thinking_level
-            if thinking ~= "minimal" and thinking ~= "high" then thinking = "minimal" end
+            if thinking ~= "minimal" and thinking ~= "medium" and thinking ~= "high" then thinking = "medium" end
             return {
                 prompt = o.prompt,
                 aspect_ratio = o.aspect_ratio,
-                resolution = nearest_resolution(o.resolution, {"1K", "2K", "4K"}),
+                resolution = nearest_resolution(o.resolution, {"1K", "2K", "4K", "8K"}),
                 safety_tolerance = o.safety_tolerance,
-                output_format = o.output_format,
+                output_format = format,
+                background = o.background,
                 seed = o.seed,
                 thinking_level = thinking,
                 system_prompt = optional_choice(o.system_prompt, ""),
                 enable_web_search = o.enable_web_search,
+                enable_image_search = o.enable_image_search,
+                limit_generations = true,
             }
         end,
     },
     {
-        id = "nanobananapro", label = "Nano Banana Pro",
-        info = "Google's high-fidelity model for complex composition and typography. Supports 1K-4K, but not the newer thinking-level control.",
-        endpoint = FAL_ENDPOINTS.nanobananapro_generate,
+        id = "flux31", label = "FLUX 3.1 (Black Forest Labs)", group = "Latest Flagships",
+        info = "Black Forest Labs' latest high-precision model with 1K-4K output, optional prompt expansion, and a five-level safety tolerance. No seed control.",
+        endpoint = FAL_ENDPOINTS.flux31_generate,
+        fields = {"resolution", "aspect_ratio", "safety_tolerance", "output_format", "enable_prompt_expansion"},
         build = function(o)
-            -- Same family as Nano Banana 2, but its resolution enum has no 0.5K.
-            return {
-                prompt = o.prompt,
-                aspect_ratio = o.aspect_ratio,
-                resolution = nearest_resolution(o.resolution, {"1K", "2K", "4K"}),
-                safety_tolerance = o.safety_tolerance,
-                output_format = o.output_format,
-                seed = o.seed,
-                system_prompt = optional_choice(o.system_prompt, ""),
-                enable_web_search = o.enable_web_search,
-            }
-        end,
-    },
-    {
-        id = "nanobanana_lite", label = "Nano Banana 2 Lite",
-        info = "Google's speed/cost-focused model. Sub-2-second target latency, optional thinking, and no explicit resolution control.",
-        endpoint = FAL_ENDPOINTS.nanobanana_lite_generate,
-        build = function(o)
-            return {
-                prompt = o.prompt,
-                aspect_ratio = o.aspect_ratio,
-                safety_tolerance = o.safety_tolerance,
-                output_format = o.output_format,
-                seed = o.seed,
-                thinking_level = optional_choice(o.thinking_level, "off"),
-                system_prompt = optional_choice(o.system_prompt, ""),
-            }
-        end,
-    },
-    {
-        id = "gptimage25_flare", label = "GPT Image 2.5 Flare",
-        info = "OpenAI's newest fast image model. Supports automatic or preset sizing, six quality tiers, transparency, and JPEG/WebP compression.",
-        endpoint = FAL_ENDPOINTS.gptimage25_flare_generate,
-        build = function(o)
-            local format = o.output_format
-            if o.background == "transparent" and format == "jpeg" then format = "png" end
-            local compression = (format == "jpeg" or format == "webp") and o.output_compression or nil
-            return {
-                prompt = o.prompt,
-                image_size = GENERATE_IMAGE_SIZE[o.aspect_ratio] or "auto",
-                quality = o.quality,
-                background = o.background,
-                output_format = format,
-                output_compression = compression,
-            }
-        end,
-    },
-    {
-        id = "gptimage25_sunburst", label = "GPT Image 2.5 Sunburst",
-        info = "OpenAI's newest high-quality image model. It shares GPT Image 2.5's sizing, quality, background, and compression controls.",
-        endpoint = FAL_ENDPOINTS.gptimage25_sunburst_generate,
-        build = function(o)
-            local format = o.output_format
-            if o.background == "transparent" and format == "jpeg" then format = "png" end
-            local compression = (format == "jpeg" or format == "webp") and o.output_compression or nil
-            return {
-                prompt = o.prompt,
-                image_size = GENERATE_IMAGE_SIZE[o.aspect_ratio] or "auto",
-                quality = o.quality,
-                background = o.background,
-                output_format = format,
-                output_compression = compression,
-            }
-        end,
-    },
-    {
-        id = "flux3", label = "FLUX 3",
-        info = "Black Forest Labs' newest model, with native 2K and 4K output, optional prompt expansion, and a five-level safety tolerance. It has no seed; 4K can take several minutes.",
-        endpoint = FAL_ENDPOINTS.flux3_generate,
-        build = function(o)
-            -- safety_tolerance is an integer 0-4 here: the form's 1-6 shifts
-            -- down by one, with 5 and 6 both landing on the most permissive 4.
             local safety = math.min((tonumber(o.safety_tolerance) or 3) - 1, 4)
             return {
                 prompt = o.prompt,
@@ -1668,116 +1863,230 @@ local GENERATE_MODELS = {
         end,
     },
     {
-        id = "flux3klein", label = "FLUX.3 Klein",
-        info = "The small open-weights FLUX 3: fast and inexpensive, with prompt expansion, seed, a safety checker, and WebP output.",
-        endpoint = FAL_ENDPOINTS.flux3klein_generate,
+        id = "flux31_fast", label = "FLUX 3.1 Fast (Black Forest Labs)", group = "Latest Flagships",
+        info = "Fast, lower-cost FLUX 3.1 variant with the same 1K-4K resolution, prompt expansion, and five-level safety tolerance.",
+        endpoint = FAL_ENDPOINTS.flux31_fast_generate,
+        fields = {"resolution", "aspect_ratio", "safety_tolerance", "output_format", "enable_prompt_expansion"},
         build = function(o)
+            local safety = math.min((tonumber(o.safety_tolerance) or 3) - 1, 4)
             return {
                 prompt = o.prompt,
-                image_size = GENERATE_IMAGE_SIZE[o.aspect_ratio] or "square_hd",
+                aspect_ratio = o.aspect_ratio,
+                resolution = nearest_resolution(o.resolution, {"1K", "2K", "4K"}):lower(),
                 enable_prompt_expansion = o.enable_prompt_expansion,
-                seed = o.seed,
-                num_images = 1,
-                enable_safety_checker = o.enable_safety_checker,
-                output_format = o.output_format,
-            }
-        end,
-    },
-    {
-        id = "krea3", label = "Krea 3",
-        info = "Krea's newest model, aimed at aesthetic, photographic results. Output is about 1 MP and billed per megapixel; it has seed and safety-checker controls.",
-        endpoint = FAL_ENDPOINTS.krea3_generate,
-        build = function(o)
-            return {
-                prompt = o.prompt,
-                image_size = GENERATE_IMAGE_SIZE[o.aspect_ratio] or "square_hd",
-                seed = o.seed,
-                enable_safety_checker = o.enable_safety_checker,
+                safety_tolerance = safety,
                 output_format = jpeg_or_png(o.output_format),
             }
         end,
     },
     {
-        id = "qwen3", label = "Qwen Image 3",
-        info = "Alibaba's current image model with prompt expansion, negative prompts, safety control, and model-native output-size presets.",
-        endpoint = FAL_ENDPOINTS.qwen3_generate,
+        id = "gptimage26_sunburst", label = "GPT Image 2.6 Sunburst (OpenAI)", group = "Latest Flagships",
+        info = "OpenAI's latest high-quality model. Adds independent reasoning effort alongside six quality tiers, transparency, compression, and safety checking.",
+        endpoint = FAL_ENDPOINTS.gptimage26_sunburst_generate,
+        fields = {"aspect_ratio", "quality", "reasoning_effort", "background", "output_format", "output_compression", "enable_safety_checker"},
         build = function(o)
-            if o.negative_prompt and #o.negative_prompt > 500 then
-                error("Qwen Image 3 negative prompts are limited to 500 characters.")
+            local format = o.output_format
+            if o.background == "transparent" and format == "jpeg" then format = "png" end
+            local compression = (format == "jpeg" or format == "webp") and o.output_compression or nil
+            local quality = ({auto = true, low = true, medium = true, high = true, xhigh = true, max = true})[o.quality] and o.quality or "high"
+            return {
+                prompt = o.prompt,
+                image_size = GENERATE_IMAGE_SIZE[o.aspect_ratio] or "auto",
+                quality = quality,
+                reasoning_effort = o.reasoning_effort,
+                background = o.background,
+                output_format = format,
+                output_compression = compression,
+                enable_safety_checker = o.enable_safety_checker,
+            }
+        end,
+    },
+    {
+        id = "gptimage26_flare", label = "GPT Image 2.6 Flare (OpenAI)", group = "Latest Flagships",
+        info = "OpenAI's latest fast image model. Shares GPT Image 2.6's reasoning effort, six quality tiers, transparency, compression, and safety checker.",
+        endpoint = FAL_ENDPOINTS.gptimage26_flare_generate,
+        fields = {"aspect_ratio", "quality", "reasoning_effort", "background", "output_format", "output_compression", "enable_safety_checker"},
+        build = function(o)
+            local format = o.output_format
+            if o.background == "transparent" and format == "jpeg" then format = "png" end
+            local compression = (format == "jpeg" or format == "webp") and o.output_compression or nil
+            local quality = ({auto = true, low = true, medium = true, high = true, xhigh = true, max = true})[o.quality] and o.quality or "high"
+            return {
+                prompt = o.prompt,
+                image_size = GENERATE_IMAGE_SIZE[o.aspect_ratio] or "auto",
+                quality = quality,
+                reasoning_effort = o.reasoning_effort,
+                background = o.background,
+                output_format = format,
+                output_compression = compression,
+                enable_safety_checker = o.enable_safety_checker,
+            }
+        end,
+    },
+    {
+        id = "seedream55", label = "Seedream 5.5 (ByteDance)", group = "Latest Flagships",
+        info = "ByteDance's latest Seedream flagship with strong layout and typography, optional transparent PNG backgrounds, and built-in safety checking.",
+        endpoint = FAL_ENDPOINTS.seedream55_generate,
+        fields = {"aspect_ratio", "background", "output_format", "enable_safety_checker"},
+        build = function(o)
+            local format = jpeg_or_png(o.output_format)
+            if o.background == "transparent" then format = "png" end
+            return {
+                prompt = o.prompt,
+                image_size = GENERATE_IMAGE_SIZE[o.aspect_ratio] or "auto_2K",
+                background = o.background,
+                output_format = format,
+                enable_safety_checker = o.enable_safety_checker,
+                watermark = false,
+            }
+        end,
+    },
+    {
+        id = "muse2", label = "Muse Image 2 (Meta)", group = "Latest Flagships",
+        info = "Meta's latest image model, strong at fine detail, text, charts, and arbitrary aspect ratios with fast, low-cost output.",
+        endpoint = FAL_ENDPOINTS.muse2_generate,
+        fields = {"aspect_ratio", "output_format"},
+        build = function(o)
+            return {
+                prompt = o.prompt,
+                aspect_ratio = o.aspect_ratio,
+                output_format = o.output_format,
+            }
+        end,
+    },
+    {
+        id = "ideogram_v46", label = "Ideogram 4.6 (Ideogram)", group = "Latest Flagships",
+        info = "Ideogram's latest typography and design model with four quality tiers (very low to high), optional transparency, prompt expansion, and seed.",
+        endpoint = FAL_ENDPOINTS.ideogram_v46_generate,
+        extension = "",
+        fields = {"aspect_ratio", "quality", "background", "enable_prompt_expansion", "seed", "enable_safety_checker"},
+        build = function(o)
+            local quality_map = {very_low = "very_low", low = "low", medium = "medium", high = "high", xhigh = "high", max = "high", auto = "medium"}
+            local bg = (o.background == "transparent" or o.background == "opaque") and o.background or nil
+            return {
+                prompt = o.prompt,
+                image_size = GENERATE_IMAGE_SIZE[o.aspect_ratio] or "auto",
+                quality = quality_map[o.quality] or "medium",
+                background = bg,
+                enable_prompt_expansion = o.enable_prompt_expansion,
+                seed = o.seed,
+                num_images = 1,
+                enable_safety_checker = o.enable_safety_checker,
+            }
+        end,
+    },
+    {
+        id = "mai27", label = "MAI-Image-2.7 (Microsoft)", group = "Latest Flagships",
+        info = "Microsoft's latest general-purpose image model with 1K/2K presets (including 3:2), transparent background support, and JPEG/PNG/WebP output.",
+        endpoint = FAL_ENDPOINTS.mai27_generate,
+        fields = {"resolution", "aspect_ratio", "background", "output_format"},
+        build = function(o)
+            local bg = o.background == "transparent" and "transparent" or "opaque"
+            local format = o.output_format
+            if bg == "transparent" and format == "jpeg" then format = "png" end
+            return {
+                prompt = o.prompt,
+                image_size = GENERATE_MAI27_IMAGE_SIZE[o.aspect_ratio] or "square_hd",
+                resolution = nearest_resolution(o.resolution, {"1K", "2K"}),
+                background = bg,
+                output_format = format,
+            }
+        end,
+    },
+    {
+        id = "mai27_flash", label = "MAI-Image-2.7 Flash (Microsoft)", group = "Latest Flagships",
+        info = "Microsoft's fast, lower-cost MAI-Image-2.7 variant with 1K/2K presets, transparent backgrounds, and JPEG/PNG/WebP output.",
+        endpoint = FAL_ENDPOINTS.mai27_flash_generate,
+        fields = {"resolution", "aspect_ratio", "background", "output_format"},
+        build = function(o)
+            local bg = o.background == "transparent" and "transparent" or "opaque"
+            local format = o.output_format
+            if bg == "transparent" and format == "jpeg" then format = "png" end
+            return {
+                prompt = o.prompt,
+                image_size = GENERATE_MAI27_IMAGE_SIZE[o.aspect_ratio] or "square_hd",
+                resolution = nearest_resolution(o.resolution, {"1K", "2K"}),
+                background = bg,
+                output_format = format,
+            }
+        end,
+    },
+    {
+        id = "fibo2", label = "Bria Fibo 2.0 (Bria)", group = "Latest Flagships",
+        info = "Bria's commercially safe licensed-data model with 1K/2K output, optional photographic style presets, and deterministic seed (defaults to 5555).",
+        endpoint = FAL_ENDPOINTS.fibo2_generate,
+        extension = "",
+        fields = {"resolution", "aspect_ratio", "fibo2_style", "seed"},
+        build = function(o)
+            return {
+                prompt = o.prompt,
+                aspect_ratio = o.aspect_ratio,
+                resolution = nearest_resolution(o.resolution, {"1K", "2K"}),
+                style = optional_choice(o.fibo2_style, ""),
+                seed = o.seed or 5555,
+            }
+        end,
+    },
+    {
+        id = "minimax_h3", label = "MiniMax H3 Image (MiniMax)", group = "Latest Flagships",
+        info = "MiniMax's high-resolution model (up to 20 MP) with prompt expansion and JPEG/PNG/WebP output.",
+        endpoint = FAL_ENDPOINTS.minimax_h3_generate,
+        fields = {"aspect_ratio", "enable_prompt_expansion", "output_format"},
+        build = function(o)
+            return {
+                prompt = o.prompt,
+                image_size = GENERATE_IMAGE_SIZE[o.aspect_ratio] or "square_hd",
+                enable_prompt_expansion = o.enable_prompt_expansion,
+                output_format = o.output_format,
+                num_images = 1,
+            }
+        end,
+    },
+    {
+        id = "kling4", label = "Kling Image V4 (Kling)", group = "Latest Flagships",
+        info = "Kling's latest text-to-image model supporting native 2K, 4K, and 8K output.",
+        endpoint = FAL_ENDPOINTS.kling4_generate,
+        extension = "",
+        fields = {"resolution", "aspect_ratio"},
+        build = function(o)
+            return {
+                prompt = o.prompt,
+                aspect_ratio = o.aspect_ratio,
+                resolution = nearest_resolution(o.resolution, {"2K", "4K", "8K"}),
+                result_type = "single",
+                num_images = 1,
+            }
+        end,
+    },
+
+    -- Style & Design
+    {
+        id = "recraft_v41_flash", label = "Recraft V4.1 Flash V2 (Recraft)", group = "Style & Design",
+        info = "Recraft's fast latest text-to-image model with preferred hex color palettes, background color control, and safety checking.",
+        endpoint = FAL_ENDPOINTS.recraft_v41_flash_generate,
+        extension = "webp",
+        fields = {"aspect_ratio", "recraft_colors", "recraft_background_color", "enable_safety_checker"},
+        build = function(o)
+            local colors = parse_hex_colors(o.recraft_colors)
+            local background_color = parse_hex_color(o.recraft_background_color)
+            if o.recraft_background_color ~= nil and o.recraft_background_color ~= "" and not background_color then
+                error("Recraft background color must be a six-digit hex value, such as #ffffff.")
             end
             return {
                 prompt = o.prompt,
                 image_size = GENERATE_IMAGE_SIZE[o.aspect_ratio] or "square_hd",
-                negative_prompt = optional_choice(o.negative_prompt, ""),
-                enable_prompt_expansion = o.enable_prompt_expansion,
-                seed = o.seed,
                 enable_safety_checker = o.enable_safety_checker,
-                output_format = o.output_format,
+                colors = #colors > 0 and colors or nil,
+                background_color = background_color,
             }
         end,
     },
     {
-        id = "seedream5lite", label = "Seedream 5.0 Lite",
-        info = "ByteDance's faster Seedream variant. It supports 2K/3K/4K automatic sizing, up to 10 edit references, and built-in safety checking.",
-        endpoint = FAL_ENDPOINTS.seedream5lite_generate,
-        extension = "png",
-        build = function(o)
-            local image_size = GENERATE_SEEDREAM_LITE_IMAGE_SIZES[o.seedream_lite_image_size]
-                and o.seedream_lite_image_size or "auto_2K"
-            return {
-                prompt = o.prompt,
-                image_size = image_size,
-                num_images = 1,
-                max_images = 1,
-                enable_safety_checker = o.enable_safety_checker,
-            }
-        end,
-    },
-    {
-        id = "mai25", label = "MAI Image 2.5",
-        info = "Microsoft's current general-purpose image model with explicit aspect-ratio and output-format controls.",
-        endpoint = FAL_ENDPOINTS.mai25_generate,
-        build = function(o)
-            return {
-                prompt = o.prompt,
-                aspect_ratio = o.aspect_ratio,
-                output_format = o.output_format,
-            }
-        end,
-    },
-    {
-        id = "mai25pro", label = "MAI Image 2.5 Pro",
-        info = "Microsoft's higher-fidelity MAI model with explicit aspect-ratio and output-format controls.",
-        endpoint = FAL_ENDPOINTS.mai25pro_generate,
-        build = function(o)
-            return {
-                prompt = o.prompt,
-                aspect_ratio = o.aspect_ratio,
-                output_format = o.output_format,
-            }
-        end,
-    },
-    {
-        id = "ideogram_v4", label = "Ideogram V4 Instant",
-        info = "Ideogram's fast current model for typography and layouts, with optional prompt expansion and safety checking.",
-        endpoint = FAL_ENDPOINTS.ideogram_v4_generate,
-        build = function(o)
-            return {
-                prompt = o.prompt,
-                image_size = GENERATE_IMAGE_SIZE[o.aspect_ratio] or "square_hd",
-                expansion_model = o.expansion_model,
-                num_images = 1,
-                seed = o.seed,
-                enable_safety_checker = o.enable_safety_checker,
-                output_format = jpeg_or_png(o.output_format),
-            }
-        end,
-    },
-    {
-        id = "recraft_v4_style", label = "Recraft V4 Style",
-        info = "Recraft's current style-aware model. Use a saved style ID when you need consistent brand or illustration treatment.",
+        id = "recraft_v4_style", label = "Recraft V4 Style (Recraft)", group = "Style & Design",
+        info = "Recraft's style-aware model. Use a saved style ID or up to 10 style reference URLs for consistent brand or illustration treatment.",
         endpoint = FAL_ENDPOINTS.recraft_v4_style_generate,
         extension = "webp",
+        fields = {"aspect_ratio", "style_id", "style_match", "style_reference_urls", "recraft_colors", "recraft_background_color", "enable_safety_checker"},
         build = function(o)
             local reference_image_urls = split_urls(o.style_reference_urls)
             local colors = parse_hex_colors(o.recraft_colors)
@@ -1801,10 +2110,11 @@ local GENERATE_MODELS = {
         end,
     },
     {
-        id = "recraft_v4_style_pro", label = "Recraft V4 Style Pro",
-        info = "Recraft's higher-quality style-aware model. Use a saved style ID or one to ten style reference URLs for consistent brand or illustration treatment.",
+        id = "recraft_v4_style_pro", label = "Recraft V4 Style Pro (Recraft)", group = "Style & Design",
+        info = "Recraft's higher-quality style-aware model. Use a saved style ID or 1-10 style reference URLs for consistent brand or illustration treatment.",
         endpoint = FAL_ENDPOINTS.recraft_v4_style_pro_generate,
         extension = "webp",
+        fields = {"aspect_ratio", "style_id", "style_match", "style_reference_urls", "recraft_colors", "recraft_background_color", "enable_safety_checker"},
         build = function(o)
             local reference_image_urls = split_urls(o.style_reference_urls)
             local colors = parse_hex_colors(o.recraft_colors)
@@ -1828,9 +2138,25 @@ local GENERATE_MODELS = {
         end,
     },
     {
-        id = "krea2_style", label = "Krea 2 Turbo Style",
-        info = "Krea 2's fast style-reference model. Requires one to three public reference-image URLs and supports speed, style strength, seed, and safety controls.",
+        id = "krea3", label = "Krea 3 (Krea)", group = "Style & Design",
+        info = "Krea's aesthetic photographic model (~1 MP, billed per megapixel) with seed and safety-checker controls.",
+        endpoint = FAL_ENDPOINTS.krea3_generate,
+        fields = {"aspect_ratio", "seed", "output_format", "enable_safety_checker"},
+        build = function(o)
+            return {
+                prompt = o.prompt,
+                image_size = GENERATE_IMAGE_SIZE[o.aspect_ratio] or "square_hd",
+                seed = o.seed,
+                enable_safety_checker = o.enable_safety_checker,
+                output_format = jpeg_or_png(o.output_format),
+            }
+        end,
+    },
+    {
+        id = "krea2_style", label = "Krea 2 Turbo Style (Krea)", group = "Style & Design",
+        info = "Krea 2's fast style-reference model. Requires 1-3 public reference-image URLs and supports speed, style strength, seed, and safety controls.",
         endpoint = FAL_ENDPOINTS.krea2_style_generate,
+        fields = {"aspect_ratio", "style_reference_urls", "style_scale", "acceleration", "seed", "output_format", "enable_safety_checker"},
         build = function(o)
             local reference_image_urls = split_urls(o.style_reference_urls)
             if #reference_image_urls < 1 or #reference_image_urls > 3 then
@@ -1851,12 +2177,201 @@ local GENERATE_MODELS = {
         end,
     },
     {
-        id = "gptimage2", label = "GPT Image 2",
-        info = "OpenAI's detail and typography specialist. Quality changes both detail and cost; transparent background works with PNG or WebP.",
-        endpoint = FAL_ENDPOINTS.gptimage2_generate,
+        id = "qwen3", label = "Qwen Image 3 (Alibaba)", group = "Style & Design",
+        info = "Alibaba's image model with prompt expansion, negative prompts (up to 500 chars), seed, and safety control.",
+        endpoint = FAL_ENDPOINTS.qwen3_generate,
+        fields = {"aspect_ratio", "negative_prompt", "enable_prompt_expansion", "seed", "output_format", "enable_safety_checker"},
         build = function(o)
-            -- No aspect_ratio, resolution or safety_tolerance in this schema;
-            -- `quality` (default high) is the detail/cost dial.
+            if o.negative_prompt and #o.negative_prompt > 500 then
+                error("Qwen Image 3 negative prompts are limited to 500 characters.")
+            end
+            return {
+                prompt = o.prompt,
+                image_size = GENERATE_IMAGE_SIZE[o.aspect_ratio] or "square_hd",
+                negative_prompt = optional_choice(o.negative_prompt, ""),
+                enable_prompt_expansion = o.enable_prompt_expansion,
+                seed = o.seed,
+                enable_safety_checker = o.enable_safety_checker,
+                output_format = o.output_format,
+            }
+        end,
+    },
+    {
+        id = "grok2", label = "Grok Imagine Image 2.0 (xAI)", group = "Style & Design",
+        info = "xAI's aesthetic image model. Offers 1K/2K and low/medium quality; no seed or safety-tolerance field.",
+        endpoint = FAL_ENDPOINTS.grok2_generate,
+        fields = {"resolution", "aspect_ratio", "quality", "output_format"},
+        build = function(o)
+            return {
+                prompt = o.prompt,
+                aspect_ratio = o.aspect_ratio,
+                resolution = nearest_resolution(o.resolution, {"1K", "2K"}):lower(),
+                quality = (o.quality == "low" or o.quality == "very_low") and "low" or "medium",
+                output_format = o.output_format,
+            }
+        end,
+    },
+
+    -- Previous Generation
+    {
+        id = "nanobanana21", label = "Nano Banana 2.1 (Google)", group = "Previous Generation",
+        info = "Google's update to Nano Banana 2 with better character consistency, 1K-4K output, web grounding, and minimal/medium/high thinking.",
+        endpoint = FAL_ENDPOINTS.nanobanana21_generate,
+        fields = {"resolution", "aspect_ratio", "safety_tolerance", "output_format", "seed", "thinking_level", "system_prompt", "enable_web_search"},
+        build = function(o)
+            local thinking = o.thinking_level
+            if thinking ~= "minimal" and thinking ~= "medium" and thinking ~= "high" then thinking = "minimal" end
+            return {
+                prompt = o.prompt,
+                aspect_ratio = o.aspect_ratio,
+                resolution = nearest_resolution(o.resolution, {"1K", "2K", "4K"}),
+                safety_tolerance = o.safety_tolerance,
+                output_format = o.output_format,
+                seed = o.seed,
+                thinking_level = thinking,
+                system_prompt = optional_choice(o.system_prompt, ""),
+                enable_web_search = o.enable_web_search,
+            }
+        end,
+    },
+    {
+        id = "nanobanana2", label = "Nano Banana 2 (Google)", group = "Previous Generation",
+        info = "Google's previous all-rounder: strong prompt reasoning, typography, optional web grounding, and 0.5K-4K output.",
+        endpoint = FAL_ENDPOINTS.nanobanana2_generate,
+        fields = {"resolution", "aspect_ratio", "safety_tolerance", "output_format", "seed", "thinking_level", "system_prompt", "enable_web_search"},
+        build = function(o)
+            local thinking = o.thinking_level
+            if thinking == "medium" then thinking = "minimal" end
+            return {
+                prompt = o.prompt,
+                aspect_ratio = o.aspect_ratio,
+                resolution = nearest_resolution(o.resolution, {"0.5K", "1K", "2K", "4K"}),
+                safety_tolerance = o.safety_tolerance,
+                output_format = o.output_format,
+                seed = o.seed,
+                thinking_level = optional_choice(thinking, "off"),
+                system_prompt = optional_choice(o.system_prompt, ""),
+                enable_web_search = o.enable_web_search,
+            }
+        end,
+    },
+    {
+        id = "nanobananapro", label = "Nano Banana Pro (Google)", group = "Previous Generation",
+        info = "Google's previous high-fidelity model for complex composition and typography (1K-4K, web search, no thinking-level control).",
+        endpoint = FAL_ENDPOINTS.nanobananapro_generate,
+        fields = {"resolution", "aspect_ratio", "safety_tolerance", "output_format", "seed", "system_prompt", "enable_web_search"},
+        build = function(o)
+            return {
+                prompt = o.prompt,
+                aspect_ratio = o.aspect_ratio,
+                resolution = nearest_resolution(o.resolution, {"1K", "2K", "4K"}),
+                safety_tolerance = o.safety_tolerance,
+                output_format = o.output_format,
+                seed = o.seed,
+                system_prompt = optional_choice(o.system_prompt, ""),
+                enable_web_search = o.enable_web_search,
+            }
+        end,
+    },
+    {
+        id = "nanobanana_lite", label = "Nano Banana 2 Lite (Google)", group = "Previous Generation",
+        info = "Google's speed/cost-focused model. Sub-2-second target latency, optional thinking, and automatic resolution.",
+        endpoint = FAL_ENDPOINTS.nanobanana_lite_generate,
+        fields = {"aspect_ratio", "safety_tolerance", "output_format", "seed", "thinking_level", "system_prompt"},
+        build = function(o)
+            local thinking = o.thinking_level
+            if thinking == "medium" then thinking = "minimal" end
+            return {
+                prompt = o.prompt,
+                aspect_ratio = o.aspect_ratio,
+                safety_tolerance = o.safety_tolerance,
+                output_format = o.output_format,
+                seed = o.seed,
+                thinking_level = optional_choice(thinking, "off"),
+                system_prompt = optional_choice(o.system_prompt, ""),
+            }
+        end,
+    },
+    {
+        id = "flux3", label = "FLUX 3 (Black Forest Labs)", group = "Previous Generation",
+        info = "Black Forest Labs' FLUX 3 model with native 1K-4K output, optional prompt expansion, and five-level safety tolerance. No seed.",
+        endpoint = FAL_ENDPOINTS.flux3_generate,
+        fields = {"resolution", "aspect_ratio", "safety_tolerance", "output_format", "enable_prompt_expansion"},
+        build = function(o)
+            local safety = math.min((tonumber(o.safety_tolerance) or 3) - 1, 4)
+            return {
+                prompt = o.prompt,
+                aspect_ratio = o.aspect_ratio,
+                resolution = nearest_resolution(o.resolution, {"1K", "2K", "4K"}):lower(),
+                enable_prompt_expansion = o.enable_prompt_expansion,
+                safety_tolerance = safety,
+                output_format = jpeg_or_png(o.output_format),
+            }
+        end,
+    },
+    {
+        id = "flux3klein", label = "FLUX.3 Klein (Black Forest Labs)", group = "Previous Generation",
+        info = "The small open-weights FLUX 3: fast and inexpensive, with prompt expansion, seed, safety checker, and WebP output.",
+        endpoint = FAL_ENDPOINTS.flux3klein_generate,
+        fields = {"aspect_ratio", "enable_prompt_expansion", "seed", "output_format", "enable_safety_checker"},
+        build = function(o)
+            return {
+                prompt = o.prompt,
+                image_size = GENERATE_IMAGE_SIZE[o.aspect_ratio] or "square_hd",
+                enable_prompt_expansion = o.enable_prompt_expansion,
+                seed = o.seed,
+                num_images = 1,
+                enable_safety_checker = o.enable_safety_checker,
+                output_format = o.output_format,
+            }
+        end,
+    },
+    {
+        id = "gptimage25_sunburst", label = "GPT Image 2.5 Sunburst (OpenAI)", group = "Previous Generation",
+        info = "OpenAI's previous high-quality GPT Image 2.5 model with six quality tiers, transparency, and JPEG/WebP compression.",
+        endpoint = FAL_ENDPOINTS.gptimage25_sunburst_generate,
+        fields = {"aspect_ratio", "quality", "background", "output_format", "output_compression"},
+        build = function(o)
+            local format = o.output_format
+            if o.background == "transparent" and format == "jpeg" then format = "png" end
+            local compression = (format == "jpeg" or format == "webp") and o.output_compression or nil
+            local quality = ({auto = true, low = true, medium = true, high = true, xhigh = true, max = true})[o.quality] and o.quality or "high"
+            return {
+                prompt = o.prompt,
+                image_size = GENERATE_IMAGE_SIZE[o.aspect_ratio] or "auto",
+                quality = quality,
+                background = o.background,
+                output_format = format,
+                output_compression = compression,
+            }
+        end,
+    },
+    {
+        id = "gptimage25_flare", label = "GPT Image 2.5 Flare (OpenAI)", group = "Previous Generation",
+        info = "OpenAI's previous fast GPT Image 2.5 model with six quality tiers, transparency, and JPEG/WebP compression.",
+        endpoint = FAL_ENDPOINTS.gptimage25_flare_generate,
+        fields = {"aspect_ratio", "quality", "background", "output_format", "output_compression"},
+        build = function(o)
+            local format = o.output_format
+            if o.background == "transparent" and format == "jpeg" then format = "png" end
+            local compression = (format == "jpeg" or format == "webp") and o.output_compression or nil
+            local quality = ({auto = true, low = true, medium = true, high = true, xhigh = true, max = true})[o.quality] and o.quality or "high"
+            return {
+                prompt = o.prompt,
+                image_size = GENERATE_IMAGE_SIZE[o.aspect_ratio] or "auto",
+                quality = quality,
+                background = o.background,
+                output_format = format,
+                output_compression = compression,
+            }
+        end,
+    },
+    {
+        id = "gptimage2", label = "GPT Image 2 (OpenAI)", group = "Previous Generation",
+        info = "OpenAI's GPT Image 2 specialist for detail and typography. Quality drives detail and cost; transparent background works with PNG or WebP.",
+        endpoint = FAL_ENDPOINTS.gptimage2_generate,
+        fields = {"aspect_ratio", "quality", "background", "output_format"},
+        build = function(o)
             local format = o.output_format
             if o.background == "transparent" and format == "jpeg" then format = "png" end
             return {
@@ -1869,12 +2384,11 @@ local GENERATE_MODELS = {
         end,
     },
     {
-        id = "seedream5", label = "Seedream 5.0 Pro",
-        info = "ByteDance's layout- and typography-focused flagship, with strong prompt understanding across dense compositions and 14 languages.",
+        id = "seedream5", label = "Seedream 5.0 Pro (ByteDance)", group = "Previous Generation",
+        info = "ByteDance's previous Seedream flagship for dense compositions and 14 languages.",
         endpoint = FAL_ENDPOINTS.seedream5_generate,
+        fields = {"aspect_ratio", "safety_tolerance", "output_format"},
         build = function(o)
-            -- Safety here is a boolean, not a tolerance: treat only the form's two
-            -- strictest settings as "leave the checker on".
             return {
                 prompt = o.prompt,
                 image_size = GENERATE_IMAGE_SIZE[o.aspect_ratio] or "auto_2K",
@@ -1884,24 +2398,45 @@ local GENERATE_MODELS = {
         end,
     },
     {
-        id = "grok2", label = "Grok Imagine Image 2.0",
-        info = "xAI's aesthetic image model. Offers 1K/2K and low/medium quality; it has no seed or safety-tolerance field.",
-        endpoint = FAL_ENDPOINTS.grok2_generate,
+        id = "seedream5lite", label = "Seedream 5.0 Lite (ByteDance)", group = "Previous Generation",
+        info = "ByteDance's fast Seedream 5.0 variant with 2K/3K/4K automatic sizing and PNG output.",
+        endpoint = FAL_ENDPOINTS.seedream5lite_generate,
+        extension = "png",
+        fields = {"seedream_lite_image_size", "enable_safety_checker"},
         build = function(o)
-            -- Lowercase resolution enum capped at 2k, and no safety_tolerance.
+            local image_size = GENERATE_SEEDREAM_LITE_IMAGE_SIZES[o.seedream_lite_image_size]
+                and o.seedream_lite_image_size or "auto_2K"
             return {
                 prompt = o.prompt,
-                aspect_ratio = o.aspect_ratio,
-                resolution = nearest_resolution(o.resolution, {"1K", "2K"}):lower(),
-                quality = o.quality == "low" and "low" or "medium",
-                output_format = o.output_format,
+                image_size = image_size,
+                num_images = 1,
+                max_images = 1,
+                enable_safety_checker = o.enable_safety_checker,
             }
         end,
     },
     {
-        id = "muse", label = "Meta Muse Image",
-        info = "Meta's newest image model, tuned for faithful instructions and fine detail such as text, plots, and QR codes. Resolution is automatic.",
+        id = "ideogram_v4", label = "Ideogram V4 Instant (Ideogram)", group = "Previous Generation",
+        info = "Ideogram's fast V4 model for typography and layouts, with optional prompt expansion and safety checking.",
+        endpoint = FAL_ENDPOINTS.ideogram_v4_generate,
+        fields = {"aspect_ratio", "expansion_model", "seed", "output_format", "enable_safety_checker"},
+        build = function(o)
+            return {
+                prompt = o.prompt,
+                image_size = GENERATE_IMAGE_SIZE[o.aspect_ratio] or "square_hd",
+                expansion_model = o.expansion_model,
+                num_images = 1,
+                seed = o.seed,
+                enable_safety_checker = o.enable_safety_checker,
+                output_format = jpeg_or_png(o.output_format),
+            }
+        end,
+    },
+    {
+        id = "muse", label = "Meta Muse Image (Meta)", group = "Previous Generation",
+        info = "Meta's previous image model for faithful instructions and fine detail such as text and plots. Automatic resolution.",
         endpoint = FAL_ENDPOINTS.muse_generate,
+        fields = {"aspect_ratio", "output_format"},
         build = function(o)
             return {
                 prompt = o.prompt,
@@ -1911,12 +2446,11 @@ local GENERATE_MODELS = {
         end,
     },
     {
-        id = "fibo15", label = "Bria Fibo Gen 1.5",
-        info = "Commercially safe generation trained on licensed data, with accurate typography and optional style presets. Choose 1MP or 4MP via Resolution. A blank seed uses Fibo's deterministic default, 5555, rather than a random seed.",
+        id = "fibo15", label = "Bria Fibo Gen 1.5 (Bria)", group = "Previous Generation",
+        info = "Commercially safe generation trained on licensed data, with 1MP/4MP resolution and style presets. Blank seed defaults to 5555.",
         endpoint = FAL_ENDPOINTS.fibo15_generate,
-        -- Fibo exposes no output-format input. Avoid inventing an extension for
-        -- the endpoint's native response format when naming the resource.
         extension = "",
+        fields = {"resolution", "aspect_ratio", "style_preset", "seed"},
         build = function(o)
             return {
                 prompt = o.prompt,
@@ -1938,19 +2472,24 @@ local GENERATE_ASPECT_RATIOS = {
     ["1:1"] = true, ["16:9"] = true, ["9:16"] = true, ["4:3"] = true,
     ["3:4"] = true, ["3:2"] = true, ["2:3"] = true,
 }
-local GENERATE_RESOLUTIONS = {["0.5K"] = true, ["1K"] = true, ["2K"] = true, ["4K"] = true}
+local GENERATE_RESOLUTIONS = {["0.5K"] = true, ["1K"] = true, ["2K"] = true, ["4K"] = true, ["8K"] = true}
 local GENERATE_SAFETY = {
     ["1"] = true, ["2"] = true, ["3"] = true,
     ["4"] = true, ["5"] = true, ["6"] = true,
 }
 local GENERATE_OUTPUT_FORMATS = {jpeg = true, png = true, webp = true}
-local GENERATE_QUALITY = {auto = true, low = true, medium = true, high = true, xhigh = true, max = true}
+local GENERATE_QUALITY = {auto = true, very_low = true, low = true, medium = true, high = true, xhigh = true, max = true}
+local GENERATE_REASONING_EFFORT = {low = true, medium = true, high = true}
 local GENERATE_EXPANSION_MODEL = {None = true, Medium = true}
 local GENERATE_STYLE_MATCH = {precise = true, flexible = true}
 local GENERATE_ACCELERATION = {none = true, low = true, regular = true, high = true}
 local GENERATE_BACKGROUND = {auto = true, transparent = true, opaque = true}
-local GENERATE_THINKING = {off = true, minimal = true, high = true}
+local GENERATE_THINKING = {off = true, minimal = true, medium = true, high = true}
 local GENERATE_STYLE_PRESETS = {["No Style"] = true, Photoreal = true}
+local GENERATE_FIBO2_STYLES = {
+    [""] = true, ["Kodak Film"] = true, ["Hard Flash"] = true,
+    ["Hazy Dreamy"] = true, ["Rough Realism"] = true,
+}
 
 local function one_of(value, allowed, fallback)
     if value ~= nil and allowed[value] then return value end
@@ -1965,16 +2504,33 @@ local function generate_model_by_id(id)
     return GENERATE_MODELS[1]
 end
 
-local function generate_model_options()
-    local html = ""
+local function generate_model_options(selected_id)
+    local by_group = {}
+    for _, g in ipairs(GENERATE_MODEL_GROUPS) do
+        by_group[g] = {}
+    end
     for _, m in ipairs(GENERATE_MODELS) do
-        html = html .. '<option value="' .. m.id .. '">' .. html_escape(m.label) .. '</option>'
+        local g = m.group or GENERATE_MODEL_GROUPS[1]
+        if not by_group[g] then by_group[g] = {} end
+        by_group[g][#by_group[g] + 1] = m
+    end
+    local html = ""
+    for _, g in ipairs(GENERATE_MODEL_GROUPS) do
+        local list = by_group[g]
+        if list and #list > 0 then
+            html = html .. '<optgroup label="' .. html_escape(g) .. '">'
+            for _, m in ipairs(list) do
+                local sel = (selected_id ~= nil and selected_id == m.id) and ' selected' or ''
+                html = html .. '<option value="' .. m.id .. '"' .. sel .. '>' .. html_escape(m.label) .. '</option>'
+            end
+            html = html .. '</optgroup>'
+        end
     end
     return html
 end
 
 local function generate_model_guide()
-    local html = '<details class="text-sm text-gray-600"><summary class="cursor-pointer font-medium">Model guide</summary><ul class="mt-2 space-y-2">'
+    local html = '<details class="text-sm text-gray-600"><summary class="cursor-pointer font-medium">Compare all models</summary><ul class="mt-2 space-y-2">'
     for _, m in ipairs(GENERATE_MODELS) do
         html = html .. '<li><strong>' .. html_escape(m.label) .. ':</strong> '
             .. html_escape(m.info) .. '</li>'
@@ -1982,31 +2538,46 @@ local function generate_model_guide()
     return html .. '</ul></details>'
 end
 
-local function generate_form()
-    return '<form method="POST" class="space-y-4 max-w-lg">'
+local function generate_form(selected_model)
+    local active_spec = generate_model_by_id(selected_model)
+    local fields_map = {}
+    local info_map = {}
+    for _, m in ipairs(GENERATE_MODELS) do
+        fields_map[m.id] = m.fields or {}
+        info_map[m.id] = m.info or ""
+    end
+    local xdata = "{ model: " .. mah.json.encode(active_spec.id)
+        .. ", fields: " .. mah.json.encode(fields_map)
+        .. ", info: " .. mah.json.encode(info_map)
+        .. ", has(f) { const list = this.fields[this.model]; return !list || list.indexOf(f) !== -1; } }"
+
+    return '<form method="POST" class="space-y-4 max-w-lg" x-data="' .. html_escape(xdata) .. '">'
         .. '<div><label class="block font-medium mb-1" for="prompt">Prompt</label>'
         .. '<textarea id="prompt" name="prompt" required class="w-full border rounded p-2" rows="3" '
         .. 'placeholder="Describe the image you want to generate..."></textarea></div>'
         .. '<div><label class="block font-medium mb-1" for="model">Model</label>'
-        .. '<select id="model" name="model" class="w-full border rounded p-2">'
-        .. generate_model_options()
-        .. '</select><p class="text-xs text-gray-500 mt-1">Each model receives only the controls supported by its live fal.ai schema.</p></div>'
+        .. '<select id="model" name="model" x-model="model" class="w-full border rounded p-2">'
+        .. generate_model_options(selected_model)
+        .. '</select>'
+        .. '<div class="mt-2 rounded border border-stone-200 bg-stone-50 p-3 text-sm text-stone-700" role="note" x-text="info[model]">'
+        .. html_escape(active_spec.info) .. '</div></div>'
         .. generate_model_guide()
-        .. '<div><label class="block font-medium mb-1" for="resolution">Resolution</label>'
+        .. '<div x-show="has(\'resolution\')"><label class="block font-medium mb-1" for="resolution">Resolution</label>'
         .. '<select id="resolution" name="resolution" class="w-full border rounded p-2">'
         .. '<option value="0.5K">0.5K</option>'
         .. '<option value="1K" selected>1K</option>'
         .. '<option value="2K">2K</option>'
         .. '<option value="4K">4K</option>'
-        .. '</select><p class="text-xs text-gray-500 mt-1">Unsupported sizes are mapped to the nearest model-native size; models with automatic sizing ignore this.</p></div>'
-        .. '<div><label class="block font-medium mb-1" for="seedream_lite_image_size">Seedream 5.0 Lite Image Size</label>'
+        .. '<option value="8K">8K</option>'
+        .. '</select><p class="text-xs text-gray-500 mt-1">Mapped to the nearest tier supported by the selected model (8K on Nano Banana 3 &amp; Kling V4; 1K/2K on MAI 2.7, Grok 2, and Fibo 2.0; 1MP/4MP on Fibo 1.5).</p></div>'
+        .. '<div x-show="has(\'seedream_lite_image_size\')"><label class="block font-medium mb-1" for="seedream_lite_image_size">Seedream 5.0 Lite Image Size</label>'
         .. '<select id="seedream_lite_image_size" name="seedream_lite_image_size" class="w-full border rounded p-2">'
         .. '<option value="auto_2K" selected>Auto 2K</option><option value="auto_3K">Auto 3K</option><option value="auto_4K">Auto 4K</option>'
         .. '<option value="square_hd">Square HD</option><option value="square">Square</option>'
         .. '<option value="portrait_4_3">Portrait 4:3</option><option value="portrait_16_9">Portrait 16:9</option>'
         .. '<option value="landscape_4_3">Landscape 4:3</option><option value="landscape_16_9">Landscape 16:9</option>'
-        .. '</select><p class="text-xs text-gray-500 mt-1">Seedream 5.0 Lite only; its native size control is separate from the shared resolution/aspect fields.</p></div>'
-        .. '<div><label class="block font-medium mb-1" for="aspect_ratio">Aspect Ratio</label>'
+        .. '</select><p class="text-xs text-gray-500 mt-1">Native size control for Seedream 5.0 Lite.</p></div>'
+        .. '<div x-show="has(\'aspect_ratio\')"><label class="block font-medium mb-1" for="aspect_ratio">Aspect Ratio</label>'
         .. '<select id="aspect_ratio" name="aspect_ratio" class="w-full border rounded p-2">'
         .. '<option value="1:1" selected>1:1</option>'
         .. '<option value="16:9">16:9</option>'
@@ -2016,12 +2587,29 @@ local function generate_form()
         .. '<option value="3:2">3:2</option>'
         .. '<option value="2:3">2:3</option>'
         .. '</select><p class="text-xs text-gray-500 mt-1">Controls output shape. Models that use image-size presets receive the closest matching preset.</p></div>'
-        -- Options "1"–"6" cover the Nano Banana string safety_tolerance enums;
-        -- FLUX 3 shifts them onto its integer 0-4 scale.
-        -- Models without that field either ignore
-        -- this control (GPT Image 2, Grok Imagine 2.0) or derive their boolean
-        -- safety switch from it (Seedream 5.0 Pro) — see GENERATE_MODELS.
-        .. '<div><label class="block font-medium mb-1" for="safety_tolerance">Safety Tolerance</label>'
+        .. '<div x-show="has(\'quality\')"><label class="block font-medium mb-1" for="quality">Quality</label>'
+        .. '<select id="quality" name="quality" class="w-full border rounded p-2">'
+        .. '<option value="auto">Auto</option><option value="very_low">Very Low</option><option value="low">Low</option><option value="medium">Medium</option><option value="high" selected>High</option>'
+        .. '<option value="xhigh">XHigh</option><option value="max">Max</option>'
+        .. '</select><p class="text-xs text-gray-500 mt-1">GPT Image 2.5/2.6 support auto through max; Ideogram 4.6 supports very low through high; GPT Image 2 supports auto through high; Grok uses low/medium.</p></div>'
+        .. '<div x-show="has(\'reasoning_effort\')"><label class="block font-medium mb-1" for="reasoning_effort">Reasoning Effort</label>'
+        .. '<select id="reasoning_effort" name="reasoning_effort" class="w-full border rounded p-2">'
+        .. '<option value="low">Low</option><option value="medium">Medium</option><option value="high" selected>High</option>'
+        .. '</select><p class="text-xs text-gray-500 mt-1">Controls how much GPT Image 2.6 plans before rendering, independent of Quality.</p></div>'
+        .. '<div x-show="has(\'background\')"><label class="block font-medium mb-1" for="background">Background</label>'
+        .. '<select id="background" name="background" class="w-full border rounded p-2">'
+        .. '<option value="auto" selected>Auto</option><option value="opaque">Opaque</option><option value="transparent">Transparent</option>'
+        .. '</select><p class="text-xs text-gray-500 mt-1">Choose Transparent for an alpha channel (JPEG is automatically switched to PNG when transparent).</p></div>'
+        .. '<div x-show="has(\'output_format\')"><label class="block font-medium mb-1" for="output_format">Output Format</label>'
+        .. '<select id="output_format" name="output_format" class="w-full border rounded p-2">'
+        .. '<option value="jpeg" selected>JPEG (small, no transparency)</option>'
+        .. '<option value="png">PNG (lossless / transparency)</option>'
+        .. '<option value="webp">WebP (small / transparency)</option>'
+        .. '</select><p class="text-xs text-gray-500 mt-1">Models without WebP support (FLUX 3/3.1, Seedream, Ideogram V4, Krea) map WebP to JPEG.</p></div>'
+        .. '<div x-show="has(\'output_compression\')"><label class="block font-medium mb-1" for="output_compression">Output Compression (optional)</label>'
+        .. '<input id="output_compression" name="output_compression" type="number" min="0" max="100" step="1" class="w-full border rounded p-2" '
+        .. 'placeholder="Model default"><p class="text-xs text-gray-500 mt-1">JPEG/WebP quality from 0 (most compressed) to 100.</p></div>'
+        .. '<div x-show="has(\'safety_tolerance\')"><label class="block font-medium mb-1" for="safety_tolerance">Safety Tolerance</label>'
         .. '<select id="safety_tolerance" name="safety_tolerance" class="w-full border rounded p-2">'
         .. '<option value="1">1 (strictest)</option>'
         .. '<option value="2">2</option>'
@@ -2029,82 +2617,68 @@ local function generate_form()
         .. '<option value="4">4</option>'
         .. '<option value="5">5</option>'
         .. '<option value="6" selected>6 (most permissive)</option>'
-        .. '</select><p class="text-xs text-gray-500 mt-1">1 blocks the most content; 6 is most permissive. FLUX 3 receives one level lower on its 0-4 scale. Ignored by models without a tolerance field.</p></div>'
-        .. '<div><label class="block font-medium mb-1" for="output_format">Output Format</label>'
-        .. '<select id="output_format" name="output_format" class="w-full border rounded p-2">'
-        .. '<option value="jpeg" selected>JPEG (small, no transparency)</option>'
-        .. '<option value="png">PNG (lossless / transparency)</option>'
-        .. '<option value="webp">WebP (small / transparency)</option>'
-        .. '</select><p class="text-xs text-gray-500 mt-1">Seedream, Fibo, FLUX 3, and Krea do not support WebP; Seedream, FLUX 3, and Krea fall back to JPEG, and Recraft chooses its native WebP output.</p></div>'
-        .. '<div><label class="block font-medium mb-1" for="output_compression">Output Compression (optional)</label>'
-        .. '<input id="output_compression" name="output_compression" type="number" min="0" max="100" step="1" class="w-full border rounded p-2" '
-        .. 'placeholder="Model default"><p class="text-xs text-gray-500 mt-1">GPT Image 2.5 only; JPEG/WebP quality from 0 (most compressed) to 100.</p></div>'
-        .. '<div><label class="block font-medium mb-1" for="seed">Seed (optional)</label>'
-        .. '<input id="seed" name="seed" type="number" step="1" class="w-full border rounded p-2" '
-        .. 'placeholder="Model default"><p class="text-xs text-gray-500 mt-1">Reuses the model\'s random starting point where supported. Fibo defaults to deterministic seed 5555; other models may choose randomly.</p></div>'
-        .. '<div><label class="block font-medium mb-1" for="quality">Quality</label>'
-        .. '<select id="quality" name="quality" class="w-full border rounded p-2">'
-        .. '<option value="auto">Auto</option><option value="low">Low</option>'
-        .. '<option value="medium">Medium</option><option value="high" selected>High</option>'
-        .. '<option value="xhigh">XHigh</option><option value="max">Max</option>'
-        .. '</select><p class="text-xs text-gray-500 mt-1">GPT Image 2.5 supports all six tiers; GPT Image 2 supports auto/low/medium/high; Grok maps auto/high/xhigh/max to its maximum.</p></div>'
-        .. '<div><label class="block font-medium mb-1" for="background">Background</label>'
-        .. '<select id="background" name="background" class="w-full border rounded p-2">'
-        .. '<option value="auto" selected>Auto</option><option value="opaque">Opaque</option>'
-        .. '<option value="transparent">Transparent</option>'
-        .. '</select><p class="text-xs text-gray-500 mt-1">GPT Image 2 only. Choose PNG or WebP when requesting transparency.</p></div>'
-        .. '<div><label class="block font-medium mb-1" for="thinking_level">Thinking Level</label>'
-        .. '<select id="thinking_level" name="thinking_level" class="w-full border rounded p-2">'
-        .. '<option value="off" selected>Off</option><option value="minimal">Minimal</option>'
-        .. '<option value="high">High</option>'
-        .. '</select><p class="text-xs text-gray-500 mt-1">Nano Banana 2, 2.1, and Lite only. More thinking can improve complex instructions, with extra latency/cost. Nano Banana 2.1 cannot turn thinking off, so Off sends minimal.</p></div>'
-        .. '<div><label class="block font-medium mb-1" for="system_prompt">System Prompt (optional)</label>'
-        .. '<textarea id="system_prompt" name="system_prompt" class="w-full border rounded p-2" rows="2" '
-        .. 'placeholder="Persistent style or behavior instruction"></textarea><p class="text-xs text-gray-500 mt-1">Nano Banana family only; steers the model separately from the image prompt.</p></div>'
-        .. '<div><label class="block font-medium mb-1" for="negative_prompt">Negative Prompt (optional)</label>'
-        .. '<textarea id="negative_prompt" name="negative_prompt" class="w-full border rounded p-2" rows="2" '
-        .. 'placeholder="What should the image avoid?"></textarea><p class="text-xs text-gray-500 mt-1">Qwen Image 3 only.</p></div>'
-        .. '<div><label class="block font-medium mb-1" for="enable_prompt_expansion">Prompt Expansion</label>'
-        .. '<select id="enable_prompt_expansion" name="enable_prompt_expansion" class="w-full border rounded p-2">'
-        .. '<option value="true" selected>Enabled</option><option value="false">Disabled</option>'
-        .. '</select><p class="text-xs text-gray-500 mt-1">Qwen Image 3, FLUX 3, and FLUX.3 Klein. Expands short prompts into richer instructions.</p></div>'
-        .. '<div><label class="block font-medium mb-1" for="expansion_model">Ideogram Expansion Model</label>'
-        .. '<select id="expansion_model" name="expansion_model" class="w-full border rounded p-2">'
-        .. '<option value="Medium" selected>Medium</option><option value="None">None</option>'
-        .. '</select><p class="text-xs text-gray-500 mt-1">Ideogram V4 Instant only. Medium expands prompts for richer detail.</p></div>'
-        .. '<div><label class="block font-medium mb-1" for="enable_safety_checker">Safety Checker</label>'
+        .. '</select><p class="text-xs text-gray-500 mt-1">1 blocks the most content; 6 is most permissive. FLUX 3/3.1 shift this onto their 0-4 scale.</p></div>'
+        .. '<div x-show="has(\'enable_safety_checker\')"><label class="block font-medium mb-1" for="enable_safety_checker">Safety Checker</label>'
         .. '<select id="enable_safety_checker" name="enable_safety_checker" class="w-full border rounded p-2">'
         .. '<option value="true" selected>Enabled</option><option value="false">Disabled</option>'
-        .. '</select><p class="text-xs text-gray-500 mt-1">Qwen Image 3, Ideogram V4, Recraft V4 Style, FLUX.3 Klein, and Krea 3. Your account may still enforce moderation.</p></div>'
-        .. '<div><label class="inline-flex items-center gap-2"><input type="checkbox" name="enable_web_search" value="true">'
-        .. '<span class="font-medium">Enable Web Search</span></label><p class="text-xs text-gray-500 mt-1">Nano Banana 2, 2.1, and Pro only. Grounds time-sensitive prompts in current web information and may add cost.</p></div>'
-        .. '<div><label class="block font-medium mb-1" for="style_preset">Style Preset</label>'
+        .. '</select><p class="text-xs text-gray-500 mt-1">Your fal.ai account may still enforce moderation when disabled.</p></div>'
+        .. '<div x-show="has(\'seed\')"><label class="block font-medium mb-1" for="seed">Seed (optional)</label>'
+        .. '<input id="seed" name="seed" type="number" step="1" class="w-full border rounded p-2" '
+        .. 'placeholder="Model default"><p class="text-xs text-gray-500 mt-1">Reuses the random starting point for reproducible results (Fibo defaults to 5555).</p></div>'
+        .. '<div x-show="has(\'thinking_level\')"><label class="block font-medium mb-1" for="thinking_level">Thinking Level</label>'
+        .. '<select id="thinking_level" name="thinking_level" class="w-full border rounded p-2">'
+        .. '<option value="off">Off</option><option value="minimal">Minimal</option><option value="medium" selected>Medium</option><option value="high">High</option>'
+        .. '</select><p class="text-xs text-gray-500 mt-1">More thinking can improve complex compositions with extra latency/cost. Nano Banana 3 and 2.1 cannot turn thinking off (Off maps to medium/minimal).</p></div>'
+        .. '<div x-show="has(\'system_prompt\')"><label class="block font-medium mb-1" for="system_prompt">System Prompt (optional)</label>'
+        .. '<textarea id="system_prompt" name="system_prompt" class="w-full border rounded p-2" rows="2" '
+        .. 'placeholder="Persistent style or behavior instruction"></textarea><p class="text-xs text-gray-500 mt-1">Steers the model separately from the image prompt.</p></div>'
+        .. '<div x-show="has(\'enable_web_search\')"><label class="inline-flex items-center gap-2"><input type="checkbox" name="enable_web_search" value="true">'
+        .. '<span class="font-medium">Enable Web Search</span></label><p class="text-xs text-gray-500 mt-1">Grounds time-sensitive prompts in current web information and may add cost.</p></div>'
+        .. '<div x-show="has(\'enable_image_search\')"><label class="inline-flex items-center gap-2"><input type="checkbox" name="enable_image_search" value="true">'
+        .. '<span class="font-medium">Enable Image Search</span></label><p class="text-xs text-gray-500 mt-1">Nano Banana 3: enables Google Image Search grounding alongside or instead of web search.</p></div>'
+        .. '<div x-show="has(\'negative_prompt\')"><label class="block font-medium mb-1" for="negative_prompt">Negative Prompt (optional)</label>'
+        .. '<textarea id="negative_prompt" name="negative_prompt" class="w-full border rounded p-2" rows="2" '
+        .. 'placeholder="What should the image avoid?"></textarea><p class="text-xs text-gray-500 mt-1">Up to 500 characters for Qwen Image 3.</p></div>'
+        .. '<div x-show="has(\'enable_prompt_expansion\')"><label class="block font-medium mb-1" for="enable_prompt_expansion">Prompt Expansion</label>'
+        .. '<select id="enable_prompt_expansion" name="enable_prompt_expansion" class="w-full border rounded p-2">'
+        .. '<option value="true" selected>Enabled</option><option value="false">Disabled</option>'
+        .. '</select><p class="text-xs text-gray-500 mt-1">Expands short prompts into richer instructions.</p></div>'
+        .. '<div x-show="has(\'expansion_model\')"><label class="block font-medium mb-1" for="expansion_model">Ideogram Expansion Model</label>'
+        .. '<select id="expansion_model" name="expansion_model" class="w-full border rounded p-2">'
+        .. '<option value="Medium" selected>Medium</option><option value="None">None</option>'
+        .. '</select><p class="text-xs text-gray-500 mt-1">Medium expands prompts for richer detail.</p></div>'
+        .. '<div x-show="has(\'fibo2_style\')"><label class="block font-medium mb-1" for="fibo2_style">Style (optional)</label>'
+        .. '<select id="fibo2_style" name="fibo2_style" class="w-full border rounded p-2">'
+        .. '<option value="" selected>None</option><option value="Kodak Film">Kodak Film</option><option value="Hard Flash">Hard Flash</option>'
+        .. '<option value="Hazy Dreamy">Hazy Dreamy</option><option value="Rough Realism">Rough Realism</option>'
+        .. '</select><p class="text-xs text-gray-500 mt-1">Optional visual style preset for Bria Fibo 2.0.</p></div>'
+        .. '<div x-show="has(\'style_preset\')"><label class="block font-medium mb-1" for="style_preset">Style Preset</label>'
         .. '<select id="style_preset" name="style_preset" class="w-full border rounded p-2">'
         .. '<option value="No Style" selected>No Style</option><option value="Photoreal">Photoreal</option>'
-        .. '</select><p class="text-xs text-gray-500 mt-1">Bria Fibo Gen 1.5 only.</p></div>'
-        .. '<div><label class="block font-medium mb-1" for="style_id">Recraft Style ID (optional)</label>'
+        .. '</select><p class="text-xs text-gray-500 mt-1">Bria Fibo Gen 1.5 style preset.</p></div>'
+        .. '<div x-show="has(\'style_id\')"><label class="block font-medium mb-1" for="style_id">Recraft Style ID (optional)</label>'
         .. '<input id="style_id" name="style_id" type="text" class="w-full border rounded p-2" '
-        .. 'placeholder="Your Recraft style ID"><p class="text-xs text-gray-500 mt-1">Recraft V4 Style only; create or obtain a style ID in fal.ai first.</p></div>'
-        .. '<div><label class="block font-medium mb-1" for="recraft_colors">Recraft Preferred Colors (optional)</label>'
+        .. 'placeholder="Your Recraft style ID"><p class="text-xs text-gray-500 mt-1">Create or obtain a style ID in fal.ai first.</p></div>'
+        .. '<div x-show="has(\'recraft_colors\')"><label class="block font-medium mb-1" for="recraft_colors">Recraft Preferred Colors (optional)</label>'
         .. '<input id="recraft_colors" name="recraft_colors" type="text" class="w-full border rounded p-2" '
-        .. 'placeholder="#2f80ed, #f2994a"><p class="text-xs text-gray-500 mt-1">Recraft V4 Style only. Enter one or more six-digit hex colors, separated by commas.</p></div>'
-        .. '<div><label class="block font-medium mb-1" for="recraft_background_color">Recraft Background Color (optional)</label>'
+        .. 'placeholder="#2f80ed, #f2994a"><p class="text-xs text-gray-500 mt-1">Enter one or more six-digit hex colors, separated by commas.</p></div>'
+        .. '<div x-show="has(\'recraft_background_color\')"><label class="block font-medium mb-1" for="recraft_background_color">Recraft Background Color (optional)</label>'
         .. '<input id="recraft_background_color" name="recraft_background_color" type="text" class="w-full border rounded p-2" '
-        .. 'placeholder="#ffffff"><p class="text-xs text-gray-500 mt-1">Recraft V4 Style only; use a six-digit hex color.</p></div>'
-        .. '<div><label class="block font-medium mb-1" for="style_match">Recraft Style Match (optional)</label>'
+        .. 'placeholder="#ffffff"><p class="text-xs text-gray-500 mt-1">Use a six-digit hex color.</p></div>'
+        .. '<div x-show="has(\'style_match\')"><label class="block font-medium mb-1" for="style_match">Recraft Style Match (optional)</label>'
         .. '<select id="style_match" name="style_match" class="w-full border rounded p-2">'
         .. '<option value="" selected>No override</option><option value="precise">Precise</option><option value="flexible">Flexible</option>'
-        .. '</select><p class="text-xs text-gray-500 mt-1">Recraft V4 Style only, when using a style ID or reference style.</p></div>'
-        .. '<div><label class="block font-medium mb-1" for="style_reference_urls">Style Reference URLs (optional)</label>'
+        .. '</select><p class="text-xs text-gray-500 mt-1">Applies when using a style ID or style references.</p></div>'
+        .. '<div x-show="has(\'style_reference_urls\')"><label class="block font-medium mb-1" for="style_reference_urls">Style Reference URLs (optional)</label>'
         .. '<textarea id="style_reference_urls" name="style_reference_urls" class="w-full border rounded p-2" rows="2" '
         .. 'placeholder="https://.../style.png, https://.../style-2.png"></textarea><p class="text-xs text-gray-500 mt-1">Recraft V4 Style accepts up to 10; Krea 2 Turbo Style requires 1–3 public image URLs. Separate URLs with commas or spaces.</p></div>'
-        .. '<div><label class="block font-medium mb-1" for="acceleration">Acceleration</label>'
+        .. '<div x-show="has(\'acceleration\')"><label class="block font-medium mb-1" for="acceleration">Acceleration</label>'
         .. '<select id="acceleration" name="acceleration" class="w-full border rounded p-2">'
         .. '<option value="none" selected>None</option><option value="low">Low</option><option value="regular">Regular</option><option value="high">High</option>'
-        .. '</select><p class="text-xs text-gray-500 mt-1">Krea 2 Turbo Style only; unsupported levels are reduced to the nearest supported option.</p></div>'
-        .. '<div><label class="block font-medium mb-1" for="style_scale">Krea Style Scale</label>'
+        .. '</select><p class="text-xs text-gray-500 mt-1">Krea 2 Turbo Style speed tier; unsupported levels fall back cleanly.</p></div>'
+        .. '<div x-show="has(\'style_scale\')"><label class="block font-medium mb-1" for="style_scale">Krea Style Scale</label>'
         .. '<input id="style_scale" name="style_scale" type="number" min="0" step="0.05" value="1" class="w-full border rounded p-2">'
-        .. '<p class="text-xs text-gray-500 mt-1">Krea 2 Turbo Style only. Higher values follow the reference style more strongly.</p></div>'
+        .. '<p class="text-xs text-gray-500 mt-1">Higher values follow the reference style more strongly.</p></div>'
         .. '<button type="submit" class="bg-blue-600 text-white px-6 py-2 rounded hover:bg-blue-700">Generate</button>'
         .. '</form>'
 end
@@ -2125,6 +2699,10 @@ function init()
         params = {
             {name = "model", type = "select", label = "Model", default = "ddcolor",
                 options = {"ddcolor", "topaz_colorize"},
+                option_labels = {
+                    ddcolor = "DDColor — fast photo colorization",
+                    topaz_colorize = "Topaz Colorize — archival colorization",
+                },
                 description = "DDColor is the fast photographic default; Topaz Colorize is a newer professional colorization pass."},
             {name = "model_info_ddcolor", type = "info", label = "DDColor — fast photo colorization",
                 description = "Designed for black-and-white photographs. It has no tuning controls and returns a colorized raster image.",
@@ -2154,6 +2732,10 @@ function init()
         params = {
             {name = "model", type = "select", label = "Adjustment", default = "adjust_v2",
                 options = {"adjust_v2", "white_balance"},
+                option_labels = {
+                    adjust_v2 = "Topaz Adjust V2 — exposure & lighting",
+                    white_balance = "Topaz White Balance — neutralize color casts",
+                },
                 description = "Adjust V2 corrects overall exposure and lighting; White Balance removes unwanted color casts."},
             {name = "model_info_adjust_v2", type = "info", label = "Adjust V2 — exposure and lighting",
                 description = "One-click professional correction for flat, underexposed, overexposed, or unevenly lit photos. Output keeps source resolution.",
@@ -2181,11 +2763,34 @@ function init()
         filters = { content_types = IMAGE_CONTENT_TYPES },
         params = {
             {name = "model", type = "select", label = "Model", default = "clarity",
-                options = {"clarity", "crystal", "esrgan", "creative", "seedvr",
-                           "bria", "bria_creative", "recraft_crisp", "recraft_creative",
-                           "topaz", "topaz_generative",
-                           "topaz_creative", "topaz_transparent", "drct", "aura_sr"},
-                description = "Start with Topaz Precision or Bria for fidelity, SeedVR2 for degraded photos, ESRGAN for anime, or a creative model for invented detail. All options run on fal.ai and incur usage charges, including open-weight models."},
+                options = {"topaz", "bria_exact", "bria", "seedvr", "recraft_crisp", "topaz_transparent",
+                           "nanobanana3_upsample", "topaz_generative", "topaz_creative",
+                           "clarity", "crystal", "creative", "bria_creative", "recraft_creative",
+                           "esrgan", "aura_sr"},
+                option_labels = {
+                    topaz = "Topaz Precision ($0.08 / 24 MP — fidelity-first)",
+                    bria_exact = "Bria Upscale Exact ($0.08 / 24 MP — up to 8x, fidelity)",
+                    bria = "Bria Increase Resolution ($0.04/img — 2x/4x SwinIR)",
+                    seedvr = "SeedVR2 ($0.001/MP — degraded photos & value)",
+                    recraft_crisp = "Recraft Crisp ($0.004/img — simple refinement)",
+                    topaz_transparent = "Topaz Transparent ($0.08 / 24 MP — fixed 4x PNG)",
+                    nanobanana3_upsample = "Nano Banana 3 Upsample (Google — 2K/4K/8K)",
+                    topaz_generative = "Topaz Generative ($0.08 / 4–8 MP — Wonder 4 & Redefine)",
+                    topaz_creative = "Topaz Creative ($0.08 / 2 MP — Bloom 2)",
+                    clarity = "Clarity Upscaler ($0.03/MP — prompt-guided)",
+                    crystal = "Crystal Upscaler ($0.016/MP — portraits & faces)",
+                    creative = "Creative Upscaler (compute-sec — prompt-guided)",
+                    bria_creative = "Bria Creative ($0.04/img — fixed 2x)",
+                    recraft_creative = "Recraft Creative ($0.25/img — rich texture)",
+                    esrgan = "Real-ESRGAN (compute-sec — photos & anime)",
+                    aura_sr = "Aura SR (compute-sec — fast 4x artwork)",
+                },
+                option_groups = {
+                    {label = "Fidelity & Restoration", options = {"topaz", "bria_exact", "bria", "seedvr", "recraft_crisp", "topaz_transparent"}},
+                    {label = "Generative & Creative Detail", options = {"nanobanana3_upsample", "topaz_generative", "topaz_creative", "clarity", "crystal", "creative", "bria_creative", "recraft_creative"}},
+                    {label = "Fast / Classic Super-Resolution", options = {"esrgan", "aura_sr"}},
+                },
+                description = "Start with Topaz Precision or Bria Upscale Exact for fidelity, SeedVR2 for degraded photos, ESRGAN for anime, or Nano Banana 3 / Topaz Generative for rebuilt detail. All options run on fal.ai and incur usage charges, including open-weight models."},
 
             {name = "model_info_clarity", type = "info", label = "Clarity | prompt-guided reconstruction",
                 description = with_upscale_price("clarity", "Clarity AI diffusion upscaler for photos and artwork that need added texture. Flexible prompt, resemblance, and creativity controls; higher creativity may change objects or lettering. More inference steps take longer."),
@@ -2202,6 +2807,9 @@ function init()
             {name = "model_info_seedvr", type = "info", label = "SeedVR2 | restoration and value",
                 description = with_upscale_price("seedvr", "ByteDance restoration model for blurry, compressed, or degraded photos, with inexpensive MP pricing. Reconstructs texture without a prompt; inspect clean sources for unnecessary detail. Factor and target modes control size. Seamless uses a separate, higher-priced endpoint."),
                 show_when = {model = "seedvr"}},
+            {name = "model_info_bria_exact", type = "info", label = "Bria Upscale Exact | fidelity up to 8x",
+                description = with_upscale_price("bria_exact", "Bria's latest content-preserving upscaler. Preserves faces, text, and colors while recovering structure from low-resolution or compressed sources, up to 8x with optional alpha preservation and input-sharpness calibration."),
+                show_when = {model = "bria_exact"}},
             {name = "model_info_bria_precision", type = "info", label = "Bria Increase Resolution | content preservation",
                 description = with_upscale_price("bria", "Bria SwinIR upscaler for photos, products, and graphics where the original content should remain recognizable. Offers 2x or 4x, up to 8192 x 8192, with alpha and color preservation controls. Less suited to imaginative reconstruction."),
                 show_when = {model = "bria"}},
@@ -2214,11 +2822,14 @@ function init()
             {name = "model_info_recraft_creative", type = "info", label = "Recraft Creative | richer reconstruction",
                 description = with_upscale_price("recraft_creative", "Recraft upscaler for artwork and photos where added texture is desirable. Can change fine details, shapes, and faces; considerably more expensive per image than Crisp. No scale, prompt, or creativity controls. Input is converted to PNG; do not rely on preserved output transparency."),
                 show_when = {model = "recraft_creative"}},
+            {name = "model_info_nanobanana3_upsample", type = "info", label = "Nano Banana 3 Upsample | Google 2K/4K/8K",
+                description = with_upscale_price("nanobanana3_upsample", "Google's generative upsampler that preserves composition and aspect ratio while enhancing fine textures and clarity up to 8K (8K requires at least a 2K-tier source). Check faces and text for generative drift."),
+                show_when = {model = "nanobanana3_upsample"}},
             {name = "model_info_topaz", type = "info", label = "Topaz Precision | fidelity-first photo upscale",
-                description = with_upscale_price("topaz", "Topaz Labs models for keeping photos close to the original. Standard fits most photos; High Fidelity favors clean detail; Low Resolution targets small sources; CGI handles rendered art; Text Refine targets lettering. Face enhancement can still alter identity. Usually less imaginative than the Generative family."),
+                description = with_upscale_price("topaz", "Topaz Labs models for keeping photos close to the original. Standard fits most photos; High Fidelity favors clean detail; Low Resolution targets small sources; CGI handles rendered art; Text Refine targets lettering; Faces targets portraits. Face enhancement can still alter identity."),
                 show_when = {model = "topaz"}},
             {name = "model_info_topaz_generative", type = "info", label = "Topaz Generative | rebuild missing detail",
-                description = with_upscale_price("topaz_generative", "Topaz Labs Wonder models reconstruct photographic detail; Recover/Recovery target tiny sources; Redefine supports prompt guidance. Stronger restoration potential than Precision, with more risk of invented features. Check faces, text, and product details. Price depends on the selected preset."),
+                description = with_upscale_price("topaz_generative", "Topaz Labs Wonder 4/3.5/3 reconstruct photographic detail (Wonder 4 handles face recovery automatically up to 256 MP); Recover/Recovery target tiny sources; Redefine supports prompt guidance. Stronger restoration potential than Precision, with more risk of invented features. Price depends on the selected preset."),
                 show_when = {model = "topaz_generative"}},
             {name = "model_info_topaz_creative", type = "info", label = "Topaz Creative | AI artwork and texture",
                 description = with_upscale_price("topaz_creative", "Topaz Labs Bloom/Realism models for creative enhancement of AI art and textures. High creativity can substantially change details; color preservation limits palette drift. Small output-MP billing blocks make large enlargements costly."),
@@ -2226,9 +2837,6 @@ function init()
             {name = "model_info_topaz_transparent", type = "info", label = "Topaz Transparent | cutouts and logos",
                 description = with_upscale_price("topaz_transparent", "Topaz Labs alpha-preserving upscale for stickers, logos, and cutouts. Always PNG and fixed 4x in each dimension, so output pixel area is 16x the input. No tuning controls; check edges and lettering after enlargement."),
                 show_when = {model = "topaz_transparent"}},
-            {name = "model_info_drct", type = "info", label = "DRCT | compressed-photo super-resolution",
-                description = with_upscale_price("drct", "Degradation-aware super-resolution for JPEG artifacts and real-world low-resolution photos. Relatively conservative and simple, with no prompt controls. Can still oversmooth fine texture; a poor source cannot supply verifiable missing detail."),
-                show_when = {model = "drct"}},
             {name = "model_info_aura", type = "info", label = "Aura SR | fast 4x artwork enlargement",
                 description = with_upscale_price("aura_sr", "fal-hosted Aura SR GAN for efficient, fixed 4x enlargement, especially generated artwork. Checkpoint v2 reduces artifacts; overlapping tiles reduce seams but roughly double inference time. Weaker on severely degraded inputs than restoration-focused models."),
                 show_when = {model = "aura_sr"}},
@@ -2347,6 +2955,41 @@ function init()
                 description = "Use the separate seamless endpoint to reduce tiling seams. Last-known MP rate is 2.5x the regular endpoint; see model cost above.",
                 show_when = {model = "seedvr"}},
 
+            -- Bria Upscale Exact
+            {name = "bria_exact_upscale_factor", type = "number", label = "Upscale Factor",
+                default = 2, min = 1, max = 8, step = 0.25,
+                description = "Uniform width/height multiplier from 1x to 8x. Past 4x runs a second pass automatically.",
+                show_when = {model = "bria_exact"}},
+            {name = "bria_exact_input_sharpness", type = "number", label = "Input Sharpness",
+                default = 1, min = 0.1, max = 1, step = 0.05,
+                description = "Estimated real sharpness of the input (1 for crisp sources, lower for blurry or upscaled inputs).",
+                show_when = {model = "bria_exact"}},
+            {name = "bria_exact_preserve_alpha", type = "boolean", label = "Preserve Alpha Channel",
+                default = true,
+                description = "Reattach the source transparency resized to the output.",
+                show_when = {model = "bria_exact"}},
+            {name = "bria_exact_output_format", type = "select", label = "Output Format",
+                default = "auto", options = {"auto", "png", "jpeg"},
+                description = "auto keeps JPEG inputs as JPEG and returns PNG for everything else.",
+                show_when = {model = "bria_exact"}},
+            {name = "bria_exact_seed", type = "number", label = "Seed (optional)",
+                description = "Starting noise seed; seeds differ only in fine detail.",
+                show_when = {model = "bria_exact"}},
+
+            -- Nano Banana 3 Upsample
+            {name = "nanobanana3_upsample_resolution", type = "select", label = "Target Resolution",
+                default = "2K", options = {"2K", "4K", "8K"},
+                description = "Target output resolution tier. 8K requires at least a 2K-tier input image.",
+                show_when = {model = "nanobanana3_upsample"}},
+            {name = "nanobanana3_upsample_output_format", type = "select", label = "Output Format",
+                default = "png", options = {"jpeg", "png", "webp"},
+                description = "JPEG is smallest; PNG is lossless; WebP balances size and quality.",
+                show_when = {model = "nanobanana3_upsample"}},
+            {name = "nanobanana3_upsample_safety_tolerance", type = "select", label = "Safety Tolerance",
+                default = "4", options = {"1", "2", "3", "4", "5", "6"},
+                description = "1 is strictest; 6 is most permissive.",
+                show_when = {model = "nanobanana3_upsample"}},
+
             -- Bria Increase Resolution
             {name = "bria_desired_increase", type = "select", label = "Upscale Factor",
                 default = "2", options = {"2", "4"},
@@ -2374,8 +3017,8 @@ function init()
             -- Topaz Precision
             {name = "topaz_model", type = "select", label = "Topaz Model", default = "Standard V2",
                 options = {"Standard V2", "High Fidelity V3", "High Fidelity V2",
-                           "Low Resolution V2", "CGI", "Text Refine"},
-                description = "Choose by source: Standard for most photos, High Fidelity for clean detail, Low Resolution for compressed inputs, CGI for graphics, Text Refine for lettering.",
+                           "Low Resolution V2", "CGI", "Text Refine", "Faces"},
+                description = "Choose by source: Standard for most photos, High Fidelity for clean detail, Low Resolution for compressed inputs, CGI for graphics, Text Refine for lettering, Faces for portraits.",
                 show_when = {model = "topaz"}},
             {name = "topaz_upscale_factor", type = "number", label = "Upscale Factor", default = 2,
                 min = 1, max = 4, step = 0.25,
@@ -2418,10 +3061,10 @@ function init()
                 show_when = {model = "topaz"}},
 
             -- Topaz Generative
-            {name = "topaz_generative_model", type = "select", label = "Topaz Model", default = "Wonder 3.5",
-                options = {"Wonder 3.5", "Wonder 3", "Wonder 2", "Wonder", "Recover 3",
+            {name = "topaz_generative_model", type = "select", label = "Topaz Model", default = "Wonder 4",
+                options = {"Wonder 4", "Wonder 3.5", "Wonder 3", "Wonder 2", "Wonder", "Recover 3",
                            "Standard MAX", "Redefine", "Recovery V2", "Recovery"},
-                description = "Wonder 3.5 is the latest realism model; Recover/Recovery rebuild tiny sources; Redefine enables prompt controls.",
+                description = "Wonder 4 is the latest realism model (auto face recovery, up to 256 MP); Recover/Recovery rebuild tiny sources; Redefine enables prompt controls.",
                 show_when = {model = "topaz_generative"}},
             {name = "topaz_generative_upscale_factor", type = "number", label = "Upscale Factor",
                 default = 2, min = 1, max = 4, step = 0.25,
@@ -2495,12 +3138,6 @@ function init()
                 default = "jpeg", options = {"jpeg", "png"}, description = "JPEG is smaller; PNG is lossless.",
                 show_when = {model = "topaz_creative"}},
 
-            -- DRCT super-resolution: degradation-aware (handles JPEG-compressed inputs).
-            {name = "drct_upscale_factor", type = "number", label = "Upscale Factor",
-                default = 4, min = 1, max = 4, step = 1,
-                description = "Uniform width/height multiplier; degradation-aware processing is strongest at higher factors.",
-                show_when = {model = "drct"}},
-
             -- Aura SR: tile-based GAN. v2 checkpoint handles JPEG-degraded inputs better.
             {name = "aura_sr_checkpoint", type = "select", label = "Checkpoint",
                 default = "v2", options = {"v1", "v2"},
@@ -2533,8 +3170,20 @@ function init()
         params = {
             {name = "model", type = "select", label = "Model",
                 default = "photo_restoration",
-                options = {"photo_restoration", "codeformer",
-                           "nafnet_denoise", "nafnet_deblur", "topaz_restore", "topaz_denoise"},
+                options = {"photo_restoration", "topaz_restore", "topaz_denoise",
+                           "codeformer", "nafnet_denoise", "nafnet_deblur"},
+                option_labels = {
+                    photo_restoration = "Photo Restoration — combined aging, color & scratches (4K)",
+                    topaz_restore = "Topaz Restore — Recover 3 & Dust-Scratch V2",
+                    topaz_denoise = "Topaz Denoise — high-ISO & night noise",
+                    codeformer = "CodeFormer — old portraits & faces",
+                    nafnet_denoise = "NAFNet Denoise — JPEG & compression artifacts",
+                    nafnet_deblur = "NAFNet Deblur — camera shake & motion blur",
+                },
+                option_groups = {
+                    {label = "General & Archival Restoration", options = {"photo_restoration", "topaz_restore", "topaz_denoise"}},
+                    {label = "Targeted Fixes", options = {"codeformer", "nafnet_denoise", "nafnet_deblur"}},
+                },
                 description = "Choose by defect: combined aging, faces, compression/noise, blur, or Topaz professional restoration."},
 
             -- Per-model strengths/weaknesses, gated by show_when so only the
@@ -2643,15 +3292,100 @@ function init()
         params = {
             {name = "prompt", type = "text", label = "Edit Prompt", required = true,
                 description = "Describe the change precisely, including what must stay unchanged."},
-            {name = "model", type = "select", label = "Model", default = "flux2",
-                options = {"flux2", "flux2pro", "flux2max", "flux2flash", "flux2flex",
-                           "flux3", "flux3klein",
-                           "nanobanana2", "nanobanana21", "nanobananapro", "nanobanana_lite",
-                           "gptimage25_flare", "gptimage25_sunburst", "gptimage2",
-                           "qwen3", "mai25", "mai25pro", "ideogram_v4", "seedream5lite", "seedream5", "grok2",
-                           "muse", "fibo15", "krea3", "flux1dev"},
-                description = "Choose by quality, speed, reference-image support, typography, commercial provenance, and available controls."},
+            {name = "model", type = "select", label = "Model", default = "flux31_fast",
+                options = {"nanobanana3", "flux31", "flux31_fast",
+                           "gptimage26_sunburst", "gptimage26_flare",
+                           "seedream55", "muse2", "ideogram_v46",
+                           "mai27", "mai27_flash", "fibo2", "minimax_h3", "kling4",
+                           "flux3", "flux3klein", "krea3", "qwen3", "grok2",
+                           "nanobanana21", "nanobanana2", "nanobananapro", "nanobanana_lite",
+                           "gptimage25_sunburst", "gptimage25_flare", "gptimage2",
+                           "seedream5", "seedream5lite", "ideogram_v4", "muse", "fibo15",
+                           "flux2", "flux2pro", "flux2max", "flux2flash", "flux2flex", "flux1dev"},
+                option_labels = {
+                    nanobanana3 = "Nano Banana 3 (Google — up to 8K, transparency, masks)",
+                    flux31 = "FLUX 3.1 (BFL — 1K–4K, 10 refs)",
+                    flux31_fast = "FLUX 3.1 Fast (BFL — fast 1K–4K, 10 refs)",
+                    gptimage26_sunburst = "GPT Image 2.6 Sunburst (OpenAI — highest quality, 16 refs)",
+                    gptimage26_flare = "GPT Image 2.6 Flare (OpenAI — fast, 16 refs)",
+                    seedream55 = "Seedream 5.5 (ByteDance — transparency, 10 refs)",
+                    muse2 = "Muse Image 2 (Meta — custom ratio, 10 refs)",
+                    ideogram_v46 = "Ideogram 4.6 (Ideogram — precise edit & masks, 5 refs)",
+                    mai27 = "MAI-Image-2.7 (Microsoft — 1K/2K, transparency, 5 refs)",
+                    mai27_flash = "MAI-Image-2.7 Flash (Microsoft — fast, 5 refs)",
+                    fibo2 = "Bria Fibo 2.0 (Bria — licensed data, masks, 4 refs)",
+                    minimax_h3 = "MiniMax H3 Image (MiniMax — up to 20 MP, 16 refs)",
+                    kling4 = "Kling Image V4 (Kling — 2K/4K/8K)",
+                    flux3 = "FLUX 3 (BFL — 10 refs)",
+                    flux3klein = "FLUX.3 Klein (BFL — open-weights, fast, 10 refs)",
+                    krea3 = "Krea 3 (Krea — berry/jam, 8 refs)",
+                    qwen3 = "Qwen Image 3 (Alibaba — negative prompt, 3 refs)",
+                    grok2 = "Grok Imagine 2.0 (xAI — 3 refs)",
+                    nanobanana21 = "Nano Banana 2.1 (Google — 14 refs)",
+                    nanobanana2 = "Nano Banana 2 (Google — 0.5K–4K)",
+                    nanobananapro = "Nano Banana Pro (Google — 1K–4K)",
+                    nanobanana_lite = "Nano Banana Lite (Google — sub-2s)",
+                    gptimage25_sunburst = "GPT Image 2.5 Sunburst (OpenAI — 16 refs)",
+                    gptimage25_flare = "GPT Image 2.5 Flare (OpenAI — 16 refs)",
+                    gptimage2 = "GPT Image 2 (OpenAI — 16 refs)",
+                    seedream5 = "Seedream 5.0 Pro (ByteDance — 10 refs)",
+                    seedream5lite = "Seedream 5.0 Lite (ByteDance — 10 refs)",
+                    ideogram_v4 = "Ideogram V4 (Ideogram — single image)",
+                    muse = "Meta Muse (Meta — 10 refs)",
+                    fibo15 = "Bria Fibo Edit 1.5 (Bria — 4 refs)",
+                    flux2 = "FLUX.2 Turbo (BFL — 4 refs)",
+                    flux2pro = "FLUX.2 Pro (BFL)",
+                    flux2max = "FLUX.2 Max (BFL)",
+                    flux2flash = "FLUX.2 Flash (BFL — 4 refs)",
+                    flux2flex = "FLUX.2 Flex (BFL — CFG & steps)",
+                    flux1dev = "FLUX.1 Dev (BFL — single image + strength dial)",
+                },
+                option_groups = {
+                    {label = "Latest Flagships", options = {"nanobanana3", "flux31", "flux31_fast", "gptimage26_sunburst", "gptimage26_flare", "seedream55", "muse2", "ideogram_v46", "mai27", "mai27_flash", "fibo2", "minimax_h3", "kling4"}},
+                    {label = "Specialists & Open Weights", options = {"flux3klein", "krea3", "qwen3", "grok2", "nanobanana_lite", "flux1dev"}},
+                    {label = "Previous Generation", options = {"flux3", "nanobanana21", "nanobanana2", "nanobananapro", "gptimage25_sunburst", "gptimage25_flare", "gptimage2", "seedream5", "seedream5lite", "ideogram_v4", "muse", "fibo15", "flux2", "flux2pro", "flux2max", "flux2flash", "flux2flex"}},
+                },
+                description = "Choose by quality, speed, reference-image support, masks, transparency, typography, or commercial provenance."},
 
+            {name = "model_info_nanobanana3", type = "info", label = "Nano Banana 3 — Google's latest flagship editor",
+                description = "Up to 14 references, 1K-8K output, transparent backgrounds, optional PNG mask, minimal/medium/high thinking, system prompt, and web & image search grounding.",
+                show_when = {model = "nanobanana3"}},
+            {name = "model_info_flux31", type = "info", label = "FLUX 3.1 — Black Forest Labs' latest flagship editor",
+                description = "Up to 10 reference images with 1K-4K output, optional prompt expansion, and a five-level safety tolerance. No seed control.",
+                show_when = {model = "flux31"}},
+            {name = "model_info_flux31_fast", type = "info", label = "FLUX 3.1 Fast — fast default multi-reference editor",
+                description = "Black Forest Labs' fast, low-cost FLUX 3.1 editor with up to 10 references, 1K-4K output, optional prompt expansion, and a five-level safety tolerance.",
+                show_when = {model = "flux31_fast"}},
+            {name = "model_info_gptimage26_sunburst", type = "info", label = "GPT Image 2.6 Sunburst — latest high-quality OpenAI editor",
+                description = "Up to 16 reference images, mask URL, six quality tiers, independent reasoning effort, transparency, output compression, and safety checking.",
+                show_when = {model = "gptimage26_sunburst"}},
+            {name = "model_info_gptimage26_flare", type = "info", label = "GPT Image 2.6 Flare — latest fast OpenAI editor",
+                description = "Fast GPT Image 2.6 editor with the same 16-reference, mask, quality, reasoning effort, transparency, compression, and safety controls as Sunburst.",
+                show_when = {model = "gptimage26_flare"}},
+            {name = "model_info_seedream55", type = "info", label = "Seedream 5.5 — ByteDance's latest flagship editor",
+                description = "Up to 10 references, auto 1K/1.5K/2K or fixed sizes, optional transparent PNG background, and built-in safety checking.",
+                show_when = {model = "seedream55"}},
+            {name = "model_info_muse2", type = "info", label = "Muse Image 2 — Meta's latest precise editor",
+                description = "Up to 10 reference images, flexible aspect ratios, and fast low-cost JPEG/PNG/WebP output strong on text and fine detail.",
+                show_when = {model = "muse2"}},
+            {name = "model_info_ideogram_v46", type = "info", label = "Ideogram 4.6 — typography & high-precision editing",
+                description = "Primary source plus up to 4 extra references (3 with mask), regular or high edit precision (unchanged-pixel restoration), four quality tiers, transparency, and mask support.",
+                show_when = {model = "ideogram_v46"}},
+            {name = "model_info_mai27", type = "info", label = "MAI-Image-2.7 — Microsoft's latest editor",
+                description = "Up to 5 reference images, 1K/2K presets, opaque or transparent backgrounds, and JPEG/PNG/WebP output.",
+                show_when = {model = "mai27"}},
+            {name = "model_info_mai27_flash", type = "info", label = "MAI-Image-2.7 Flash — fast Microsoft editor",
+                description = "Faster, lower-cost MAI-Image-2.7 variant with the same 5-reference, 1K/2K, transparency, and format controls.",
+                show_when = {model = "mai27_flash"}},
+            {name = "model_info_fibo2", type = "info", label = "Bria Fibo 2.0 — licensed-data editing with masks",
+                description = "Trained on licensed data; accepts 1-4 ordered references (refer to them as <image_1> etc.), optional mask URL, aspect ratio, and deterministic seed.",
+                show_when = {model = "fibo2"}},
+            {name = "model_info_minimax_h3", type = "info", label = "MiniMax H3 Image — up to 20 MP multi-image editing",
+                description = "Transforms and combines up to 16 reference images with auto or preset sizes and JPEG/PNG/WebP output.",
+                show_when = {model = "minimax_h3"}},
+            {name = "model_info_kling4", type = "info", label = "Kling Image V4 — native 2K/4K/8K editing",
+                description = "Multi-reference image-to-image editing with native 2K, 4K, and 8K resolution tiers.",
+                show_when = {model = "kling4"}},
             {name = "model_info_flux2", type = "info", label = "FLUX.2 Turbo — fast multi-reference editing",
                 description = "Fast default with up to 4 reference images, prompt expansion, CFG, seed, and WebP support. Best for quick general edits.",
                 show_when = {model = "flux2"}},
@@ -2688,12 +3422,6 @@ function init()
             {name = "model_info_qwen3", type = "info", label = "Qwen Image 3 — prompt expansion and negative prompts",
                 description = "Alibaba's current editor supports up to 3 reference images, negative prompts, prompt expansion, explicit safety checking, and flexible image-size presets.",
                 show_when = {model = "qwen3"}},
-            {name = "model_info_mai25", type = "info", label = "MAI Image 2.5 — current Microsoft editing",
-                description = "A current Microsoft editor using one source image, explicit aspect ratio, and JPEG/PNG/WebP output.",
-                show_when = {model = "mai25"}},
-            {name = "model_info_mai25pro", type = "info", label = "MAI Image 2.5 Pro — higher-fidelity Microsoft editing",
-                description = "Microsoft's higher-fidelity editor using one source image, explicit aspect ratio, and JPEG/PNG/WebP output.",
-                show_when = {model = "mai25pro"}},
             {name = "model_info_ideogram_v4", type = "info", label = "Ideogram V4 — typography-focused image editing",
                 description = "Restyles one source image while preserving its core structure. Supports prompt expansion, rendering speed, acceleration, strength, sizing, and safety controls.",
                 show_when = {model = "ideogram_v4"}},
@@ -2715,6 +3443,224 @@ function init()
             {name = "model_info_flux1dev", type = "info", label = "FLUX.1 Dev — single-image strength control",
                 description = "Older but useful when you need a direct source-strength dial. Accepts only the trigger image; no additional references.",
                 show_when = {model = "flux1dev"}},
+
+            -- Nano Banana 3 Edit
+            {name = "nanobanana3_aspect_ratio", type = "select", label = "Aspect Ratio",
+                default = "auto",
+                options = {"auto", "21:9", "16:9", "3:2", "4:3", "5:4", "1:1",
+                           "4:5", "3:4", "2:3", "9:16", "4:1", "1:4", "8:1", "1:8"},
+                description = "auto lets Nano Banana 3 match the references; extreme strip ratios are supported.",
+                show_when = {model = "nanobanana3"}},
+            {name = "nanobanana3_resolution", type = "select", label = "Resolution",
+                default = "1K", options = {"1K", "2K", "4K", "8K"},
+                description = "Output tier by pixel area (8K scales significantly in cost and time).",
+                show_when = {model = "nanobanana3"}},
+            {name = "nanobanana3_background", type = "select", label = "Background",
+                default = "auto", options = {"auto", "transparent", "opaque"},
+                description = "transparent returns an alpha channel (JPEG is automatically switched to PNG).",
+                show_when = {model = "nanobanana3"}},
+            {name = "nanobanana3_output_format", type = "select", label = "Output Format",
+                default = "png", options = {"jpeg", "png", "webp"},
+                description = "PNG or WebP for transparency; JPEG is smallest.",
+                show_when = {model = "nanobanana3"}},
+            {name = "nanobanana3_safety_tolerance", type = "select", label = "Safety Tolerance",
+                default = "4", options = {"1", "2", "3", "4", "5", "6"},
+                description = "1 blocks the most content; 6 is most permissive.",
+                show_when = {model = "nanobanana3"}},
+            {name = "nanobanana3_thinking_level", type = "select", label = "Thinking Level",
+                default = "medium", options = {"minimal", "medium", "high"},
+                description = "Higher levels improve complex compositions with extra latency and token usage.",
+                show_when = {model = "nanobanana3"}},
+            {name = "nanobanana3_mask_url", type = "text", label = "Mask URL (optional)",
+                description = "Lossless binary PNG mask matching the first reference's dimensions (white edits, black keeps).",
+                show_when = {model = "nanobanana3"}},
+            {name = "nanobanana3_system_prompt", type = "text", label = "System Prompt (optional)",
+                description = "Persistent style or persona instruction, separate from the edit prompt.",
+                show_when = {model = "nanobanana3"}},
+            {name = "nanobanana3_seed", type = "number", label = "Seed (optional)",
+                description = "Reuse the random starting point for more comparable results.",
+                show_when = {model = "nanobanana3"}},
+            {name = "nanobanana3_enable_web_search", type = "boolean", label = "Enable Web Search",
+                default = false, description = "Ground time-sensitive edits in current web information; may add cost.",
+                show_when = {model = "nanobanana3"}},
+            {name = "nanobanana3_enable_image_search", type = "boolean", label = "Enable Image Search",
+                default = false, description = "Enable Google Image Search grounding alongside or instead of web search.",
+                show_when = {model = "nanobanana3"}},
+            {name = "nanobanana3_limit_generations", type = "boolean", label = "Limit Prompt-Requested Generations",
+                default = true, description = "Ignore instructions asking for multiple images so this single-result action stays predictable.",
+                show_when = {model = "nanobanana3"}},
+
+            -- FLUX 3.1 / FLUX 3.1 Fast Edit
+            {name = "flux31_aspect_ratio", type = "select", label = "Aspect Ratio",
+                default = "auto",
+                options = {"auto", "21:9", "2:1", "16:9", "3:2", "7:5", "4:3", "5:4", "1:1",
+                           "4:5", "3:4", "5:7", "2:3", "9:16", "1:2"},
+                description = "auto follows the first reference image; fixed values reshape the result.",
+                show_when = {model = {"flux31", "flux31_fast"}}},
+            {name = "flux31_resolution", type = "select", label = "Resolution",
+                default = "1k", options = {"1k", "2k", "4k"},
+                description = "Output resolution tier. Higher tiers cost more and take longer.",
+                show_when = {model = {"flux31", "flux31_fast"}}},
+            {name = "flux31_enable_prompt_expansion", type = "boolean", label = "Expand Prompt",
+                default = false, description = "Expand the prompt while preserving intent and reference roles.",
+                show_when = {model = {"flux31", "flux31_fast"}}},
+            {name = "flux31_safety_tolerance", type = "select", label = "Safety Tolerance",
+                default = "2", options = {"0", "1", "2", "3", "4"},
+                description = "0 is strictest; 4 is most permissive.",
+                show_when = {model = {"flux31", "flux31_fast"}}},
+            {name = "flux31_output_format", type = "select", label = "Output Format",
+                default = "jpeg", options = {"jpeg", "png"},
+                description = "JPEG is smaller; PNG is lossless.",
+                show_when = {model = {"flux31", "flux31_fast"}}},
+
+            -- GPT Image 2.6 Flare / Sunburst Edit
+            {name = "gptimage26_image_size", type = "select", label = "Image Size",
+                default = "auto",
+                options = {"auto", "square_hd", "square", "portrait_4_3", "portrait_16_9",
+                           "landscape_4_3", "landscape_16_9"},
+                description = "auto lets the model infer size from references; presets force a specific shape.",
+                show_when = {model = {"gptimage26_flare", "gptimage26_sunburst"}}},
+            {name = "gptimage26_quality", type = "select", label = "Quality",
+                default = "high", options = {"auto", "low", "medium", "high", "xhigh", "max"},
+                description = "Rendering quality tier; higher tiers increase detail and token usage.",
+                show_when = {model = {"gptimage26_flare", "gptimage26_sunburst"}}},
+            {name = "gptimage26_reasoning_effort", type = "select", label = "Reasoning Effort",
+                default = "high", options = {"low", "medium", "high"},
+                description = "How much the model plans before rendering, independent of Quality.",
+                show_when = {model = {"gptimage26_flare", "gptimage26_sunburst"}}},
+            {name = "gptimage26_background", type = "select", label = "Background",
+                default = "auto", options = {"auto", "transparent", "opaque"},
+                description = "transparent requires PNG or WebP (JPEG switches to PNG automatically).",
+                show_when = {model = {"gptimage26_flare", "gptimage26_sunburst"}}},
+            {name = "gptimage26_output_format", type = "select", label = "Output Format",
+                default = "png", options = {"jpeg", "png", "webp"},
+                description = "PNG or WebP for transparency; JPEG is smaller and opaque.",
+                show_when = {model = {"gptimage26_flare", "gptimage26_sunburst"}}},
+            {name = "gptimage26_output_compression", type = "number", label = "Output Compression (optional)",
+                min = 0, max = 100, step = 1,
+                description = "JPEG/WebP compression quality from 0 to 100. Leave blank for default.",
+                show_when = {model = {"gptimage26_flare", "gptimage26_sunburst"}}},
+            {name = "gptimage26_mask_url", type = "text", label = "Mask URL (optional)",
+                description = "White marks regions to edit and black marks regions to keep.",
+                show_when = {model = {"gptimage26_flare", "gptimage26_sunburst"}}},
+            {name = "gptimage26_enable_safety_checker", type = "boolean", label = "Safety Checker",
+                default = true, description = "Disable only if your fal.ai account is authorized.",
+                show_when = {model = {"gptimage26_flare", "gptimage26_sunburst"}}},
+
+            -- Seedream 5.5 Edit
+            {name = "seedream55_image_size", type = "select", label = "Image Size",
+                default = "auto_2K",
+                options = {"auto_2K", "auto_1.5K", "auto_1K", "square_hd", "square",
+                           "portrait_4_3", "portrait_16_9", "landscape_4_3", "landscape_16_9"},
+                description = "auto_1K/1.5K/2K preserve the source aspect ratio; fixed presets reshape.",
+                show_when = {model = "seedream55"}},
+            {name = "seedream55_background", type = "select", label = "Background",
+                default = "auto", options = {"auto", "opaque", "transparent"},
+                description = "transparent returns an RGBA PNG image.",
+                show_when = {model = "seedream55"}},
+            {name = "seedream55_output_format", type = "select", label = "Output Format",
+                default = "png", options = {"jpeg", "png"},
+                description = "PNG supports transparency; JPEG is smaller.",
+                show_when = {model = "seedream55"}},
+            {name = "seedream55_enable_safety_checker", type = "boolean", label = "Safety Checker",
+                default = true, description = "Disable only if your fal.ai account is authorized.",
+                show_when = {model = "seedream55"}},
+
+            -- Meta Muse Image 2 Edit
+            {name = "muse2_aspect_ratio", type = "select", label = "Aspect Ratio",
+                default = "auto",
+                options = {"auto", "21:9", "16:9", "4:3", "3:2", "5:4", "1:1", "4:5", "2:3", "3:4", "9:16", "9:21"},
+                description = "auto lets Muse Image 2 choose dimensions from the references.",
+                show_when = {model = "muse2"}},
+            {name = "muse2_output_format", type = "select", label = "Output Format",
+                default = "webp", options = {"jpeg", "png", "webp"},
+                description = "WebP is Muse's compact default; PNG is lossless; JPEG is widely compatible.",
+                show_when = {model = "muse2"}},
+
+            -- Ideogram 4.6 Edit
+            {name = "ideogram_v46_edit_precision", type = "select", label = "Edit Precision",
+                default = "regular", options = {"regular", "high"},
+                description = "regular allows reshaping and transparent backgrounds; high restores unchanged source pixels precisely.",
+                show_when = {model = "ideogram_v46"}},
+            {name = "ideogram_v46_quality", type = "select", label = "Quality",
+                default = "medium", options = {"very_low", "low", "medium", "high"},
+                description = "Detail and cost tier (from very_low to high).",
+                show_when = {model = "ideogram_v46"}},
+            {name = "ideogram_v46_image_size", type = "select", label = "Image Size",
+                default = "auto",
+                options = {"auto", "square_hd", "square", "portrait_4_3", "portrait_16_9",
+                           "landscape_4_3", "landscape_16_9"},
+                description = "auto preserves source geometry; presets apply only to unmasked regular edits.",
+                show_when = {model = "ideogram_v46", ideogram_v46_edit_precision = "regular"}},
+            {name = "ideogram_v46_background", type = "select", label = "Background",
+                default = "auto", options = {"auto", "transparent", "opaque"},
+                description = "Regular edits only. transparent returns an alpha channel.",
+                show_when = {model = "ideogram_v46", ideogram_v46_edit_precision = "regular"}},
+            {name = "ideogram_v46_mask_url", type = "text", label = "Mask URL (optional)",
+                description = "Mask matching source dimensions: black edits, white preserves (Note: inverted vs GPT/Nano Banana).",
+                show_when = {model = "ideogram_v46"}},
+            {name = "ideogram_v46_seed", type = "number", label = "Seed (optional)",
+                description = "Reuse a random seed for more comparable results.",
+                show_when = {model = "ideogram_v46"}},
+            {name = "ideogram_v46_enable_safety_checker", type = "boolean", label = "Safety Checker",
+                default = true, description = "Disable only if your fal.ai account is authorized.",
+                show_when = {model = "ideogram_v46"}},
+
+            -- Microsoft MAI-Image-2.7 / Flash Edit
+            {name = "mai27_image_size", type = "select", label = "Image Size",
+                default = "auto",
+                options = {"auto", "square_hd", "portrait_4_3", "landscape_4_3",
+                           "portrait_3_2", "landscape_3_2", "portrait_16_9", "landscape_16_9"},
+                description = "auto matches a size close to the input; presets force a shape.",
+                show_when = {model = {"mai27", "mai27_flash"}}},
+            {name = "mai27_resolution", type = "select", label = "Resolution",
+                default = "1K", options = {"1K", "2K"},
+                description = "1K (~1 MP) or 2K (each side doubled) for preset image sizes.",
+                show_when = {model = {"mai27", "mai27_flash"}}},
+            {name = "mai27_background", type = "select", label = "Background",
+                default = "opaque", options = {"opaque", "transparent"},
+                description = "transparent requires PNG or WebP (JPEG switches to PNG automatically).",
+                show_when = {model = {"mai27", "mai27_flash"}}},
+            {name = "mai27_output_format", type = "select", label = "Output Format",
+                default = "png", options = {"jpeg", "png", "webp"},
+                description = "PNG or WebP for transparency; JPEG is smaller.",
+                show_when = {model = {"mai27", "mai27_flash"}}},
+
+            -- Bria Fibo 2.0 Edit
+            {name = "fibo2_aspect_ratio", type = "select", label = "Aspect Ratio",
+                default = "auto",
+                options = {"auto", "1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9", "9:21"},
+                description = "auto keeps the first reference's aspect ratio.",
+                show_when = {model = "fibo2"}},
+            {name = "fibo2_mask_url", type = "text", label = "Mask URL (optional)",
+                description = "White marks regions to edit, black preserves the rest.",
+                show_when = {model = "fibo2"}},
+            {name = "fibo2_seed", type = "number", label = "Seed",
+                default = 5555, description = "Reuse the same seed and references for reproducible edits.",
+                show_when = {model = "fibo2"}},
+
+            -- MiniMax H3 Image Edit
+            {name = "minimax_h3_image_size", type = "select", label = "Image Size",
+                default = "auto",
+                options = {"auto", "square_hd", "square", "portrait_4_3", "portrait_16_9",
+                           "landscape_4_3", "landscape_16_9"},
+                description = "auto infers output dimensions; presets force a shape.",
+                show_when = {model = "minimax_h3"}},
+            {name = "minimax_h3_output_format", type = "select", label = "Output Format",
+                default = "png", options = {"jpeg", "png", "webp"},
+                description = "JPEG is smallest; PNG is lossless; WebP balances size and quality.",
+                show_when = {model = "minimax_h3"}},
+
+            -- Kling Image V4 Edit
+            {name = "kling4_aspect_ratio", type = "select", label = "Aspect Ratio",
+                default = "auto",
+                options = {"auto", "16:9", "9:16", "1:1", "4:3", "3:4", "3:2", "2:3", "21:9"},
+                description = "auto follows the reference image; fixed values reshape the output.",
+                show_when = {model = "kling4"}},
+            {name = "kling4_resolution", type = "select", label = "Resolution",
+                default = "2K", options = {"2K", "4K", "8K"},
+                description = "Target resolution tier (2K, 4K, or 8K).",
+                show_when = {model = "kling4"}},
 
             -- Flux 2 Turbo
             {name = "flux2_image_size", type = "select", label = "Image Size",
@@ -3113,16 +4059,6 @@ function init()
             {name = "qwen3_seed", type = "number", label = "Seed (optional)",
                 description = "Reuse a random seed for more comparable results.", show_when = {model = "qwen3"}},
 
-            -- MAI Image 2.5 / Pro use the same single-image edit schema.
-            {name = "mai25_aspect_ratio", type = "select", label = "Aspect Ratio",
-                default = "auto", options = {"auto", "1:1", "4:3", "3:4", "16:9", "9:16", "3:2", "2:3"},
-                description = "auto lets MAI preserve the source shape; fixed values reshape the result.",
-                show_when = {model = {"mai25", "mai25pro"}}},
-            {name = "mai25_output_format", type = "select", label = "Output Format",
-                default = "png", options = {"jpeg", "png", "webp"},
-                description = "JPEG is smaller; PNG is lossless; WebP is compact.",
-                show_when = {model = {"mai25", "mai25pro"}}},
-
             -- Ideogram V4 image-to-image
             {name = "ideogram_v4_expansion_model", type = "select", label = "Prompt Expansion",
                 default = "Medium", options = {"None", "Medium"},
@@ -3254,11 +4190,16 @@ function init()
                 label = "Additional Images", multi = true,
                 min = 0, max = 9,
                 default = "trigger",
-                description = "Ordered reference images. MAI and Flux 1 Dev use only the trigger image; Qwen allows 3; FLUX.2 Flash allows 4; GPT Image 2.5 allows 16; Seedream and Muse allow 10. The action reports an over-limit count where fal.ai would otherwise truncate or reject it.",
-                show_when = { model = {"flux2", "flux2pro", "flux2max", "flux2flash", "flux2flex",
-                                       "nanobanana2", "nanobananapro", "nanobanana_lite",
-                                       "gptimage25_flare", "gptimage25_sunburst", "gptimage2",
-                                       "qwen3", "seedream5lite", "seedream5", "grok2", "muse", "fibo15"} },
+                description = "Ordered reference images. Ideogram V4 and Flux 1 Dev use only the trigger image; Qwen and Grok allow 3; FLUX.2 Turbo/Flash and Fibo allow 4; MAI 2.7 and Ideogram 4.6 allow 5 (4 with mask); Krea 3 allows 8; FLUX 3/3.1, Seedream, and Muse allow 10; Nano Banana 2.1/3 allow 14; GPT Image and MiniMax H3 allow 16.",
+                show_when = { model = {"nanobanana3", "flux31", "flux31_fast",
+                                       "gptimage26_sunburst", "gptimage26_flare",
+                                       "seedream55", "muse2", "ideogram_v46",
+                                       "mai27", "mai27_flash", "fibo2", "minimax_h3", "kling4",
+                                       "flux3", "flux3klein", "krea3", "qwen3", "grok2",
+                                       "nanobanana21", "nanobanana2", "nanobananapro", "nanobanana_lite",
+                                       "gptimage25_sunburst", "gptimage25_flare", "gptimage2",
+                                       "seedream5", "seedream5lite", "muse", "fibo15",
+                                       "flux2", "flux2pro", "flux2max", "flux2flash", "flux2flex"} },
                 filters = { content_types = IMAGE_CONTENT_TYPES },
             },
 
@@ -3278,8 +4219,34 @@ function init()
         async = true,
         filters = { content_types = IMAGE_CONTENT_TYPES },
         params = {
-            {name = "model_info_vectorize", type = "info", label = "Recraft Vectorize — raster to SVG",
-                description = "Traces the source into editable vector paths. Best for logos, icons, flat graphics, and clean illustrations; photographs produce much more complex SVGs."},
+            {name = "model", type = "select", label = "Model", default = "recraft",
+                options = {"recraft", "recraft_pro", "ideogram_vector"},
+                option_labels = {
+                    recraft = "Recraft Vectorize ($0.01/image — fast default)",
+                    recraft_pro = "Recraft Vectorize Pro ($0.04/image — sharp curves & stacking)",
+                    ideogram_vector = "Ideogram Vector ($0.10/SVG — default or simple shapes)",
+                },
+                description = "Choose between fast Recraft tracing, Recraft Pro with shape-stacking control, or Ideogram Vector."},
+            {name = "model_info_vectorize", type = "info", label = "Recraft Vectorize — fast raster to SVG",
+                description = "Traces the source into editable vector paths ($0.01/image, checked " .. UPSCALE_PRICE_CHECKED_AT .. "). Best for logos, icons, flat graphics, and clean illustrations; photographs produce complex SVGs.",
+                show_when = {model = "recraft"}},
+            {name = "model_info_recraft_pro", type = "info", label = "Recraft Vectorize Pro — precision SVG paths",
+                description = "Preserves sharp corners, straight lines, and smooth curves ($0.04/image, checked " .. UPSCALE_PRICE_CHECKED_AT .. "). Supports hierarchical or cut-out shape stacking; input must be PNG, JPEG, or WebP under 5 MB.",
+                show_when = {model = "recraft_pro"}},
+            {name = "model_info_ideogram_vector", type = "info", label = "Ideogram Vector — detailed or simplified SVG",
+                description = "Converts PNG, JPEG, or WebP images (up to 50 MB) into editable SVG vectors ($0.10/SVG, checked " .. UPSCALE_PRICE_CHECKED_AT .. "). Choose default for finer detail or simple for fewer shapes.",
+                show_when = {model = "ideogram_vector"}},
+            {name = "recraft_pro_shape_stacking", type = "select", label = "Shape Stacking",
+                default = "hierarchical", options = {"hierarchical", "cut_out"},
+                description = "hierarchical stacks whole shapes on top of lower shapes; cut_out trims occluded areas so shapes do not overlap.",
+                show_when = {model = "recraft_pro"}},
+            {name = "recraft_pro_enable_safety_checker", type = "boolean", label = "Safety Checker",
+                default = true, description = "Disable only if your fal.ai account is authorized.",
+                show_when = {model = "recraft_pro"}},
+            {name = "ideogram_vector_mode", type = "select", label = "Tracing Mode",
+                default = "default", options = {"default", "simple"},
+                description = "default preserves finer details; simple produces fewer, cleaner vector shapes.",
+                show_when = {model = "ideogram_vector"}},
         },
         handler = make_handler("vectorize"),
     })
@@ -3297,6 +4264,10 @@ function init()
         params = {
             {name = "model", type = "select", label = "Model", default = "post_processing",
                 options = {"post_processing", "topaz_sharpen"},
+                option_labels = {
+                    post_processing = "Post Processing — configurable sharpening (basic/smart/CAS)",
+                    topaz_sharpen = "Topaz Sharpen — blur-specific presets & Super Focus",
+                },
                 description = "Use lightweight configurable sharpening or Topaz's blur-specific professional models."},
             {name = "model_info_post_processing", type = "info", label = "Post Processing — configurable finishing pass",
                 description = "Low-cost basic, edge-aware smart, or contrast-adaptive sharpening. Best after denoise when the image is already structurally sound.",
@@ -3379,16 +4350,18 @@ function init()
         if prompt and prompt ~= "" then
             -- Every value below is clamped to what the form can offer before it
             -- reaches a builder; see GENERATE_ASPECT_RATIOS and friends.
-            local model = params.model or "nanobanana2"
+            local model = params.model or GENERATE_MODELS[1].id
             local aspect_ratio = one_of(params.aspect_ratio, GENERATE_ASPECT_RATIOS, "1:1")
             local resolution = one_of(params.resolution, GENERATE_RESOLUTIONS, "1K")
             -- safety_tolerance arrives as a form string ("1".."6"); fal.ai expects a string enum here.
             local safety_tolerance = one_of(params.safety_tolerance, GENERATE_SAFETY, "6")
             local output_format = one_of(params.output_format, GENERATE_OUTPUT_FORMATS, "jpeg")
             local quality = one_of(params.quality, GENERATE_QUALITY, "high")
+            local reasoning_effort = one_of(params.reasoning_effort, GENERATE_REASONING_EFFORT, "high")
             local background = one_of(params.background, GENERATE_BACKGROUND, "auto")
-            local thinking_level = one_of(params.thinking_level, GENERATE_THINKING, "off")
+            local thinking_level = one_of(params.thinking_level, GENERATE_THINKING, "medium")
             local style_preset = one_of(params.style_preset, GENERATE_STYLE_PRESETS, "No Style")
+            local fibo2_style = one_of(params.fibo2_style, GENERATE_FIBO2_STYLES, "")
             local expansion_model = one_of(params.expansion_model, GENERATE_EXPANSION_MODEL, "Medium")
             local style_match = one_of(params.style_match, GENERATE_STYLE_MATCH, nil)
             local acceleration = one_of(params.acceleration, GENERATE_ACCELERATION, "none")
@@ -3442,12 +4415,14 @@ function init()
                     safety_tolerance = safety_tolerance,
                     output_format = output_format,
                     quality = quality,
+                    reasoning_effort = reasoning_effort,
                     background = background,
                     output_compression = output_compression,
                     seed = seed,
                     thinking_level = thinking_level,
                     system_prompt = params.system_prompt or "",
                     enable_web_search = params.enable_web_search == "true",
+                    enable_image_search = params.enable_image_search == "true",
                     negative_prompt = params.negative_prompt or "",
                     enable_prompt_expansion = params.enable_prompt_expansion ~= "false",
                     enable_safety_checker = params.enable_safety_checker ~= "false",
@@ -3455,6 +4430,7 @@ function init()
                     acceleration = acceleration,
                     seedream_lite_image_size = seedream_lite_image_size,
                     style_preset = style_preset,
+                    fibo2_style = fibo2_style,
                     style_id = params.style_id or "",
                     style_match = style_match,
                     style_reference_urls = params.style_reference_urls or "",
@@ -3518,7 +4494,7 @@ function init()
                 .. '(<kbd>Ctrl+Shift+D</kbd>).</p>'
                 .. '<p class="text-gray-500 text-sm mb-6">Prompt: ' .. html_escape(prompt) .. '</p>'
                 .. '<hr class="my-6" /><h2 class="text-lg font-bold mb-4">Generate Another</h2>'
-                .. generate_form()
+                .. generate_form(model)
                 .. '</div>'
         end
 
@@ -3530,9 +4506,10 @@ function init()
 
     -- Documentation
     local price_examples = {}
-    local price_models = {"clarity", "crystal", "esrgan", "creative", "seedvr", "bria",
-        "bria_creative", "recraft_crisp", "recraft_creative", "topaz",
-        "topaz_generative", "topaz_creative", "topaz_transparent", "drct", "aura_sr"}
+    local price_models = {"topaz", "bria_exact", "bria", "seedvr", "recraft_crisp", "topaz_transparent",
+        "nanobanana3_upsample", "topaz_generative", "topaz_creative",
+        "clarity", "crystal", "creative", "bria_creative", "recraft_creative",
+        "esrgan", "aura_sr"}
     for _, model in ipairs(price_models) do
         local endpoint = model == "topaz" and FAL_ENDPOINTS.topaz_precision or FAL_ENDPOINTS[model]
         price_examples[#price_examples + 1] = {
@@ -3606,7 +4583,9 @@ function init()
         description = "Increase image resolution using AI upscaling models.",
         category = "Action",
         attrs = {
-            { name = "model", type = "select", default = "clarity", description = "Backends: clarity, crystal, esrgan, creative, seedvr, bria, bria_creative, recraft_crisp, recraft_creative, topaz (Precision), topaz_generative, topaz_creative, topaz_transparent, drct, aura_sr. Each model's inline guide includes a dated last-known cost; see Upscaler Costs for sources." },
+            { name = "model", type = "select", default = "clarity", description = "Grouped by fidelity, generative detail, and classic super-resolution: topaz (Precision), bria_exact, bria, seedvr, recraft_crisp, topaz_transparent, nanobanana3_upsample, topaz_generative (Wonder 4 & Redefine), topaz_creative, clarity, crystal, creative, bria_creative, recraft_creative, esrgan, aura_sr. Each model's inline guide includes a dated last-known cost; see Upscaler Costs for sources." },
+            { name = "bria_exact_*", type = "various", description = "Bria Upscale Exact controls: upscale_factor (1-8), input_sharpness (0.1-1), preserve_alpha, output_format (auto|png|jpeg), optional seed (shown when model=bria_exact)." },
+            { name = "nanobanana3_upsample_*", type = "various", description = "Nano Banana 3 Upsample controls: resolution (2K|4K|8K), output_format (jpeg|png|webp), safety_tolerance (1-6) (shown when model=nanobanana3_upsample)." },
             { name = "clarity_*", type = "various", description = "Clarity controls: prompt, negative_prompt, upscale_factor, creativity, resemblance, guidance_scale, num_inference_steps (shown when model=clarity)" },
             { name = "crystal_*", type = "various", description = "Crystal controls: scale_factor, creativity (0 = most conservative, up to 10), output_format (shown when model=crystal)" },
             { name = "esrgan_*", type = "various", description = "ESRGAN controls: esrgan_model variant, scale, face mode, output_format (shown when model=esrgan)" },
@@ -3614,23 +4593,23 @@ function init()
             { name = "seedvr_*", type = "various", description = "SeedVR controls: upscale_mode (factor|target), upscale_factor or target_resolution, noise_scale, output_format, seamless (switches to the seamless-tiling endpoint) (shown when model=seedvr)" },
             { name = "bria_preserve_alpha", type = "boolean", default = "true", description = "Preserve alpha channel (shown when model=bria_creative)" },
             { name = "bria_*", type = "various", description = "Bria Increase Resolution controls: desired_increase (2 or 4), output_type (png or jpeg), preserve_color, precision_preserve_alpha (PNG only). Shown when model=bria." },
-            { name = "topaz_*", type = "various", description = "Topaz Precision exposes preset, scale, subject/face handling, compression/denoise/sharpen overrides, and format. Generative exposes Wonder/Recover/Redefine controls; Creative exposes Bloom controls; Transparent is fixed 4x PNG." },
-            { name = "drct_upscale_factor", type = "number", default = "4", description = "DRCT upscale factor 1-4 (shown when model=drct)" },
+            { name = "topaz_*", type = "various", description = "Topaz Precision exposes preset (including Faces), scale, subject/face handling, compression/denoise/sharpen overrides, and format. Generative exposes Wonder 4/3.5/3, Recover/Recovery, and Redefine controls; Creative exposes Bloom controls; Transparent is fixed 4x PNG." },
             { name = "aura_sr_*", type = "various", description = "Aura SR controls: checkpoint (v1|v2, default v2), upscale_factor, overlapping_tiles (shown when model=aura_sr)" },
         },
         examples = {
+            { title = "Bria Upscale Exact", code = "Content-preserving enlargement up to 8x that recovers structure from compressed sources.", notes = "Model: bria/upscale/image/exact" },
+            { title = "Nano Banana 3 Upsample", code = "Google's generative upsampler targeting 2K, 4K, or 8K while preserving composition.", notes = "Model: google/nano-banana-3/upsample" },
             { title = "Clarity Upscaler (default)", code = "Uses prompt-guided upscaling with quality-focused defaults.", notes = "Model: fal-ai/clarity-upscaler" },
             { title = "Crystal Upscaler", code = "Clarity AI upscaler for faces and portraits. Creativity 0 minimizes creative changes but does not guarantee identical facial detail.", notes = "Model: clarityai/crystal-upscaler" },
             { title = "ESRGAN", code = "4x upscaling with RealESRGAN_x4plus model.", notes = "Model: fal-ai/esrgan" },
             { title = "Creative Upscaler", code = "AI-enhanced upscaling with creative interpretation.", notes = "Model: fal-ai/creative-upscaler" },
             { title = "SeedVR", code = "High-quality upscaling with SeedVR model. Enable Seamless Tiling for textures and repeating patterns.", notes = "Models: fal-ai/seedvr/upscale/image, fal-ai/seedvr/upscale/image/seamless" },
             { title = "Bria Creative", code = "Creative upscaling by Bria AI.", notes = "Model: bria/upscale/creative" },
-            { title = "Topaz Precision", code = "Faithful professional upscaling with source-specific presets.", notes = "Model: topaz/upscale/image/precision" },
-            { title = "Topaz Generative", code = "Rebuild missing detail with Wonder, Recover, Recovery, or prompt-guided Redefine.", notes = "Model: topaz/upscale/image/generative" },
+            { title = "Topaz Precision", code = "Faithful professional upscaling with source-specific presets including Faces.", notes = "Model: topaz/upscale/image/precision" },
+            { title = "Topaz Generative", code = "Rebuild missing detail with Wonder 4, Wonder 3.5/3, Recover, Recovery, or prompt-guided Redefine.", notes = "Model: topaz/upscale/image/generative" },
             { title = "Topaz Creative / Transparent", code = "Bloom creatively enhances AI art; Transparent preserves alpha in a fixed 4x PNG.", notes = "Models: topaz/upscale/image/creative, topaz/upscale/image/transparent" },
             { title = "Bria Increase Resolution", code = "Choose bria for content-preserving 2x/4x enlargement with PNG alpha and color-cast controls.", notes = "Model: bria/increase-resolution" },
             { title = "Recraft Crisp / Creative", code = "Choose recraft_crisp for economical detail refinement or recraft_creative for richer reconstruction. Both accept PNG only; the plugin converts supported raster inputs without resizing. Conversion of animated GIFs uses the first frame; converted formats do not retain embedded metadata or color profiles.", notes = "Models: fal-ai/recraft/upscale/crisp, fal-ai/recraft/upscale/creative" },
-            { title = "DRCT", code = "Degradation-aware super-resolution; handles JPEG-compressed sources better than pure-SR models.", notes = "Model: fal-ai/drct-super-resolution" },
             { title = "Aura SR", code = "Tile-based 4x GAN. Use checkpoint=v2 for JPEG-degraded inputs.", notes = "Model: fal-ai/aura-sr" },
         },
         notes = {
@@ -3655,7 +4634,7 @@ function init()
             { title = "Photo restoration (default)", code = "Combined color/scratch/quality fix in one pass.", notes = "Model: fal-ai/image-apps-v2/photo-restoration. Always reshapes to a 4K aspect_ratio enum; 'auto' matches the source's actual ratio." },
             { title = "Old portrait", code = "Use CodeFormer with fidelity 0.5-0.7 for old family photos with faces.", notes = "Model: fal-ai/codeformer. Preserves aspect ratio exactly." },
             { title = "Old scene/landscape", code = "Use Topaz Restore (Recover 3) for degraded non-portrait photos.", notes = "Model: topaz/restore/image. Keeps source resolution." },
-            { title = "JPEG / compression artifacts", code = "Use NAFNet Denoise on heavily-recompressed images (WhatsApp / Instagram screenshots, social-media downloads).", notes = "Model: fal-ai/nafnet/denoise. Pure restoration — preserves resolution and aspect ratio. Pair with an Upscale step (DRCT or Aura SR v2) if you also need to scale up." },
+            { title = "JPEG / compression artifacts", code = "Use NAFNet Denoise on heavily-recompressed images (WhatsApp / Instagram screenshots, social-media downloads).", notes = "Model: fal-ai/nafnet/denoise. Pure restoration — preserves resolution and aspect ratio. Pair with an Upscale step (Bria Upscale Exact, SeedVR2, or Aura SR v2) if you also need to scale up." },
             { title = "Motion blur / camera shake", code = "Use NAFNet Deblur. Run after Denoise if both blur and compression artifacts are present.", notes = "Model: fal-ai/nafnet/deblur. Preserves resolution and aspect ratio." },
             { title = "Topaz professional restore", code = "Use Recover 3 for missing natural detail or Dust-Scratch V2 for archival film damage.", notes = "Model: topaz/restore/image" },
             { title = "Topaz high-ISO denoise", code = "Choose Normal, Strong, Extreme, or generative Denoise Max by noise severity.", notes = "Model: topaz/denoise/image" },
@@ -3675,34 +4654,25 @@ function init()
         category = "Action",
         attrs = {
             { name = "prompt", type = "text", required = true, description = "Text description of the desired edit" },
-            { name = "model", type = "select", default = "flux2", description = "Models: FLUX 2 Turbo/Pro/Max/Flash/Flex, FLUX 3 and FLUX.3 Klein, Nano Banana 2/2.1/Pro/Lite, GPT Image 2/2.5, Qwen Image 3, MAI Image 2.5/Pro, Ideogram V4, Seedream 5 Lite/Pro, Grok Imagine 2, Meta Muse, Bria Fibo Edit 1.5, Krea 3, and FLUX 1 Dev." },
-            { name = "flux2_* / flux2pro_* / flux2max_* / flux2flash_* / flux2flex_*", type = "various", description = "FLUX controls include size/format, seed, safety checker, plus Turbo/Flash prompt expansion + CFG, Pro/Max safety tolerance, and Flex inference steps." },
-            { name = "flux3_* / flux3klein_*", type = "various", description = "FLUX 3 exposes aspect ratio, resolution (512sq-4k), prompt expansion, an integer 0-4 safety tolerance, and JPEG/PNG; it has no seed. FLUX.3 Klein exposes image size, prompt expansion, seed, safety checker, and JPEG/PNG/WebP. Both accept up to 10 references." },
-            { name = "nanobanana*", type = "various", description = "Nano Banana controls include aspect/format/safety, seed, system prompt, generation limiting, thinking (optional on 2/Lite, minimal-high on 2.1), resolution and web search where supported." },
-            { name = "gptimage2_*", type = "various", description = "GPT Image 2 exposes size, quality, format, and background. Quality drives detail/cost; transparent background needs PNG/WebP." },
-            { name = "gptimage25_*", type = "various", description = "GPT Image 2.5 Flare/Sunburst expose size, six quality tiers, mask URL, background, format, and JPEG/WebP output compression. Both accept up to 16 references." },
-            { name = "qwen3_* / mai25_* / ideogram_v4_*", type = "various", description = "Qwen Image 3 adds negative prompt, prompt expansion, safety, and up to 3 references. MAI uses one source image. Ideogram V4 adds expansion, rendering speed, acceleration, strength, size, safety, and output format." },
-            { name = "seedream5lite_*", type = "various", description = "Seedream 5.0 Lite exposes auto_2K/auto_3K/auto_4K and fixed image sizes, safety checking, and up to 10 references; output is PNG." },
-            { name = "seedream5_image_size / seedream5_output_format / seedream5_enable_safety_checker", type = "various", description = "Seedream 5.0 Pro controls (shown when model=seedream5). image_size auto_1K / auto_2K keep the source's aspect ratio; safety is a boolean, not a tolerance." },
-            { name = "grok2_aspect_ratio / grok2_resolution / grok2_quality / grok2_output_format", type = "various", description = "Grok Imagine Image 2.0 controls (shown when model=grok2). Own aspect_ratio enum, lowercase '1k'/'2k' resolution, quality low|medium. No safety_tolerance in the schema." },
-            { name = "muse_* / fibo15_*", type = "various", description = "Muse exposes aspect and output format with up to 10 references. Fibo exposes aspect and seed with up to 4 ordered references." },
-            { name = "krea3_*", type = "various", description = "Krea 3 exposes the berry (quality) or jam (speed) variant, image size, reasoning level, a berry-only negative prompt, seed, safety checker, and JPEG/PNG. Accepts up to 8 references." },
-            { name = "strength", type = "number", default = "0.95", description = "Edit strength 0.01-1.0 (shown when model=flux1dev)." },
-            { name = "flux1dev_num_inference_steps / flux1dev_guidance_scale / flux1dev_acceleration", type = "various", description = "Flux 1 Dev controls (shown when model=flux1dev). safety_tolerance is not in the schema for this endpoint." },
-            { name = "extra_images", type = "entity_ref", description = "Additional resource IDs sent alongside the source. MAI, Ideogram V4, and Flux 1 Dev use only the trigger image; other editors consume the references, with model-specific ceilings enforced by the request builder." },
+            { name = "model", type = "select", default = "flux31_fast", description = "Grouped into Latest Flagships (Nano Banana 3, FLUX 3.1 / Fast, GPT Image 2.6 Sunburst / Flare, Seedream 5.5, Muse Image 2, Ideogram 4.6, MAI-Image-2.7 / Flash, Bria Fibo 2.0, MiniMax H3, Kling V4), Specialists & Open Weights (FLUX.3 Klein, Krea 3, Qwen Image 3, Grok Imagine 2.0, Nano Banana Lite, FLUX.1 Dev), and Previous Generation." },
+            { name = "nanobanana3_*", type = "various", description = "Nano Banana 3 controls: aspect ratio, 1K-8K resolution, transparent/opaque background, output format, safety tolerance, thinking level, mask URL, system prompt, seed, web & image search, and generation limit (up to 14 refs)." },
+            { name = "flux31_*", type = "various", description = "FLUX 3.1 / Fast controls: aspect ratio, 1k-4k resolution, prompt expansion, integer 0-4 safety tolerance, and JPEG/PNG (up to 10 refs; no seed)." },
+            { name = "gptimage26_*", type = "various", description = "GPT Image 2.6 Flare/Sunburst controls: image size, six quality tiers, reasoning effort, mask URL, background, format, JPEG/WebP compression, and safety checker (up to 16 refs)." },
+            { name = "seedream55_* / muse2_* / ideogram_v46_*", type = "various", description = "Seedream 5.5 adds transparent PNG backgrounds (10 refs); Muse Image 2 supports flexible aspect ratios (10 refs); Ideogram 4.6 adds regular/high edit precision, quality tiers, masks, and up to 4 extra references." },
+            { name = "mai27_* / fibo2_* / minimax_h3_* / kling4_*", type = "various", description = "MAI-Image-2.7/Flash support up to 5 refs, 1K/2K, and transparency; Fibo 2.0 supports 4 refs and masks; MiniMax H3 supports 16 refs; Kling V4 supports 2K/4K/8K." },
+            { name = "flux2_* / flux3_* / flux3klein_* / nanobanana* / gptimage2* / qwen3_* / seedream5* / grok2_* / muse_* / fibo15_* / krea3_* / ideogram_v4_* / flux1dev_*", type = "various", description = "Model-specific controls shown only when that model is selected." },
+            { name = "extra_images", type = "entity_ref", description = "Additional resource IDs sent alongside the source. Ideogram V4 and Flux 1 Dev use only the trigger image; all other editors consume the references, with per-model ceilings enforced by the request builder." },
         },
         examples = {
             { title = "Change background", code = 'Prompt: "change the background to a sunset beach"' },
-            { title = "Style transfer", code = 'Prompt: "make it look like a watercolor painting"' },
-            { title = "Region-precise edit", code = 'Use Seedream 5.0 Pro to change one element while the rest of the frame stays intact.', notes = "Model: bytedance/seedream/v5/pro/edit" },
-            { title = "Typography and fine detail", code = 'Use GPT Image 2 when the edit involves rendered text or fine-grained detail.', notes = "Model: openai/gpt-image-2/edit" },
+            { title = "High-precision typography or transparent edit", code = 'Use Nano Banana 3, GPT Image 2.6 Sunburst, or Ideogram 4.6 for complex edits, text, or transparent backgrounds.' },
+            { title = "Fast general edit (default)", code = 'Use FLUX 3.1 Fast for quick, low-cost multi-reference edits up to 4K.', notes = "Model: blackforestlabs/flux-3.1/fast/edit-image" },
         },
         notes = {
             "Result is added as a new version of the original resource.",
             "Available from detail view only.",
-            "MAI Image 2.5, Ideogram V4, and Flux 1 Dev accept only the trigger image. Other edit models accept multiple input images via the 'Additional Images' picker; the trigger image is included by default.",
-            "The picker's nine-image maximum is shared by every model. The request builder reports explicit over-limit errors for Qwen (3), Grok (3), FLUX.2 Turbo/Flash (4), Krea 3 (8), FLUX 3/Klein and Seedream/Muse (10), Nano Banana 2.1 (14), and GPT Image 2/2.5 (16; both above the picker limit).",
-            "Flux 1 Dev accepts only a single input image and supports a strength parameter.",
+            "Ideogram V4 and Flux 1 Dev accept only the trigger image. Every other edit model accepts multiple input images via the 'Additional Images' picker; the trigger image is included by default.",
+            "The picker's nine-image maximum is shared by every model. The request builder enforces model-specific ceilings with clear errors for Qwen/Grok (3), FLUX.2 Turbo/Flash and Fibo 1.5/2.0 (4), MAI 2.7 and Ideogram 4.6 (5, or 4 with mask), Krea 3 (8), FLUX 3/3.1/Klein, Seedream, and Muse (10), Nano Banana 2.1/3 (14), and GPT Image / MiniMax H3 (16).",
         },
     })
 
@@ -3730,12 +4700,16 @@ function init()
     mah.doc({
         name = "vectorize",
         label = "Vectorize",
-        description = "Convert a raster image to SVG vector format using AI.",
+        description = "Convert a raster image to SVG vector format using Recraft or Ideogram.",
         category = "Action",
+        attrs = {
+            { name = "model", type = "select", default = "recraft", description = "recraft (fast default, $0.01/image), recraft_pro (sharp corners/curves + shape stacking, $0.04/image), or ideogram_vector (default/simple tracing, $0.10/SVG)." },
+            { name = "recraft_pro_shape_stacking / recraft_pro_enable_safety_checker", type = "various", description = "Recraft Vectorize Pro controls: hierarchical or cut_out shape stacking and safety checker." },
+            { name = "ideogram_vector_mode", type = "select", default = "default", description = "Ideogram Vector mode: default preserves finer details; simple uses fewer shapes." },
+        },
         notes = {
             "Creates a new SVG resource (does not add a version).",
             "Available from both detail view and card view.",
-            "Uses the Recraft vectorize model.",
         },
     })
 
@@ -3746,23 +4720,23 @@ function init()
         category = "Page",
         attrs = {
             { name = "prompt", type = "text", required = true, description = "Text description of the image to generate" },
-            { name = "model", type = "select", default = "nanobanana2", description = "Models: Nano Banana 2/2.1/Pro/Lite, GPT Image 2/2.5 Flare/Sunburst, FLUX 3, FLUX.3 Klein, Krea 3, Qwen Image 3, MAI Image 2.5/Pro, Ideogram V4, Recraft V4 Style/Style Pro, Krea 2 Turbo Style, Seedream 5 Lite/Pro, Grok Imagine 2, Meta Muse, and Bria Fibo Gen 1.5." },
-            { name = "resolution", type = "select", default = "1K", description = "0.5K-4K union. Values map to each model's native tier where supported; Seedream Lite has its own auto_2K/3K/4K control, and Fibo maps to 1MP/4MP." },
+            { name = "model", type = "select", default = "nanobanana3", description = "Grouped into Latest Flagships (Nano Banana 3, FLUX 3.1 / Fast, GPT Image 2.6 Sunburst / Flare, Seedream 5.5, Muse Image 2, Ideogram 4.6, MAI-Image-2.7 / Flash, Bria Fibo 2.0, MiniMax H3, Kling V4), Style & Design (Recraft V4.1 Flash V2, Recraft V4 Style / Pro, Krea 3, Krea 2 Turbo Style, Qwen Image 3, Grok Imagine 2.0), and Previous Generation." },
+            { name = "resolution", type = "select", default = "1K", description = "0.5K-8K union. Values map to each model's native tier where supported (8K on Nano Banana 3 and Kling V4; 1K/2K on MAI 2.7, Grok 2, and Fibo 2.0; 1MP/4MP on Fibo 1.5)." },
             { name = "aspect_ratio", type = "select", default = "1:1", description = "Shared aspect union; image-size models receive the closest supported preset while model-specific controls handle native size enums." },
-            { name = "safety_tolerance", type = "select", default = "6", description = "1 strictest to 6 most permissive. Nano Banana receives it; FLUX 3 receives it one lower on its 0-4 scale; Seedream maps 1-2 to its boolean checker; Qwen/Ideogram/Recraft/Klein/Krea 3 use their explicit safety control; other models ignore it." },
-            { name = "output_format / seed / quality / background / output_compression", type = "various", description = "Format is mapped to model support; seed is sent where supported; quality/background/compression apply to GPT Image 2/2.5 and quality also maps to Grok." },
-            { name = "thinking_level / system_prompt / enable_web_search", type = "various", description = "Advanced Nano Banana controls. The inline form says exactly which family members accept each field." },
-            { name = "style_preset / style_id / style_match / style_reference_urls", type = "various", description = "Bria Fibo keeps its No Style/Photoreal preset. Recraft accepts a style ID, style match mode, optional style-reference URLs, preferred hex colors, and a background color. Krea 2 requires 1-3 style-reference URLs and uses style_scale." },
+            { name = "safety_tolerance / enable_safety_checker", type = "various", description = "Shown only for models that declare each control. FLUX 3/3.1 shift 1-6 onto their integer 0-4 scale." },
+            { name = "output_format / seed / quality / reasoning_effort / background / output_compression", type = "various", description = "Controls reveal dynamically for the chosen model; transparent backgrounds automatically switch JPEG to PNG." },
+            { name = "thinking_level / system_prompt / enable_web_search / enable_image_search", type = "various", description = "Nano Banana controls; image search is available on Nano Banana 3." },
+            { name = "fibo2_style / style_preset / style_id / style_match / style_reference_urls", type = "various", description = "Bria Fibo 2.0 style presets, Fibo 1.5 presets, Recraft style ID/colors/references, and Krea 2 Turbo Style references." },
         },
         examples = {
             { title = "Basic generation", code = 'Prompt: "a serene mountain landscape at golden hour"' },
-            { title = "Text in the image", code = 'Use GPT Image 2.5, Nano Banana 2, Ideogram V4, or Seedream 5.0 Pro when the image has to contain readable text.' },
+            { title = "Text, layout, or transparent output", code = 'Use Nano Banana 3, GPT Image 2.6 Sunburst, Ideogram 4.6, or Seedream 5.5 when you need readable text or transparent backgrounds.' },
         },
         notes = {
             "Accessible via the Generate image page in the Plugins menu.",
             "Uses asynchronous job processing; track progress with Ctrl+Shift+D.",
             "Generated images are saved as new resources.",
-            "The form is a shared union of controls; each model receives only the fields its own schema declares, with the values mapped as described above.",
+            "The form dynamically displays only the controls supported by the selected model and remembers your chosen model when generating another image.",
         },
     })
 

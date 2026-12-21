@@ -77,6 +77,8 @@ Parameters define the input fields shown to the user before the action runs.
 | `required` | boolean | No | Whether the field must be filled |
 | `default` | any | No | Default value |
 | `options` | table | No | Choices for `"select"` type |
+| `option_labels` | table | No | Optional map of option value to human-readable display label for `"select"` params |
+| `option_groups` | table | No | Optional array of `{ label = "...", options = { ... } }` tables to group `"select"` choices into `<optgroup>`s; must cover every option in `options` without duplicates |
 | `min` | number | No | Minimum value for `"number"` type |
 | `max` | number | No | Maximum value for `"number"` type |
 | `step` | number | No | Step increment for `"number"` type |
