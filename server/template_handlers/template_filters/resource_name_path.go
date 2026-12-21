@@ -259,7 +259,7 @@ func cleanNamePrefixQuery(baseQuery url.Values) url.Values {
 	}
 	cleaned := url.Values{}
 	for key, vals := range baseQuery {
-		if strings.EqualFold(key, "NamePrefix") || strings.EqualFold(key, "page") {
+		if strings.EqualFold(key, "NamePrefix") || strings.EqualFold(key, "page") || strings.EqualFold(key, "MaxResults") {
 			continue
 		}
 		cp := make([]string, len(vals))
@@ -300,8 +300,15 @@ func truncateMiddleRunes(s string, maxLen int) string {
 	return string(runes[:head]) + "…" + string(runes[len(runes)-tail:])
 }
 
+func isDefaultIgnorableOrFormatRune(r rune) bool {
+	return unicode.Is(unicode.Cf, r) ||
+		unicode.Is(unicode.Variation_Selector, r) ||
+		unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r) ||
+		(unicode.IsControl(r) && !unicode.IsSpace(r))
+}
+
 func isInvisibleOrBlankRune(r rune) bool {
-	return unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) || unicode.IsControl(r)
+	return unicode.IsSpace(r) || isDefaultIgnorableOrFormatRune(r)
 }
 
 func blankPathDisplayLabel(s string) string {
@@ -317,7 +324,7 @@ func blankPathDisplayLabel(s string) string {
 		if r != ' ' {
 			allSpace = false
 		}
-		if unicode.Is(unicode.Cf, r) || (unicode.IsControl(r) && !unicode.IsSpace(r)) {
+		if isDefaultIgnorableOrFormatRune(r) {
 			hasInvisible = true
 		}
 	}
@@ -612,8 +619,8 @@ func RenderActiveNamePrefixHTML(prefix, basePath string) string {
 }
 
 // RenderActiveNamePrefixWithQueryHTML renders the active ?NamePrefix=... value
-// while preserving unrelated query parameters (and dropping any page or
-// case-variant NamePrefix parameter) on every parent segment link.
+// while preserving unrelated query parameters (and dropping any page,
+// MaxResults, or case-variant NamePrefix parameter) on every parent segment link.
 func RenderActiveNamePrefixWithQueryHTML(prefix, basePath string, baseQuery url.Values) string {
 	basePath = canonicalResourceListPath(basePath)
 	tokens, ok := ParseResourceNamePath(prefix)

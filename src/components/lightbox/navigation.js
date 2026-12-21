@@ -4,6 +4,7 @@ import { selectionForElement } from '../bulkSelection.js';
 import { findListContainer, listRendering } from '../../utils/listContainer.js';
 import { displayedUrl, isViewerType, mediaKind } from './mediaKind.js';
 import { animKindOf } from './mediaPlayback.js';
+import { closeOpenResourceNamePathPopovers } from '../../webcomponents/resourceNamePath.js';
 
 /**
  * Navigation and pagination state/methods for the lightbox store.
@@ -407,6 +408,10 @@ export const navigationMethods = {
     // clicked thumbnail index does not map 1:1 onto the filtered media list — BH: L1).
     if (!this.items || this.items.length === 0) return;
     const safeIndex = Math.max(0, Math.min(index | 0, this.items.length - 1));
+
+    // Dismiss any open contact-sheet path popover so native top-layer popovers
+    // can never remain visible above the lightbox dialog.
+    closeOpenResourceNamePathPopovers();
 
     this._savedScrollY = window.scrollY;
     document.body.style.position = 'fixed';

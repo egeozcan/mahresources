@@ -13,9 +13,9 @@ ID to match on one. Date flags (`--created-before`, `--created-after`)
 accept `YYYY-MM-DD` or an RFC 3339 timestamp. Sort with
 `--sort-by=created_at,name`; append ` desc` or ` asc` to an entry to
 set its direction (`--sort-by='name desc'`). Names are lowercase
-database columns, and an entry the server does not recognise is
-ignored. Pagination via the global `--page` flag (default page
-size 50).
+database columns (or `meta->>'key'` metadata expressions), and an
+invalid column or direction is rejected with HTTP 400. Pagination via
+the global `--page` flag (default page size 50).
 
 `--name-prefix` restricts results to resources whose name starts with the
 given string (exact case, backed by the name prefix index). Useful for

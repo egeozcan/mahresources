@@ -20,6 +20,7 @@ test.describe('Clickable path segments on path-like resource names', () => {
   let ufffdId: number;
   let blankSegId: number;
   let invisibleSegId: number;
+  let variationSelSegId: number;
   let trailingSlashId: number;
   let singleTrailingId: number;
   let trailingSpaceId: number;
@@ -77,6 +78,9 @@ test.describe('Clickable path segments on path-like resource names', () => {
 
     // Invisible Unicode U+FEFF BOM segment (tests R4-7 Go/JS parity & non-zero rendered width).
     invisibleSegId = await create(`${prefixRoot}/inv/\uFEFF/test/file.jpg`);
+
+    // Default-ignorable variation selector U+FE0F segment (tests R5-7 non-zero rendered width).
+    variationSelSegId = await create(`${prefixRoot}/inv-vs/\uFE0F/bar.jpg`);
 
     trailingSlashId = await create(`${prefixRoot}/trailing-dir/sub-dir/`);
     singleTrailingId = await create(`/single-trailing-${runId}/`);
@@ -400,6 +404,16 @@ test.describe('Clickable path segments on path-like resource names', () => {
     expect(canonicalUrl.searchParams.has('MRQL')).toBe(false);
     expect(canonicalUrl.searchParams.get('mrql')).toBe('name ~ "bar"');
     expect(canonicalUrl.searchParams.get('NamePrefix')).toBe(barPrefix);
+
+    // 4. R5-4: Uppercase ?NAME=... filter populates sidebar + MRQL bar and survives clicking Filter without broadening results.
+    await page.goto(`/resources?NamePrefix=${encodeURIComponent(`${prefixRoot}/bar/`)}&NAME=1.jpg`);
+    await page.waitForLoadState('load');
+    await expect(page.locator(`.card-title a[href="/resource?id=${deepId}"]`)).toBeVisible();
+    await expect(page.locator(`.card-title a[href="/resource?id=${siblingId}"]`)).toHaveCount(0);
+    await page.locator('.mrql-bar button[type="submit"]').click();
+    await page.waitForLoadState('load');
+    await expect(page.locator(`.card-title a[href="/resource?id=${deepId}"]`)).toBeVisible();
+    await expect(page.locator(`.card-title a[href="/resource?id=${siblingId}"]`)).toHaveCount(0);
   });
 
   test('whitespace-only and invisible Unicode path segments and active prefixes render visible non-zero targets', async ({ page }) => {
@@ -425,19 +439,24 @@ test.describe('Clickable path segments on path-like resource names', () => {
     await expect(openLink).toBeVisible();
     expect((await openLink.innerText()).trim()).toBe('Open');
 
-    // R4-7: Invisible U+FEFF BOM segment renders visible "(invisible)" with non-zero width on detail page & list.
-    await page.goto(`/resource?id=${invisibleSegId}`);
-    await page.waitForLoadState('load');
-    const invLink = page.locator('h1#page-title a.resource-name-path-blank-seg');
-    await expect(invLink).toBeVisible();
-    await expect(invLink).toHaveText('(invisible)');
-    const invBox = await invLink.boundingBox();
-    expect(invBox).not.toBeNull();
-    expect(invBox!.width).toBeGreaterThan(20);
-    const invLabel = await invLink.getAttribute('aria-label');
-    expect(invLabel?.startsWith('(invisible)')).toBe(true);
-    const invHref = new URL((await invLink.getAttribute('href'))!, page.url());
-    expect(invHref.searchParams.get('NamePrefix')).toBe(`${prefixRoot}/inv/\uFEFF/`);
+    // R4-7 & R5-7: Invisible U+FEFF BOM and default-ignorable U+FE0F segments render visible "(invisible)" with non-zero width.
+    for (const [id, expectedPrefix] of [
+      [invisibleSegId, `${prefixRoot}/inv/\uFEFF/`],
+      [variationSelSegId, `${prefixRoot}/inv-vs/\uFE0F/`],
+    ] as const) {
+      await page.goto(`/resource?id=${id}`);
+      await page.waitForLoadState('load');
+      const invLink = page.locator('h1#page-title a.resource-name-path-blank-seg');
+      await expect(invLink).toBeVisible();
+      await expect(invLink).toHaveText('(invisible)');
+      const invBox = await invLink.boundingBox();
+      expect(invBox).not.toBeNull();
+      expect(invBox!.width).toBeGreaterThan(20);
+      const invLabel = await invLink.getAttribute('aria-label');
+      expect(invLabel?.startsWith('(invisible)')).toBe(true);
+      const invHref = new URL((await invLink.getAttribute('href'))!, page.url());
+      expect(invHref.searchParams.get('NamePrefix')).toBe(expectedPrefix);
+    }
 
     // R4-13: Whitespace-only & invisible non-path active prefixes render visible non-zero indicators in prefix bar.
     await page.goto('/resources?NamePrefix=%20%20');
@@ -489,6 +508,15 @@ test.describe('Clickable path segments on path-like resource names', () => {
     await expect(popover).toBeVisible();
     await expectNoViolations(page, { include: [`#resource-path-popover-${deepId}`] });
 
+    // R5-11: Moving focus out of the popover onto another thumbnail auto-closes the popover so it cannot obscure the lightbox.
+    const siblingThumb = page.locator(`article.resource-card a[data-lightbox-item][data-resource-id="${siblingId}"]`);
+    await siblingThumb.focus();
+    await expect(popover).toBeHidden();
+
+    // Re-open Path popover and click through to fizz prefix.
+    await pathBtn.focus();
+    await pathBtn.click();
+    await expect(popover).toBeVisible();
     const fizzLink = popover.locator('a.resource-name-path-link', { hasText: /^fizz$/ });
     await expect(fizzLink).toBeVisible();
     await fizzLink.click();

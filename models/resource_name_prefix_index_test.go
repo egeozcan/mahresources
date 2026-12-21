@@ -75,11 +75,10 @@ func TestNamePrefixQueryReadsNameIndexSQLite(t *testing.T) {
 		t.Fatalf("idempotent ensure pass modified schema (%d -> %d)", vBefore, vAfter)
 	}
 
-	// Repair pass replaces partial, unique, wrong-column, DESC, or wrong-collation
-	// (COLLATE NOCASE) variants of idx_resources_name_prefix.
+	// Repair pass replaces partial, wrong-column, DESC, or wrong-collation
+	// (COLLATE NOCASE) non-unique variants of idx_resources_name_prefix.
 	for _, wrong := range []string{
 		"CREATE INDEX idx_resources_name_prefix ON resources(name COLLATE BINARY, created_at, id) WHERE owner_id = 1",
-		"CREATE UNIQUE INDEX idx_resources_name_prefix ON resources(name COLLATE BINARY, created_at, id)",
 		"CREATE INDEX idx_resources_name_prefix ON resources(name COLLATE BINARY)",
 		"CREATE INDEX idx_resources_name_prefix ON resources(owner_id)",
 		"CREATE INDEX idx_resources_name_prefix ON resources(name COLLATE NOCASE, created_at, id)",
@@ -104,10 +103,9 @@ func TestNamePrefixQueryReadsNameIndexSQLite(t *testing.T) {
 		}
 	}
 
-	// Repair pass also replaces malformed variants of idx_resources_owner_name_prefix.
+	// Repair pass also replaces malformed non-unique variants of idx_resources_owner_name_prefix.
 	for _, wrong := range []string{
 		"CREATE INDEX idx_resources_owner_name_prefix ON resources(owner_id, name COLLATE BINARY, created_at, id) WHERE owner_id IS NOT NULL",
-		"CREATE UNIQUE INDEX idx_resources_owner_name_prefix ON resources(owner_id, name COLLATE BINARY, created_at, id)",
 		"CREATE INDEX idx_resources_owner_name_prefix ON resources(owner_id, name COLLATE NOCASE, created_at, id)",
 		"CREATE INDEX idx_resources_owner_name_prefix ON resources(owner_id, name COLLATE BINARY DESC, created_at, id)",
 		"CREATE INDEX idx_resources_owner_name_prefix ON resources(owner_id, created_at)",
@@ -434,6 +432,98 @@ func TestSQLiteUncollatedPlannedIndexOnNocaseColumnNotRebuilt(t *testing.T) {
 	}
 }
 
+// R5-8: Index repair MUST refuse to drop an existing UNIQUE index or an index
+// belonging to another table, leaving both intact and returning a conflict
+// error, while still repairing malformed non-unique indexes on resources.
+func TestEnsureResourceListIndexesRefusesUniqueAndOtherTableSQLite(t *testing.T) {
+	openFresh := func(name string) *gorm.DB {
+		t.Helper()
+		db, err := gorm.Open(sqlite.Open("file:"+name+"?mode=memory&cache=private"), &gorm.Config{})
+		if err != nil {
+			t.Fatalf("open sqlite: %v", err)
+		}
+		if sqlDB, err := db.DB(); err == nil {
+			t.Cleanup(func() { _ = sqlDB.Close() })
+		}
+		for _, stmt := range []string{
+			"CREATE TABLE resources (id integer primary key, name text, owner_id integer, resource_category_id integer, created_at datetime)",
+			"CREATE TABLE other_items (id integer primary key, val text)",
+		} {
+			if err := db.Exec(stmt).Error; err != nil {
+				t.Fatalf("setup %q: %v", stmt, err)
+			}
+		}
+		return db
+	}
+
+	t.Run("refuses_unique_index_on_resources", func(t *testing.T) {
+		db := openFresh("refuse_unique_prefix_sqlite")
+		const uniqueDDL = "CREATE UNIQUE INDEX idx_resources_name_prefix ON resources(name COLLATE BINARY, created_at, id)"
+		if err := db.Exec(uniqueDDL).Error; err != nil {
+			t.Fatalf("create unique index: %v", err)
+		}
+		err := EnsureResourceListIndexes(db)
+		if err == nil || !strings.Contains(err.Error(), "unique") {
+			t.Fatalf("EnsureResourceListIndexes err = %v, want unique conflict error", err)
+		}
+		var flags struct {
+			Unique int `gorm:"column:unique"`
+		}
+		if err := db.Raw(`SELECT "unique" AS "unique" FROM pragma_index_list('resources') WHERE name = 'idx_resources_name_prefix'`).Scan(&flags).Error; err != nil {
+			t.Fatalf("inspect pragma_index_list: %v", err)
+		}
+		if flags.Unique != 1 {
+			t.Fatalf("UNIQUE index was dropped or replaced (unique=%d, want 1)", flags.Unique)
+		}
+		var sqlText string
+		if err := db.Raw("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_resources_name_prefix'").Scan(&sqlText).Error; err != nil {
+			t.Fatalf("inspect sqlite_master: %v", err)
+		}
+		if sqlText != uniqueDDL {
+			t.Fatalf("UNIQUE index DDL changed: got %q, want %q", sqlText, uniqueDDL)
+		}
+	})
+
+	t.Run("refuses_index_on_other_table", func(t *testing.T) {
+		db := openFresh("refuse_other_table_prefix_sqlite")
+		const otherDDL = "CREATE INDEX idx_resources_name_prefix ON other_items(val)"
+		if err := db.Exec(otherDDL).Error; err != nil {
+			t.Fatalf("create other-table index: %v", err)
+		}
+		err := EnsureResourceListIndexes(db)
+		if err == nil || !strings.Contains(err.Error(), "other_items") {
+			t.Fatalf("EnsureResourceListIndexes err = %v, want other_items conflict error", err)
+		}
+		var row struct {
+			TblName string `gorm:"column:tbl_name"`
+			SQL     string `gorm:"column:sql"`
+		}
+		if err := db.Raw("SELECT tbl_name, sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_resources_name_prefix'").Scan(&row).Error; err != nil {
+			t.Fatalf("inspect sqlite_master: %v", err)
+		}
+		if row.TblName != "other_items" || row.SQL != otherDDL {
+			t.Fatalf("other-table index was dropped or modified: got %+v, want other_items / %q", row, otherDDL)
+		}
+	})
+
+	t.Run("repairs_malformed_non_unique_index_on_resources", func(t *testing.T) {
+		db := openFresh("repair_non_unique_prefix_sqlite")
+		if err := db.Exec("CREATE INDEX idx_resources_name_prefix ON resources(name COLLATE NOCASE)").Error; err != nil {
+			t.Fatalf("create malformed non-unique index: %v", err)
+		}
+		if err := EnsureResourceListIndexes(db); err != nil {
+			t.Fatalf("EnsureResourceListIndexes failed on malformed non-unique index: %v", err)
+		}
+		var xinfo []sqliteIndexKeyInfo
+		if err := db.Raw(`SELECT COALESCE(name, '') AS name, "desc" AS "desc", coll FROM pragma_index_xinfo('idx_resources_name_prefix') WHERE key = 1 ORDER BY seqno`).Scan(&xinfo).Error; err != nil {
+			t.Fatalf("inspect xinfo: %v", err)
+		}
+		if len(xinfo) != 3 || xinfo[0].Name != "name" || !strings.EqualFold(xinfo[0].Coll, "BINARY") {
+			t.Fatalf("repaired xinfo = %+v, want [name(BINARY), created_at, id]", xinfo)
+		}
+	})
+}
+
 func TestPostgresPlannedIndexMatchesCollationSpellings(t *testing.T) {
 	idx := resourceNamePrefixIndexPostgres
 	plainIdx := plannedIndex{"idx_resources_owner_created", "resources", "owner_id, created_at"}
@@ -441,15 +531,23 @@ func TestPostgresPlannedIndexMatchesCollationSpellings(t *testing.T) {
 		name       string
 		index      plannedIndex
 		def        string
-		collations string
+		collations []string
 		keyCols    []string
 		want       bool
 	}{
 		{
-			name:       "explicit COLLATE C spelling",
+			name:       "explicit COLLATE C spelling with pg_catalog.C OID",
 			index:      idx,
 			def:        `CREATE INDEX idx_resources_name_prefix ON public.resources USING btree (name COLLATE "C")`,
-			collations: "C",
+			collations: []string{"pg_catalog.C"},
+			keyCols:    []string{"name"},
+			want:       true,
+		},
+		{
+			name:       "explicit schema-qualified pg_catalog.C spelling",
+			index:      idx,
+			def:        `CREATE INDEX idx_resources_name_prefix ON public.resources USING btree (name COLLATE pg_catalog."C")`,
+			collations: []string{"pg_catalog.C"},
 			keyCols:    []string{"name"},
 			want:       true,
 		},
@@ -457,15 +555,31 @@ func TestPostgresPlannedIndexMatchesCollationSpellings(t *testing.T) {
 			name:       "column already COLLATE C (pg_get_indexdef omits COLLATE)",
 			index:      idx,
 			def:        `CREATE INDEX idx_resources_name_prefix ON public.resources USING btree (name)`,
-			collations: "C",
+			collations: []string{"pg_catalog.C"},
 			keyCols:    []string{"name"},
 			want:       true,
+		},
+		{
+			name:       "custom schema collation named C rejected even when pg_get_indexdef omits schema",
+			index:      idx,
+			def:        `CREATE INDEX idx_resources_name_prefix ON public.resources USING btree (name COLLATE "C")`,
+			collations: []string{"custom_s.C"},
+			keyCols:    []string{"name"},
+			want:       false,
+		},
+		{
+			name:       "custom schema collation named C rejected when schema-qualified",
+			index:      idx,
+			def:        `CREATE INDEX idx_resources_name_prefix ON public.resources USING btree (name COLLATE custom_s."C")`,
+			collations: []string{"custom_s.C"},
+			keyCols:    []string{"name"},
+			want:       false,
 		},
 		{
 			name:       "wrong quoted mixed-case column Name rejected",
 			index:      idx,
 			def:        `CREATE INDEX idx_resources_name_prefix ON public.resources USING btree ("Name" COLLATE "C")`,
-			collations: "C",
+			collations: []string{"pg_catalog.C"},
 			keyCols:    []string{"Name"},
 			want:       false,
 		},
@@ -473,7 +587,7 @@ func TestPostgresPlannedIndexMatchesCollationSpellings(t *testing.T) {
 			name:       "wrong quoted mixed-case column on plain index rejected",
 			index:      plainIdx,
 			def:        `CREATE INDEX idx_resources_owner_created ON public.resources USING btree ("Owner_Id", created_at)`,
-			collations: ",",
+			collations: []string{"", ""},
 			keyCols:    []string{"Owner_Id", "created_at"},
 			want:       false,
 		},
@@ -481,7 +595,7 @@ func TestPostgresPlannedIndexMatchesCollationSpellings(t *testing.T) {
 			name:       "expression key (empty attname) rejected",
 			index:      idx,
 			def:        `CREATE INDEX idx_resources_name_prefix ON public.resources USING btree (name COLLATE "C")`,
-			collations: "C",
+			collations: []string{"pg_catalog.C"},
 			keyCols:    []string{""},
 			want:       false,
 		},
@@ -489,7 +603,7 @@ func TestPostgresPlannedIndexMatchesCollationSpellings(t *testing.T) {
 			name:       "bare name with default (non-C) collation rejected",
 			index:      idx,
 			def:        `CREATE INDEX idx_resources_name_prefix ON public.resources USING btree (name)`,
-			collations: "default",
+			collations: []string{"pg_catalog.default"},
 			keyCols:    []string{"name"},
 			want:       false,
 		},
@@ -497,7 +611,7 @@ func TestPostgresPlannedIndexMatchesCollationSpellings(t *testing.T) {
 			name:       "bare name with nondeterministic ICU collation rejected",
 			index:      idx,
 			def:        `CREATE INDEX idx_resources_name_prefix ON public.resources USING btree (name)`,
-			collations: "nd_ci",
+			collations: []string{"public.nd_ci"},
 			keyCols:    []string{"name"},
 			want:       false,
 		},
@@ -505,7 +619,7 @@ func TestPostgresPlannedIndexMatchesCollationSpellings(t *testing.T) {
 			name:       "legacy text_pattern_ops rejected",
 			index:      idx,
 			def:        `CREATE INDEX idx_resources_name_prefix ON public.resources USING btree (name text_pattern_ops)`,
-			collations: "default",
+			collations: []string{"pg_catalog.default"},
 			keyCols:    []string{"name"},
 			want:       false,
 		},
@@ -513,7 +627,7 @@ func TestPostgresPlannedIndexMatchesCollationSpellings(t *testing.T) {
 			name:       "DESC direction rejected",
 			index:      idx,
 			def:        `CREATE INDEX idx_resources_name_prefix ON public.resources USING btree (name COLLATE "C" DESC)`,
-			collations: "C",
+			collations: []string{"pg_catalog.C"},
 			keyCols:    []string{"name"},
 			want:       false,
 		},
@@ -521,7 +635,7 @@ func TestPostgresPlannedIndexMatchesCollationSpellings(t *testing.T) {
 			name:       "UNIQUE index rejected",
 			index:      idx,
 			def:        `CREATE UNIQUE INDEX idx_resources_name_prefix ON public.resources USING btree (name COLLATE "C")`,
-			collations: "C",
+			collations: []string{"pg_catalog.C"},
 			keyCols:    []string{"name"},
 			want:       false,
 		},
@@ -529,7 +643,7 @@ func TestPostgresPlannedIndexMatchesCollationSpellings(t *testing.T) {
 			name:       "partial index rejected",
 			index:      idx,
 			def:        `CREATE INDEX idx_resources_name_prefix ON public.resources USING btree (name COLLATE "C") WHERE (owner_id IS NOT NULL)`,
-			collations: "C",
+			collations: []string{"pg_catalog.C"},
 			keyCols:    []string{"name"},
 			want:       false,
 		},
@@ -537,7 +651,7 @@ func TestPostgresPlannedIndexMatchesCollationSpellings(t *testing.T) {
 			name:       "hash access method rejected",
 			index:      idx,
 			def:        `CREATE INDEX idx_resources_name_prefix ON public.resources USING hash (name COLLATE "C")`,
-			collations: "C",
+			collations: []string{"pg_catalog.C"},
 			keyCols:    []string{"name"},
 			want:       false,
 		},
@@ -546,7 +660,7 @@ func TestPostgresPlannedIndexMatchesCollationSpellings(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := postgresPlannedIndexMatches(tc.index, tc.def, tc.collations, tc.keyCols); got != tc.want {
-				t.Fatalf("postgresPlannedIndexMatches(%q, %q, %v) = %v, want %v", tc.def, tc.collations, tc.keyCols, got, tc.want)
+				t.Fatalf("postgresPlannedIndexMatches(%q, %v, %v) = %v, want %v", tc.def, tc.collations, tc.keyCols, got, tc.want)
 			}
 		})
 	}
@@ -563,11 +677,11 @@ func TestPostgresEquivalentIndexMatches(t *testing.T) {
 		want  bool
 	}{
 		{
-			name:  "exact match idx_resources_name on COLLATE C column",
+			name:  "exact match idx_resources_name on COLLATE pg_catalog.C column",
 			index: prefixIdx,
 			cand: postgresIndexCandidate{
 				KeyColumns:     []string{"name"},
-				Collations:     []string{"C"},
+				Collations:     []string{"pg_catalog.C"},
 				Options:        []int{0},
 				DefaultOpclass: []bool{true},
 				MatchesAttColl: []bool{true},
@@ -575,11 +689,11 @@ func TestPostgresEquivalentIndexMatches(t *testing.T) {
 			want: true,
 		},
 		{
-			name:  "super-index leading with name COLLATE C",
+			name:  "super-index leading with name COLLATE pg_catalog.C",
 			index: prefixIdx,
 			cand: postgresIndexCandidate{
 				KeyColumns:     []string{"name", "created_at", "id"},
-				Collations:     []string{"C", "", ""},
+				Collations:     []string{"pg_catalog.C", "", ""},
 				Options:        []int{0, 0, 0},
 				DefaultOpclass: []bool{true, true, true},
 				MatchesAttColl: []bool{true, true, true},
@@ -587,11 +701,35 @@ func TestPostgresEquivalentIndexMatches(t *testing.T) {
 			want: true,
 		},
 		{
+			name:  "custom schema collation named C rejected",
+			index: prefixIdx,
+			cand: postgresIndexCandidate{
+				KeyColumns:     []string{"name"},
+				Collations:     []string{"custom_s.C"},
+				Options:        []int{0},
+				DefaultOpclass: []bool{true},
+				MatchesAttColl: []bool{true},
+			},
+			want: false,
+		},
+		{
+			name:  "public schema collation named C rejected",
+			index: prefixIdx,
+			cand: postgresIndexCandidate{
+				KeyColumns:     []string{"name"},
+				Collations:     []string{"public.C"},
+				Options:        []int{0},
+				DefaultOpclass: []bool{true},
+				MatchesAttColl: []bool{true},
+			},
+			want: false,
+		},
+		{
 			name:  "default collation (not C) rejected",
 			index: prefixIdx,
 			cand: postgresIndexCandidate{
 				KeyColumns:     []string{"name"},
-				Collations:     []string{"default"},
+				Collations:     []string{"pg_catalog.default"},
 				Options:        []int{0},
 				DefaultOpclass: []bool{true},
 				MatchesAttColl: []bool{true},
@@ -603,7 +741,7 @@ func TestPostgresEquivalentIndexMatches(t *testing.T) {
 			index: prefixIdx,
 			cand: postgresIndexCandidate{
 				KeyColumns:     []string{"name"},
-				Collations:     []string{"C"},
+				Collations:     []string{"pg_catalog.C"},
 				Options:        []int{0},
 				DefaultOpclass: []bool{false},
 				MatchesAttColl: []bool{true},
@@ -615,7 +753,7 @@ func TestPostgresEquivalentIndexMatches(t *testing.T) {
 			index: prefixIdx,
 			cand: postgresIndexCandidate{
 				KeyColumns:     []string{"name"},
-				Collations:     []string{"C"},
+				Collations:     []string{"pg_catalog.C"},
 				Options:        []int{1},
 				DefaultOpclass: []bool{true},
 				MatchesAttColl: []bool{true},
@@ -627,7 +765,7 @@ func TestPostgresEquivalentIndexMatches(t *testing.T) {
 			index: prefixIdx,
 			cand: postgresIndexCandidate{
 				KeyColumns:     []string{"name"},
-				Collations:     []string{"C"},
+				Collations:     []string{"pg_catalog.C"},
 				Options:        []int{2},
 				DefaultOpclass: []bool{true},
 				MatchesAttColl: []bool{true},
@@ -639,7 +777,7 @@ func TestPostgresEquivalentIndexMatches(t *testing.T) {
 			index: prefixIdx,
 			cand: postgresIndexCandidate{
 				KeyColumns:     []string{""},
-				Collations:     []string{"C"},
+				Collations:     []string{"pg_catalog.C"},
 				Options:        []int{0},
 				DefaultOpclass: []bool{true},
 				MatchesAttColl: []bool{false},
@@ -651,7 +789,7 @@ func TestPostgresEquivalentIndexMatches(t *testing.T) {
 			index: prefixIdx,
 			cand: postgresIndexCandidate{
 				KeyColumns:     []string{"Name"},
-				Collations:     []string{"C"},
+				Collations:     []string{"pg_catalog.C"},
 				Options:        []int{0},
 				DefaultOpclass: []bool{true},
 				MatchesAttColl: []bool{true},

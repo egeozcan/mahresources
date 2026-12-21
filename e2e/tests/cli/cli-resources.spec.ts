@@ -462,6 +462,17 @@ test.describe('Resources list and timeline --name-prefix', () => {
     }
   });
 
+  test('resources list --name-prefix with invalid --sort-by fails with HTTP 400 error', async ({ cli }) => {
+    const result = cli.runExpectError(
+      'resources', 'list',
+      '--name-prefix', `/${runTag}/foo/bar/`,
+      '--sort-by', 'order',
+    );
+    const combined = result.stdout + result.stderr;
+    expect(result.exitCode).not.toBe(0);
+    expect(combined).toMatch(/400|invalid sort column/i);
+  });
+
   test('resources timeline --name-prefix returns exact bucket totals across case, wildcards, Unicode, and backslashes', async ({ cli }) => {
     const cases: Array<{ label: string; prefix: string; expectedTotal: number }> = [
       {

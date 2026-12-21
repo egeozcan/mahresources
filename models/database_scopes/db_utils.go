@@ -1,9 +1,12 @@
 package database_scopes
 
 import (
+	"context"
+	"database/sql"
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -173,11 +176,84 @@ func LikePattern(term string) (pattern string, escapeClause string) {
 	return "%" + escaped + "%", likeEscapeClause
 }
 
+// sqliteUTF8Cache caches PRAGMA encoding == "UTF-8" per *sql.DB handle.
+// SQLite's database encoding is immutable once any table exists, so a single
+// check per *sql.DB avoids repeated PRAGMA round trips on hot list queries.
+var sqliteUTF8Cache sync.Map // map[*sql.DB]bool
+
+func underlyingSQLDB(db *gorm.DB) *sql.DB {
+	if db == nil {
+		return nil
+	}
+	if db.Config != nil && db.Config.ConnPool != nil {
+		if sqlDB, ok := db.Config.ConnPool.(*sql.DB); ok && sqlDB != nil {
+			return sqlDB
+		}
+		if getter, ok := db.Config.ConnPool.(gorm.GetDBConnector); ok && getter != nil {
+			if sqlDB, err := getter.GetDBConn(); err == nil && sqlDB != nil {
+				return sqlDB
+			}
+		}
+	}
+	if sqlDB, err := db.DB(); err == nil && sqlDB != nil {
+		return sqlDB
+	}
+	return nil
+}
+
+// SQLiteSupportsBinaryUTF8Prefix reports whether db is a SQLite database using
+// UTF-8 text encoding, where COLLATE BINARY compares strings in UTF-8 byte
+// order (matching Unicode scalar order and PrefixRangeBounds).
+//
+// On UTF-16LE / UTF-16BE SQLite databases, COLLATE BINARY compares UTF-16
+// bytes, so UTF-8 range bounds produce false positives and missed matches.
+// Returns true when db is a SQLite handle without an inspectable connection
+// (for example, a synthetic DryRun session) because standard SQLite defaults to
+// UTF-8.
+func SQLiteSupportsBinaryUTF8Prefix(db *gorm.DB) bool {
+	if db == nil || db.Config == nil || db.Config.Dialector == nil || db.Config.Dialector.Name() != "sqlite" {
+		return false
+	}
+	sqlDB := underlyingSQLDB(db)
+	if sqlDB != nil {
+		if v, ok := sqliteUTF8Cache.Load(sqlDB); ok {
+			return v.(bool)
+		}
+	}
+	// Run PRAGMA encoding on the active statement ConnPool when present so an
+	// open *sql.Tx on a single-connection pool (SetMaxOpenConns(1)) never
+	// deadlocks waiting for a second connection, and never interferes with
+	// GORM's DryRun statement state.
+	var pool gorm.ConnPool
+	if db.Statement != nil && db.Statement.ConnPool != nil {
+		pool = db.Statement.ConnPool
+	} else if sqlDB != nil {
+		pool = sqlDB
+	}
+	if pool == nil {
+		return true
+	}
+	ctx := context.Background()
+	if db.Statement != nil && db.Statement.Context != nil {
+		ctx = db.Statement.Context
+	}
+	var enc string
+	if err := pool.QueryRowContext(ctx, "PRAGMA encoding").Scan(&enc); err != nil {
+		return true
+	}
+	isUTF8 := strings.EqualFold(strings.TrimSpace(enc), "UTF-8")
+	if sqlDB != nil {
+		sqliteUTF8Cache.Store(sqlDB, isUTF8)
+	}
+	return isUTF8
+}
+
 // PrefixRangeBounds returns the inclusive lower bound and optional exclusive
 // upper bound for matching valid UTF-8 strings that start with prefix in
 // byte/codepoint order. Because UTF-8 preserves Unicode scalar order, a valid
 // UTF-8 string s starts with prefix iff s >= lower (and s < upper when
-// hasUpper is true) under SQLite COLLATE BINARY or PostgreSQL COLLATE "C".
+// hasUpper is true) under UTF-8 SQLite COLLATE BINARY or PostgreSQL
+// COLLATE pg_catalog."C".
 //
 // Stepping at the rune level (skipping the surrogate range U+D800..U+DFFF)
 // guarantees upper is always valid UTF-8, which PostgreSQL requires of text
@@ -199,16 +275,20 @@ func PrefixRangeBounds(prefix string) (lower, upper string, hasUpper bool) {
 }
 
 // ApplyPrefixFilter restricts column to rows starting with prefix using an
-// indexable deterministic byte/codepoint-order range predicate on both SQLite
-// and PostgreSQL.
+// exact, case-sensitive prefix predicate on both SQLite and PostgreSQL.
 //
-// SQLite uses explicit COLLATE BINARY with >= / < so exact-case semantics and
-// index seeking hold even if the column was declared COLLATE NOCASE (and still
-// seeks an ordinary BINARY B-tree index on a standard TEXT column). PostgreSQL
-// uses explicit COLLATE "C" with >= / < so the query seeks a (column COLLATE
-// "C") index regardless of database locale, even when the column uses a
-// nondeterministic ICU collation (where text_pattern_ops is unsupported) and
-// even under generic prepared-statement plans.
+// On UTF-8 SQLite databases, explicit COLLATE BINARY with >= / < seeks the
+// BINARY B-tree index and preserves exact-case semantics even if the column
+// was declared COLLATE NOCASE. On UTF-16LE / UTF-16BE SQLite databases,
+// COLLATE BINARY orders by UTF-16 bytes rather than UTF-8 bytes, so an
+// encoding-independent substr(column, 1, runeLen) COLLATE BINARY = ? predicate
+// is used instead.
+//
+// On PostgreSQL, explicit COLLATE pg_catalog."C" with >= / < seeks the
+// (column COLLATE pg_catalog."C") index regardless of database locale or
+// search_path (immune to custom collations named "C" in another schema), even
+// when the column uses a nondeterministic ICU collation and under generic
+// prepared-statement plans.
 func ApplyPrefixFilter(db *gorm.DB, column, prefix string) *gorm.DB {
 	if prefix == "" {
 		return db
@@ -219,9 +299,12 @@ func ApplyPrefixFilter(db *gorm.DB, column, prefix string) *gorm.DB {
 	lower, upper, hasUpper := PrefixRangeBounds(prefix)
 	if db.Config.Dialector.Name() == "postgres" {
 		if hasUpper {
-			return db.Where(column+` COLLATE "C" >= ? AND `+column+` COLLATE "C" < ?`, lower, upper)
+			return db.Where(column+` COLLATE pg_catalog."C" >= ? AND `+column+` COLLATE pg_catalog."C" < ?`, lower, upper)
 		}
-		return db.Where(column+` COLLATE "C" >= ?`, lower)
+		return db.Where(column+` COLLATE pg_catalog."C" >= ?`, lower)
+	}
+	if db.Config.Dialector.Name() == "sqlite" && !SQLiteSupportsBinaryUTF8Prefix(db) {
+		return db.Where("substr("+column+", 1, ?) COLLATE BINARY = ?", utf8.RuneCountInString(prefix), prefix)
 	}
 	if hasUpper {
 		return db.Where(column+" COLLATE BINARY >= ? AND "+column+" COLLATE BINARY < ?", lower, upper)

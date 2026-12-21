@@ -1,7 +1,11 @@
 package database_scopes
 
 import (
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -294,5 +298,114 @@ func TestApplyUpdatedDateRange_RejectsInvalidDates(t *testing.T) {
 	result = ApplyUpdatedDateRange(db3, "", "2024-01-15T10:30:00Z", "2024-01-01")
 	if result.Error != nil {
 		t.Errorf("ApplyUpdatedDateRange should not return error for valid dates, got: %v", result.Error)
+	}
+}
+
+func TestApplyPrefixFilter_SQLiteUTF16Databases(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		pragmaEncoding string
+		wantEncoding   string
+		columnCollate  string
+	}{
+		{name: "UTF-16le", pragmaEncoding: "UTF-16le", wantEncoding: "UTF-16le"},
+		{name: "UTF-16be", pragmaEncoding: "UTF-16be", wantEncoding: "UTF-16be"},
+		{name: "UTF-16le_COLLATE_NOCASE", pragmaEncoding: "UTF-16le", wantEncoding: "UTF-16le", columnCollate: " COLLATE NOCASE"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dsn := fmt.Sprintf("file:utf16_prefix_%s_%d?mode=memory&cache=private", tc.name, time.Now().UnixNano())
+			db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+			if err != nil {
+				t.Fatalf("open sqlite: %v", err)
+			}
+			sqlDB, err := db.DB()
+			if err != nil {
+				t.Fatalf("db.DB: %v", err)
+			}
+			sqlDB.SetMaxOpenConns(1)
+			t.Cleanup(func() { _ = sqlDB.Close() })
+
+			if err := db.Exec(fmt.Sprintf("PRAGMA encoding = '%s'", tc.pragmaEncoding)).Error; err != nil {
+				t.Fatalf("set PRAGMA encoding=%s: %v", tc.pragmaEncoding, err)
+			}
+			if err := db.Exec("CREATE TABLE items (id integer primary key, name text" + tc.columnCollate + ")").Error; err != nil {
+				t.Fatalf("create table: %v", err)
+			}
+			var actualEnc string
+			if err := db.Raw("PRAGMA encoding").Scan(&actualEnc).Error; err != nil {
+				t.Fatalf("read PRAGMA encoding: %v", err)
+			}
+			if !strings.EqualFold(strings.TrimSpace(actualEnc), tc.wantEncoding) {
+				t.Fatalf("PRAGMA encoding = %q, want %q", actualEnc, tc.wantEncoding)
+			}
+
+			seedNames := []string{
+				"/foo/bar",
+				"/foo/baz",
+				"/fooįbar", // U+012F: false positive under UTF-16LE range >= '/foo/' AND < '/foo0'
+				"/FOO/bar", // case-sensitivity check
+				"/foo",     // shorter than "/foo/"
+				"/\u00ff/a",
+				"/\u0100/a", // U+0100 sorts BEFORE U+00FF in UTF-16LE
+				"/😀/x",      // U+1F600 (supplementary plane / UTF-16 surrogate pair)
+				"/😀/y",
+				"/😁/z",
+			}
+			for _, name := range seedNames {
+				if err := db.Exec("INSERT INTO items (name) VALUES (?)", name).Error; err != nil {
+					t.Fatalf("insert %q: %v", name, err)
+				}
+			}
+
+			// First check inside a transaction on SetMaxOpenConns(1) to verify
+			// PRAGMA encoding probe on cache miss never deadlocks inside a tx.
+			err = db.Transaction(func(tx *gorm.DB) error {
+				if SQLiteSupportsBinaryUTF8Prefix(tx) {
+					t.Fatalf("SQLiteSupportsBinaryUTF8Prefix(%s) = true, want false", tc.name)
+				}
+				var got []string
+				if err := ApplyPrefixFilter(tx.Table("items"), "name", "/foo/").Pluck("name", &got).Error; err != nil {
+					return err
+				}
+				slices.Sort(got)
+				if !slices.Equal(got, []string{"/foo/bar", "/foo/baz"}) {
+					t.Fatalf("tx prefix '/foo/' = %v, want [/foo/bar /foo/baz]", got)
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatalf("tx check failed: %v", err)
+			}
+
+			queryPrefix := func(prefix string) []string {
+				t.Helper()
+				var got []string
+				if err := ApplyPrefixFilter(db.Table("items"), "name", prefix).Pluck("name", &got).Error; err != nil {
+					t.Fatalf("query prefix %q: %v", prefix, err)
+				}
+				slices.Sort(got)
+				return got
+			}
+
+			for _, q := range []struct {
+				prefix string
+				want   []string
+			}{
+				{prefix: "/foo/", want: []string{"/foo/bar", "/foo/baz"}},
+				{prefix: "/\u00ff/", want: []string{"/\u00ff/a"}},
+				{prefix: "/\u0100/", want: []string{"/\u0100/a"}},
+				{prefix: "/😀/", want: []string{"/😀/x", "/😀/y"}},
+			} {
+				if got := queryPrefix(q.prefix); !slices.Equal(got, q.want) {
+					t.Errorf("[%s] prefix %q = %v, want %v", tc.name, q.prefix, got, q.want)
+				}
+			}
+		})
+	}
+
+	// Standard UTF-8 SQLite database reports true for SQLiteSupportsBinaryUTF8Prefix.
+	utf8DB := openTestDB(t)
+	if !SQLiteSupportsBinaryUTF8Prefix(utf8DB) {
+		t.Fatal("standard UTF-8 SQLite database reported SQLiteSupportsBinaryUTF8Prefix = false, want true")
 	}
 }

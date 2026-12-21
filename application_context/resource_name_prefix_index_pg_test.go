@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -15,7 +16,9 @@ import (
 	"testing"
 	"time"
 
+	pgdriver "gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
 	"mahresources/auth"
 	"mahresources/models"
@@ -34,9 +37,10 @@ func inspectPostgresIndexInfo(t *testing.T, db *gorm.DB, indexName string) (def,
 	err := db.Raw(`
 		SELECT pg_get_indexdef(i.indexrelid) AS def,
 		       COALESCE((
-		           SELECT string_agg(COALESCE(col.collname, ''), ',' ORDER BY k.ord)
+		           SELECT string_agg(CASE WHEN col.oid IS NULL THEN '' ELSE cn.nspname || '.' || col.collname END, ',' ORDER BY k.ord)
 		           FROM unnest(i.indcollation) WITH ORDINALITY AS k(colloid, ord)
 		           LEFT JOIN pg_collation col ON col.oid = k.colloid
+		           LEFT JOIN pg_namespace cn ON cn.oid = col.collnamespace
 		           WHERE k.ord <= i.indnkeyatts
 		       ), '') AS coll,
 		       COALESCE((
@@ -136,8 +140,8 @@ func TestNamePrefixIndexAndPlan_Postgres(t *testing.T) {
 		t.Fatalf("ensure resource list indexes: %v", err)
 	}
 	def, coll, keyCols, filenode1 := inspectPostgresIndexInfo(t, db, "idx_resources_name_prefix")
-	if !strings.Contains(def, `USING btree (name COLLATE "C")`) || coll != "C" || keyCols != "name" {
-		t.Fatalf("idx_resources_name_prefix def=%q coll=%q keyCols=%q, want name COLLATE \"C\"", def, coll, keyCols)
+	if !strings.Contains(def, `USING btree (name COLLATE "C")`) || coll != "pg_catalog.C" || keyCols != "name" {
+		t.Fatalf("idx_resources_name_prefix def=%q coll=%q keyCols=%q, want name COLLATE pg_catalog.\"C\"", def, coll, keyCols)
 	}
 
 	// Idempotent second pass does not rebuild the index.
@@ -165,7 +169,7 @@ func TestNamePrefixIndexAndPlan_Postgres(t *testing.T) {
 			t.Fatalf("repair pass after %q: %v", wrong, err)
 		}
 		def, coll, keyCols, _ = inspectPostgresIndexInfo(t, db, "idx_resources_name_prefix")
-		if !strings.Contains(def, `USING btree (name COLLATE "C")`) || coll != "C" || keyCols != "name" {
+		if !strings.Contains(def, `USING btree (name COLLATE "C")`) || coll != "pg_catalog.C" || keyCols != "name" {
 			t.Fatalf("repaired idx_resources_name_prefix after %q: def=%q coll=%q keyCols=%q", wrong, def, coll, keyCols)
 		}
 	}
@@ -257,7 +261,7 @@ func TestNamePrefixIndex_WrongQuotedColumn_Postgres(t *testing.T) {
 		t.Fatalf("EnsureResourceListIndexes: %v", err)
 	}
 	def, coll, afterCols, afterNode := inspectPostgresIndexInfo(t, db, "idx_resources_name_prefix")
-	if afterCols != "name" || coll != "C" || !strings.Contains(def, `USING btree (name COLLATE "C")`) {
+	if afterCols != "name" || coll != "pg_catalog.C" || !strings.Contains(def, `USING btree (name COLLATE "C")`) {
 		t.Fatalf("wrong quoted column was not repaired: def=%q coll=%q keyCols=%q", def, coll, afterCols)
 	}
 	if afterNode == beforeNode {
@@ -300,8 +304,8 @@ func TestNamePrefixIndex_ColumnDefaultCollateC_Idempotent_Postgres(t *testing.T)
 	if !strings.HasSuffix(def, "USING btree (name)") {
 		t.Fatalf("expected pg_get_indexdef to omit redundant COLLATE \"C\" on a COLLATE \"C\" column, got %q", def)
 	}
-	if coll != "C" || keyCols != "name" {
-		t.Fatalf("expected collname=C keyCols=name, got coll=%q keyCols=%q", coll, keyCols)
+	if coll != "pg_catalog.C" || keyCols != "name" {
+		t.Fatalf("expected coll=pg_catalog.C keyCols=name, got coll=%q keyCols=%q", coll, keyCols)
 	}
 
 	if err := models.EnsureResourceListIndexes(db); err != nil {
@@ -331,10 +335,10 @@ func TestNamePrefixIndex_SkipsRedundantWhenExistingNameIndexIsCollateC_Postgres(
 		}
 	}
 
-	// Verify idx_resources_name exists with COLLATE "C".
+	// Verify idx_resources_name exists with COLLATE pg_catalog."C".
 	nameDef, nameColl, nameCols, _ := inspectPostgresIndexInfo(t, db, "idx_resources_name")
-	if nameColl != "C" || nameCols != "name" {
-		t.Fatalf("expected idx_resources_name on COLLATE C column, got def=%q coll=%q keyCols=%q", nameDef, nameColl, nameCols)
+	if nameColl != "pg_catalog.C" || nameCols != "name" {
+		t.Fatalf("expected idx_resources_name on COLLATE pg_catalog.C column, got def=%q coll=%q keyCols=%q", nameDef, nameColl, nameCols)
 	}
 
 	if err := models.EnsureResourceListIndexes(db); err != nil {
@@ -411,7 +415,7 @@ func TestNamePrefixIndex_NondeterministicICUCollation_Postgres(t *testing.T) {
 		t.Fatalf("EnsureResourceListIndexes failed on nondeterministic ICU column: %v", err)
 	}
 	def, coll, keyCols, filenode1 := inspectPostgresIndexInfo(t, db, "idx_resources_name_prefix")
-	if !strings.Contains(def, `USING btree (name COLLATE "C")`) || coll != "C" || keyCols != "name" {
+	if !strings.Contains(def, `USING btree (name COLLATE "C")`) || coll != "pg_catalog.C" || keyCols != "name" {
 		t.Fatalf("idx_resources_name_prefix on ICU column: def=%q coll=%q keyCols=%q", def, coll, keyCols)
 	}
 	// Idempotent second pass.
@@ -731,7 +735,7 @@ func TestNamePrefixSelectiveVsBroadPlan_Postgres(t *testing.T) {
 		}
 	}
 
-	const maxBoundedFilterRemovals = pgNamePrefixMinRecentWindow + 200
+	const maxBoundedFilterRemovals = namePrefixMinRecentWindow + 200
 
 	for _, mode := range []string{"auto", "force_generic_plan"} {
 		t.Run("plan_cache_mode="+mode, func(t *testing.T) {
@@ -861,16 +865,16 @@ func TestNamePrefixSelectiveVsBroadPlan_Postgres(t *testing.T) {
 					t.Errorf("[%s] NamePrefix+MRQL did not use idx_resources_name_prefix:\n%s", mode, mrqlPlan)
 				}
 
-				// 5. Deep offset (> pgNamePrefixMaxRecentWindow) skips the recent-window
+				// 5. Deep offset (> namePrefixMaxRecentWindow) skips the recent-window
 				// CTE and runs the fenced prefix query directly.
-				gotDeep, err := pinnedCtx.GetResources(pgNamePrefixMaxRecentWindow+50, 50, q5001)
+				gotDeep, err := pinnedCtx.GetResources(namePrefixMaxRecentWindow+50, 50, q5001)
 				if err != nil {
 					t.Fatalf("deep offset GetResources: %v", err)
 				}
 				if len(gotDeep) != 0 {
 					t.Fatalf("deep offset on 5001 rows returned %d rows, want 0", len(gotDeep))
 				}
-				deepPlan := explainProductionListQuery(t, conn, &pinnedCtx, "np_prod_deep", pgNamePrefixMaxRecentWindow+50, 50, q5001)
+				deepPlan := explainProductionListQuery(t, conn, &pinnedCtx, "np_prod_deep", namePrefixMaxRecentWindow+50, 50, q5001)
 				if !strings.Contains(deepPlan, "idx_resources_name_prefix") {
 					t.Errorf("[%s] deep offset did not use idx_resources_name_prefix:\n%s", mode, deepPlan)
 				}
@@ -1240,5 +1244,199 @@ func TestNamePrefixLargeBindBudget_Postgres(t *testing.T) {
 	}
 	if len(gotScopedCT) != 1 || gotScopedCT[0].ID != target.ID {
 		t.Fatalf("live scoped GetResources returned %+v, want only [%d]", gotScopedCT, target.ID)
+	}
+}
+
+// R5-8: EnsureResourceListIndexes must refuse to drop an existing valid UNIQUE
+// index or an index belonging to another table on PostgreSQL, while still
+// repairing malformed non-unique indexes on resources.
+func TestNamePrefixIndex_RefusesUniqueAndOtherTable_Postgres(t *testing.T) {
+	t.Run("refuses_unique_index_on_resources", func(t *testing.T) {
+		ctx := newMassEditPGContext(t)
+		db := ctx.db
+		for _, stmt := range []string{
+			`DROP INDEX IF EXISTS idx_resources_name_prefix`,
+			`CREATE UNIQUE INDEX idx_resources_name_prefix ON resources (name COLLATE pg_catalog."C")`,
+		} {
+			if err := db.Exec(stmt).Error; err != nil {
+				t.Fatalf("setup %q: %v", stmt, err)
+			}
+		}
+		_, _, _, beforeNode := inspectPostgresIndexInfo(t, db, "idx_resources_name_prefix")
+		err := models.EnsureResourceListIndexes(db)
+		if err == nil || !strings.Contains(err.Error(), "unique") {
+			t.Fatalf("EnsureResourceListIndexes err = %v, want unique conflict error", err)
+		}
+		def, _, _, afterNode := inspectPostgresIndexInfo(t, db, "idx_resources_name_prefix")
+		if !strings.HasPrefix(def, "CREATE UNIQUE INDEX") || afterNode != beforeNode {
+			t.Fatalf("UNIQUE index was dropped or modified: def=%q filenode %d -> %d", def, beforeNode, afterNode)
+		}
+	})
+
+	t.Run("refuses_index_on_other_table", func(t *testing.T) {
+		ctx := newMassEditPGContext(t)
+		db := ctx.db
+		for _, stmt := range []string{
+			`DROP INDEX IF EXISTS idx_resources_name_prefix`,
+			`CREATE TABLE other_prefix_tbl (id serial primary key, val text)`,
+			`CREATE INDEX idx_resources_name_prefix ON other_prefix_tbl (val)`,
+		} {
+			if err := db.Exec(stmt).Error; err != nil {
+				t.Fatalf("setup %q: %v", stmt, err)
+			}
+		}
+		_, _, _, beforeNode := inspectPostgresIndexInfo(t, db, "idx_resources_name_prefix")
+		err := models.EnsureResourceListIndexes(db)
+		if err == nil || !strings.Contains(err.Error(), "other_prefix_tbl") {
+			t.Fatalf("EnsureResourceListIndexes err = %v, want other_prefix_tbl conflict error", err)
+		}
+		def, _, _, afterNode := inspectPostgresIndexInfo(t, db, "idx_resources_name_prefix")
+		if !strings.Contains(def, "ON public.other_prefix_tbl") || afterNode != beforeNode {
+			t.Fatalf("other-table index was dropped or modified: def=%q filenode %d -> %d", def, beforeNode, afterNode)
+		}
+	})
+
+	t.Run("repairs_malformed_non_unique_index_on_resources", func(t *testing.T) {
+		ctx := newMassEditPGContext(t)
+		db := ctx.db
+		for _, stmt := range []string{
+			`DROP INDEX IF EXISTS idx_resources_name_prefix`,
+			`CREATE INDEX idx_resources_name_prefix ON resources (owner_id)`,
+		} {
+			if err := db.Exec(stmt).Error; err != nil {
+				t.Fatalf("setup %q: %v", stmt, err)
+			}
+		}
+		if err := models.EnsureResourceListIndexes(db); err != nil {
+			t.Fatalf("EnsureResourceListIndexes failed on malformed non-unique index: %v", err)
+		}
+		def, coll, keyCols, _ := inspectPostgresIndexInfo(t, db, "idx_resources_name_prefix")
+		if coll != "pg_catalog.C" || keyCols != "name" || !strings.Contains(def, `USING btree (name COLLATE "C")`) {
+			t.Fatalf("repaired index mismatch: def=%q coll=%q keyCols=%q", def, coll, keyCols)
+		}
+	})
+}
+
+// R5-10: When another schema defines a custom non-C collation named "C",
+// EnsureResourceListIndexes must NOT treat an index using custom_s."C" as
+// equivalent to pg_catalog."C" (and must repair a non-unique
+// idx_resources_name_prefix using custom_s."C"), and both index creation and
+// prefix queries must resolve pg_catalog."C" even when search_path puts
+// custom_s ahead of public.
+func TestNamePrefixIndex_ShadowedCollationNameInCustomSchema_Postgres(t *testing.T) {
+	ctx, dsn := newMassEditPGContextWithDSN(t)
+	db := ctx.db
+
+	for _, stmt := range []string{
+		`CREATE SCHEMA custom_s`,
+		`CREATE COLLATION custom_s."C" (provider = icu, locale = 'en-US')`,
+		`DROP INDEX IF EXISTS idx_resources_lower_name`,
+		`DROP INDEX IF EXISTS idx_resources_name`,
+		`DROP INDEX IF EXISTS idx_resources_name_prefix`,
+		`CREATE INDEX idx_custom_c_name ON resources (name COLLATE custom_s."C")`,
+	} {
+		if err := db.Exec(stmt).Error; err != nil {
+			t.Fatalf("setup %q: %v", stmt, err)
+		}
+	}
+
+	// 1. EnsureResourceListIndexes must NOT accept idx_custom_c_name as
+	// equivalent to pg_catalog."C", and must create idx_resources_name_prefix
+	// with pg_catalog.C.
+	if err := models.EnsureResourceListIndexes(db); err != nil {
+		t.Fatalf("EnsureResourceListIndexes with idx_custom_c_name: %v", err)
+	}
+	def, coll, keyCols, filenode1 := inspectPostgresIndexInfo(t, db, "idx_resources_name_prefix")
+	if coll != "pg_catalog.C" || keyCols != "name" {
+		t.Fatalf("expected idx_resources_name_prefix with pg_catalog.C, got def=%q coll=%q keyCols=%q", def, coll, keyCols)
+	}
+
+	// 2. A non-unique idx_resources_name_prefix built with custom_s."C" is NOT
+	// accepted and gets repaired to pg_catalog."C".
+	for _, stmt := range []string{
+		`DROP INDEX idx_resources_name_prefix`,
+		`CREATE INDEX idx_resources_name_prefix ON resources (name COLLATE custom_s."C")`,
+	} {
+		if err := db.Exec(stmt).Error; err != nil {
+			t.Fatalf("setup shadowed idx_resources_name_prefix %q: %v", stmt, err)
+		}
+	}
+	_, badColl, _, badNode := inspectPostgresIndexInfo(t, db, "idx_resources_name_prefix")
+	if badColl != "custom_s.C" {
+		t.Fatalf("setup expected custom_s.C collation, got %q", badColl)
+	}
+	if err := models.EnsureResourceListIndexes(db); err != nil {
+		t.Fatalf("EnsureResourceListIndexes repair of custom_s.C: %v", err)
+	}
+	_, repairedColl, _, repairedNode := inspectPostgresIndexInfo(t, db, "idx_resources_name_prefix")
+	if repairedColl != "pg_catalog.C" || repairedNode == badNode {
+		t.Fatalf("failed to repair custom_s.C index: coll=%q filenode %d -> %d", repairedColl, badNode, repairedNode)
+	}
+	_ = filenode1
+
+	// 3. Seed rows + ANALYZE, then open a connection with
+	// search_path = custom_s, public (where unqualified "C" resolves to
+	// custom_s."C"!) and verify that:
+	//   - EnsureResourceListIndexes is idempotent (recognizes pg_catalog."C")
+	//   - Exact production query uses idx_resources_name_prefix and matches exact case.
+	for _, stmt := range []string{
+		`INSERT INTO resources (name, resource_category_id, created_at, updated_at, hash)
+		 SELECT '/noise-' || (g % 400) || '/item-' || g || '.jpg', 1, now() - (g || ' seconds')::interval, now(), 'sc' || g
+		 FROM generate_series(1, 10000) g`,
+		`INSERT INTO resources (name, resource_category_id, created_at, updated_at, hash)
+		 VALUES ('/shadow/dir/exact.jpg', 1, now() - interval '5 years', now(), 'sc-e1'),
+		        ('/SHADOW/dir/upper.jpg', 1, now() - interval '5 years', now(), 'sc-e2'),
+		        ('/shadow/dir0/after.jpg', 1, now() - interval '5 years', now(), 'sc-e3')`,
+		`ANALYZE resources`,
+	} {
+		if err := db.Exec(stmt).Error; err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatalf("parse dsn: %v", err)
+	}
+	uq := u.Query()
+	uq.Set("search_path", "custom_s,public")
+	u.RawQuery = uq.Encode()
+	shadowedDB, err := gorm.Open(pgdriver.Open(u.String()), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatalf("open shadowed search_path db: %v", err)
+	}
+	if sqlDB, err := shadowedDB.DB(); err == nil {
+		t.Cleanup(func() { _ = sqlDB.Close() })
+	}
+
+	if err := models.EnsureResourceListIndexes(shadowedDB); err != nil {
+		t.Fatalf("EnsureResourceListIndexes under shadowed search_path: %v", err)
+	}
+	_, afterShadowColl, _, afterShadowNode := inspectPostgresIndexInfo(t, shadowedDB, "idx_resources_name_prefix")
+	if afterShadowColl != "pg_catalog.C" || afterShadowNode != repairedNode {
+		t.Fatalf("EnsureResourceListIndexes under shadowed search_path rebuilt or altered index: coll=%q node %d -> %d", afterShadowColl, repairedNode, afterShadowNode)
+	}
+
+	err = shadowedDB.Connection(func(conn *gorm.DB) error {
+		conn = conn.Session(&gorm.Session{})
+		pinned := *ctx
+		pinned.db = conn
+		q := &query_models.ResourceSearchQuery{NamePrefix: "/shadow/dir/"}
+		got, err := pinned.GetResources(0, 50, q)
+		if err != nil {
+			t.Fatalf("GetResources under shadowed search_path: %v", err)
+		}
+		if len(got) != 1 || got[0].Name != "/shadow/dir/exact.jpg" {
+			t.Fatalf("GetResources under shadowed search_path = %+v, want [/shadow/dir/exact.jpg]", got)
+		}
+		plan := explainProductionListQuery(t, conn, &pinned, "np_r510_shadow", 0, 50, q)
+		t.Logf("[R5-10] EXPLAIN ANALYZE under search_path=custom_s,public:\n%s", plan)
+		if !strings.Contains(plan, "idx_resources_name_prefix") {
+			t.Fatalf("production query under shadowed search_path did not use idx_resources_name_prefix:\n%s", plan)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("connection block: %v", err)
 	}
 }

@@ -221,6 +221,31 @@
         { "text": "\u200b", "prefix": "/foo/\u200b/" },
         { "text": "bar", "prefix": "/foo/\u200b/bar/" }
       ]
+    },
+    {
+      "name": "unicode variation selector directory segment",
+      "input": "/foo/\ufe0f/bar.jpg",
+      "links": [
+        { "text": "foo", "prefix": "/foo/" },
+        { "text": "\ufe0f", "prefix": "/foo/\ufe0f/" }
+      ]
+    },
+    {
+      "name": "unicode combining grapheme joiner directory and variation selector leaf",
+      "input": "/foo/\u034f/bar/\ufe0f",
+      "links": [
+        { "text": "foo", "prefix": "/foo/" },
+        { "text": "\u034f", "prefix": "/foo/\u034f/" },
+        { "text": "bar", "prefix": "/foo/\u034f/bar/" }
+      ]
+    },
+    {
+      "name": "emoji directory segment with variation selector stays visible",
+      "input": "/emoji/\u2764\ufe0f/pic.jpg",
+      "links": [
+        { "text": "emoji", "prefix": "/emoji/" },
+        { "text": "\u2764\ufe0f", "prefix": "/emoji/\u2764\ufe0f/" }
+      ]
     }
   ],
   "negative": [

@@ -55,6 +55,7 @@ describe('editPanel updateName synchronization', () => {
         <img data-resource-preview-img alt="Preview of old.jpg" src="/preview" />
         <span class="sr-only" data-resource-preview-sr-label> Preview of old.jpg</span>
       </a>
+      <a data-lightbox-item data-testid="gallery-lightbox-card" data-resource-id="7" data-resource-name="old.jpg">Card</a>
       <a data-testid="resource-open-original" aria-label="Open original file for old.jpg">Open original</a>
     `;
 
@@ -84,6 +85,7 @@ describe('editPanel updateName synchronization', () => {
       const display = editor.querySelector('[slot="display"]')!;
       const meta = document.querySelector<HTMLElement>('[data-entity-field="name"]')!;
       const preview = document.querySelector<HTMLElement>('[data-testid="resource-main-preview"]')!;
+      const galleryCard = document.querySelector<HTMLElement>('[data-testid="gallery-lightbox-card"]')!;
       const img = preview.querySelector<HTMLImageElement>('[data-resource-preview-img]')!;
       const srOnly = preview.querySelector<HTMLElement>('[data-resource-preview-sr-label]')!;
       const openOriginal = document.querySelector<HTMLElement>('[data-testid="resource-open-original"]')!;
@@ -103,6 +105,7 @@ describe('editPanel updateName synchronization', () => {
       expect(JSON.parse(meta.dataset.rawNameJson!)).toBe(nextName);
 
       expect(preview.dataset.resourceName).toBe(nextName);
+      expect(galleryCard.dataset.resourceName).toBe(nextName);
       expect(img.alt).toBe(`Preview of ${nextName}`);
       expect(srOnly.textContent).toBe(` Preview of ${nextName}`);
       expect(openOriginal.getAttribute('aria-label')).toBe(`Open original file for ${nextName}`);

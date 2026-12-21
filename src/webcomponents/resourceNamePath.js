@@ -69,7 +69,7 @@ function buildPrefixHref(basePath, baseQuery, prefix) {
     const params = new URLSearchParams(baseQuery);
     for (const key of [...params.keys()]) {
         const lower = key.toLowerCase();
-        if (lower === 'nameprefix' || lower === 'page') {
+        if (lower === 'nameprefix' || lower === 'page' || lower === 'maxresults') {
             params.delete(key);
         }
     }
@@ -87,10 +87,14 @@ function truncateMiddleRunes(s, maxLen) {
     return `${runes.slice(0, head).join('')}…${runes.slice(runes.length - tail).join('')}`;
 }
 
+const ALL_BLANK_OR_INVISIBLE_RE = /^[\s\p{Cf}\p{Cc}\p{Default_Ignorable_Code_Point}]+$/u;
+const HAS_INVISIBLE_RE = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
+const NON_WS_CONTROL_RE = /[\p{Cc}]/u;
+
 export function blankPathDisplayLabel(s) {
-    if (!s || !/^[\s\p{Cf}\p{Cc}]+$/u.test(s)) return '';
+    if (!s || !ALL_BLANK_OR_INVISIBLE_RE.test(s)) return '';
     if (/^ +$/.test(s)) return '(space)';
-    if (/\p{Cf}/u.test(s) || /\p{Cc}/u.test(s.replace(/[\t\n\v\f\r\u0085]/g, ''))) {
+    if (HAS_INVISIBLE_RE.test(s) || NON_WS_CONTROL_RE.test(s.replace(/[\t\n\v\f\r\u0085]/g, ''))) {
         return '(invisible)';
     }
     return '(whitespace)';
@@ -373,10 +377,75 @@ export function expandPathSegments(btn) {
     return true;
 }
 
-let expandListenerRegistered = false;
-function registerExpandListener() {
-    if (expandListenerRegistered || typeof document === 'undefined') return;
-    expandListenerRegistered = true;
+function escapeAttrValue(value) {
+    if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+        return CSS.escape(value);
+    }
+    return String(value).replace(/["\\]/g, '\\$&');
+}
+
+function getOpenPathPopovers() {
+    if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') {
+        return [];
+    }
+    try {
+        const nativeOpen = [...document.querySelectorAll('.resource-name-path-popover:popover-open')];
+        if (nativeOpen.length > 0) {
+            return nativeOpen;
+        }
+        if (typeof HTMLElement !== 'undefined' && typeof HTMLElement.prototype.showPopover === 'function') {
+            return [];
+        }
+    } catch {
+        // Unsupported :popover-open pseudo-class in older engines or test DOMs.
+    }
+    return [...document.querySelectorAll('.resource-name-path-popover')].filter((el) => {
+        try {
+            if (typeof el.matches === 'function' && el.matches(':popover-open')) {
+                return true;
+            }
+        } catch {
+            // Ignore unsupported pseudo-class
+        }
+        return false;
+    });
+}
+
+export function closeOpenResourceNamePathPopovers(keepForTarget = null) {
+    const openPopovers = getOpenPathPopovers();
+    const hasTarget = typeof Node !== 'undefined' && keepForTarget instanceof Node;
+    for (const popover of openPopovers) {
+        if (hasTarget) {
+            if (popover.contains(keepForTarget)) continue;
+            const id = popover.id;
+            if (id && typeof document.querySelectorAll === 'function') {
+                const triggers = document.querySelectorAll(`[popovertarget="${escapeAttrValue(id)}"]`);
+                let isTrigger = false;
+                for (const trigger of triggers) {
+                    if (trigger === keepForTarget || trigger.contains(keepForTarget)) {
+                        isTrigger = true;
+                        break;
+                    }
+                }
+                if (isTrigger) continue;
+            }
+        }
+        if (typeof popover.hidePopover === 'function') {
+            try {
+                popover.hidePopover();
+            } catch {
+                /* already closed */
+            }
+        }
+    }
+}
+
+let handlersInstalled = false;
+function installResourceNamePathHandlers() {
+    if (handlersInstalled || typeof document === 'undefined' || typeof document.addEventListener !== 'function') {
+        return;
+    }
+    handlersInstalled = true;
     document.addEventListener('click', (event) => {
         const target = event.target;
         const btn = target && typeof target.closest === 'function'
@@ -387,6 +456,9 @@ function registerExpandListener() {
         event.stopPropagation();
         expandPathSegments(btn);
     });
+    document.addEventListener('focusin', (event) => {
+        closeOpenResourceNamePathPopovers(event.target);
+    });
 }
 
-registerExpandListener();
+installResourceNamePathHandlers();

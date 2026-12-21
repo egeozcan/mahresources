@@ -6,6 +6,7 @@ import (
 	"mahresources/application_context"
 	"mahresources/constants"
 	"mahresources/models"
+	"mahresources/models/database_scopes"
 	"mahresources/models/query_models"
 	"mahresources/mrql"
 	"mahresources/server/http_utils"
@@ -17,6 +18,19 @@ import (
 	"strings"
 	"sync"
 )
+
+func validateResourceSortBy(sortBy []string) error {
+	for _, rawSort := range sortBy {
+		trimmed := strings.TrimSpace(rawSort)
+		if trimmed == "" {
+			continue
+		}
+		if !database_scopes.ValidateResourceSortColumn(trimmed) {
+			return http_utils.ErrInvalidSortColumn
+		}
+	}
+	return nil
+}
 
 func ResourceListContextProvider(context ResourcePageContext) func(request *http.Request) pongo2.Context {
 	return func(request *http.Request) pongo2.Context {
@@ -31,10 +45,18 @@ func ResourceListContextProvider(context ResourcePageContext) func(request *http
 		offset := (page - 1) * int64(resultsPerPage)
 		var query query_models.ResourceSearchQuery
 		err := decoder.Decode(&query, request.URL.Query())
+		// HTML list pages paginate strictly by resultsPerPage (pageSize); ignore
+		// API-only MaxResults so fetch limit, offset, count, and pagination links
+		// always agree.
+		query.MaxResults = 0
 		query_models.FillMetaQueryFromRequest(request, &query)
 		baseContext := StaticTemplateCtx(request)
 
 		if err != nil {
+			return addErrContext(err, baseContext)
+		}
+
+		if err := validateResourceSortBy(query.SortBy); err != nil {
 			return addErrContext(err, baseContext)
 		}
 
@@ -304,6 +326,7 @@ func ResourceTimelineContextProvider(context ResourcePageContext) func(request *
 	return func(request *http.Request) pongo2.Context {
 		var query query_models.ResourceSearchQuery
 		err := decoder.Decode(&query, request.URL.Query())
+		query.MaxResults = 0
 		query_models.FillMetaQueryFromRequest(request, &query)
 		baseContext := StaticTemplateCtx(request)
 

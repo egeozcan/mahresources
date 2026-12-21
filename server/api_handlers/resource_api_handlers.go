@@ -25,12 +25,30 @@ type uploadErrorDetail struct {
 	ResourceID uint   `json:"existingResourceId,omitempty"`
 }
 
+func validateResourceSortBy(sortBy []string) error {
+	for _, rawSort := range sortBy {
+		trimmed := strings.TrimSpace(rawSort)
+		if trimmed == "" {
+			continue
+		}
+		if !database_scopes.ValidateResourceSortColumn(trimmed) {
+			return http_utils.ErrInvalidSortColumn
+		}
+	}
+	return nil
+}
+
 func GetResourcesHandler(ctx contracts.ResourceReader) func(writer http.ResponseWriter, request *http.Request) {
 	return func(writer http.ResponseWriter, request *http.Request) {
 		page := http_utils.GetPageParameter(request)
 		var query query_models.ResourceSearchQuery
 
 		if err := tryFillStructValuesFromRequest(&query, request); err != nil {
+			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+			return
+		}
+
+		if err := validateResourceSortBy(query.SortBy); err != nil {
 			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
 			return
 		}
@@ -156,15 +174,9 @@ func GetResourceContentHandler(ctx contracts.ResourceReader) func(writer http.Re
 				return
 			}
 
-			for _, rawSort := range detailsQuery.SortBy {
-				trimmed := strings.TrimSpace(rawSort)
-				if trimmed == "" {
-					continue
-				}
-				if !database_scopes.ValidateResourceSortColumn(trimmed) {
-					http_utils.HandleError(http_utils.ErrInvalidSortColumn, writer, request, http.StatusBadRequest)
-					return
-				}
+			if err := validateResourceSortBy(detailsQuery.SortBy); err != nil {
+				http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+				return
 			}
 
 			detailsQuery.MaxResults = 0

@@ -82,31 +82,46 @@ func TestOwnerFilteredResourcePageReadsTheOwnerIndexInOrder(t *testing.T) {
 		t.Fatalf("idx_resources_owner_created covers %v, want owner_id, created_at", columns)
 	}
 
-	// Right columns, but partial or unique, is not the index either: a partial
-	// one serves a single owner, and a unique one would refuse a second resource.
-	for _, wrong := range []string{
-		"CREATE INDEX idx_resources_owner_created ON resources(owner_id, created_at) WHERE owner_id = 7",
-		"CREATE UNIQUE INDEX idx_resources_owner_created ON resources(owner_id, created_at)",
-	} {
-		if err := db.Exec("DROP INDEX idx_resources_owner_created").Error; err != nil {
-			t.Fatalf("drop: %v", err)
-		}
-		if err := db.Exec(wrong).Error; err != nil {
-			t.Fatalf("create %q: %v", wrong, err)
-		}
-		if err := EnsureResourceListIndexes(db); err != nil {
-			t.Fatalf("repair pass: %v", err)
-		}
-		plan := explainPlan(t, db, "SELECT * FROM `resources` WHERE resources.owner_id = ? ORDER BY created_at desc LIMIT 50", 8)
-		if !strings.Contains(plan, "idx_resources_owner_created") || strings.Contains(plan, "TEMP B-TREE") {
-			t.Fatalf("after %q, owner 8's page does not read the index in order:\n%s", wrong, plan)
-		}
-		var flags struct{ Unique, Partial int }
-		if err := db.Raw("SELECT \"unique\" AS \"unique\", partial FROM pragma_index_list('resources') WHERE name = 'idx_resources_owner_created'").Scan(&flags).Error; err != nil {
-			t.Fatalf("inspect flags: %v", err)
-		}
-		if flags.Unique != 0 || flags.Partial != 0 {
-			t.Fatalf("after %q the index is unique=%d partial=%d, want a plain index", wrong, flags.Unique, flags.Partial)
-		}
+	// Right columns, but partial, is not the index either: a partial one serves
+	// only the rows its WHERE admits and is repaired to a plain index.
+	if err := db.Exec("DROP INDEX idx_resources_owner_created").Error; err != nil {
+		t.Fatalf("drop: %v", err)
+	}
+	const partialWrong = "CREATE INDEX idx_resources_owner_created ON resources(owner_id, created_at) WHERE owner_id = 7"
+	if err := db.Exec(partialWrong).Error; err != nil {
+		t.Fatalf("create %q: %v", partialWrong, err)
+	}
+	if err := EnsureResourceListIndexes(db); err != nil {
+		t.Fatalf("repair pass: %v", err)
+	}
+	plan = explainPlan(t, db, "SELECT * FROM `resources` WHERE resources.owner_id = ? ORDER BY created_at desc LIMIT 50", 8)
+	if !strings.Contains(plan, "idx_resources_owner_created") || strings.Contains(plan, "TEMP B-TREE") {
+		t.Fatalf("after %q, owner 8's page does not read the index in order:\n%s", partialWrong, plan)
+	}
+	var flags struct{ Unique, Partial int }
+	if err := db.Raw("SELECT \"unique\" AS \"unique\", partial FROM pragma_index_list('resources') WHERE name = 'idx_resources_owner_created'").Scan(&flags).Error; err != nil {
+		t.Fatalf("inspect flags: %v", err)
+	}
+	if flags.Unique != 0 || flags.Partial != 0 {
+		t.Fatalf("after %q the index is unique=%d partial=%d, want a plain index", partialWrong, flags.Unique, flags.Partial)
+	}
+
+	// A pre-existing UNIQUE index is never silently dropped: automatic repair
+	// refuses to strip uniqueness enforcement and reports a conflict instead.
+	if err := db.Exec("DROP INDEX idx_resources_owner_created").Error; err != nil {
+		t.Fatalf("drop: %v", err)
+	}
+	const uniqueConflict = "CREATE UNIQUE INDEX idx_resources_owner_created ON resources(owner_id, created_at)"
+	if err := db.Exec(uniqueConflict).Error; err != nil {
+		t.Fatalf("create %q: %v", uniqueConflict, err)
+	}
+	if err := EnsureResourceListIndexes(db); err == nil || !strings.Contains(err.Error(), "unique") {
+		t.Fatalf("expected unique-index conflict error, got: %v", err)
+	}
+	if err := db.Raw("SELECT \"unique\" AS \"unique\", partial FROM pragma_index_list('resources') WHERE name = 'idx_resources_owner_created'").Scan(&flags).Error; err != nil {
+		t.Fatalf("inspect flags after conflict: %v", err)
+	}
+	if flags.Unique != 1 {
+		t.Fatalf("after conflict unique=%d, want 1 (unique index must be preserved)", flags.Unique)
 	}
 }

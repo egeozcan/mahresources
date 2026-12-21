@@ -116,13 +116,25 @@ func (i plannedIndex) isExpression() bool { return strings.Contains(i.columns, "
 
 // plannedIndexKey is one parsed plain column entry from plannedIndex.columns.
 type plannedIndexKey struct {
-	column    string
-	collation string // empty when no explicit COLLATE clause was given
+	column          string
+	collationSchema string // optional schema qualifier (e.g. "pg_catalog")
+	collation       string // empty when no explicit COLLATE clause was given
+}
+
+func (k plannedIndexKey) postgresCollation() string {
+	if k.collation == "" {
+		return ""
+	}
+	if k.collationSchema != "" {
+		return k.collationSchema + "." + k.collation
+	}
+	return "pg_catalog." + k.collation
 }
 
 // plannedKeySpec matches one simple column key with an optional COLLATE clause,
-// such as `name`, `"name"`, `name COLLATE BINARY`, or `name COLLATE "C"`.
-var plannedKeySpec = regexp.MustCompile(`(?i)^\s*(?:"([a-z_][a-z0-9_]*)"|([a-z_][a-z0-9_]*))(?:\s+collate\s+(?:"([^"]+)"|([a-z_][a-z0-9_]*)))?\s*$`)
+// such as `name`, `"name"`, `name COLLATE BINARY`, `name COLLATE "C"`, or
+// `name COLLATE pg_catalog."C"`.
+var plannedKeySpec = regexp.MustCompile(`(?i)^\s*(?:"([a-z_][a-z0-9_]*)"|([a-z_][a-z0-9_]*))(?:\s+collate\s+(?:(?:"([^"]+)"|([a-z_][a-z0-9_]*))\s*\.\s*)?(?:"([^"]+)"|([a-z_][a-z0-9_]*)))?\s*$`)
 
 func (p plannedIndex) parsedKeys() ([]plannedIndexKey, bool) {
 	parts := splitTopLevel(p.columns)
@@ -136,13 +148,18 @@ func (p plannedIndex) parsedKeys() ([]plannedIndexKey, bool) {
 		if col == "" {
 			col = strings.ToLower(m[2])
 		}
-		coll := m[3]
+		schema := m[3]
+		if schema == "" && m[4] != "" {
+			schema = strings.ToLower(m[4])
+		}
+		coll := m[5]
 		if coll == "" {
-			coll = m[4]
+			coll = m[6]
 		}
 		keys = append(keys, plannedIndexKey{
-			column:    col,
-			collation: coll,
+			column:          col,
+			collationSchema: schema,
+			collation:       coll,
 		})
 	}
 	return keys, len(keys) > 0
@@ -266,50 +283,59 @@ func sqliteIndexKeysMatch(index plannedIndex, actual []sqliteIndexKeyInfo) bool 
 // ensureSQLitePlannedIndex inspects and, if needed, rebuilds one SQLite index
 // inside a writer transaction so a failed CREATE rolls back the DROP and
 // concurrent connections serialize cleanly.
+//
+// It refuses to drop an existing index that belongs to a different table or
+// enforces uniqueness (UNIQUE / PRIMARY KEY), returning a clear conflict error
+// instead of destroying an operator-managed constraint or unrelated index.
 func ensureSQLitePlannedIndex(db *gorm.DB, index plannedIndex) error {
 	return db.Transaction(func(tx *gorm.DB) error {
 		var table []string
-		if err := tx.Raw("SELECT tbl_name FROM sqlite_master WHERE type = 'index' AND name = ?", index.name).Scan(&table).Error; err != nil {
+		if err := tx.Raw("SELECT tbl_name FROM sqlite_master WHERE type = 'index' AND name = ? COLLATE NOCASE", index.name).Scan(&table).Error; err != nil {
 			return fmt.Errorf("inspect %s: %w", index.name, err)
 		}
-		// A unique or partial index on the right columns is not the index
-		// either, as the PostgreSQL check below also refuses: a partial one
-		// serves only the rows its WHERE admits.
-		var plain []bool
-		if len(table) == 1 {
-			if err := tx.Raw(`SELECT "unique" = 0 AND partial = 0 FROM pragma_index_list(?) WHERE name = ?`, table[0], index.name).Scan(&plain).Error; err != nil {
+		if len(table) > 0 {
+			if !strings.EqualFold(table[0], index.table) {
+				return fmt.Errorf("index %s already exists on table %s (expected %s); refusing to drop", index.name, table[0], index.table)
+			}
+			var listInfo []struct {
+				Unique  int    `gorm:"column:unique"`
+				Partial int    `gorm:"column:partial"`
+				Origin  string `gorm:"column:origin"`
+			}
+			if err := tx.Raw(`SELECT "unique" AS "unique", partial, origin FROM pragma_index_list(?) WHERE name = ? COLLATE NOCASE`, table[0], index.name).Scan(&listInfo).Error; err != nil {
 				return fmt.Errorf("inspect %s: %w", index.name, err)
 			}
-		}
-		if index.isExpression() {
-			var sqls []string
-			if err := tx.Raw("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?", index.name).Scan(&sqls).Error; err != nil {
-				return fmt.Errorf("inspect %s: %w", index.name, err)
+			if len(listInfo) != 1 {
+				return fmt.Errorf("inspect %s: expected 1 pragma_index_list row on %s, got %d", index.name, table[0], len(listInfo))
 			}
-			if len(table) == 1 && table[0] == index.table && len(plain) == 1 && plain[0] && len(sqls) == 1 && index.definitionMatches(sqls[0]) {
-				return nil
+			if listInfo[0].Unique != 0 || listInfo[0].Origin == "u" || listInfo[0].Origin == "pk" {
+				return fmt.Errorf("index %s on %s is unique; refusing to replace with non-unique index", index.name, index.table)
 			}
+			isPlain := listInfo[0].Partial == 0
+			if index.isExpression() {
+				var sqls []string
+				if err := tx.Raw("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ? COLLATE NOCASE", index.name).Scan(&sqls).Error; err != nil {
+					return fmt.Errorf("inspect %s: %w", index.name, err)
+				}
+				if isPlain && len(sqls) == 1 && index.definitionMatches(sqls[0]) {
+					return nil
+				}
+			} else {
+				// Inspect key columns, sort direction, and collations via
+				// pragma_index_xinfo (key = 1 excludes the implicit rowid column).
+				var xinfo []sqliteIndexKeyInfo
+				if err := tx.Raw(`SELECT COALESCE(name, '') AS name, "desc" AS "desc", coll FROM pragma_index_xinfo(?) WHERE key = 1 ORDER BY seqno`, index.name).Scan(&xinfo).Error; err != nil {
+					return fmt.Errorf("inspect %s: %w", index.name, err)
+				}
+				if isPlain && sqliteIndexKeysMatch(index, xinfo) {
+					return nil
+				}
+			}
+			// Existing non-unique index on index.table with mismatched columns,
+			// collation, sort direction, or partial WHERE: drop and rebuild.
 			if err := tx.Exec("DROP INDEX IF EXISTS " + index.name).Error; err != nil {
 				return fmt.Errorf("drop %s: %w", index.name, err)
 			}
-			if err := tx.Exec(fmt.Sprintf("CREATE INDEX %s ON %s (%s)", index.name, index.table, index.columns)).Error; err != nil {
-				return fmt.Errorf("create %s: %w", index.name, err)
-			}
-			return nil
-		}
-		// Inspect key columns, sort direction, and collations via
-		// pragma_index_xinfo (key = 1 excludes the implicit rowid column).
-		var xinfo []sqliteIndexKeyInfo
-		if err := tx.Raw(`SELECT COALESCE(name, '') AS name, "desc" AS "desc", coll FROM pragma_index_xinfo(?) WHERE key = 1 ORDER BY seqno`, index.name).Scan(&xinfo).Error; err != nil {
-			return fmt.Errorf("inspect %s: %w", index.name, err)
-		}
-		if len(table) == 1 && table[0] == index.table && len(plain) == 1 && plain[0] && sqliteIndexKeysMatch(index, xinfo) {
-			return nil
-		}
-		// Missing, or under the name on another table, other columns/collation/
-		// direction, or with a UNIQUE or a WHERE.
-		if err := tx.Exec("DROP INDEX IF EXISTS " + index.name).Error; err != nil {
-			return fmt.Errorf("drop %s: %w", index.name, err)
 		}
 		statement := fmt.Sprintf("CREATE INDEX %s ON %s (%s)", index.name, index.table, index.columns)
 		if err := tx.Exec(statement).Error; err != nil {
@@ -423,7 +449,7 @@ var (
 		{"idx_resources_name_prefix", "resources", "name COLLATE BINARY, created_at, id"},
 		{"idx_resources_owner_name_prefix", "resources", "owner_id, name COLLATE BINARY, created_at, id"},
 	}
-	resourceNamePrefixIndexPostgres = plannedIndex{"idx_resources_name_prefix", "resources", `name COLLATE "C"`}
+	resourceNamePrefixIndexPostgres = plannedIndex{"idx_resources_name_prefix", "resources", `name COLLATE pg_catalog."C"`}
 )
 
 func resourceListIndexesFor(dialect string) []plannedIndex {
@@ -517,7 +543,7 @@ func EnsureResourceTagIndexesOnOwnConnection(dsn string) error {
 	return onOwnConnection(dsn, "resource tag index", EnsureResourceTagIndexes)
 }
 
-func postgresPlannedIndexMatches(index plannedIndex, def, collations string, keyColumns []string) bool {
+func postgresPlannedIndexMatches(index plannedIndex, def string, actualCollations, keyColumns []string) bool {
 	if strings.HasPrefix(def, "CREATE UNIQUE") {
 		return false
 	}
@@ -537,7 +563,6 @@ func postgresPlannedIndexMatches(index plannedIndex, def, collations string, key
 	if len(actualKeys) != len(planned) || len(keyColumns) != len(planned) {
 		return false
 	}
-	actualCollations := strings.Split(collations, ",")
 	for i, want := range planned {
 		// Exact case-sensitive comparison against pg_attribute.attname from
 		// pg_index.indkey, so a quoted mixed-case column like "Name" never
@@ -557,12 +582,15 @@ func postgresPlannedIndexMatches(index plannedIndex, def, collations string, key
 			}
 			continue
 		}
-		// When the column's own collation already matches the requested one
-		// (e.g. a column declared COLLATE "C"), pg_get_indexdef omits the
-		// redundant COLLATE clause and prints bare `(name)`. Accept either
-		// spelling only when pg_index.indcollation confirms the key's actual
-		// collation matches want.collation.
-		if i >= len(actualCollations) || actualCollations[i] != want.collation {
+		// Require the schema-qualified collation identity from
+		// pg_index.indcollation -> pg_collation + pg_namespace (e.g.
+		// "pg_catalog.C"), rejecting any custom collation named "C" in another
+		// schema regardless of search_path. When the column's own collation
+		// already matches, pg_get_indexdef omits COLLATE and prints bare (name);
+		// when pg_catalog."C" is shadowed on search_path, pg_get_indexdef prints
+		// COLLATE pg_catalog."C".
+		wantPGColl := want.postgresCollation()
+		if i >= len(actualCollations) || actualCollations[i] != wantPGColl {
 			return false
 		}
 		gm := plannedKeySpec.FindStringSubmatch(gotKey)
@@ -576,9 +604,20 @@ func postgresPlannedIndexMatches(index plannedIndex, def, collations string, key
 		} else if !strings.EqualFold(gm[2], want.column) {
 			return false
 		}
-		gotColl := gm[3]
+		gotSchema := gm[3]
+		if gotSchema == "" && gm[4] != "" {
+			gotSchema = strings.ToLower(gm[4])
+		}
+		gotColl := gm[5]
 		if gotColl == "" {
-			gotColl = gm[4]
+			gotColl = gm[6]
+		}
+		wantSchema := want.collationSchema
+		if wantSchema == "" {
+			wantSchema = "pg_catalog"
+		}
+		if gotSchema != "" && gotSchema != wantSchema {
+			return false
 		}
 		if gotColl != "" && gotColl != want.collation {
 			return false
@@ -597,8 +636,8 @@ type postgresIndexCandidate struct {
 
 // postgresEquivalentIndexMatches reports whether an existing valid, ready,
 // non-partial PostgreSQL B-tree index on the target table already covers
-// index's leading key columns with matching collations, default ASC/NULLS LAST
-// ordering, and default B-tree operator classes.
+// index's leading key columns with matching schema-qualified collations,
+// default ASC/NULLS LAST ordering, and default B-tree operator classes.
 func postgresEquivalentIndexMatches(index plannedIndex, cand postgresIndexCandidate) bool {
 	if index.isExpression() {
 		return false
@@ -628,7 +667,7 @@ func postgresEquivalentIndexMatches(index plannedIndex, cand postgresIndexCandid
 			return false
 		}
 		if want.collation != "" {
-			if cand.Collations[i] != want.collation {
+			if cand.Collations[i] != want.postgresCollation() {
 				return false
 			}
 		} else if !cand.MatchesAttColl[i] {
@@ -661,9 +700,10 @@ func postgresEquivalentIndexExists(conn *gorm.DB, index plannedIndex) (bool, err
 			WHERE k.ord <= i.indnkeyatts
 		), '[]') AS key_columns,
 		COALESCE((
-			SELECT json_agg(COALESCE(col.collname, '') ORDER BY k.ord)::text
+			SELECT json_agg(CASE WHEN col.oid IS NULL THEN '' ELSE cn.nspname || '.' || col.collname END ORDER BY k.ord)::text
 			FROM unnest(i.indcollation) WITH ORDINALITY AS k(colloid, ord)
 			LEFT JOIN pg_collation col ON col.oid = k.colloid
+			LEFT JOIN pg_namespace cn ON cn.oid = col.collnamespace
 			WHERE k.ord <= i.indnkeyatts
 		), '[]') AS collations,
 		COALESCE((
@@ -727,6 +767,7 @@ func ensurePostgresPlannedIndex(conn *gorm.DB, index plannedIndex) error {
 		Partial    bool
 		HasInclude bool
 		OnTable    bool
+		TableName  string
 		Def        string
 		Qualified  string
 		Collations string
@@ -742,14 +783,16 @@ func ensurePostgresPlannedIndex(conn *gorm.DB, index plannedIndex) error {
 		(i.indpred IS NOT NULL) AS partial,
 		(i.indnatts <> i.indnkeyatts) AS has_include,
 		(i.indrelid = t.oid) AS on_table,
+		COALESCE(rel.relname, '') AS table_name,
 		pg_get_indexdef(i.indexrelid) AS def,
 		format('%I.%I', n.nspname, c.relname) AS qualified,
 		COALESCE((
-			SELECT string_agg(COALESCE(col.collname, ''), ',' ORDER BY k.ord)
+			SELECT json_agg(CASE WHEN col.oid IS NULL THEN '' ELSE cn.nspname || '.' || col.collname END ORDER BY k.ord)::text
 			FROM unnest(i.indcollation) WITH ORDINALITY AS k(colloid, ord)
 			LEFT JOIN pg_collation col ON col.oid = k.colloid
+			LEFT JOIN pg_namespace cn ON cn.oid = col.collnamespace
 			WHERE k.ord <= i.indnkeyatts
-		), '') AS collations,
+		), '[]') AS collations,
 		COALESCE((
 			SELECT json_agg(COALESCE(a.attname, '') ORDER BY k.ord)::text
 			FROM unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
@@ -759,22 +802,30 @@ func ensurePostgresPlannedIndex(conn *gorm.DB, index plannedIndex) error {
 		FROM pg_class c
 		JOIN pg_namespace n ON n.oid = c.relnamespace
 		JOIN pg_index i ON i.indexrelid = c.oid
+		JOIN pg_class rel ON rel.oid = i.indrelid
 		JOIN pg_class t ON t.oid = ?::regclass
 		WHERE c.relname = ? AND c.relnamespace = t.relnamespace`, index.table, index.name).Scan(&found).Error; err != nil {
 		return fmt.Errorf("inspect %s: %w", index.name, err)
 	}
-	if len(found) == 1 && found[0].Valid && !found[0].Unique && !found[0].Partial && !found[0].HasInclude && found[0].OnTable {
-		var keyCols []string
-		if err := json.Unmarshal([]byte(found[0].KeyColumns), &keyCols); err == nil &&
-			postgresPlannedIndexMatches(index, found[0].Def, found[0].Collations, keyCols) {
-			return nil
-		}
-	}
 	if len(found) == 1 {
+		if !found[0].OnTable {
+			return fmt.Errorf("index %s already exists on table %s (expected %s); refusing to drop", index.name, found[0].TableName, index.table)
+		}
+		if found[0].Valid && found[0].Unique {
+			return fmt.Errorf("index %s on %s is unique; refusing to replace with non-unique index", index.name, index.table)
+		}
+		if found[0].Valid && !found[0].Unique && !found[0].Partial && !found[0].HasInclude {
+			var keyCols, collations []string
+			if err := json.Unmarshal([]byte(found[0].KeyColumns), &keyCols); err == nil {
+				if err := json.Unmarshal([]byte(found[0].Collations), &collations); err == nil &&
+					postgresPlannedIndexMatches(index, found[0].Def, collations, keyCols) {
+					return nil
+				}
+			}
+		}
 		// Invalid — left behind by a concurrent build that failed, and this
-		// server holds the lock, so nothing else is building it — or valid on
-		// other columns/collation/options, which is not the index the filters
-		// are planned around.
+		// server holds the lock, so nothing else is building it — or a valid
+		// non-unique index on other columns/collation/options on index.table.
 		if err := conn.Exec("DROP INDEX CONCURRENTLY IF EXISTS " + found[0].Qualified).Error; err != nil {
 			return fmt.Errorf("drop %s: %w", index.name, err)
 		}

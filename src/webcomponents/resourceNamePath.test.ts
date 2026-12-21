@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   blankPathDisplayLabel,
+  closeOpenResourceNamePathPopovers,
   expandPathSegments,
   formatLeafAriaLabel,
   formatOpenAriaLabel,
@@ -11,6 +12,7 @@ import {
   parseResourceNamePath,
   renderResourceNamePath,
 } from './resourceNamePath.js';
+import { navigationMethods, navigationState } from '../components/lightbox/navigation.js';
 import './inlineedit.js';
 
 interface SharedFixture {
@@ -29,6 +31,7 @@ const sharedFixture: SharedFixture = JSON.parse(
 afterEach(() => {
   vi.unstubAllGlobals();
   document.body.replaceChildren();
+  document.body.style.cssText = '';
 });
 
 describe('parseResourceNamePath (shared Go/JS parity fixture)', () => {
@@ -96,11 +99,11 @@ describe('renderResourceNamePath, aria labels, and collapse expansion', () => {
     expect(document.activeElement).toBe(links[2]);
   });
 
-  it('preserves query params and strips .body suffix when expanding active prefix bars', () => {
+  it('preserves query params and strips .body suffix, page, and MaxResults when expanding active prefix bars', () => {
     document.body.innerHTML = `
       <span class="resource-name-path">
         <span class="resource-name-path-dirs">
-          <span class="resource-name-path-sep">/</span><a href="/resources/details?Name=x&amp;NamePrefix=%2Fa%2F" class="resource-name-path-link">a</a><span class="resource-name-path-sep">/</span><a href="/resources/details?Name=x&amp;NamePrefix=%2Fa%2Fb%2F" class="resource-name-path-link">b</a><span class="resource-name-path-sep">/</span><button type="button" class="resource-name-path-expand" data-path-expand="/a/b/c/d/e/f/g/" data-path-base="/resources/details.body" data-path-query="Name=x&amp;OwnerId=7&amp;page=2" data-path-start="2" data-path-end="5" aria-expanded="false">Show 3 more</button><span class="resource-name-path-sep">/</span><a href="/resources/details?Name=x&amp;NamePrefix=%2Fa%2Fb%2Fc%2Fd%2Fe%2Ff%2F" class="resource-name-path-link">f</a>
+          <span class="resource-name-path-sep">/</span><a href="/resources/details?Name=x&amp;NamePrefix=%2Fa%2F" class="resource-name-path-link">a</a><span class="resource-name-path-sep">/</span><a href="/resources/details?Name=x&amp;NamePrefix=%2Fa%2Fb%2F" class="resource-name-path-link">b</a><span class="resource-name-path-sep">/</span><button type="button" class="resource-name-path-expand" data-path-expand="/a/b/c/d/e/f/g/" data-path-base="/resources/details.body" data-path-query="Name=x&amp;OwnerId=7&amp;Tags=1&amp;pageSize=25&amp;page=2&amp;MaxResults=500&amp;maxresults=999" data-path-start="2" data-path-end="5" aria-expanded="false">Show 3 more</button><span class="resource-name-path-sep">/</span><a href="/resources/details?Name=x&amp;NamePrefix=%2Fa%2Fb%2Fc%2Fd%2Fe%2Ff%2F" class="resource-name-path-link">f</a>
         </span>
       </span>
     `;
@@ -109,7 +112,7 @@ describe('renderResourceNamePath, aria labels, and collapse expansion', () => {
     const dirs = document.querySelector('.resource-name-path-dirs')!;
     expect(dirs.getAttribute('data-path-expanded')).toBe('true');
     const cLink = [...document.querySelectorAll('a')].find(a => a.textContent === 'c')!;
-    expect(cLink.getAttribute('href')).toBe('/resources/details?Name=x&NamePrefix=%2Fa%2Fb%2Fc%2F&OwnerId=7');
+    expect(cLink.getAttribute('href')).toBe('/resources/details?Name=x&NamePrefix=%2Fa%2Fb%2Fc%2F&OwnerId=7&Tags=1&pageSize=25');
   });
 
   it('expands huge paths in bounded chunks without freezing', () => {
@@ -174,9 +177,15 @@ describe('renderResourceNamePath, aria labels, and collapse expansion', () => {
       ['\u200F', '(invisible)'],
       ['\u2060', '(invisible)'],
       ['\u00AD', '(invisible)'],
+      ['\uFE0F', '(invisible)'],
+      ['\u034F', '(invisible)'],
       [' \uFEFF ', '(invisible)'],
+      [' \uFE0F ', '(invisible)'],
+      ['\u200B\uFE0F', '(invisible)'],
       ['\x01', '(invisible)'],
       ['a\uFEFF', ''],
+      ['a\uFE0F', ''],
+      ['\u2764\uFE0F', ''],
       ['file.jpg', ''],
     ];
     for (const [input, want] of cases) {
@@ -202,6 +211,33 @@ describe('renderResourceNamePath, aria labels, and collapse expansion', () => {
     const zwLeaf = el.querySelector('.resource-name-path-leaf')!;
     expect(zwLeaf.textContent).toBe('(invisible)');
     expect(zwLeaf.classList.contains('resource-name-path-blank-seg')).toBe(true);
+
+    // Variation Selector-16 directory segment renders visible (invisible) label.
+    renderResourceNamePath(el, '/foo/\uFE0F/bar.jpg');
+    const vsLinks = [...el.querySelectorAll('a')];
+    expect(vsLinks.map(a => [a.textContent, a.className, a.getAttribute('href'), a.getAttribute('aria-label')])).toEqual([
+      ['foo', 'resource-name-path-link', '/resources?NamePrefix=%2Ffoo%2F', 'foo — resources starting with /foo/'],
+      ['(invisible)', 'resource-name-path-link resource-name-path-blank-seg', '/resources?NamePrefix=%2Ffoo%2F%EF%B8%8F%2F', '(invisible) — resources starting with /foo/\uFE0F/'],
+    ]);
+    expect(el.querySelector('.resource-name-path-leaf')!.textContent).toBe('bar.jpg');
+
+    // Combining Grapheme Joiner directory & Variation Selector leaf both render (invisible).
+    renderResourceNamePath(el, '/foo/\u034F/bar/\uFE0F');
+    const cgjLink = el.querySelectorAll('a')[1]!;
+    expect(cgjLink.textContent).toBe('(invisible)');
+    expect(cgjLink.classList.contains('resource-name-path-blank-seg')).toBe(true);
+    expect(cgjLink.getAttribute('href')).toBe('/resources?NamePrefix=%2Ffoo%2F%CD%8F%2F');
+    const cgjLeaf = el.querySelector('.resource-name-path-leaf')!;
+    expect(cgjLeaf.textContent).toBe('(invisible)');
+    expect(cgjLeaf.classList.contains('resource-name-path-blank-seg')).toBe(true);
+
+    // Legitimate emoji with Variation Selector stays visible and does not get blank-seg class.
+    renderResourceNamePath(el, '/emoji/\u2764\uFE0F/pic.jpg');
+    const emojiLink = el.querySelectorAll('a')[1]!;
+    expect(emojiLink.textContent).toBe('\u2764\uFE0F');
+    expect(emojiLink.className).toBe('resource-name-path-link');
+    expect(emojiLink.getAttribute('href')).toBe('/resources?NamePrefix=%2Femoji%2F%E2%9D%A4%EF%B8%8F%2F');
+    expect(el.querySelector('.resource-name-path-blank-seg')).toBeNull();
   });
 
   it('renders visible labels for whitespace-only segments and preserves URL queries/fragments in the leaf', () => {
@@ -339,5 +375,106 @@ describe('inline-edit:saved synchronization across metadata, copy raw name, and 
     expect(authorImg.alt).toBe('Author diagram of turbine');
     expect(authorSr.textContent).toBe('Custom author screen-reader note');
     expect(appSr.textContent).toBe(' Preview of /renamed/turbine.png');
+  });
+});
+
+describe('contact-sheet path popover dismissal on focus leave and lightbox open', () => {
+  function setupOpenPopoverFixture() {
+    document.body.innerHTML = `
+      <div class="card-1">
+        <a id="thumb-1" href="/resource?id=1">Thumb 1</a>
+        <button id="trigger-1" type="button" popovertarget="resource-path-popover-1" class="resource-name-path-simple-trigger"><span>Path</span></button>
+        <div id="resource-path-popover-1" popover="auto" class="resource-name-path-popover">
+          <button id="close-1" type="button" popovertarget="resource-path-popover-1" popovertargetaction="hide">Close</button>
+          <a id="seg-1" href="/resources?NamePrefix=%2Ffoo%2F">foo</a>
+        </div>
+      </div>
+      <div class="card-2">
+        <a id="thumb-2" href="/resource?id=2">Thumb 2</a>
+        <button id="trigger-2" type="button" popovertarget="resource-path-popover-2" class="resource-name-path-simple-trigger">Path</button>
+      </div>
+    `;
+    const popover = document.getElementById('resource-path-popover-1') as HTMLElement & {
+      hidePopover?: ReturnType<typeof vi.fn>;
+    };
+    let isOpen = true;
+    const origMatches = popover.matches.bind(popover);
+    popover.matches = (sel: string) => (sel === ':popover-open' ? isOpen : origMatches(sel));
+    popover.hidePopover = vi.fn(() => {
+      isOpen = false;
+    });
+    return {
+      popover,
+      isOpen: () => isOpen,
+      trigger1: document.getElementById('trigger-1') as HTMLButtonElement,
+      trigger1Span: document.querySelector('#trigger-1 span') as HTMLElement,
+      close1: document.getElementById('close-1') as HTMLButtonElement,
+      seg1: document.getElementById('seg-1') as HTMLAnchorElement,
+      thumb2: document.getElementById('thumb-2') as HTMLAnchorElement,
+      trigger2: document.getElementById('trigger-2') as HTMLButtonElement,
+    };
+  }
+
+  it('keeps the popover open when focus moves inside it or onto its trigger, and closes it when focus leaves', () => {
+    const { popover, isOpen, trigger1, trigger1Span, close1, seg1, thumb2 } = setupOpenPopoverFixture();
+
+    // Focus inside the popover keeps it open.
+    close1.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    seg1.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    expect(popover.hidePopover).not.toHaveBeenCalled();
+    expect(isOpen()).toBe(true);
+
+    // Focus on its own trigger (or a child of its trigger) keeps it open.
+    trigger1.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    trigger1Span.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    expect(popover.hidePopover).not.toHaveBeenCalled();
+    expect(isOpen()).toBe(true);
+
+    // Tabbing past the popover onto the next card's thumbnail closes it.
+    thumb2.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    expect(popover.hidePopover).toHaveBeenCalledTimes(1);
+    expect(isOpen()).toBe(false);
+  });
+
+  it('closes the popover when focus moves to another card trigger', () => {
+    const { popover, isOpen, trigger2 } = setupOpenPopoverFixture();
+
+    trigger2.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    expect(popover.hidePopover).toHaveBeenCalledTimes(1);
+    expect(isOpen()).toBe(false);
+  });
+
+  it('closes any open path popover when the lightbox opens', () => {
+    const { popover, isOpen } = setupOpenPopoverFixture();
+
+    const store: any = {
+      ...navigationState,
+      ...navigationMethods,
+      items: [{ id: 2, name: '/foo/bar.jpg', viewUrl: '/v1/resource/view?id=2', contentType: 'image/jpeg', width: 10, height: 10 }],
+      currentIndex: 0,
+      loadedPages: new Set([1]),
+      _preloadedUrls: new Set(),
+      _preloadedImages: [],
+      quickTagPanelOpen: false,
+      announce: vi.fn(),
+      scheduleMediaCheck: vi.fn(),
+      _preloadUpcoming: vi.fn(),
+      _armMediaLoad: vi.fn(),
+      _moveLiveRegion: vi.fn(),
+      _mediaTypeLabel: () => 'image',
+      _unsupportedNote: () => '',
+      getCurrentItem() {
+        return this.items[this.currentIndex];
+      },
+      _pushHistoryEntry: vi.fn(),
+    };
+
+    store.open(0);
+    expect(popover.hidePopover).toHaveBeenCalledTimes(1);
+    expect(isOpen()).toBe(false);
+
+    // Direct helper also closes open popovers unconditionally.
+    closeOpenResourceNamePathPopovers();
+    expect(popover.hidePopover).toHaveBeenCalledTimes(1);
   });
 });

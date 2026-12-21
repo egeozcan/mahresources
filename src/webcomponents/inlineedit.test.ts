@@ -5,6 +5,7 @@ import './inlineedit.js';
 afterEach(() => {
   vi.unstubAllGlobals();
   document.body.replaceChildren();
+  document.title = '';
 });
 
 it('keeps focus but prevents overlapping saves of a custom heading', async () => {
@@ -424,4 +425,170 @@ it('preserves active user input while updating originalValue when an external in
   expect([...display.querySelectorAll('a.resource-name-path-link')].map(a => a.getAttribute('href'))).toEqual([
     '/resources?NamePrefix=%2Fexternal%2F',
   ]);
+});
+
+it('restores focus to matching prefix link when a delayed inline rename replaces a focused directory link', async () => {
+  let finish!: (response: Response) => void;
+  const fetchSpy = vi.fn().mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
+  vi.stubGlobal('fetch', fetchSpy);
+
+  document.body.innerHTML = `
+    <h1 id="page-title">
+      <inline-edit name="name" post="/v1/resource/editName?id=5" data-raw-name="/alpha/beta/old.jpg" data-raw-name-json="&quot;/alpha/beta/old.jpg&quot;" data-resource-path-heading="true">
+        <span slot="display">
+          <span class="resource-name-path">
+            <span class="resource-name-path-sep">/</span><a class="resource-name-path-link" href="/resources?NamePrefix=%2Falpha%2F">alpha</a><span class="resource-name-path-sep">/</span><a class="resource-name-path-link" href="/resources?NamePrefix=%2Falpha%2Fbeta%2F">beta</a><span class="resource-name-path-sep">/</span><span class="resource-name-path-leaf">old.jpg</span>
+          </span>
+        </span>
+      </inline-edit>
+    </h1>
+  `;
+
+  const editor = document.querySelector('inline-edit')!;
+  const root = editor.shadowRoot!;
+  const pencil = root.querySelector('button')!;
+  const display = editor.querySelector('[slot="display"]')!;
+
+  pencil.click();
+  const input = root.querySelector('input')!;
+  input.value = '/alpha/gamma/new.jpg';
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+  expect(root.activeElement).toBe(pencil);
+
+  // User Shift+Tabs onto the surviving /alpha/ directory link while the POST is in flight.
+  const oldAlphaLink = display.querySelector<HTMLAnchorElement>('a[href="/resources?NamePrefix=%2Falpha%2F"]')!;
+  oldAlphaLink.focus();
+  expect(document.activeElement).toBe(oldAlphaLink);
+
+  finish(new Response('{}'));
+  await vi.waitFor(() => expect(pencil.hasAttribute('aria-disabled')).toBe(false));
+
+  const newAlphaLink = display.querySelector<HTMLAnchorElement>('a[href="/resources?NamePrefix=%2Falpha%2F"]')!;
+  expect(newAlphaLink).not.toBe(oldAlphaLink);
+  expect(oldAlphaLink.isConnected).toBe(false);
+  expect(newAlphaLink.isConnected).toBe(true);
+  expect(document.activeElement).toBe(newAlphaLink);
+});
+
+it.each([
+  ['path to plain name', 'plain.jpg'],
+  ['path to different branch', '/delta/epsilon/new.jpg'],
+])('restores focus to edit button instead of BODY when delayed rename removes focused directory link (%s)', async (_label, nextName) => {
+  let finish!: (response: Response) => void;
+  const fetchSpy = vi.fn().mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
+  vi.stubGlobal('fetch', fetchSpy);
+
+  document.body.innerHTML = `
+    <h1 id="page-title">
+      <inline-edit name="name" post="/v1/resource/editName?id=5" data-raw-name="/alpha/beta/old.jpg" data-raw-name-json="&quot;/alpha/beta/old.jpg&quot;" data-resource-path-heading="true">
+        <span slot="display">
+          <span class="resource-name-path">
+            <span class="resource-name-path-sep">/</span><a class="resource-name-path-link" href="/resources?NamePrefix=%2Falpha%2F">alpha</a><span class="resource-name-path-sep">/</span><a class="resource-name-path-link" href="/resources?NamePrefix=%2Falpha%2Fbeta%2F">beta</a><span class="resource-name-path-sep">/</span><span class="resource-name-path-leaf">old.jpg</span>
+          </span>
+        </span>
+      </inline-edit>
+    </h1>
+  `;
+
+  const editor = document.querySelector('inline-edit')!;
+  const root = editor.shadowRoot!;
+  const pencil = root.querySelector('button')!;
+  const display = editor.querySelector('[slot="display"]')!;
+
+  pencil.click();
+  const input = root.querySelector('input')!;
+  input.value = nextName;
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+
+  const oldBetaLink = display.querySelector<HTMLAnchorElement>('a[href="/resources?NamePrefix=%2Falpha%2Fbeta%2F"]')!;
+  oldBetaLink.focus();
+  expect(document.activeElement).toBe(oldBetaLink);
+
+  finish(new Response('{}'));
+  await vi.waitFor(() => expect(pencil.hasAttribute('aria-disabled')).toBe(false));
+
+  expect(document.activeElement).not.toBe(document.body);
+  expect(root.activeElement).toBe(pencil);
+});
+
+it('leaves focus untouched when user focuses outside the heading during a delayed rename', async () => {
+  let finish!: (response: Response) => void;
+  const fetchSpy = vi.fn().mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
+  vi.stubGlobal('fetch', fetchSpy);
+
+  document.body.innerHTML = `
+    <h1 id="page-title">
+      <inline-edit name="name" post="/v1/resource/editName?id=5" data-raw-name="/alpha/beta/old.jpg" data-raw-name-json="&quot;/alpha/beta/old.jpg&quot;" data-resource-path-heading="true">
+        <span slot="display">
+          <span class="resource-name-path">
+            <span class="resource-name-path-sep">/</span><a class="resource-name-path-link" href="/resources?NamePrefix=%2Falpha%2F">alpha</a><span class="resource-name-path-sep">/</span><a class="resource-name-path-link" href="/resources?NamePrefix=%2Falpha%2Fbeta%2F">beta</a><span class="resource-name-path-sep">/</span><span class="resource-name-path-leaf">old.jpg</span>
+          </span>
+        </span>
+      </inline-edit>
+    </h1>
+    <button id="outside-control" type="button">Outside</button>
+  `;
+
+  const editor = document.querySelector('inline-edit')!;
+  const root = editor.shadowRoot!;
+  const pencil = root.querySelector('button')!;
+  const outsideBtn = document.querySelector<HTMLButtonElement>('#outside-control')!;
+
+  pencil.click();
+  const input = root.querySelector('input')!;
+  input.value = 'plain.jpg';
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+
+  outsideBtn.focus();
+  expect(document.activeElement).toBe(outsideBtn);
+
+  finish(new Response('{}'));
+  await vi.waitFor(() => expect(pencil.hasAttribute('aria-disabled')).toBe(false));
+
+  expect(document.activeElement).toBe(outsideBtn);
+});
+
+it('updates document.title when renaming a whitespace-bearing old name whose HTML title collapsed whitespace', async () => {
+  const fetchSpy = vi.fn().mockImplementation(() => Promise.resolve(new Response('{}')));
+  vi.stubGlobal('fetch', fetchSpy);
+
+  document.title = 'Mahresources - old/abc.png';
+  document.body.innerHTML = `
+    <h1 id="page-title">
+      <inline-edit name="name" post="/v1/resource/editName?id=11" data-raw-name="  old/abc.png  " data-raw-name-json="&quot;  old/abc.png  &quot;" data-resource-path-heading="true">
+        <span slot="display">  old/abc.png  </span>
+      </inline-edit>
+    </h1>
+  `;
+
+  const editor = document.querySelector<HTMLElement>('inline-edit')!;
+  const root = editor.shadowRoot!;
+  const pencil = root.querySelector('button')!;
+
+  pencil.click();
+  const input = root.querySelector('input')!;
+  expect(input.value).toBe('  old/abc.png  ');
+  input.value = 'new/abc.png';
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+  await vi.waitFor(() => expect(pencil.hasAttribute('aria-disabled')).toBe(false));
+
+  expect(document.title).toBe('Mahresources - new/abc.png');
+  expect(editor.dataset.rawName).toBe('new/abc.png');
+  expect(JSON.parse(editor.dataset.rawNameJson!)).toBe('new/abc.png');
+
+  // Also verify suffix-format title and internal whitespace collapse while keeping raw attributes untrimmed.
+  document.title = 'old abc.png - mahresources';
+  window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+    detail: {
+      entityType: 'resource',
+      entityId: '11',
+      field: 'name',
+      value: '  next   name.png  ',
+      previous: '  old   \t abc.png  ',
+      source: 'lightbox',
+    },
+  }));
+  expect(document.title).toBe('next name.png - mahresources');
+  expect(editor.dataset.rawName).toBe('  next   name.png  ');
+  expect(JSON.parse(editor.dataset.rawNameJson!)).toBe('  next   name.png  ');
 });

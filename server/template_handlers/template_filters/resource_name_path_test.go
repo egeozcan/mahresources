@@ -194,19 +194,39 @@ func TestRenderActiveNamePrefixHTML(t *testing.T) {
 		t.Fatalf("expected canonical /resources/details link, got: %s", fromDetailsJSON)
 	}
 
-	// Preserves unrelated query parameters, drops page and case-variant namePrefix.
+	// Preserves unrelated query parameters, drops page, MaxResults, and case-variant namePrefix.
 	q := url.Values{
 		"namePrefix": {"/foo/bar/"},
 		"Name":       {"file"},
 		"OwnerId":    {"7"},
+		"Tags":       {"1", "2"},
+		"pageSize":   {"25"},
 		"page":       {"3"},
+		"MaxResults": {"500"},
+		"maxresults": {"999"},
 	}
 	withQuery := RenderActiveNamePrefixWithQueryHTML("/foo/bar/", "/resources/details.body", q)
-	if !strings.Contains(withQuery, `href="/resources/details?Name=file&amp;NamePrefix=%2Ffoo%2F&amp;OwnerId=7"`) {
-		t.Fatalf("expected preserved query params without page or .body, got: %s", withQuery)
+	if !strings.Contains(withQuery, `href="/resources/details?Name=file&amp;NamePrefix=%2Ffoo%2F&amp;OwnerId=7&amp;Tags=1&amp;Tags=2&amp;pageSize=25"`) {
+		t.Fatalf("expected preserved query params without page, MaxResults, or .body, got: %s", withQuery)
 	}
-	if strings.Contains(withQuery, "page=") || strings.Contains(withQuery, "namePrefix=") {
-		t.Fatalf("unexpected page or duplicate namePrefix in: %s", withQuery)
+	lower := strings.ToLower(withQuery)
+	if strings.Contains(withQuery, "page=") || strings.Contains(withQuery, "namePrefix=") || strings.Contains(lower, "maxresults=") {
+		t.Fatalf("unexpected page, maxResults, or duplicate namePrefix in: %s", withQuery)
+	}
+
+	// Collapsed deep active prefix also strips MaxResults from data-path-query while keeping pageSize/Name/Tags.
+	deepWithQuery := RenderActiveNamePrefixWithQueryHTML("/a/b/c/d/e/f/g/", "/resources", url.Values{
+		"Name":       {"file"},
+		"Tags":       {"3"},
+		"pageSize":   {"40"},
+		"MaxResults": {"100"},
+		"page":       {"2"},
+	})
+	if strings.Contains(strings.ToLower(deepWithQuery), "maxresults") {
+		t.Fatalf("collapsed active prefix leaked MaxResults into HTML: %s", deepWithQuery)
+	}
+	if !strings.Contains(deepWithQuery, `data-path-query="Name=file&amp;Tags=3&amp;pageSize=40"`) {
+		t.Fatalf("collapsed active prefix missing preserved data-path-query: %s", deepWithQuery)
 	}
 }
 
@@ -426,9 +446,15 @@ func TestBlankPathDisplayLabelParityAndInvisibleSegments(t *testing.T) {
 		{"\u200F", "(invisible)"},
 		{"\u2060", "(invisible)"},
 		{"\u00AD", "(invisible)"},
+		{"\uFE0F", "(invisible)"},
+		{"\u034F", "(invisible)"},
 		{" \uFEFF ", "(invisible)"},
+		{" \uFE0F ", "(invisible)"},
+		{"\u200B\uFE0F", "(invisible)"},
 		{"\x01", "(invisible)"},
 		{"a\uFEFF", ""},
+		{"a\uFE0F", ""},
+		{"\u2764\uFE0F", ""},
 		{"file.jpg", ""},
 	}
 	for _, tc := range cases {
@@ -500,10 +526,58 @@ func TestBlankPathDisplayLabelParityAndInvisibleSegments(t *testing.T) {
 			prefix: "\uFEFF",
 			want:   `<span class="resource-name-path-current resource-name-path-blank-seg" title="(invisible) — 1 invisible character">(invisible)<span class="sr-only"> — 1 invisible character</span></span>`,
 		},
+		{
+			prefix: "\uFE0F",
+			want:   `<span class="resource-name-path-current resource-name-path-blank-seg" title="(invisible) — 1 invisible character">(invisible)<span class="sr-only"> — 1 invisible character</span></span>`,
+		},
 	} {
 		if got := RenderActiveNamePrefixHTML(tc.prefix, "/resources"); got != tc.want {
 			t.Errorf("RenderActiveNamePrefixHTML(%q) =\n  %s\nwant:\n  %s", tc.prefix, got, tc.want)
 		}
+	}
+
+	// Variation Selector-16 directory segment renders visible (invisible) label with exact prefix.
+	vsPath := "/foo/\uFE0F/bar.jpg"
+	detailVS := RenderResourceNamePathHTML(vsPath)
+	for _, want := range []string{
+		`href="/resources?NamePrefix=%2Ffoo%2F%EF%B8%8F%2F" class="resource-name-path-link resource-name-path-blank-seg" aria-label="(invisible) — resources starting with /foo/` + "\uFE0F" + `/">(invisible)</a>`,
+		`<span class="resource-name-path-leaf">bar.jpg</span>`,
+	} {
+		if !strings.Contains(detailVS, want) {
+			t.Fatalf("detail VS16 path HTML missing %q:\n%s", want, detailVS)
+		}
+	}
+
+	// Combining Grapheme Joiner directory & Variation Selector leaf: both render (invisible),
+	// and card/table mode renders visible Open link for the invisible leaf.
+	cgjPath := "/foo/\u034F/bar/\uFE0F"
+	detailCGJ := RenderResourceNamePathHTML(cgjPath)
+	for _, want := range []string{
+		`href="/resources?NamePrefix=%2Ffoo%2F%CD%8F%2F" class="resource-name-path-link resource-name-path-blank-seg" aria-label="(invisible) — resources starting with /foo/` + "\u034F" + `/">(invisible)</a>`,
+		`<span class="resource-name-path-leaf resource-name-path-blank-seg">(invisible)</span>`,
+	} {
+		if !strings.Contains(detailCGJ, want) {
+			t.Fatalf("detail CGJ/VS16 path HTML missing %q:\n%s", want, detailCGJ)
+		}
+	}
+	cardCGJ := RenderResourceNamePathLinkHTML(cgjPath, 15)
+	for _, want := range []string{
+		`href="/resources?NamePrefix=%2Ffoo%2F%CD%8F%2F" class="resource-name-path-link resource-name-path-blank-seg"`,
+		`href="/resource?id=15" class="resource-name-path-leaf-link resource-name-path-open-link" aria-label="Open /foo/` + "\u034F" + `/bar/` + "\uFE0F" + `" title="Open /foo/` + "\u034F" + `/bar/` + "\uFE0F" + `">Open</a>`,
+	} {
+		if !strings.Contains(cardCGJ, want) {
+			t.Fatalf("card CGJ/VS16 path HTML missing %q:\n%s", want, cardCGJ)
+		}
+	}
+
+	// Legitimate emoji with Variation Selector stays visible and does not get blank-seg class.
+	emojiPath := "/emoji/\u2764\uFE0F/pic.jpg"
+	detailEmoji := RenderResourceNamePathHTML(emojiPath)
+	if !strings.Contains(detailEmoji, `href="/resources?NamePrefix=%2Femoji%2F%E2%9D%A4%EF%B8%8F%2F" class="resource-name-path-link" aria-label="`+"\u2764\uFE0F"+` — resources starting with /emoji/`+"\u2764\uFE0F"+`/">`+"\u2764\uFE0F"+`</a>`) {
+		t.Fatalf("emoji segment should remain visible without blank-seg class:\n%s", detailEmoji)
+	}
+	if strings.Contains(detailEmoji, "resource-name-path-blank-seg") {
+		t.Fatalf("emoji path must not get blank-seg class:\n%s", detailEmoji)
 	}
 }
 

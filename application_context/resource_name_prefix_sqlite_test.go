@@ -878,20 +878,40 @@ func TestNamePrefixSkewed500OwnersAll4Cases_SQLite(t *testing.T) {
 	explainCount("unscoped", ctx, &query_models.ResourceSearchQuery{NamePrefix: "/old/"}, 249)
 }
 
-// TestNamePrefixDeepPaginationWideRows_SQLite verifies R4-3: on 100,000 matching
-// rows with 2 KiB descriptions, deep pagination past the 10,000 recent-window
-// cutoff (offset=10000, limit=50 vs offset=9950, limit=50) materializes ONLY
-// (id, created_at) from COVERING INDEX idx_resources_name_prefix and seeks
-// resources by INTEGER PRIMARY KEY only for the final 50 winning rows.
+// TestNamePrefixDeepPaginationWideRows_SQLite verifies R4-3 & R5-9:
+//   - Across BOTH sides of offset 10,000 (9950, 10000 limit 1, 10000 limit 50,
+//     10050 limit 50), broad "/" retains the bounded chronological recent_window
+//     fast path smoothly with NO work cliff at 10,000, while selective "/old/"
+//     falls back to COVERING INDEX idx_resources_name_prefix.
+//   - Past namePrefixMaxRecentWindow (offset=100050, limit=50), the single-branch
+//     fallback_ids path materializes ONLY (id, created_at) from COVERING INDEX
+//     idx_resources_name_prefix and seeks resources by INTEGER PRIMARY KEY only
+//     for the final 50 winning rows.
 func TestNamePrefixDeepPaginationWideRows_SQLite(t *testing.T) {
 	ctx := newNamePrefixSQLiteContext(t)
 	db := ctx.db
 
 	wideDesc := strings.Repeat("A", 2048)
+	const broadCount = 100100
+	const oldCount = 249
 	if err := db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`
+			WITH RECURSIVE cnt(x) AS (
+				SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < ?
+			)
+			INSERT INTO resources (name, description, resource_category_id, created_at, updated_at, hash)
+			SELECT printf('/old/item-%04d.jpg', x),
+			       ?,
+			       1,
+			       datetime('2015-01-01 00:00:00', '+' || x || ' seconds'),
+			       datetime('2015-01-01 00:00:00'),
+			       'wo-' || x
+			FROM cnt`, oldCount, wideDesc).Error; err != nil {
+			return err
+		}
 		return tx.Exec(`
 			WITH RECURSIVE cnt(x) AS (
-				SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 100000
+				SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < ?
 			)
 			INSERT INTO resources (name, description, resource_category_id, created_at, updated_at, hash)
 			SELECT printf('/wide/item-%06d.jpg', x),
@@ -900,57 +920,182 @@ func TestNamePrefixDeepPaginationWideRows_SQLite(t *testing.T) {
 			       datetime('2024-01-01 00:00:00', '+' || x || ' seconds'),
 			       datetime('2024-01-01 00:00:00'),
 			       'w-' || x
-			FROM cnt`, wideDesc).Error
+			FROM cnt`, broadCount, wideDesc).Error
 	}); err != nil {
-		t.Fatalf("seed 100k wide rows: %v", err)
+		t.Fatalf("seed wide rows: %v", err)
 	}
 	if err := db.Exec("ANALYZE").Error; err != nil {
 		t.Fatalf("ANALYZE: %v", err)
 	}
 
-	q := &query_models.ResourceSearchQuery{NamePrefix: "/wide/"}
+	qBroad := &query_models.ResourceSearchQuery{NamePrefix: "/"}
+	qOld := &query_models.ResourceSearchQuery{NamePrefix: "/old/"}
 
-	_, _, plan9950, _ := inspectSQLiteProductionListQuery(t, ctx, 9950, 50, q)
-	_, _, plan10000, _ := inspectSQLiteProductionListQuery(t, ctx, 10000, 50, q)
-	t.Logf("[R4-3 offset=9950] EXPLAIN QUERY PLAN:\n%s", plan9950)
-	t.Logf("[R4-3 offset=10000] EXPLAIN QUERY PLAN:\n%s", plan10000)
-
-	if !strings.Contains(plan10000, "COVERING INDEX idx_resources_name_prefix") {
-		t.Fatalf("offset=10000 fallback_ids did not use COVERING INDEX idx_resources_name_prefix:\n%s", plan10000)
+	// 1. Both sides of 10,000 stay on the bounded chronological recent_window path.
+	for _, tc := range []struct {
+		name      string
+		offset    int
+		limit     int
+		wantFirst string
+		wantLast  string
+	}{
+		{"offset=9950_limit=50", 9950, 50, "/wide/item-090150.jpg", "/wide/item-090101.jpg"},
+		{"offset=10000_limit=1", 10000, 1, "/wide/item-090100.jpg", "/wide/item-090100.jpg"},
+		{"offset=10000_limit=50", 10000, 50, "/wide/item-090100.jpg", "/wide/item-090051.jpg"},
+		{"offset=10050_limit=50", 10050, 50, "/wide/item-090050.jpg", "/wide/item-090001.jpg"},
+	} {
+		prodSQL, _, plan, _ := inspectSQLiteProductionListQuery(t, ctx, tc.offset, tc.limit, qBroad)
+		if !strings.Contains(prodSQL, "recent_window") {
+			t.Fatalf("[%s] expected recent_window fast path across offset 10,000, got:\n%s", tc.name, plan)
+		}
+		if !strings.Contains(plan, "idx_resources_created_at") {
+			t.Fatalf("[%s] recent_window did not read chronological index:\n%s", tc.name, plan)
+		}
+		start := time.Now()
+		got, err := ctx.GetResources(tc.offset, tc.limit, qBroad)
+		dur := time.Since(start)
+		if err != nil {
+			t.Fatalf("[%s] GetResources: %v", tc.name, err)
+		}
+		t.Logf("[R5-9 %s] broad '/' took %v", tc.name, dur)
+		if len(got) != tc.limit {
+			t.Fatalf("[%s] len = %d, want %d", tc.name, len(got), tc.limit)
+		}
+		if got[0].Name != tc.wantFirst || got[len(got)-1].Name != tc.wantLast {
+			t.Fatalf("[%s] boundary = (%q .. %q), want (%q .. %q)", tc.name, got[0].Name, got[len(got)-1].Name, tc.wantFirst, tc.wantLast)
+		}
 	}
-	if !strings.Contains(plan10000, "INTEGER PRIMARY KEY") {
-		t.Fatalf("offset=10000 final join did not seek resources by INTEGER PRIMARY KEY:\n%s", plan10000)
-	}
 
-	start9950 := time.Now()
-	got9950, err := ctx.GetResources(9950, 50, q)
-	dur9950 := time.Since(start9950)
+	// 2. Selective '/old/' falls back cleanly to COVERING INDEX idx_resources_name_prefix.
+	_, _, planOld, _ := inspectSQLiteProductionListQuery(t, ctx, 0, 50, qOld)
+	if !strings.Contains(planOld, "COVERING INDEX idx_resources_name_prefix") {
+		t.Fatalf("selective /old/ did not use COVERING INDEX idx_resources_name_prefix:\n%s", planOld)
+	}
+	gotOld, err := ctx.GetResources(0, 50, qOld)
 	if err != nil {
-		t.Fatalf("offset=9950 GetResources: %v", err)
+		t.Fatalf("selective /old/ GetResources: %v", err)
+	}
+	if len(gotOld) != 50 || gotOld[0].Name != "/old/item-0249.jpg" || gotOld[49].Name != "/old/item-0200.jpg" {
+		t.Fatalf("selective /old/ unexpected result: len=%d first=%q last=%q", len(gotOld), gotOld[0].Name, gotOld[49].Name)
 	}
 
-	start10000 := time.Now()
-	got10000, err := ctx.GetResources(10000, 50, q)
-	dur10000 := time.Since(start10000)
+	// 3. Past namePrefixMaxRecentWindow (offset=100050, limit=50 -> need=100100 > 100000):
+	// single-branch fallback_ids covering-index path still works cleanly without recent_window.
+	deepOffset := namePrefixMaxRecentWindow + 50
+	deepSQL, _, planDeep, _ := inspectSQLiteProductionListQuery(t, ctx, deepOffset, 50, &query_models.ResourceSearchQuery{NamePrefix: "/wide/"})
+	t.Logf("[R4-3/R5-9 offset=%d] EXPLAIN QUERY PLAN:\n%s", deepOffset, planDeep)
+	if strings.Contains(deepSQL, "recent_window") {
+		t.Fatalf("offset=%d expected single-branch fallback_ids without recent_window", deepOffset)
+	}
+	if !strings.Contains(planDeep, "COVERING INDEX idx_resources_name_prefix") {
+		t.Fatalf("offset=%d fallback_ids did not use COVERING INDEX idx_resources_name_prefix:\n%s", deepOffset, planDeep)
+	}
+	if !strings.Contains(planDeep, "INTEGER PRIMARY KEY") {
+		t.Fatalf("offset=%d final join did not seek resources by INTEGER PRIMARY KEY:\n%s", deepOffset, planDeep)
+	}
+	startDeep := time.Now()
+	gotDeep, err := ctx.GetResources(deepOffset, 50, &query_models.ResourceSearchQuery{NamePrefix: "/wide/"})
+	durDeep := time.Since(startDeep)
 	if err != nil {
-		t.Fatalf("offset=10000 GetResources: %v", err)
+		t.Fatalf("offset=%d GetResources: %v", deepOffset, err)
+	}
+	t.Logf("[R4-3/R5-9 timing] offset=%d (> %d) took %v", deepOffset, namePrefixMaxRecentWindow, durDeep)
+	if len(gotDeep) != 50 {
+		t.Fatalf("offset=%d len = %d, want 50", deepOffset, len(gotDeep))
+	}
+	if gotDeep[0].Name != "/wide/item-000050.jpg" || gotDeep[49].Name != "/wide/item-000001.jpg" {
+		t.Fatalf("offset=%d boundary = (%q .. %q), want (item-000050 .. item-000001)", deepOffset, gotDeep[0].Name, gotDeep[49].Name)
+	}
+	if len(gotDeep[0].Description) != 2048 {
+		t.Fatalf("final row missing full description: len=%d, want 2048", len(gotDeep[0].Description))
+	}
+}
+
+// TestNamePrefixUTF16SQLiteFallsBackSafely_SQLite verifies R5-6 end-to-end on
+// a UTF-16LE SQLite MahresourcesContext: buildResourceListQuery bypasses the
+// UTF-8 BINARY range page query, and both GetResources and GetResourceCount
+// return exact prefix matches with zero false positives or missed matches.
+func TestNamePrefixUTF16SQLiteFallsBackSafely_SQLite(t *testing.T) {
+	dsn := fmt.Sprintf("file:utf16_ctx_%d?mode=memory&cache=private", time.Now().UnixNano())
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("sql.DB: %v", err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	if err := db.Exec("PRAGMA encoding = 'UTF-16le'").Error; err != nil {
+		t.Fatalf("PRAGMA encoding: %v", err)
+	}
+	if err := db.AutoMigrate(
+		&models.Category{},
+		&models.ResourceCategory{},
+		&models.NoteType{},
+		&models.Series{},
+		&models.Tag{},
+		&models.Group{},
+		&models.Note{},
+		&models.Resource{},
+	); err != nil {
+		t.Fatalf("automigrate: %v", err)
+	}
+	if err := models.EnsureResourceListIndexes(db); err != nil {
+		t.Fatalf("EnsureResourceListIndexes: %v", err)
+	}
+	cat := &models.ResourceCategory{ID: 1, Name: "default"}
+	if err := db.FirstOrCreate(cat, cat.ID).Error; err != nil {
+		t.Fatalf("seed category: %v", err)
+	}
+	ctx := NewMahresourcesContext(
+		afero.NewMemMapFs(),
+		db,
+		sqlx.NewDb(sqlDB, "sqlite3"),
+		&MahresourcesConfig{DbType: constants.DbTypeSqlite},
+	)
+	cleanupMahresourcesTestContext(t, ctx)
+
+	for _, name := range []string{"/foo/bar", "/fooįbar", "/\u00ff/a", "/\u0100/a", "/😀/x"} {
+		if err := db.Create(&models.Resource{Name: name, ResourceCategoryId: 1}).Error; err != nil {
+			t.Fatalf("create %q: %v", name, err)
+		}
 	}
 
-	t.Logf("[R4-3 timing] 100k x 2KiB rows: offset=9950 took %v, offset=10000 took %v", dur9950, dur10000)
+	prodSQL, _, _, _ := inspectSQLiteProductionListQuery(t, ctx, 0, 50, &query_models.ResourceSearchQuery{NamePrefix: "/foo/"})
+	if strings.Contains(prodSQL, "recent_window") {
+		t.Fatalf("UTF-16LE DB should bypass UTF-8 binary recent_window query, got:\n%s", prodSQL)
+	}
+	if !strings.Contains(prodSQL, "substr(") {
+		t.Fatalf("UTF-16LE DB should use substr() prefix filter, got:\n%s", prodSQL)
+	}
 
-	if len(got9950) != 50 || len(got10000) != 50 {
-		t.Fatalf("lengths = (%d, %d), want (50, 50)", len(got9950), len(got10000))
-	}
-	// Item 100000 is newest (offset 0), so offset 9950 starts at item-090050 and ends at item-090001;
-	// offset 10000 starts at item-090000 and ends at item-089951.
-	if got9950[0].Name != "/wide/item-090050.jpg" || got9950[49].Name != "/wide/item-090001.jpg" {
-		t.Fatalf("offset=9950 boundary = (%q .. %q), want (item-090050 .. item-090001)", got9950[0].Name, got9950[49].Name)
-	}
-	if got10000[0].Name != "/wide/item-090000.jpg" || got10000[49].Name != "/wide/item-089951.jpg" {
-		t.Fatalf("offset=10000 boundary = (%q .. %q), want (item-090000 .. item-089951)", got10000[0].Name, got10000[49].Name)
-	}
-	if len(got10000[0].Description) != 2048 {
-		t.Fatalf("final row missing full description: len=%d, want 2048", len(got10000[0].Description))
+	for _, tc := range []struct {
+		prefix string
+		want   []string
+	}{
+		{"/foo/", []string{"/foo/bar"}},
+		{"/\u00ff/", []string{"/\u00ff/a"}},
+		{"/😀/", []string{"/😀/x"}},
+	} {
+		got, err := ctx.GetResources(0, 50, &query_models.ResourceSearchQuery{NamePrefix: tc.prefix})
+		if err != nil {
+			t.Fatalf("GetResources(%q): %v", tc.prefix, err)
+		}
+		var names []string
+		for _, r := range got {
+			names = append(names, r.Name)
+		}
+		if !slices.Equal(names, tc.want) {
+			t.Fatalf("UTF-16LE GetResources(%q) = %v, want %v", tc.prefix, names, tc.want)
+		}
+		cnt, err := ctx.GetResourceCount(&query_models.ResourceSearchQuery{NamePrefix: tc.prefix})
+		if err != nil {
+			t.Fatalf("GetResourceCount(%q): %v", tc.prefix, err)
+		}
+		if cnt != int64(len(tc.want)) {
+			t.Fatalf("UTF-16LE GetResourceCount(%q) = %d, want %d", tc.prefix, cnt, len(tc.want))
+		}
 	}
 }
 

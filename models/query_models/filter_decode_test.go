@@ -99,21 +99,99 @@ func TestRejectConflictingScalarParams(t *testing.T) {
 		assert.True(t, errors.Is(err, ErrConflictingQueryParam))
 	})
 
-	t.Run("slice fields allowed to repeat across cases", func(t *testing.T) {
+	t.Run("mixed-case conflicting slice fields rejected", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			dst  any
+			vals url.Values
+		}{
+			{
+				name: "Tags vs tags",
+				dst:  &ResourceSearchQuery{},
+				vals: url.Values{"Tags": {"1"}, "tags": {"2"}},
+			},
+			{
+				name: "SortBy vs sortby",
+				dst:  &ResourceSearchQuery{},
+				vals: url.Values{"SortBy": {"id asc"}, "sortby": {"id desc"}},
+			},
+			{
+				name: "picker id vs ID",
+				dst:  &EntityPickerResolveQuery{},
+				vals: url.Values{"id": {"1", "2"}, "ID": {"3"}},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				err := RejectConflictingQueryParams(tc.dst, tc.vals)
+				require.Error(t, err)
+				assert.True(t, errors.Is(err, ErrConflictingQueryParam))
+			})
+		}
+	})
+
+	t.Run("single-spelling repeated slices and identical case-variant slices allowed", func(t *testing.T) {
 		vals := url.Values{
 			"Tags":   {"1", "2"},
-			"tags":   {"3"},
-			"SortBy": {"created_at desc"},
-			"sortBy": {"name asc"},
+			"SortBy": {"created_at desc", "id desc"},
 		}
-		assert.NoError(t, RejectConflictingScalarParams(&ResourceSearchQuery{}, vals))
+		assert.NoError(t, RejectConflictingQueryParams(&ResourceSearchQuery{}, vals))
 
-		// Slice field with schema:"id" alias is not treated as scalar.
+		identicalSliceVals := url.Values{
+			"Tags": {"1", "2"},
+			"tags": {"1", "2"},
+		}
+		assert.NoError(t, RejectConflictingQueryParams(&ResourceSearchQuery{}, identicalSliceVals))
+
 		pickerVals := url.Values{
 			"id": {"1", "2"},
-			"ID": {"3"},
 		}
-		assert.NoError(t, RejectConflictingScalarParams(&EntityPickerResolveQuery{}, pickerVals))
+		assert.NoError(t, RejectConflictingQueryParams(&EntityPickerResolveQuery{}, pickerVals))
+	})
+
+	t.Run("Unicode simple case-fold collisions rejected", func(t *testing.T) {
+		assert.Equal(t, CanonicalFoldKey("SeriesId"), CanonicalFoldKey("ſeriesId"))
+		assert.Equal(t, CanonicalFoldKey("Keep"), CanonicalFoldKey("Keep"))
+
+		// Distinct keys colliding via Latin small letter long s (U+017F).
+		err := RejectConflictingQueryParams(&ResourceSearchQuery{}, url.Values{
+			"SeriesId": {"1"},
+			"ſeriesId": {"2"},
+		})
+		require.Error(t, err)
+		assert.True(t, errors.Is(err, ErrConflictingQueryParam))
+
+		// Same key repeated with conflicting values using long s (U+017F).
+		err = RejectConflictingQueryParams(&ResourceSearchQuery{}, url.Values{
+			"ſeriesId": {"1", "2"},
+		})
+		require.Error(t, err)
+		assert.True(t, errors.Is(err, ErrConflictingQueryParam))
+
+		// Distinct keys colliding via Kelvin sign (U+212A).
+		err = RejectConflictingQueryParams(&ResourceSearchQuery{}, url.Values{
+			"MetaQuery.0.Key": {"a"},
+			"MetaQuery.0.Key": {"b"},
+		})
+		require.Error(t, err)
+		assert.True(t, errors.Is(err, ErrConflictingQueryParam))
+	})
+
+	t.Run("nested indexed path case-variant collisions rejected", func(t *testing.T) {
+		vals := url.Values{
+			"MetaQuery.0.Key":       {"abc"},
+			"metaquery.0.key":       {"xyz"},
+			"MetaQuery.0.Operation": {"EQ"},
+		}
+		err := RejectConflictingQueryParams(&ResourceSearchQuery{}, vals)
+		require.Error(t, err)
+		assert.True(t, errors.Is(err, ErrConflictingQueryParam))
+
+		// Distinct indices do not collide.
+		okVals := url.Values{
+			"MetaQuery.0.Key": {"abc"},
+			"MetaQuery.1.Key": {"xyz"},
+		}
+		assert.NoError(t, RejectConflictingQueryParams(&ResourceSearchQuery{}, okVals))
 	})
 
 	t.Run("embedded struct scalar fields checked", func(t *testing.T) {
@@ -121,7 +199,7 @@ func TestRejectConflictingScalarParams(t *testing.T) {
 			"Name": {"first"},
 			"name": {"second"},
 		}
-		err := RejectConflictingScalarParams(&ResourceEditor{}, vals)
+		err := RejectConflictingQueryParams(&ResourceEditor{}, vals)
 		require.Error(t, err)
 		assert.True(t, errors.Is(err, ErrConflictingQueryParam))
 	})
@@ -131,33 +209,41 @@ func TestRejectConflictingScalarParams(t *testing.T) {
 			"g1": {"10"},
 			"G1": {"20"},
 		}
-		err := RejectConflictingScalarParams(&CrossGroupCompareQuery{}, vals)
+		err := RejectConflictingQueryParams(&CrossGroupCompareQuery{}, vals)
 		require.Error(t, err)
 		assert.True(t, errors.Is(err, ErrConflictingQueryParam))
 	})
 
-	t.Run("schema ignored and unknown keys do not reject", func(t *testing.T) {
+	t.Run("conflicting parameter spellings rejected even for unknown keys", func(t *testing.T) {
 		vals := url.Values{
-			"unknownKey":           {"a"},
-			"UNKNOWNKEY":           {"b"},
-			"KeepResourceCategory": {"true"},
-			"keepResourceCategory": {"false"},
+			"unknownKey": {"a"},
+			"UNKNOWNKEY": {"b"},
 		}
-		assert.NoError(t, RejectConflictingScalarParams(&ResourceEditor{}, vals))
+		err := RejectConflictingQueryParams(&ResourceEditor{}, vals)
+		require.Error(t, err)
+		assert.True(t, errors.Is(err, ErrConflictingQueryParam))
 	})
 }
 
 func TestDecodeFiltersRejectConflictingScalarParams(t *testing.T) {
-	t.Run("DecodeResourceFilter rejects conflicting NamePrefix", func(t *testing.T) {
-		_, err := DecodeResourceFilter("NamePrefix=/foo/&namePrefix=/bar/")
-		require.Error(t, err)
-		assert.True(t, errors.Is(err, ErrConflictingQueryParam))
+	t.Run("DecodeResourceFilter rejects conflicting NamePrefix, Tags, SeriesId long-s, and MetaQuery path", func(t *testing.T) {
+		for _, raw := range []string{
+			"NamePrefix=/foo/&namePrefix=/bar/",
+			"Tags=1&tags=2",
+			"SeriesId=1&ſeriesId=2",
+			"MetaQuery.0.Key=abc&metaquery.0.key=xyz&MetaQuery.0.Operation=EQ",
+		} {
+			_, err := DecodeResourceFilter(raw)
+			require.Error(t, err, raw)
+			assert.True(t, errors.Is(err, ErrConflictingQueryParam), raw)
+		}
 	})
 
-	t.Run("DecodeResourceFilter allows identical duplicate NamePrefix", func(t *testing.T) {
-		q, err := DecodeResourceFilter("NamePrefix=/foo/&namePrefix=/foo/")
+	t.Run("DecodeResourceFilter allows identical duplicate NamePrefix and single-spelling repeated Tags", func(t *testing.T) {
+		q, err := DecodeResourceFilter("NamePrefix=/foo/&namePrefix=/foo/&Tags=1&Tags=2")
 		require.NoError(t, err)
 		assert.Equal(t, "/foo/", q.NamePrefix)
+		assert.Equal(t, []uint{1, 2}, q.Tags)
 	})
 
 	t.Run("DecodeNoteFilter rejects conflicting Name", func(t *testing.T) {
@@ -170,5 +256,19 @@ func TestDecodeFiltersRejectConflictingScalarParams(t *testing.T) {
 		_, err := DecodeGroupFilter("Name=alpha&name=beta")
 		require.Error(t, err)
 		assert.True(t, errors.Is(err, ErrConflictingQueryParam))
+	})
+
+	t.Run("DecodeEntityPickerFilter rejects conflicting filter parameters", func(t *testing.T) {
+		for _, raw := range []string{
+			"NamePrefix=/foo/a&namePrefix=/foo/b",
+			"Tags=1&tags=2",
+			"SeriesId=1&ſeriesId=2",
+			"MetaQuery.0.Key=abc&metaquery.0.key=xyz",
+		} {
+			_, err := DecodeEntityPickerFilter("resource", raw)
+			require.Error(t, err, raw)
+			assert.True(t, errors.Is(err, ErrEntityPickerInput), raw)
+			assert.True(t, errors.Is(err, ErrConflictingQueryParam), raw)
+		}
 	})
 }

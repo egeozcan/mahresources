@@ -16,14 +16,15 @@ import (
 )
 
 // strictSchemaDecoder wraps gorilla/schema.Decoder to reject conflicting
-// duplicate scalar parameters (including case-variant spellings) before
-// decoding, eliminating Go map-iteration nondeterminism.
+// duplicate query parameters (including case-fold variant spellings across
+// scalars, slices, and nested paths) before decoding, eliminating Go
+// map-iteration nondeterminism.
 type strictSchemaDecoder struct {
 	*schema.Decoder
 }
 
 func (d *strictSchemaDecoder) Decode(dst any, src map[string][]string) error {
-	if err := query_models.RejectConflictingScalarParams(dst, url.Values(src)); err != nil {
+	if err := query_models.RejectConflictingQueryParams(dst, url.Values(src)); err != nil {
 		return err
 	}
 	return d.Decoder.Decode(dst, src)

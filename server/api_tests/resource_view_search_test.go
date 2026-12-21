@@ -334,6 +334,71 @@ func TestResourceViewSortColumnRejectsSQLReservedWordsAndLiterals(t *testing.T) 
 	assert.Equal(t, "/files/2026/sort-high.jpg", rrMeta.Header().Get("Location"))
 }
 
+func TestResourceListSortColumnValidationConsistentWithView(t *testing.T) {
+	tc := SetupTestEnv(t)
+
+	rLow := &models.Resource{
+		Name:        "/listsort/a-low.jpg",
+		Location:    "2026/listsort-low.jpg",
+		ContentType: "image/jpeg",
+		FileSize:    10,
+		Meta:        []byte(`{"rating": 1}`),
+	}
+	rHigh := &models.Resource{
+		Name:        "/listsort/b-high.jpg",
+		Location:    "2026/listsort-high.jpg",
+		ContentType: "image/jpeg",
+		FileSize:    20,
+		Meta:        []byte(`{"rating": 5}`),
+	}
+	require.NoError(t, tc.DB.Create(rLow).Error)
+	require.NoError(t, tc.DB.Create(rHigh).Error)
+
+	badSorts := []struct {
+		name   string
+		sortBy string
+	}{
+		{"reserved word order", "order"},
+		{"literal null", "null"},
+		{"literal true", "true"},
+		{"unknown column", "unknowncolumn"},
+		{"malformed direction", "name sideways"},
+	}
+
+	for _, tcCase := range badSorts {
+		t.Run("API /v1/resources "+tcCase.name, func(t *testing.T) {
+			target := "/v1/resources?NamePrefix=" + url.QueryEscape("/listsort/") + "&SortBy=" + url.QueryEscape(tcCase.sortBy)
+			rr := tc.MakeRequest(http.MethodGet, target, nil)
+			assert.Equal(t, http.StatusBadRequest, rr.Code, "expected 400 for %s, got %d (%s)", target, rr.Code, rr.Body.String())
+			assert.Contains(t, rr.Body.String(), "invalid sort column")
+		})
+
+		t.Run("HTML /resources "+tcCase.name, func(t *testing.T) {
+			target := "/resources?NamePrefix=" + url.QueryEscape("/listsort/") + "&SortBy=" + url.QueryEscape(tcCase.sortBy)
+			req := httptest.NewRequest(http.MethodGet, target, nil)
+			req.Header.Set("Accept", "text/html")
+			rr := httptest.NewRecorder()
+			tc.Router.ServeHTTP(rr, req)
+			assert.Equal(t, http.StatusBadRequest, rr.Code, "expected 400 for %s, got %d", target, rr.Code)
+			assert.Contains(t, rr.Body.String(), "invalid sort column")
+		})
+	}
+
+	// Valid column sort and metadata JSON sort still succeed on both API and HTML list routes.
+	for _, validSort := range []string{"name asc", "meta->>'rating' desc"} {
+		apiTarget := "/v1/resources?NamePrefix=" + url.QueryEscape("/listsort/") + "&SortBy=" + url.QueryEscape(validSort)
+		rrAPI := tc.MakeRequest(http.MethodGet, apiTarget, nil)
+		assert.Equal(t, http.StatusOK, rrAPI.Code, apiTarget+": "+rrAPI.Body.String())
+
+		htmlTarget := "/resources?NamePrefix=" + url.QueryEscape("/listsort/") + "&SortBy=" + url.QueryEscape(validSort)
+		req := httptest.NewRequest(http.MethodGet, htmlTarget, nil)
+		req.Header.Set("Accept", "text/html")
+		rrHTML := httptest.NewRecorder()
+		tc.Router.ServeHTTP(rrHTML, req)
+		assert.Equal(t, http.StatusOK, rrHTML.Code, htmlTarget)
+	}
+}
+
 func TestResourceViewCaseVariantAndZeroIDValidation(t *testing.T) {
 	tc := SetupTestEnv(t)
 

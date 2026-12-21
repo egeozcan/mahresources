@@ -5,18 +5,42 @@ import (
 	"fmt"
 	"net/url"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/gorilla/schema"
 )
 
 // ErrConflictingQueryParam is returned when a request supplies conflicting
-// values for the same scalar parameter (including case-variant spellings like
-// NamePrefix=/foo/&namePrefix=/bar/ that gorilla/schema would otherwise decode
-// nondeterministically due to Go map iteration order).
+// values for the same query parameter (including case-variant or Unicode
+// case-fold spellings like NamePrefix=/foo/&namePrefix=/bar/, Tags=1&tags=2,
+// SeriesId=1&ſeriesId=2, or MetaQuery.0.Key=a&metaquery.0.key=b that
+// gorilla/schema would otherwise decode nondeterministically due to Go map
+// iteration order).
 var ErrConflictingQueryParam = errors.New("conflicting duplicate query parameter")
+
+// CanonicalFoldKey maps s to a canonical string such that
+// CanonicalFoldKey(a) == CanonicalFoldKey(b) if and only if
+// strings.EqualFold(a, b) for all Unicode strings (including non-ASCII
+// simple case-folding equivalents such as 'ſ' U+017F <-> 's'/'S' and
+// 'K' U+212A <-> 'k'/'K').
+func CanonicalFoldKey(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		minR := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			if f < minR {
+				minR = f
+			}
+		}
+		b.WriteRune(minR)
+	}
+	return b.String()
+}
 
 type scalarFieldInfo struct {
 	canonicalName string
@@ -70,11 +94,11 @@ func collectScalarFields(t reflect.Type, out map[string]scalarFieldInfo, seen ma
 			continue
 		}
 
-		names := []string{strings.ToLower(f.Name)}
+		names := []string{CanonicalFoldKey(f.Name)}
 		if tagName != "" {
-			tagLower := strings.ToLower(tagName)
-			if tagLower != names[0] {
-				names = append(names, tagLower)
+			tagFold := CanonicalFoldKey(tagName)
+			if tagFold != names[0] {
+				names = append(names, tagFold)
 			}
 		}
 
@@ -106,21 +130,65 @@ func collectScalarFields(t reflect.Type, out map[string]scalarFieldInfo, seen ma
 	}
 }
 
-// RejectConflictingScalarParams rejects url.Values that carry conflicting
-// values for any scalar field on dst's struct type.
+// RejectConflictingQueryParams rejects url.Values that carry conflicting
+// values for the same query parameter.
 //
-// gorilla/schema matches keys case-insensitively while iterating Go's
-// url.Values map in random order, so case-variant duplicates like
-// NamePrefix=/foo/&namePrefix=/bar/ decode nondeterministically across calls.
+// gorilla/schema matches keys using Unicode simple case-folding
+// (strings.EqualFold) while iterating Go's url.Values map in random order, so
+// differently-spelled colliding keys (including scalars like
+// NamePrefix=/foo/&namePrefix=/bar/, Unicode fold equivalents like
+// SeriesId=1&ſeriesId=2, slices like Tags=1&tags=2 or SortBy=a&sortby=b, and
+// nested/indexed paths like MetaQuery.0.Key=a&metaquery.0.key=b) would
+// otherwise decode nondeterministically across calls.
 //
-// Same-key repeated values for boolean fields (e.g., an HTML hidden
-// value="false" paired with a checkbox value="true" using the exact same key)
-// are allowed; distinct case-variant keys with conflicting values are always
-// rejected, and conflicting values for any non-boolean scalar field are always
-// rejected. Identical repeated values (e.g., NamePrefix=/foo/&namePrefix=/foo/)
-// are unambiguous and allowed.
-func RejectConflictingScalarParams(dst any, values url.Values) error {
-	if dst == nil || len(values) == 0 {
+// Rules:
+//  1. Across ALL keys in values (scalars, slices, nested/indexed paths), if
+//     two or more distinct keys share the same CanonicalFoldKey and do not
+//     carry identical value slices, the request is rejected. Identical value
+//     slices under colliding spellings (e.g., NamePrefix=/foo/&namePrefix=/foo/,
+//     Tags=1&tags=1) are deterministic and allowed, and repeated values under
+//     ONE spelling (e.g., Tags=1&Tags=2, SortBy=created_at desc&SortBy=id desc)
+//     work normally.
+//  2. For any non-boolean scalar field on dst's struct type (matched via
+//     CanonicalFoldKey), repeated conflicting values under the same key (e.g.,
+//     NamePrefix=/foo/&NamePrefix=/bar/) are rejected. Same-key repeated values
+//     for boolean fields (e.g., an HTML hidden value="false" paired with a
+//     checkbox value="true") are allowed.
+func RejectConflictingQueryParams(dst any, values url.Values) error {
+	if len(values) == 0 {
+		return nil
+	}
+
+	// Pass 1: Reject distinct colliding parameter spellings (under Unicode
+	// simple case-folding) whose value slices differ.
+	foldedKeys := make(map[string][]string, len(values))
+	for k := range values {
+		fold := CanonicalFoldKey(k)
+		foldedKeys[fold] = append(foldedKeys[fold], k)
+	}
+
+	var spellingConflicts []string
+	for _, keys := range foldedKeys {
+		if len(keys) < 2 {
+			continue
+		}
+		sort.Strings(keys)
+		firstVals := values[keys[0]]
+		for _, k := range keys[1:] {
+			if !slices.Equal(firstVals, values[k]) {
+				spellingConflicts = append(spellingConflicts, keys[0])
+				break
+			}
+		}
+	}
+	if len(spellingConflicts) > 0 {
+		sort.Strings(spellingConflicts)
+		return fmt.Errorf("%w: %s cannot be specified with conflicting parameter spellings", ErrConflictingQueryParam, spellingConflicts[0])
+	}
+
+	// Pass 2: Reject same-key repeated conflicting values on non-bool scalar
+	// fields of dst.
+	if dst == nil {
 		return nil
 	}
 	t := reflect.TypeOf(dst)
@@ -136,52 +204,33 @@ func RejectConflictingScalarParams(dst any, values url.Values) error {
 		return nil
 	}
 
-	type paramGroup struct {
-		info     scalarFieldInfo
-		keyCount int
-		hasVal   bool
-		firstVal string
-		conflict bool
-	}
-	groups := make(map[string]*paramGroup)
-
+	var valueConflicts []string
 	for k, vals := range values {
-		lower := strings.ToLower(k)
-		info, ok := fields[lower]
-		if !ok {
+		if len(vals) <= 1 {
 			continue
 		}
-		g := groups[lower]
-		if g == nil {
-			g = &paramGroup{info: info}
-			groups[lower] = g
+		info, ok := fields[CanonicalFoldKey(k)]
+		if !ok || info.isBool {
+			continue
 		}
-		g.keyCount++
-		for _, v := range vals {
-			if !g.hasVal {
-				g.firstVal = v
-				g.hasVal = true
-			} else if v != g.firstVal {
-				g.conflict = true
+		first := vals[0]
+		for _, v := range vals[1:] {
+			if v != first {
+				valueConflicts = append(valueConflicts, info.canonicalName)
+				break
 			}
 		}
 	}
-
-	var conflicting []string
-	for _, g := range groups {
-		if !g.conflict {
-			continue
-		}
-		if g.info.isBool && g.keyCount == 1 {
-			continue
-		}
-		conflicting = append(conflicting, g.info.canonicalName)
-	}
-	if len(conflicting) > 0 {
-		sort.Strings(conflicting)
-		return fmt.Errorf("%w: %s cannot be specified with conflicting values", ErrConflictingQueryParam, conflicting[0])
+	if len(valueConflicts) > 0 {
+		sort.Strings(valueConflicts)
+		return fmt.Errorf("%w: %s cannot be specified with conflicting values", ErrConflictingQueryParam, valueConflicts[0])
 	}
 	return nil
+}
+
+// RejectConflictingScalarParams is an alias for RejectConflictingQueryParams.
+func RejectConflictingScalarParams(dst any, values url.Values) error {
+	return RejectConflictingQueryParams(dst, values)
 }
 
 // filterDecoder decodes a list page's query string into the entity's real
@@ -211,7 +260,7 @@ func DecodeResourceFilter(filter string) (*ResourceSearchQuery, error) {
 		return nil, err
 	}
 	q := &ResourceSearchQuery{}
-	if err := RejectConflictingScalarParams(q, values); err != nil {
+	if err := RejectConflictingQueryParams(q, values); err != nil {
 		return nil, err
 	}
 	if err := filterDecoder.Decode(q, values); err != nil {
@@ -231,7 +280,7 @@ func DecodeNoteFilter(filter string) (*NoteQuery, error) {
 		return nil, err
 	}
 	q := &NoteQuery{}
-	if err := RejectConflictingScalarParams(q, values); err != nil {
+	if err := RejectConflictingQueryParams(q, values); err != nil {
 		return nil, err
 	}
 	if err := filterDecoder.Decode(q, values); err != nil {
@@ -250,7 +299,7 @@ func DecodeGroupFilter(filter string) (*GroupQuery, error) {
 		return nil, err
 	}
 	q := &GroupQuery{}
-	if err := RejectConflictingScalarParams(q, values); err != nil {
+	if err := RejectConflictingQueryParams(q, values); err != nil {
 		return nil, err
 	}
 	if err := filterDecoder.Decode(q, values); err != nil {

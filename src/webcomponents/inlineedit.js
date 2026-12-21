@@ -52,20 +52,95 @@ function parseInlineEditEntity(el) {
     return null;
 }
 
+function collapseTitleWS(value) {
+    return String(value ?? '').replace(/\s+/g, ' ').trim();
+}
+
+function replaceTitleSegment(text, oldValue, newValue) {
+    const idx = text.lastIndexOf(oldValue);
+    if (idx !== -1) {
+        return text.slice(0, idx) + collapseTitleWS(newValue) + text.slice(idx + oldValue.length);
+    }
+    const collapsedOld = collapseTitleWS(oldValue);
+    if (!collapsedOld) return null;
+    const collapsedIdx = text.lastIndexOf(collapsedOld);
+    if (collapsedIdx !== -1) {
+        return text.slice(0, collapsedIdx) + collapseTitleWS(newValue) + text.slice(collapsedIdx + collapsedOld.length);
+    }
+    return null;
+}
+
 function updateDocumentTitle(oldValue, newValue) {
     if (!oldValue) return;
     const suffix = ' - mahresources';
     const currentTitle = document.title;
-    // Replace the old name portion before the suffix
+    if (!currentTitle) return;
+    // Prefer replacing the entity name portion before the standard " - mahresources"
+    // suffix so an entity named "mahresources" cannot clobber the site title.
     if (currentTitle.endsWith(suffix)) {
         const prefix = currentTitle.slice(0, currentTitle.length - suffix.length);
         // The title format varies: "Entity Name - mahresources" or
         // "Type Entity Name - mahresources". Try to replace just the
         // entity name portion (after the last known type prefix).
-        const idx = prefix.lastIndexOf(oldValue);
-        if (idx !== -1) {
-            document.title = prefix.slice(0, idx) + newValue + prefix.slice(idx + oldValue.length) + suffix;
+        const updatedPrefix = replaceTitleSegment(prefix, oldValue, newValue);
+        if (updatedPrefix !== null) {
+            document.title = updatedPrefix + suffix;
         }
+        return;
+    }
+    const updated = replaceTitleSegment(currentTitle, oldValue, newValue);
+    if (updated !== null) {
+        document.title = updated;
+    }
+}
+
+function findMatchingPathLink(container, href) {
+    if (!href) return null;
+    for (const link of container.querySelectorAll('a.resource-name-path-link')) {
+        if (link.getAttribute('href') === href) {
+            return link;
+        }
+    }
+    return null;
+}
+
+function replaceContainerPreservingFocus(container, replaceFn, fallbackFocusEl = null) {
+    const active = document.activeElement;
+    const hadFocus = Boolean(active && container.contains(active));
+    let focusedHref = null;
+    let wasExpandBtn = false;
+    if (hadFocus) {
+        const pathLink = active.closest?.('a.resource-name-path-link');
+        if (pathLink && container.contains(pathLink)) {
+            focusedHref = pathLink.getAttribute('href');
+        } else {
+            const expandBtn = active.closest?.('button.resource-name-path-expand');
+            if (expandBtn && container.contains(expandBtn)) {
+                wasExpandBtn = true;
+            }
+        }
+    }
+
+    replaceFn();
+
+    if (!hadFocus) return;
+
+    if (focusedHref) {
+        const match = findMatchingPathLink(container, focusedHref);
+        if (match) {
+            match.focus();
+            return;
+        }
+    } else if (wasExpandBtn) {
+        const expandBtn = container.querySelector('button.resource-name-path-expand');
+        if (expandBtn) {
+            expandBtn.focus();
+            return;
+        }
+    }
+
+    if (fallbackFocusEl && fallbackFocusEl.isConnected && typeof fallbackFocusEl.focus === 'function') {
+        fallbackFocusEl.focus();
     }
 }
 
@@ -148,6 +223,7 @@ function handleInlineEditSaved(event) {
 
     if (!matchesMainEntity(entityType, entityId)) return;
 
+    const headingEditor = document.querySelector('#page-title inline-edit') || document.querySelector('inline-edit');
     document.querySelectorAll(`[data-entity-field="${CSS.escape(field)}"]`).forEach((el) => {
         // The editor keeps its own text; rewriting it here would fight it.
         if (el.closest('inline-edit')) return;
@@ -156,7 +232,9 @@ function handleInlineEditSaved(event) {
             el.dataset.rawNameJson = JSON.stringify(value);
         }
         if (el.hasAttribute('data-resource-path-links')) {
-            renderResourceNamePath(el, value);
+            replaceContainerPreservingFocus(el, () => {
+                renderResourceNamePath(el, value);
+            }, headingEditor?.editButton ?? null);
         } else {
             el.textContent = value;
         }
@@ -365,13 +443,15 @@ class InlineEdit extends HTMLElement {
         this.dataset.rawNameJson = JSON.stringify(name);
         const label = this.querySelector('[slot="display"]');
         if (label) {
-            if (name) {
-                renderResourceNamePath(label, name);
-            } else if (this._placeholder) {
-                label.textContent = this._placeholder;
-            } else {
-                label.textContent = '';
-            }
+            replaceContainerPreservingFocus(label, () => {
+                if (name) {
+                    renderResourceNamePath(label, name);
+                } else if (this._placeholder) {
+                    label.textContent = this._placeholder;
+                } else {
+                    label.textContent = '';
+                }
+            }, this.editButton);
         }
         this._syncDisplayPlaceholder();
     }
@@ -429,7 +509,9 @@ class InlineEdit extends HTMLElement {
         this.dataset.rawNameJson = JSON.stringify(name);
         const label = this.querySelector('[slot="display"]');
         if (label) {
-            label.textContent = name;
+            replaceContainerPreservingFocus(label, () => {
+                label.textContent = name;
+            }, this.editButton);
         }
         this._syncDisplayPlaceholder();
         this._titleRequest?.abort();
@@ -447,7 +529,9 @@ class InlineEdit extends HTMLElement {
             const fresh = editor?.querySelector('[slot="display"]');
             if (request === this._titleRequest && fresh && readRawName(editor) === name &&
                 editor.getAttribute('post') === this.postUrl) {
-                label.replaceChildren(...fresh.childNodes);
+                replaceContainerPreservingFocus(label, () => {
+                    label.replaceChildren(...fresh.childNodes);
+                }, this.editButton);
             }
         } catch {
             // The save succeeded. Keep the saved name if the page read failed.

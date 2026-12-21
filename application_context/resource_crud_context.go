@@ -262,15 +262,17 @@ func (ctx *MahresourcesContext) GetResourceCount(query *query_models.ResourceSea
 }
 
 const (
-	// pgNamePrefixMinRecentWindow and pgNamePrefixMaxRecentWindow bound the
+	// namePrefixMinRecentWindow and namePrefixMaxRecentWindow bound the
 	// recent-chronological fast path of NamePrefix page queries on PostgreSQL
 	// and SQLite. Scanning at most this many newest rows in
 	// (created_at DESC, id DESC) order lets broad prefixes like "/" stop after
-	// ~O(offset+limit) rows while capping chronological work for selective or
-	// skewed prefixes (even when >5,000 old rows match) before falling through
-	// to the optimization-fenced prefix scan in the same single SQL statement.
-	pgNamePrefixMinRecentWindow = 2000
-	pgNamePrefixMaxRecentWindow = 10000
+	// ~O(offset+limit) rows (smoothly across deep pages well past 10,000, up to
+	// 100,000 / 2,000 pages of 50) while capping chronological probe work for
+	// selective or skewed prefixes before falling through to the
+	// optimization-fenced prefix scan in the same single SQL statement.
+	namePrefixMinRecentWindow    = 2000
+	namePrefixSmallNeedThreshold = 2500
+	namePrefixMaxRecentWindow    = 100000
 
 	// namePrefixDualBranchBindHeadroom reserves bind-parameter slots for the
 	// dual-branch wrapper (recentWindow, need, resLimit, effectiveOffset, and
@@ -278,6 +280,32 @@ const (
 	// the engine's parameter ceiling (65,535 on PostgreSQL, 32,766 on SQLite).
 	namePrefixDualBranchBindHeadroom = 32
 )
+
+// namePrefixRecentWindow computes the bounded chronological probe size for
+// need = offset + limit (up to namePrefixMaxRecentWindow). Early pages keep a
+// small probe (4x need with a 2,000 floor), while deeper pages grow gently
+// (1.25x need, monotonically non-decreasing across the transition) so broad
+// prefixes have no work cliff at offset 10,000 while selective probes remain
+// bounded.
+func namePrefixRecentWindow(need int) int {
+	w := need * 4
+	if w < namePrefixMinRecentWindow {
+		w = namePrefixMinRecentWindow
+	}
+	if need > namePrefixSmallNeedThreshold {
+		const midCap = namePrefixSmallNeedThreshold * 4 // 10,000
+		gentle := need + need/4
+		if gentle < midCap {
+			w = midCap
+		} else {
+			w = gentle
+		}
+	}
+	if w > namePrefixMaxRecentWindow {
+		w = namePrefixMaxRecentWindow
+	}
+	return w
+}
 
 // exceedsNamePrefixDualBranchBindBudget inspects the actual bound parameter
 // count of one filter branch (including GORM scope callbacks, MRQL, Ids, etc.)
@@ -380,7 +408,7 @@ func (ctx *MahresourcesContext) buildPostgresNamePrefixPageQuery(offset, resLimi
 		effectiveOffset = 0
 	}
 
-	useRecentWindow := effectiveOffset <= math.MaxInt-resLimit && effectiveOffset+resLimit <= pgNamePrefixMaxRecentWindow
+	useRecentWindow := effectiveOffset <= math.MaxInt-resLimit && effectiveOffset+resLimit <= namePrefixMaxRecentWindow
 	if useRecentWindow {
 		exceeds, err := exceedsNamePrefixDualBranchBindBudget(ctx.db, fallbackSub)
 		if err != nil {
@@ -417,13 +445,7 @@ func (ctx *MahresourcesContext) buildPostgresNamePrefixPageQuery(offset, resLimi
 	}
 
 	need := effectiveOffset + resLimit
-	recentWindow := need * 4
-	if recentWindow < pgNamePrefixMinRecentWindow {
-		recentWindow = pgNamePrefixMinRecentWindow
-	}
-	if recentWindow > pgNamePrefixMaxRecentWindow {
-		recentWindow = pgNamePrefixMaxRecentWindow
-	}
+	recentWindow := namePrefixRecentWindow(need)
 
 	recentHitsSub, err := applyFilters(
 		ctx.db.Session(&gorm.Session{NewDB: true}).
@@ -558,7 +580,7 @@ func (ctx *MahresourcesContext) buildSQLiteNamePrefixPageQuery(offset, resLimit 
 		effectiveOffset = 0
 	}
 
-	useRecentWindow := effectiveOffset <= math.MaxInt-resLimit && effectiveOffset+resLimit <= pgNamePrefixMaxRecentWindow
+	useRecentWindow := effectiveOffset <= math.MaxInt-resLimit && effectiveOffset+resLimit <= namePrefixMaxRecentWindow
 	directOwnerFilter := query.OwnerId != 0 && !query.IncludeSubgroups
 	if sf != nil && (len(sf.allowed) == 0 || (directOwnerFilter && !sf.containsGroup(query.OwnerId))) {
 		// Deny-all scoped principal or requested owner outside the principal's
@@ -602,13 +624,7 @@ func (ctx *MahresourcesContext) buildSQLiteNamePrefixPageQuery(offset, resLimit 
 	}
 
 	need := effectiveOffset + resLimit
-	recentWindow := need * 4
-	if recentWindow < pgNamePrefixMinRecentWindow {
-		recentWindow = pgNamePrefixMinRecentWindow
-	}
-	if recentWindow > pgNamePrefixMaxRecentWindow {
-		recentWindow = pgNamePrefixMaxRecentWindow
-	}
+	recentWindow := namePrefixRecentWindow(need)
 
 	// Build recent_window as raw SQL selecting only rw_id from the covering
 	// chronological index (avoiding copying wide columns into the CTE and
@@ -724,7 +740,9 @@ func (ctx *MahresourcesContext) buildResourceListQuery(offset, resLimit int, que
 		case "postgres":
 			return ctx.buildPostgresNamePrefixPageQuery(offset, resLimit, query)
 		case "sqlite":
-			return ctx.buildSQLiteNamePrefixPageQuery(offset, resLimit, query)
+			if database_scopes.SQLiteSupportsBinaryUTF8Prefix(ctx.db) {
+				return ctx.buildSQLiteNamePrefixPageQuery(offset, resLimit, query)
+			}
 		}
 	}
 
