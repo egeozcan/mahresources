@@ -8,6 +8,12 @@ import (
 	lua "github.com/yuin/gopher-lua"
 )
 
+// ActionOptionGroup groups related select options under a labeled <optgroup>.
+type ActionOptionGroup struct {
+	Label   string   `json:"label"`
+	Options []string `json:"options"`
+}
+
 // ActionParam describes a single parameter for a plugin action.
 //
 // ShowWhen, when set, gates the param's visibility: the param applies only if
@@ -24,16 +30,18 @@ type ActionParam struct {
 	// Default is the parameter's default value. For most types any matching
 	// value is accepted; for Type=="entity_ref" it must be one of
 	// "trigger" | "selection" | "both" | "" (omitting the field defaults to "trigger").
-	Default     any            `json:"default,omitempty"`
-	Options     []string       `json:"options,omitempty"`
-	Min         *float64       `json:"min,omitempty"`
-	Max         *float64       `json:"max,omitempty"`
-	Step        *float64       `json:"step,omitempty"`
-	ShowWhen    map[string]any `json:"show_when,omitempty"`
-	Description string         `json:"description,omitempty"`
-	Entity      string         `json:"entity,omitempty"`  // "resource" | "note" | "group" — required when Type=="entity_ref"
-	Multi       bool           `json:"multi,omitempty"`   // false → single ID; true → array of IDs
-	Filters     *ActionFilter  `json:"filters,omitempty"` // nil = inherit action.Filters
+	Default      any                 `json:"default,omitempty"`
+	Options      []string            `json:"options,omitempty"`
+	OptionLabels map[string]string   `json:"option_labels,omitempty"`
+	OptionGroups []ActionOptionGroup `json:"option_groups,omitempty"`
+	Min          *float64            `json:"min,omitempty"`
+	Max          *float64            `json:"max,omitempty"`
+	Step         *float64            `json:"step,omitempty"`
+	ShowWhen     map[string]any      `json:"show_when,omitempty"`
+	Description  string              `json:"description,omitempty"`
+	Entity       string              `json:"entity,omitempty"`  // "resource" | "note" | "group" — required when Type=="entity_ref"
+	Multi        bool                `json:"multi,omitempty"`   // false → single ID; true → array of IDs
+	Filters      *ActionFilter       `json:"filters,omitempty"` // nil = inherit action.Filters
 }
 
 // isComparableShowWhenValue reports whether a show_when expectation is a shape
@@ -293,6 +301,87 @@ func parseActionTable(L *lua.LState, tbl *lua.LTable, pluginName string) (*Actio
 							})
 						}
 					}
+					if ol := pTbl.RawGetString("option_labels"); ol != lua.LNil {
+						olTbl, ok := ol.(*lua.LTable)
+						if !ok {
+							parseErr = fmt.Errorf("param %q: option_labels must be a table, got %s", p.Name, ol.Type())
+							return
+						}
+						labels := make(map[string]string)
+						olTbl.ForEach(func(k, v lua.LValue) {
+							if parseErr != nil {
+								return
+							}
+							ks, okK := k.(lua.LString)
+							vs, okV := v.(lua.LString)
+							if !okK || !okV {
+								parseErr = fmt.Errorf("param %q: option_labels must map strings to strings", p.Name)
+								return
+							}
+							labels[string(ks)] = string(vs)
+						})
+						if parseErr != nil {
+							return
+						}
+						if len(labels) > 0 {
+							p.OptionLabels = labels
+						}
+					}
+					if og := pTbl.RawGetString("option_groups"); og != lua.LNil {
+						ogTbl, ok := og.(*lua.LTable)
+						if !ok {
+							parseErr = fmt.Errorf("param %q: option_groups must be an array of tables, got %s", p.Name, og.Type())
+							return
+						}
+						if !isArrayLike(ogTbl) {
+							parseErr = fmt.Errorf("param %q: option_groups must be an array of {label, options} tables", p.Name)
+							return
+						}
+						ogTbl.ForEach(func(_, gv lua.LValue) {
+							if parseErr != nil {
+								return
+							}
+							gTbl, ok := gv.(*lua.LTable)
+							if !ok {
+								parseErr = fmt.Errorf("param %q: option_groups entry must be a table, got %s", p.Name, gv.Type())
+								return
+							}
+							lbl, ok := gTbl.RawGetString("label").(lua.LString)
+							if !ok || strings.TrimSpace(string(lbl)) == "" {
+								parseErr = fmt.Errorf("param %q: option_groups entry requires a non-empty string 'label'", p.Name)
+								return
+							}
+							optsVal := gTbl.RawGetString("options")
+							optsTbl, ok := optsVal.(*lua.LTable)
+							if !ok || !isArrayLike(optsTbl) {
+								parseErr = fmt.Errorf("param %q: option_groups %q requires an array of option strings", p.Name, string(lbl))
+								return
+							}
+							grp := ActionOptionGroup{Label: string(lbl)}
+							optsTbl.ForEach(func(_, ov lua.LValue) {
+								if parseErr != nil {
+									return
+								}
+								os, ok := ov.(lua.LString)
+								if !ok {
+									parseErr = fmt.Errorf("param %q: option_groups %q options must be strings, got %s", p.Name, grp.Label, ov.Type())
+									return
+								}
+								grp.Options = append(grp.Options, string(os))
+							})
+							if parseErr != nil {
+								return
+							}
+							if len(grp.Options) == 0 {
+								parseErr = fmt.Errorf("param %q: option_groups %q must contain at least one option", p.Name, grp.Label)
+								return
+							}
+							p.OptionGroups = append(p.OptionGroups, grp)
+						})
+						if parseErr != nil {
+							return
+						}
+					}
 					if m, ok := pTbl.RawGetString("min").(lua.LNumber); ok {
 						f := float64(m)
 						p.Min = &f
@@ -412,6 +501,40 @@ func parseActionTable(L *lua.LState, tbl *lua.LTable, pluginName string) (*Actio
 					return nil, fmt.Errorf(
 						"param %q: show_when depends on %q, which is itself shown only when %s=%v — repeat that condition here, or the field can be visible while the value it depends on is not submitted",
 						p.Name, key, ctlKey, ctlExpected)
+				}
+			}
+		}
+
+		if len(p.OptionLabels) > 0 || len(p.OptionGroups) > 0 {
+			if p.Type != "select" {
+				return nil, fmt.Errorf("param %q: option_labels and option_groups are only valid on 'select' params", p.Name)
+			}
+			validOpts := make(map[string]bool, len(p.Options))
+			for _, opt := range p.Options {
+				validOpts[opt] = true
+			}
+			for opt := range p.OptionLabels {
+				if !validOpts[opt] {
+					return nil, fmt.Errorf("param %q: option_labels names %q, which is not in options", p.Name, opt)
+				}
+			}
+			if len(p.OptionGroups) > 0 {
+				grouped := make(map[string]bool, len(p.Options))
+				for _, grp := range p.OptionGroups {
+					for _, opt := range grp.Options {
+						if !validOpts[opt] {
+							return nil, fmt.Errorf("param %q: option_groups %q names %q, which is not in options", p.Name, grp.Label, opt)
+						}
+						if grouped[opt] {
+							return nil, fmt.Errorf("param %q: option_groups lists %q more than once", p.Name, opt)
+						}
+						grouped[opt] = true
+					}
+				}
+				for _, opt := range p.Options {
+					if !grouped[opt] {
+						return nil, fmt.Errorf("param %q: option %q is missing from option_groups", p.Name, opt)
+					}
 				}
 			}
 		}

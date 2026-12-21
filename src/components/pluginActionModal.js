@@ -185,6 +185,25 @@ export function pluginActionModal() {
             return true;
         },
 
+        optionLabel(param, opt) {
+            return (param?.option_labels && Object.prototype.hasOwnProperty.call(param.option_labels, opt))
+                ? param.option_labels[opt]
+                : opt;
+        },
+
+        ungroupedOptions(param) {
+            const opts = param?.options || [];
+            const groups = param?.option_groups;
+            if (!Array.isArray(groups) || groups.length === 0) return opts;
+            const grouped = new Set();
+            for (const g of groups) {
+                if (Array.isArray(g?.options)) {
+                    for (const o of g.options) grouped.add(o);
+                }
+            }
+            return opts.filter(o => !grouped.has(o));
+        },
+
         /**
          * Read a sync run's outcome off the response.
          *

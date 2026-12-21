@@ -110,8 +110,15 @@
                                         <template x-if="!param.default">
                                             <option value="" disabled selected>-- Select --</option>
                                         </template>
-                                        <template x-for="opt in (param.options || [])" :key="opt">
-                                            <option :value="opt" x-text="opt"></option>
+                                        <template x-for="grp in (param.option_groups || [])" :key="grp.label">
+                                            <optgroup :label="grp.label">
+                                                <template x-for="opt in (grp.options || [])" :key="opt">
+                                                    <option :value="opt" :selected="formValues[param.name] === opt" x-text="optionLabel(param, opt)"></option>
+                                                </template>
+                                            </optgroup>
+                                        </template>
+                                        <template x-for="opt in ungroupedOptions(param)" :key="opt">
+                                            <option :value="opt" :selected="formValues[param.name] === opt" x-text="optionLabel(param, opt)"></option>
                                         </template>
                                     </select>
                                 </template>

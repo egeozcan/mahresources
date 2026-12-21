@@ -170,6 +170,77 @@ func TestFalLatestEditModelsMapTheirLiveSchemas(t *testing.T) {
 		want, absent           []string
 	}{
 		{
+			name:     "nano banana 3",
+			params:   `{model="nanobanana3", prompt="test", extra_images={1}, nanobanana3_aspect_ratio="auto", nanobanana3_resolution="4K", nanobanana3_background="transparent", nanobanana3_output_format="jpeg", nanobanana3_safety_tolerance="4", nanobanana3_thinking_level="high", nanobanana3_mask_url="https://example.com/mask.png", nanobanana3_seed=42, nanobanana3_enable_web_search=true, nanobanana3_enable_image_search=true, nanobanana3_limit_generations=true}`,
+			endpoint: "https://queue.fal.run/google/nano-banana-3/edit",
+			want:     []string{"image_urls", "aspect_ratio", "resolution", "background", "output_format", "safety_tolerance", "thinking_level", "mask_url", "seed", "enable_web_search", "enable_image_search", "limit_generations"},
+		},
+		{
+			name:     "flux 3.1",
+			params:   `{model="flux31", prompt="test", extra_images={1}, flux31_aspect_ratio="auto", flux31_resolution="2k", flux31_enable_prompt_expansion=true, flux31_safety_tolerance="2", flux31_output_format="png"}`,
+			endpoint: "https://queue.fal.run/blackforestlabs/flux-3.1/edit-image",
+			want:     []string{"image_urls", "aspect_ratio", "resolution", "enable_prompt_expansion", "safety_tolerance", "output_format"},
+			absent:   []string{"seed", "image_size"},
+		},
+		{
+			name:     "flux 3.1 fast",
+			params:   `{model="flux31_fast", prompt="test", extra_images={1}, flux31_aspect_ratio="16:9", flux31_resolution="1k", flux31_enable_prompt_expansion=false, flux31_safety_tolerance="3", flux31_output_format="jpeg"}`,
+			endpoint: "https://queue.fal.run/blackforestlabs/flux-3.1/fast/edit-image",
+			want:     []string{"image_urls", "aspect_ratio", "resolution", "enable_prompt_expansion", "safety_tolerance", "output_format"},
+			absent:   []string{"seed"},
+		},
+		{
+			name:     "gpt image 2.6 sunburst",
+			params:   `{model="gptimage26_sunburst", prompt="test", extra_images={1}, gptimage26_image_size="auto", gptimage26_quality="max", gptimage26_reasoning_effort="high", gptimage26_background="auto", gptimage26_output_format="webp", gptimage26_output_compression=85, gptimage26_mask_url="https://example.com/mask.png", gptimage26_enable_safety_checker=true}`,
+			endpoint: "https://queue.fal.run/openai/gpt-image-2.6/sunburst/edit",
+			want:     []string{"image_urls", "mask_url", "image_size", "quality", "reasoning_effort", "background", "output_format", "output_compression", "enable_safety_checker"},
+		},
+		{
+			name:     "seedream 5.5",
+			params:   `{model="seedream55", prompt="test", extra_images={1}, seedream55_image_size="auto_2K", seedream55_background="transparent", seedream55_output_format="jpeg", seedream55_enable_safety_checker=true}`,
+			endpoint: "https://queue.fal.run/bytedance/seedream/v5.5/edit",
+			want:     []string{"image_urls", "image_size", "background", "output_format", "enable_safety_checker", "watermark"},
+		},
+		{
+			name:     "muse image 2",
+			params:   `{model="muse2", prompt="test", extra_images={1}, muse2_aspect_ratio="16:9", muse2_output_format="webp"}`,
+			endpoint: "https://queue.fal.run/meta/muse-image-2/edit",
+			want:     []string{"image_urls", "aspect_ratio", "output_format"},
+		},
+		{
+			name:     "ideogram 4.6 high precision drops regular-only fields and splits refs",
+			params:   `{model="ideogram_v46", prompt="test", extra_images={1, 2}, ideogram_v46_edit_precision="high", ideogram_v46_quality="high", ideogram_v46_image_size="square", ideogram_v46_background="transparent", ideogram_v46_seed=7, ideogram_v46_enable_safety_checker=true}`,
+			endpoint: "https://queue.fal.run/ideogram/v4.6/edit",
+			want:     []string{"image_url", "reference_image_urls", "edit_precision", "quality", "seed", "enable_safety_checker"},
+			absent:   []string{"image_urls", "image_size", "background"},
+		},
+		{
+			name:     "mai image 2.7",
+			params:   `{model="mai27", prompt="test", extra_images={1, 2}, mai27_image_size="landscape_3_2", mai27_resolution="2K", mai27_background="transparent", mai27_output_format="jpeg"}`,
+			endpoint: "https://queue.fal.run/microsoft/mai-image-2.7/edit",
+			want:     []string{"image_urls", "image_size", "resolution", "background", "output_format"},
+			absent:   []string{"image_url"},
+		},
+		{
+			name:     "bria fibo 2.0",
+			params:   `{model="fibo2", prompt="test", extra_images={1}, fibo2_aspect_ratio="16:9", fibo2_mask_url="https://example.com/mask.png", fibo2_seed=5555}`,
+			endpoint: "https://queue.fal.run/bria/fibo-2/edit",
+			want:     []string{"image_urls", "instruction", "aspect_ratio", "mask_url", "seed"},
+			absent:   []string{"prompt"},
+		},
+		{
+			name:     "minimax h3",
+			params:   `{model="minimax_h3", prompt="test", extra_images={1}, minimax_h3_image_size="auto", minimax_h3_output_format="png"}`,
+			endpoint: "https://queue.fal.run/minimax/h3-image/edit",
+			want:     []string{"image_urls", "image_size", "output_format", "num_images"},
+		},
+		{
+			name:     "kling image v4",
+			params:   `{model="kling4", prompt="test", extra_images={1}, kling4_aspect_ratio="auto", kling4_resolution="4K"}`,
+			endpoint: "https://queue.fal.run/kling/v4/image-to-image",
+			want:     []string{"image_urls", "aspect_ratio", "resolution", "result_type", "num_images"},
+		},
+		{
 			name:     "gpt image 2.5",
 			params:   `{model="gptimage25_flare", prompt="test", extra_images={1}, gptimage25_image_size="auto", gptimage25_quality="max", gptimage25_output_format="webp", gptimage25_output_compression=80, gptimage25_background="auto", gptimage25_mask_url="https://example.com/mask.png"}`,
 			endpoint: "https://queue.fal.run/openai/gpt-image-2.5/flare/edit",
@@ -180,13 +251,6 @@ func TestFalLatestEditModelsMapTheirLiveSchemas(t *testing.T) {
 			params:   `{model="qwen3", prompt="test", extra_images={1}, qwen3_negative_prompt="avoid", qwen3_image_size="square", qwen3_enable_prompt_expansion=false, qwen3_enable_safety_checker=true, qwen3_output_format="webp", qwen3_seed=42}`,
 			endpoint: "https://queue.fal.run/alibaba/qwen-image-3/edit",
 			want:     []string{"image_urls", "negative_prompt", "image_size", "enable_prompt_expansion", "enable_safety_checker", "output_format", "seed"},
-		},
-		{
-			name:     "mai image 2.5",
-			params:   `{model="mai25", prompt="test", extra_images={1}, mai25_aspect_ratio="16:9", mai25_output_format="jpeg"}`,
-			endpoint: "https://queue.fal.run/microsoft/mai-image-2.5/edit",
-			want:     []string{"image_url", "aspect_ratio", "output_format"},
-			absent:   []string{"image_urls"},
 		},
 		{
 			name:     "ideogram v4",

@@ -260,3 +260,27 @@ describe('round 4 — the opener a caller names wins over focus', () => {
         expect((dispatched[0] as any).detail.returnFocusTo).toBe(opener);
     });
 });
+
+describe('select option labels and groups', () => {
+    test('optionLabel returns mapped label and falls back to raw value', () => {
+        const param = {
+            options: ['flux31', 'custom'],
+            option_labels: { flux31: 'FLUX 3.1 (BFL)' },
+        };
+        expect(component.optionLabel(param, 'flux31')).toBe('FLUX 3.1 (BFL)');
+        expect(component.optionLabel(param, 'custom')).toBe('custom');
+        expect(component.optionLabel(param, 'toString')).toBe('toString');
+    });
+
+    test('ungroupedOptions returns all options when ungrouped and only remainder when grouped', () => {
+        expect(component.ungroupedOptions({ options: ['a', 'b'] })).toEqual(['a', 'b']);
+        expect(component.ungroupedOptions({
+            options: ['a', 'b', 'c'],
+            option_groups: [{ label: 'G1', options: ['a', 'b'] }],
+        })).toEqual(['c']);
+        expect(component.ungroupedOptions({
+            options: ['a', 'b'],
+            option_groups: [{ label: 'G1', options: ['a', 'b'] }],
+        })).toEqual([]);
+    });
+});
