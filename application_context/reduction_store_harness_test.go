@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
 	"mahresources/auth"
 	"mahresources/models"
@@ -33,10 +34,20 @@ var reductionTables = []any{
 	&legacyReduction{},
 }
 
-// newReductionSQLiteContext is a context with the plan tables migrated.
+// newReductionSQLiteContext is a context with the plan tables migrated, on a
+// database file opened through the server's driver (openProductionSQLiteFile).
+//
+// Not createTestContext's shared-cache memory database: a Reduction's compute and
+// apply run on the queue's goroutines while the request, the lease ticker and the
+// test itself read and write the same rows, and shared cache answers a writer that
+// meets another connection's reader with SQLITE_LOCKED ("database table is
+// locked"), which busy_timeout never retries. A test write racing a run's read
+// failed that way (#251); a server's WAL file has no table locks.
 func newReductionSQLiteContext(t *testing.T) *MahresourcesContext {
 	t.Helper()
-	ctx := createTestContext(t)
+	db, _ := openProductionSQLiteFile(t)
+	db.Logger = logger.Default // as createTestContext's gorm.Open: failed statements are printed
+	ctx := createTestContextOn(t, db)
 	require.NoError(t, ctx.db.AutoMigrate(reductionTables...))
 	return ctx
 }

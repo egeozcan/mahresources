@@ -33,6 +33,7 @@ import (
 // Only before a transaction's first write to the table: a later one in the same
 // transaction already holds the writer lock either way.
 //
+// The competing write changes resource category 1, which the fixture must have.
 // The competing write goes through its own connection, which never waits for a lock,
 // so it neither re-enters this callback nor stalls the transaction for busy_timeout.
 func commitBeforeEveryWriteTo(t *testing.T, ctx *MahresourcesContext, table string) *atomic.Int32 {
@@ -53,8 +54,16 @@ func commitBeforeEveryWriteTo(t *testing.T, ctx *MahresourcesContext, table stri
 			return
 		}
 		fired.Add(1)
-		if _, err := competitor.Exec(`UPDATE resource_categories SET description = description || '.' WHERE id = 1`); err != nil && !strings.Contains(err.Error(), "database is locked") {
+		res, err := competitor.Exec(`UPDATE resource_categories SET description = description || '.' WHERE id = 1`)
+		switch {
+		case err != nil && !strings.Contains(err.Error(), "database is locked"):
 			t.Errorf("competing commit: %v", err)
+		case err == nil:
+			// An UPDATE that matched no row commits nothing, so the snapshot stays
+			// fresh and the test would pass under a deferred BEGIN too.
+			if n, _ := res.RowsAffected(); n == 0 {
+				t.Errorf("competing commit changed no row: the fixture has no resource category 1")
+			}
 		}
 	}
 	updateName, createName := "test:commit_before_update_"+table, "test:commit_before_create_"+table

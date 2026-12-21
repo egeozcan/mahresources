@@ -79,7 +79,7 @@ func TestAComputeIsRefusedUntilTheSimilarityIndexesAreBuilt(t *testing.T) {
 	_, err = ctx.RequestReductionCompute(r.ID, r.Version, nil, false, nil)
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
-		// A shared-cache table lock lost to the worker's own write is not an answer.
+		// A failed read is asked again until the deadline.
 		var status string
 		if err := ctx.db.Raw(`SELECT status FROM resource_reductions WHERE id = ?`, r.ID).Scan(&status).Error; err != nil {
 			return false
