@@ -291,6 +291,9 @@ describe('MRQL list form synchronization', () => {
             .toBe('(name = "a" OR name = "b") AND shared = false ORDER BY name ASC');
         expect(withCarriedClauses('ORDER BY name ASC', carried))
             .toBe('shared = false ORDER BY name ASC');
+        // #245: the lexer reads OR without surrounding whitespace too.
+        expect(withCarriedClauses('name = "a" OR(name = "b")', carried))
+            .toBe('(name = "a" OR(name = "b")) AND shared = false');
         // Unbalanced input is wrapped too, so the server reports it as invalid
         // rather than the clause attaching to part of it.
         expect(withCarriedClauses('(name = "a"', carried)).toBe('((name = "a") AND shared = false');
@@ -1545,6 +1548,21 @@ describe('MRQL editor handoff and NamePrefix handling', () => {
             mountResourceFilterForm(bar, '', { nameValue: 'x' });
             expect(bar.query).toBe(`(${value}) AND name ~ "*x*"`);
         }
+    });
+
+    test('an OR, quote or escape inside an escaped contains value is not a top-level OR', () => {
+        window.location.pathname = '/resources';
+        window.location.search = '';
+        // The sidebar value x" OR "y*\ is escaped for ~ (#239) and quoted. Its
+        // quotes are balanced, so only escape handling keeps the OR inside it.
+        const pattern = String.raw`name ~ "*x\" OR \"y\\*\\\\*"`;
+        const plain = mrqlBar({ entity: 'resource', value: 'tags = "a"' });
+        mountResourceFilterForm(plain, '', { nameValue: 'x" OR "y*\\' });
+        expect(plain.query).toBe(`tags = "a" AND ${pattern}`);
+
+        const grouped = mrqlBar({ entity: 'resource', value: 'tags = "a" OR tags = "b"' });
+        mountResourceFilterForm(grouped, '', { nameValue: 'x" OR "y*\\' });
+        expect(grouped.query).toBe(`(tags = "a" OR tags = "b") AND ${pattern}`);
     });
 
     test('a name filter inside one OR branch is not taken for the sidebar\'s own', () => {

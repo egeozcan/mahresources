@@ -393,7 +393,7 @@ function combineMRQL(query, formQuery) {
 export function withCarriedClauses(query, clauses) {
     if (!clauses.length) return query;
     const { filter, order } = splitOrderBy(query.trim());
-    const kept = filter && splitLogical(filter, 'OR')?.length !== 1 ? `(${filter})` : filter;
+    const kept = filter && (hasTopLevelOr(filter) || !splitLogical(filter, 'OR')) ? `(${filter})` : filter;
     return [kept, ...clauses].filter(Boolean).join(' AND ') + (order ? ` ORDER BY ${order}` : '');
 }
 
