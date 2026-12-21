@@ -412,6 +412,9 @@ func toLegacy(c *storedCluster) *models.ReductionCluster {
 }
 
 func testOpsOverrideMatchesLegacy(t *testing.T, ctx *MahresourcesContext, seed int64) {
+	// The trials spread Resources over categories 1 and 2; both have to exist where
+	// foreign keys are enforced.
+	require.NoError(t, ctx.db.Create(&models.ResourceCategory{ID: 2, Name: "Second"}).Error)
 	rng := rand.New(rand.NewSource(seed))
 	for trial := 0; trial < 40; trial++ {
 		r := newPlanReduction(t, ctx.db)

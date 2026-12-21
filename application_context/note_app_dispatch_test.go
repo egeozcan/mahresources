@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -17,8 +16,7 @@ import (
 	"github.com/jmoiron/sqlx"
 	"github.com/spf13/afero"
 	"github.com/stretchr/testify/require"
-	"gorm.io/driver/sqlite"
-	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 
 	"mahresources/constants"
 	"mahresources/models"
@@ -30,33 +28,32 @@ import (
 // newNoteAppWALContext is a per-test temp-file SQLite context with every table
 // the dispatcher touches. Shared-cache memory databases answer SQLITE_LOCKED
 // under parallel writers, which the race tests need.
+//
+// It opens through the server's driver (openProductionSQLiteFile), so a write
+// transaction takes the writer lock at BEGIN. Under go-sqlite3's own deferred
+// BEGIN, a transaction that reads before it writes fails with "database is
+// locked" (SQLITE_BUSY_SNAPSHOT, which busy_timeout never waits out) whenever
+// another connection commits in between: an entry create's note insert did,
+// whenever a racing create's reservation committed under it (#251), a failure
+// the server cannot have.
 func newNoteAppWALContext(t *testing.T) *MahresourcesContext {
 	t.Helper()
-	return newNoteAppWALContextWith(t, "")
-}
-
-// newNoteAppWALImmediateContext begins every transaction IMMEDIATE, as the
-// production SQLite handle does, so a test whose transactions contend (one
-// waiting on another's writer lock) waits instead of failing on a stale read
-// snapshot.
-func newNoteAppWALImmediateContext(t *testing.T) *MahresourcesContext {
-	t.Helper()
-	return newNoteAppWALContextWith(t, "&_txlock=immediate")
-}
-
-func newNoteAppWALContextWith(t *testing.T, extraDSN string) *MahresourcesContext {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "noteapp.db")
-	dsn := fmt.Sprintf("file:%s?_journal_mode=WAL&_busy_timeout=10000&_synchronous=OFF%s", path, extraDSN)
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
-	require.NoError(t, err)
+	db, _ := openProductionSQLiteFile(t)
+	// GORM's default logger, as gorm.Open gives: a failed statement is printed,
+	// which is what a CI log has to show when one of these tests fails.
+	db.Logger = logger.Default
 	require.NoError(t, db.AutoMigrate(
 		&models.Query{}, &models.Resource{}, &models.Note{}, &models.Tag{}, &models.Group{},
 		&models.Category{}, &models.NoteType{}, &models.TemplateRevision{}, &models.Preview{},
 		&models.GroupRelation{}, &models.GroupRelationType{}, &models.ImageHash{},
 		&models.LogEntry{}, &models.NoteBlock{}, &models.User{}, &models.Session{}, &models.ApiToken{},
+		&models.ResourceCategory{},
 	))
 	migrateNoteAppTables(t, db)
+	// The driver enforces foreign keys, and every Resource names a category (1 by
+	// default), which a server always has. commitBeforeEveryWriteTo's competing
+	// commit writes this row too.
+	require.NoError(t, db.Create(&models.ResourceCategory{ID: 1, Name: "Default"}).Error)
 	sqlDB, _ := db.DB()
 	ctx := NewMahresourcesContext(afero.NewMemMapFs(), db, sqlx.NewDb(sqlDB, "sqlite3"),
 		&MahresourcesConfig{DbType: constants.DbTypeSqlite})
@@ -944,6 +941,26 @@ func TestNoteAppDispatch_AuthPrincipal(t *testing.T) {
 func TestNoteAppDispatch_MaxEntriesRace(t *testing.T) {
 	runNoteAppMaxEntriesRace(t, newNoteAppWALContext)
 }
+
+// TestNoteAppDispatch_CreateSurvivesACommitBeforeItsNoteInsert pins the fixture
+// MaxEntriesRace runs on (#251). A create's note transaction reads (the account,
+// the owner group) before it inserts, and the racers' reservations commit in
+// between; under a deferred BEGIN that made the insert fail at once with
+// "database is locked" and the create answer "write failed". The commit is
+// injected here instead of left to the scheduler: under IMMEDIATE it is refused,
+// because the create already holds the writer lock, and the create succeeds.
+func TestNoteAppDispatch_CreateSurvivesACommitBeforeItsNoteInsert(t *testing.T) {
+	ctx := newNoteAppWALContext(t)
+	group := naGroup(t, ctx, "rsvps", nil)
+	f := newNAFixture(t, ctx, naForm(group.ID))
+	fired := commitBeforeEveryWriteTo(t, ctx, "notes")
+
+	_, e := f.create("a", map[string]any{"name": "Ann"})
+	require.Nil(t, e)
+	require.NotZero(t, fired.Load(), "the create wrote no note, so the interleave never happened")
+	require.Equal(t, int64(1), f.entryCount())
+}
+
 func TestNoteAppDispatch_ParallelUpdates(t *testing.T) {
 	runNoteAppParallelUpdates(t, newNoteAppWALContext)
 }

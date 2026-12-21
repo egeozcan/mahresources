@@ -2316,3 +2316,31 @@ results, the browser dismissed the auto popover on `pointerup` over the input,
 and the search response reopened it. In Playwright, record `beforetoggle` events,
 wait for cached results between `mouse.down()` and `mouse.up()`, and assert the
 list never closed before fresh results arrived.
+
+## A concurrent test needs the server's SQLite transactions, not go-sqlite3's — 2026-12-21
+
+Two "flaky" tests in #251 failed on lock errors the server cannot produce. The
+note-app race fixture opened the plain `sqlite3` driver, whose deferred BEGIN fails
+a read-then-write transaction with `database is locked` (SQLITE_BUSY_SNAPSHOT)
+when a racer commits in between: 33 failures in 800 runs. The reduction fixture was
+`createTestContext`'s shared-cache memory database, where a writer that meets
+another connection's reader gets `database table is locked` (SQLITE_LOCKED). Neither
+code goes through `busy_timeout`. Production opens a WAL file through
+`models.SQLiteDriverName`, which begins every write transaction IMMEDIATE.
+
+- A test that races writers, or runs queue jobs beside its own reads and writes,
+  opens its database with `openProductionSQLiteFile`. `_txlock=immediate` is not
+  the same thing: go-sqlite3 ignores `TxOptions.ReadOnly`, so it also takes the
+  writer lock for the transactions the code marks read-only.
+- That driver also enforces foreign keys, as the server does. Moving the note-app
+  and reduction fixtures onto it exposed two tests that inserted Resources under
+  categories nobody had created. On those fixtures, SQLite now cascades and refuses
+  writes the way a server does. Behaviour without foreign keys (dangling join rows,
+  cleanup that does not rely on a cascade) is pinned by the Postgres twins and by
+  tests that seed rows with foreign keys off on one pinned connection
+  (`seedJoinRows`).
+- Read the error code before you pick a theory. Here, `database is locked` and
+  `database table is locked` had different causes in different fixtures.
+- A test hook that runs on a queue goroutine reports with `assert`, not `require`.
+  `FailNow` there marks the test failed but calls `Goexit` on the queue worker, so
+  the job never finishes and the test also stalls until its own wait times out.
