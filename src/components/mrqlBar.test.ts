@@ -239,6 +239,15 @@ describe('MRQL list form synchronization', () => {
         expect(mrqlToFormValues('note', 'shared = false').compatible).toBe(false);
     });
 
+    // Issue #240: /notes?Shared=false lists only unshared notes. The server
+    // renders that state as a hidden Shared=false input (the checkbox cannot
+    // show it), and the bar must keep it rather than invert or drop it.
+    test('keeps an explicit unshared-only filter from the hidden Shared input', () => {
+        const values = new FormData();
+        values.set('Shared', 'false');
+        expect(formValuesToMRQL('note', values)).toBe('shared = false');
+    });
+
     test('deduplicates repeated schema-bootstrap predicates', () => {
         const noteValues = new FormData();
         noteValues.append('NoteTypeId', '4');

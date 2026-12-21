@@ -257,7 +257,9 @@ export function formValuesToMRQL(entity, formData, relationValues = new Map()) {
             } else if (kind === 'contains') clauses.push(`${field} ~ ${quoteMRQL(`*${value}*`)}`);
             else if (kind === 'equals') clauses.push(`${field} = ${quoteMRQL(value)}`);
             else if (kind === 'number') clauses.push(`${field} = ${Number(value)}`);
-            else if (kind === 'boolean') clauses.push(`${field} = true`);
+            // A checked box sends "1"; the server's hidden carrier for an
+            // explicit false filter (notes' Shared=false) sends "false".
+            else if (kind === 'boolean') clauses.push(`${field} = ${value !== 'false'}`);
             else if (kind === 'relation') {
                 clauses.push(!hasRelationNames && /^\d+$/.test(value)
                     ? `${field} = ${Number(value)}`

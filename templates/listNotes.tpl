@@ -58,7 +58,9 @@
             {% include "/partials/form/dateInput.tpl" with name='StartDateAfter' label='Start Date After' value=queryValues.StartDateAfter.0 %}
             {% include "/partials/form/dateInput.tpl" with name='EndDateBefore' label='End Date Before' value=queryValues.EndDateBefore.0 %}
             {% include "/partials/form/dateInput.tpl" with name='EndDateAfter' label='End Date After' value=queryValues.EndDateAfter.0 %}
-            {% include "/partials/form/checkboxInput.tpl" with name='Shared' label='Shared Only' value=queryValues.Shared.0 id=getNextId("Shared") %}
+            {# Shared is tri-state and the checkbox cannot show "unshared only" (Shared=false); carry it so the MRQL bar keeps it as `shared = false`. Before the checkbox: a plain submit decodes the last value. #}
+            {% if parsedQuery.Shared == false %}<input type="hidden" name="Shared" value="false">{% endif %}
+            {% include "/partials/form/checkboxInput.tpl" with name='Shared' label='Shared Only' value=parsedQuery.Shared id=getNextId("Shared") %}
         </div>
         </div>
         {% include "/partials/form/searchButton.tpl" %}
