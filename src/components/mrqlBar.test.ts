@@ -291,6 +291,9 @@ describe('MRQL list form synchronization', () => {
             .toBe('(name = "a" OR name = "b") AND shared = false ORDER BY name ASC');
         expect(withCarriedClauses('ORDER BY name ASC', carried))
             .toBe('shared = false ORDER BY name ASC');
+        // #245: the lexer reads OR without surrounding whitespace too.
+        expect(withCarriedClauses('name = "a" OR(name = "b")', carried))
+            .toBe('(name = "a" OR(name = "b")) AND shared = false');
         // Unbalanced input is wrapped too, so the server reports it as invalid
         // rather than the clause attaching to part of it.
         expect(withCarriedClauses('(name = "a"', carried)).toBe('((name = "a") AND shared = false');
@@ -344,6 +347,73 @@ describe('MRQL list form synchronization', () => {
             '(tags = "vacation" OR parent.tags = "vacation" OR children.tags = "vacation") ORDER BY name ASC',
             'vacation',
         )).toBe('ORDER BY name ASC');
+    });
+
+    // MRQL's AND binds tighter than OR (#245): a filter with a top-level OR is
+    // one AND operand, so nothing may be joined to or split out of it bare.
+    test('a quick tag keeps a top-level OR filter grouped', () => {
+        const added = toggleQuickTagInMRQL('resource', 'meta.rating = 1 OR meta.rating = 2', 'vacation');
+        expect(added).toBe('(meta.rating = 1 OR meta.rating = 2) AND tags = "vacation"');
+        expect(toggleQuickTagInMRQL('resource', added, 'vacation'))
+            .toBe('(meta.rating = 1 OR meta.rating = 2)');
+    });
+
+    test('a quick tag still removes a bare top-level OR tag expansion', () => {
+        expect(toggleQuickTagInMRQL(
+            'group', 'tags = "vacation" OR parent.tags = "vacation" ORDER BY name ASC', 'vacation',
+        )).toBe('ORDER BY name ASC');
+    });
+
+    test('does not read a tag out of one OR branch as a filter on the whole query', () => {
+        // Parses as meta.rating = 1 OR (meta.rating = 2 AND tags = "vacation").
+        expect(mrqlToFormValues(
+            'resource', 'meta.rating = 1 OR meta.rating = 2 AND tags = "vacation"',
+        ).compatible).toBe(false);
+        // Control: the same OR on its own is still a representable metadata group.
+        const pure = mrqlToFormValues('resource', 'meta.rating = 1 OR meta.rating = 2');
+        expect(pure.compatible).toBe(true);
+        expect(pure.metadata).toEqual([
+            { name: 'rating', operation: 'EQ', value: 1 },
+            { name: 'rating', operation: 'EQ', value: 2 },
+        ]);
+    });
+
+    test('groups an OR the lexer reads without surrounding whitespace', () => {
+        const values = new FormData();
+        values.set('IncludeSubgroups', '1');
+        expect(expandResourceMRQLFromParams('owner = 1 AND tags = "a" OR(tags = "b")', values))
+            .toBe('(owner = 1 AND tags = "a" OR(tags = "b"))');
+        // Controls: "or" inside a word, a dotted path or a string is no operator.
+        expect(expandResourceMRQLFromParams(
+            'owner = 1 AND meta.order = "x OR y" AND meta.orbit = 2 AND oracle = 3', values,
+        )).toBe('(owner = 1 OR ancestors.id = 1) AND meta.order = "x OR y" AND meta.orbit = 2 AND oracle = 3');
+    });
+
+    test('legacy hierarchy switches do not regroup a top-level OR filter', () => {
+        const groupValues = new FormData();
+        groupValues.set('SearchParentsForName', '1');
+        // (description AND name) OR tags: expanding name inside the split-out
+        // "name ~ ... OR tags = ..." would have moved the OR under the AND.
+        expect(expandGroupMRQLFromParams(
+            'description ~ "*d*" AND name ~ "*alp*" OR tags = "x"', groupValues,
+        )).toBe('(description ~ "*d*" AND name ~ "*alp*" OR tags = "x")');
+
+        const resourceValues = new FormData();
+        resourceValues.set('IncludeSubgroups', '1');
+        expect(expandResourceMRQLFromParams(
+            'width >= 10 AND owner = "Alpine Trip" OR name ~ "*b*"', resourceValues,
+        )).toBe('(width >= 10 AND owner = "Alpine Trip" OR name ~ "*b*")');
+
+        // ORDER BY stays outside the group, where the parser expects it.
+        expect(expandResourceMRQLFromParams(
+            'tags = "a" OR tags = "b" ORDER BY name ASC', resourceValues,
+        )).toBe('(tags = "a" OR tags = "b") ORDER BY name ASC');
+        expect(expandGroupMRQLFromParams(
+            'name ~ "*a*" OR tags = "x" ORDER BY name ASC', groupValues,
+        )).toBe('(name ~ "*a*" OR tags = "x") ORDER BY name ASC');
+        expect(expandResourceMRQLFromParams('owner = 5 ORDER BY name ASC', resourceValues))
+            .toBe('(owner = 5 OR ancestors.id = 5) ORDER BY name ASC');
+        expect(expandGroupMRQLFromParams('ORDER BY name ASC', groupValues)).toBe('ORDER BY name ASC');
     });
 
     test('represents group parent and child search switches in MRQL', () => {
@@ -636,7 +706,7 @@ describe('MRQL editor handoff and NamePrefix handling', () => {
     function mountResourceFilterForm(
         bar: ReturnType<typeof mrqlBar>,
         initialNamePrefixInputValue: string,
-        options?: { rawNamePrefixJson?: string; callInit?: boolean; sortByValues?: string[] },
+        options?: { rawNamePrefixJson?: string; callInit?: boolean; sortByValues?: string[]; nameValue?: string },
     ) {
         const namePrefixControl = {
             name: 'NamePrefix',
@@ -646,7 +716,7 @@ describe('MRQL editor handoff and NamePrefix handling', () => {
         } as unknown as HTMLInputElement;
         const otherControl = {
             name: 'Name',
-            value: '',
+            value: options?.nameValue ?? '',
             disabled: false,
             closest: () => null,
         } as unknown as HTMLInputElement;
@@ -1458,6 +1528,64 @@ describe('MRQL editor handoff and NamePrefix handling', () => {
         expect(edited.searchParams.has('sortBy')).toBe(false);
         expect(edited.searchParams.getAll('SortBy')).toEqual(['created_at desc']);
         expect(edited.searchParams.get('NamePrefix')).toBe('/');
+    });
+
+    test('init keeps a top-level OR URL filter grouped when adding sidebar filters (#245)', () => {
+        window.location.pathname = '/resources';
+        window.location.search = '?Name=x';
+        const bar = mrqlBar({ entity: 'resource', value: 'tags = "a" OR tags = "b"' });
+        mountResourceFilterForm(bar, '', { nameValue: 'x' });
+        // The server applies (tags = "a" OR tags = "b") AND name ~ "*x*"; the
+        // bar must show the same query, not tags = "a" OR (tags = "b" AND ...).
+        expect(bar.query).toBe('(tags = "a" OR tags = "b") AND name ~ "*x*"');
+    });
+
+    test('init groups an OR the lexer reads without surrounding whitespace', () => {
+        window.location.pathname = '/resources';
+        window.location.search = '?Name=x';
+        for (const value of ['tags = "a" OR(tags = "b")', '(tags = "a")OR(tags = "b")', 'tags="a"OR tags="b"']) {
+            const bar = mrqlBar({ entity: 'resource', value });
+            mountResourceFilterForm(bar, '', { nameValue: 'x' });
+            expect(bar.query).toBe(`(${value}) AND name ~ "*x*"`);
+        }
+    });
+
+    test('an OR, quote or escape inside an escaped contains value is not a top-level OR', () => {
+        window.location.pathname = '/resources';
+        window.location.search = '';
+        // The sidebar value x" OR "y*\ is escaped for ~ (#239) and quoted. Its
+        // quotes are balanced, so only escape handling keeps the OR inside it.
+        const pattern = String.raw`name ~ "*x\" OR \"y\\*\\\\*"`;
+        const plain = mrqlBar({ entity: 'resource', value: 'tags = "a"' });
+        mountResourceFilterForm(plain, '', { nameValue: 'x" OR "y*\\' });
+        expect(plain.query).toBe(`tags = "a" AND ${pattern}`);
+
+        const grouped = mrqlBar({ entity: 'resource', value: 'tags = "a" OR tags = "b"' });
+        mountResourceFilterForm(grouped, '', { nameValue: 'x" OR "y*\\' });
+        expect(grouped.query).toBe(`(tags = "a" OR tags = "b") AND ${pattern}`);
+    });
+
+    test('a name filter inside one OR branch is not taken for the sidebar\'s own', () => {
+        window.location.pathname = '/resources';
+        window.location.search = '?Name=x';
+        const bar = mrqlBar({ entity: 'resource', value: 'tags = "a" OR tags = "b" AND name ~ "*x*"' });
+        mountResourceFilterForm(bar, '', { nameValue: 'x' });
+        // The name clause belongs to the second OR branch only, so the
+        // sidebar's own name filter is a separate AND operand, not a duplicate.
+        expect(bar.query).toBe('(tags = "a" OR tags = "b" AND name ~ "*x*") AND name ~ "*x*"');
+
+        const again = mrqlBar({ entity: 'resource', value: '(tags = "a" OR tags = "b") AND name ~ "*x*"' });
+        mountResourceFilterForm(again, '', { nameValue: 'x' });
+        expect(again.query).toBe('(tags = "a" OR tags = "b") AND name ~ "*x*"');
+    });
+
+    test('init keeps an OR-mixed URL filter whole when adding sidebar filters (#245)', () => {
+        window.location.pathname = '/resources';
+        window.location.search = '?Name=x';
+        const bar = mrqlBar({ entity: 'resource', value: 'width >= 10 AND tags = "a" OR tags = "b" ORDER BY name ASC' });
+        mountResourceFilterForm(bar, '', { nameValue: 'x' });
+        expect(bar.query).toBe(
+            '(width >= 10 AND tags = "a" OR tags = "b") AND name ~ "*x*" ORDER BY name ASC');
     });
 
     test('init from canonical SortBy removes SortBy when user clears ORDER BY', () => {
