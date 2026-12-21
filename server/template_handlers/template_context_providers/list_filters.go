@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/flosch/pongo2/v8"
+	"mahresources/models/database_scopes"
 	"mahresources/server/http_utils"
 )
 
@@ -130,10 +131,15 @@ func outOfRangePageRedirect(request *http.Request, numResults int64, pageSize in
 // timelineBucketNotice describes the timeline bar a list was drilled down from
 // (#242), or nil. The bar travels as TimelineBucket, TimelineBucketStart and
 // TimelineBucketEnd, which no sidebar field shows, so the list says what is
-// narrowing it and links to the same list without it. The preview panel's
-// .body fragment sits under the bar's own heading and gets no notice.
+// narrowing it and links to the same list without it, and the sidebar form
+// carries the three on as hidden inputs (partials/form/timelineBucketInputs.tpl)
+// so refining or re-sorting the list keeps the bar. The preview panel's .body
+// fragment sits under the bar's own heading and gets no notice.
+//
+// A repeated key is read as its last value, the one the schema decoder keeps.
 func timelineBucketNotice(request *http.Request) pongo2.Context {
-	if strings.HasSuffix(request.URL.Path, ".body") {
+	// A timeline view draws every bar itself and never narrows to one.
+	if strings.HasSuffix(request.URL.Path, ".body") || strings.HasSuffix(request.URL.Path, "/timeline") {
 		return nil
 	}
 	query := request.URL.Query()
@@ -142,11 +148,11 @@ func timelineBucketNotice(request *http.Request) pongo2.Context {
 	for key, values := range query {
 		switch strings.ToLower(key) {
 		case "timelinebucket":
-			mode = values[0]
+			mode = values[len(values)-1]
 		case "timelinebucketstart":
-			start = values[0]
+			start = values[len(values)-1]
 		case "timelinebucketend":
-			end = values[0]
+			end = values[len(values)-1]
 		case "page":
 		default:
 			kept[key] = values
@@ -157,10 +163,16 @@ func timelineBucketNotice(request *http.Request) pongo2.Context {
 	}
 	without := &url.URL{Path: request.URL.Path, RawQuery: kept.Encode()}
 	return pongo2.Context{
-		"updated":  mode == "updated",
+		"updated":  mode == database_scopes.TimelineUpdated,
 		"start":    timelineBucketBoundLabel(start),
 		"end":      timelineBucketBoundLabel(end),
 		"clearUrl": without.String(),
+		// As sent, for the sidebar form's hidden inputs.
+		"params": []struct{ Name, Value string }{
+			{"TimelineBucket", mode},
+			{"TimelineBucketStart", start},
+			{"TimelineBucketEnd", end},
+		},
 	}
 }
 

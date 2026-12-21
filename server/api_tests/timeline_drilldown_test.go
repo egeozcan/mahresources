@@ -203,8 +203,9 @@ func TestTimelineDrillDownRefusesAMalformedBucket(t *testing.T) {
 }
 
 // The drill-down bucket narrows the list without any sidebar field showing it,
-// so the list page says which bar it holds and links to itself without it. The
-// preview panel's .body fragment, under the bar's own heading, does not.
+// so the list page says which bar it holds, links to itself without it, and
+// keeps it in the filter form. The preview panel's .body fragment, under the
+// bar's own heading, says nothing.
 func TestTimelineDrillDownListSaysWhichBarItHolds(t *testing.T) {
 	tc := SetupTestEnv(t)
 	q := "Name=x&TimelineBucket=updated&TimelineBucketStart=2026-03-01T00:00:00Z&TimelineBucketEnd=2026-04-01T00:00:00Z&page=2"
@@ -220,6 +221,10 @@ func TestTimelineDrillDownListSaysWhichBarItHolds(t *testing.T) {
 		`<time datetime="2026-03-01">2026-03-01</time>`,
 		`<time datetime="2026-04-01">2026-04-01</time>`,
 		`href="/notes?Name=x"`,
+		// The sidebar form carries the bar on, so refining the list keeps it.
+		`<input type="hidden" name="TimelineBucket" value="updated">`,
+		`<input type="hidden" name="TimelineBucketStart" value="2026-03-01T00:00:00Z">`,
+		`<input type="hidden" name="TimelineBucketEnd" value="2026-04-01T00:00:00Z">`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("list page lacks %q", want)
@@ -237,5 +242,15 @@ func TestTimelineDrillDownListSaysWhichBarItHolds(t *testing.T) {
 	plain := tc.MakeRequest(http.MethodGet, "/notes?Name=x", nil)
 	if strings.Contains(plain.Body.String(), "data-timeline-bucket-notice") {
 		t.Error("a list with no bucket shows the notice")
+	}
+
+	// The timeline view draws every bar and never narrows to one, so its form
+	// must not carry a bucket back to the list either.
+	chart := tc.MakeRequest(http.MethodGet, "/notes/timeline?"+q, nil)
+	if chart.Code != http.StatusOK {
+		t.Fatalf("timeline page: status %d: %s", chart.Code, chart.Body.String())
+	}
+	if b := chart.Body.String(); strings.Contains(b, "data-timeline-bucket-notice") || strings.Contains(b, `name="TimelineBucket"`) {
+		t.Error("the timeline view shows or carries a drill-down bucket")
 	}
 }
