@@ -31,10 +31,17 @@ const maxStreamedElementValues = 200_000
 // cap is still enforced on the parsed size.
 const windowSlack = 4096
 
-// maxStreamedNestingDepth matches the nesting limit encoding/json's Decode
-// applies. The token path below recurses once per level and would otherwise
-// overflow the goroutine stack -- a fatal error, not a panic -- on a file of a
-// few million '{'.
+// maxStreamedNestingDepth is the plugin's own cap on nesting. The token path
+// below recurses once per level and would otherwise overflow the goroutine
+// stack -- a fatal error, not a panic -- on a file of a few million '{'. Go
+// 1.27's default decoder (GOEXPERIMENT=jsonv2) refuses a document nested past
+// the same 10000 levels, counting the root, on Token and Decode alike, so its
+// "exceeded max depth" comes instead of valueFromToken's own error, which is
+// unreachable there. Under GOEXPERIMENT=nojsonv2 Token has no limit and that
+// check is the backstop, though there the limit is loose: the check counts the
+// innermost value instead of the root, and Decode counts again from each
+// array, so a value can nest nearly twice as deep without a stack overflow.
+// Only the "not valid JSON:" prefix is the same on both decoders.
 const maxStreamedNestingDepth = 10000
 
 var errElementTooLarge = fmt.Errorf("an element is larger than %d bytes", maxStreamedElementSize)
