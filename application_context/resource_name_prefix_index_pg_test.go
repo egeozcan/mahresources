@@ -1640,4 +1640,113 @@ func TestNamePrefixOwnerRecentWindow_Postgres(t *testing.T) {
 			}
 		})
 	}
+
+	// R7-8: When a historical owner has 3,500 rows all sharing the EXACT same
+	// created_at timestamp (plus the 50,000 newer rows from other owners),
+	// idx_resources_owner_created_id (owner_id, created_at, id) lets PostgreSQL
+	// satisfy ORDER BY created_at DESC, id DESC LIMIT N with a Backward index
+	// scan reading only the page/window rows — NO sort on the tied timestamps
+	// and slow_page (never executed) under BOTH auto and force_generic_plan.
+	t.Run("tied_timestamps_3500_rows_owner_created_id_index", func(t *testing.T) {
+		tiedOwner := &models.Group{Name: "tied-ts-owner"}
+		if err := db.Create(tiedOwner).Error; err != nil {
+			t.Fatalf("create tiedOwner: %v", err)
+		}
+		if err := db.Exec(`
+			INSERT INTO resources (name, owner_id, resource_category_id, created_at, updated_at, hash)
+			SELECT '/tied-owner/item-' || lpad(g::text, 4, '0') || '.jpg',
+			       ?,
+			       1,
+			       '2020-01-01 00:00:00+00'::timestamptz,
+			       now(),
+			       'tied-owner-' || g
+			FROM generate_series(1, 3500) g`, tiedOwner.ID).Error; err != nil {
+			t.Fatalf("seed 3500 tied-timestamp rows: %v", err)
+		}
+		if err := db.Exec(`ANALYZE resources`).Error; err != nil {
+			t.Fatalf("ANALYZE resources: %v", err)
+		}
+
+		qTied := &query_models.ResourceSearchQuery{NamePrefix: "/", OwnerId: tiedOwner.ID}
+		for _, mode := range []string{"auto", "force_generic_plan"} {
+			t.Run("plan_cache_mode="+mode, func(t *testing.T) {
+				err := db.Connection(func(conn *gorm.DB) error {
+					conn = conn.Session(&gorm.Session{})
+					if err := conn.Exec("SET plan_cache_mode = " + mode).Error; err != nil {
+						return err
+					}
+					defer conn.Exec("RESET plan_cache_mode")
+
+					pinned := *ctx
+					pinned.db = conn
+
+					got, err := pinned.GetResources(0, 50, qTied)
+					if err != nil {
+						t.Fatalf("GetResources: %v", err)
+					}
+					if len(got) != 50 {
+						t.Fatalf("GetResources returned %d rows, want 50", len(got))
+					}
+					if got[0].Name != "/tied-owner/item-3500.jpg" || got[49].Name != "/tied-owner/item-3451.jpg" {
+						t.Fatalf("unexpected tied-timestamp rows: first=%q last=%q", got[0].Name, got[49].Name)
+					}
+					for i := 1; i < len(got); i++ {
+						if got[i].ID >= got[i-1].ID {
+							t.Fatalf("expected strictly descending IDs on tied timestamps, got %d after %d", got[i].ID, got[i-1].ID)
+						}
+					}
+
+					plan := explainProductionListQuery(t, conn, &pinned, "np_r78_tied_"+mode, 0, 50, qTied)
+					t.Logf("[R7-8 tied %s] EXPLAIN ANALYZE:\n%s", mode, plan)
+					if !strings.Contains(plan, "Index Scan Backward using idx_resources_owner_created_id") &&
+						!strings.Contains(plan, "Index Only Scan Backward using idx_resources_owner_created_id") {
+						t.Errorf("expected Backward index scan on idx_resources_owner_created_id:\n%s", plan)
+					}
+					// Extract just the `CTE recent_hits` subtree (all lines more
+					// deeply indented than the `CTE recent_hits` header) and
+					// verify there is NO Sort / Incremental Sort over the 3,500
+					// tied timestamps.
+					var recentLines []string
+					inRecent := false
+					cteIndent := 0
+					for _, line := range strings.Split(plan, "\n") {
+						trimmed := strings.TrimLeft(line, " ")
+						indent := len(line) - len(trimmed)
+						if !inRecent {
+							if strings.HasPrefix(trimmed, "CTE recent_hits") {
+								inRecent = true
+								cteIndent = indent
+								recentLines = append(recentLines, line)
+							}
+							continue
+						}
+						if trimmed != "" && indent <= cteIndent {
+							break
+						}
+						recentLines = append(recentLines, line)
+					}
+					if len(recentLines) == 0 {
+						t.Fatalf("expected CTE recent_hits in plan:\n%s", plan)
+					}
+					recentSection := strings.Join(recentLines, "\n")
+					if strings.Contains(recentSection, "Sort ") || strings.Contains(recentSection, "Sort\n") || strings.Contains(recentSection, "Incremental Sort") {
+						t.Errorf("recent_hits CTE sorted tied timestamps instead of reading idx_resources_owner_created_id in order:\n%s", recentSection)
+					}
+					if !strings.Contains(recentSection, "rows=50 loops=1") {
+						t.Errorf("expected idx_resources_owner_created_id scan to stop at 50 rows instead of scanning all 3,500 tied rows:\n%s", recentSection)
+					}
+					if removed := totalRowsRemovedByFilter(plan); removed != 0 {
+						t.Errorf("expected 0 rows removed by filter, got %d:\n%s", removed, plan)
+					}
+					if !strings.Contains(plan, "(never executed)") {
+						t.Errorf("expected slow_page to be skipped (never executed):\n%s", plan)
+					}
+					return nil
+				})
+				if err != nil {
+					t.Fatalf("connection block: %v", err)
+				}
+			})
+		}
+	})
 }

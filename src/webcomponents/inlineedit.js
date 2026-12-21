@@ -1,4 +1,8 @@
-import { renderResourceNamePath } from './resourceNamePath.js';
+import {
+    beginResourceNameMutation,
+    isLatestResourceNameMutation,
+    renderResourceNamePath,
+} from './resourceNamePath.js';
 
 function hasRawName(el) {
     return el.hasAttribute('data-raw-name-json') || el.hasAttribute('data-raw-name');
@@ -209,6 +213,9 @@ function handleInlineEditSaved(event) {
 
     const entityType = detail.entityType ? String(detail.entityType).toLowerCase() : null;
     const entityId = detail.entityId != null && detail.entityId !== '' ? String(detail.entityId) : null;
+    if (entityType === 'resource' && field === 'name' && !isLatestResourceNameMutation(entityId, detail.mutationSeq)) {
+        return;
+    }
     const sourceElement = detail.sourceElement || (event.target instanceof Element ? event.target : null);
 
     // Sync any matching <inline-edit> components (e.g. when the rename originated
@@ -740,7 +747,19 @@ class InlineEdit extends HTMLElement {
             return;
         }
 
-        const newValue = this.inputElement.value.trim();
+        const rawValue = this.inputElement.value;
+        const isRawNameEditor = hasRawName(this) || this.hasAttribute('data-resource-path-heading');
+        if (isRawNameEditor && rawValue.trim() === '') {
+            this.clearError();
+            this._value = this._originalValue;
+            this._renderValue();
+            this.shadowRoot.replaceChild(this.displayContainer, this.inputElement);
+            if (keyboardExit) this.editButton.focus();
+            return;
+        }
+
+        const newValue = isRawNameEditor ? rawValue : rawValue.trim();
+        const originalValue = this._originalValue;
         this._value = newValue;
         if (newValue) {
             // A real name now exists; the fallback heading must not come back if a
@@ -754,9 +773,13 @@ class InlineEdit extends HTMLElement {
         if (keyboardExit) this.editButton.focus();
 
         // Only post if the value actually changed
-        if (this.postUrl && newValue !== this._originalValue) {
+        if (this.postUrl && newValue !== originalValue) {
             const formData = new FormData();
             formData.append(this.name, newValue);
+
+            const entity = parseInlineEditEntity(this);
+            const isResourceNameSave = this.name === 'name' && entity?.entityType === 'resource' && Boolean(entity.entityId);
+            const mutationSeq = isResourceNameSave ? beginResourceNameMutation(entity.entityId) : null;
 
             // Serialize heading saves without moving keyboard focus off the pencil.
             const customTitle = hasRawName(this);
@@ -771,12 +794,15 @@ class InlineEdit extends HTMLElement {
                     // that away in favour of "Could not save name" (finding 152).
                     throw new Error(await readServerError(response, `Could not save ${this.label}`));
                 }
+                if (isResourceNameSave && !isLatestResourceNameMutation(entity.entityId, mutationSeq)) {
+                    return;
+                }
                 // Retire any message a previous rejection left behind, or a
                 // corrected name lands under a red error that no longer applies.
                 this.clearError();
                 // Update document title when the entity name changes
                 if (this.name === 'name') {
-                    updateDocumentTitle(this._originalValue, newValue);
+                    updateDocumentTitle(originalValue, newValue);
                 }
                 if (this.hasAttribute('data-resource-path-heading')) {
                     this._updateResourcePathHeading(newValue);
@@ -790,26 +816,29 @@ class InlineEdit extends HTMLElement {
                 // Announce to assistive tech (the green flash alone is color-only). WCAG 4.1.3.
                 window.mahAnnounce?.(`${this.label} saved`);
                 // Let every other display of this field catch up (finding 151).
-                const entity = parseInlineEditEntity(this);
                 this.dispatchEvent(new CustomEvent('inline-edit:saved', {
                     bubbles: true,
                     composed: true,
                     detail: {
                         field: this.name,
                         value: newValue,
-                        previous: this._originalValue,
+                        previous: originalValue,
                         post: this.postUrl,
                         ...(entity || {}),
+                        ...(mutationSeq != null ? { mutationSeq } : {}),
                         sourceElement: this,
                     },
                 }));
             }).catch((error) => {
                 console.error('Error posting data:', error);
+                if (isResourceNameSave && !isLatestResourceNameMutation(entity.entityId, mutationSeq)) {
+                    return;
+                }
                 const message = (error && error.message) || `Could not save ${this.label}`;
                 // The stored value is unchanged, so every *display* of it reverts…
-                this._value = this._originalValue;
+                this._value = originalValue;
                 this._renderValue();
-                if (!hasRawName(this)) this.textContent = this._originalValue;
+                if (!hasRawName(this)) this.textContent = originalValue;
                 this.displayText.style.transition = 'background-color 0.3s';
                 this.displayText.style.backgroundColor = '#fee2e2';
                 setTimeout(() => { this.displayText.style.backgroundColor = ''; }, 1000);

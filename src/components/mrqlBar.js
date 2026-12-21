@@ -1225,13 +1225,17 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
             // predicates so the same filter is not applied twice on navigation.
             for (const name of this.synchronizedFormFields()) params.delete(name);
             for (const name of [...params.keys()]) {
-                if (name === 'MetaQuery' || name.startsWith('MetaQuery.')) params.delete(name);
+                const lower = name.toLowerCase();
+                if (lower === 'metaquery' || lower.startsWith('metaquery.')) {
+                    params.delete(name);
+                }
             }
             params.delete('Untagged');
             // The server needs these IDs to render the matching schema-driven
             // controls on the destination page. They mirror MRQL; they are not
             // an additional source of filter state.
             for (const [name, values] of schemaBootstrap) {
+                deleteParamCaseInsensitive(params, name);
                 for (const value of values) params.append(name, value);
             }
             const sort = parseMRQLSort(this.entity, queryParts.order);

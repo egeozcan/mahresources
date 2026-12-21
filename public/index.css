@@ -8693,6 +8693,12 @@ html.no-field-sizing .block-field {
         opacity: 1;
         pointer-events: auto;
     }
+
+    .simple .card.path-trigger-dismissed:hover:not(:focus-within) .resource-name-path-simple-trigger,
+    .simple .card.path-trigger-dismissed:hover:not(:focus-within) .card-header {
+        opacity: 0;
+        pointer-events: none;
+    }
 }
 
 .simple .resource-name-path-simple-trigger:hover {

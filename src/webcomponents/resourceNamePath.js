@@ -10,6 +10,25 @@ const TAIL_VISIBLE_PATH_SEGMENTS = 2;
 const MAX_ARIA_PREFIX_RUNES = 160;
 const MAX_EXPAND_CHUNK = 64;
 
+const _resourceNameSeqs = new Map();
+
+export function beginResourceNameMutation(resourceId) {
+    const key = String(resourceId ?? '');
+    const next = (_resourceNameSeqs.get(key) || 0) + 1;
+    _resourceNameSeqs.set(key, next);
+    return next;
+}
+
+export function isLatestResourceNameMutation(resourceId, seq) {
+    if (seq == null) return true;
+    const key = String(resourceId ?? '');
+    return seq >= (_resourceNameSeqs.get(key) || 0);
+}
+
+export function resetResourceNameMutationSeqs() {
+    _resourceNameSeqs.clear();
+}
+
 function isASCIIAlpha(ch) {
     return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
 }
@@ -440,6 +459,88 @@ export function closeOpenResourceNamePathPopovers(keepForTarget = null) {
     }
 }
 
+function isElementVisible(el) {
+    if (!el || el.hidden) return false;
+    if (typeof el.closest === 'function' && el.closest('[hidden]')) return false;
+    if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+        let cur = el;
+        while (cur && cur.nodeType === 1) {
+            const style = window.getComputedStyle(cur);
+            if (style.display === 'none' || style.visibility === 'hidden') {
+                return false;
+            }
+            cur = cur.parentElement;
+        }
+    }
+    return true;
+}
+
+function hasVisibleDialog() {
+    if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') {
+        return false;
+    }
+    for (const dlg of document.querySelectorAll('[role="dialog"]:not([hidden]), dialog[open]')) {
+        if (isElementVisible(dlg)) return true;
+    }
+    return false;
+}
+
+const hoveredSimpleCards = new Set();
+const dismissedLeaveHandlers = new WeakMap();
+
+function clearDismissedSimpleCard(card) {
+    card.classList.remove('path-trigger-dismissed');
+    hoveredSimpleCards.delete(card);
+    const leaveHandler = dismissedLeaveHandlers.get(card);
+    if (leaveHandler) {
+        card.removeEventListener('pointerleave', leaveHandler);
+        dismissedLeaveHandlers.delete(card);
+    }
+}
+
+function getHoveredSimpleCards() {
+    if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') {
+        return [];
+    }
+    if (!document.querySelector('.simple')) return [];
+    const cards = new Set();
+    try {
+        for (const card of document.querySelectorAll('.simple .card:hover')) {
+            cards.add(card);
+        }
+    } catch {
+        // Ignore unsupported :hover pseudo-class in non-browser DOMs.
+    }
+    for (const card of document.querySelectorAll('.simple .card')) {
+        try {
+            if (typeof card.matches === 'function' && card.matches(':hover')) {
+                cards.add(card);
+            }
+        } catch {
+            // Ignore unsupported :hover pseudo-class.
+        }
+    }
+    for (const card of [...hoveredSimpleCards]) {
+        if (!card.isConnected) {
+            hoveredSimpleCards.delete(card);
+            continue;
+        }
+        cards.add(card);
+    }
+    return [...cards];
+}
+
+function dismissHoveredSimpleCards() {
+    for (const card of getHoveredSimpleCards()) {
+        card.classList.add('path-trigger-dismissed');
+        if (!dismissedLeaveHandlers.has(card)) {
+            const onLeave = () => clearDismissedSimpleCard(card);
+            dismissedLeaveHandlers.set(card, onLeave);
+            card.addEventListener('pointerleave', onLeave, { once: true });
+        }
+    }
+}
+
 let handlersInstalled = false;
 function installResourceNamePathHandlers() {
     if (handlersInstalled || typeof document === 'undefined' || typeof document.addEventListener !== 'function') {
@@ -458,6 +559,32 @@ function installResourceNamePathHandlers() {
     });
     document.addEventListener('focusin', (event) => {
         closeOpenResourceNamePathPopovers(event.target);
+    });
+    document.addEventListener('pointerover', (event) => {
+        const target = event.target;
+        const card = target && typeof target.closest === 'function'
+            ? target.closest('.simple .card')
+            : null;
+        if (card) {
+            hoveredSimpleCards.add(card);
+        }
+    });
+    document.addEventListener('pointerout', (event) => {
+        const target = event.target;
+        const card = target && typeof target.closest === 'function'
+            ? target.closest('.simple .card')
+            : null;
+        if (!card) return;
+        const related = event.relatedTarget;
+        if (related && typeof Node !== 'undefined' && related instanceof Node && card.contains(related)) {
+            return;
+        }
+        clearDismissedSimpleCard(card);
+    });
+    document.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape' || event.defaultPrevented) return;
+        if (getOpenPathPopovers().length > 0 || hasVisibleDialog()) return;
+        dismissHoveredSimpleCards();
     });
 }
 

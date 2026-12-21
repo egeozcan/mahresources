@@ -67,12 +67,13 @@ func CanonicalFoldKey(s string) string {
 	return b.String()
 }
 
-type scalarFieldInfo struct {
+type structFieldInfo struct {
 	canonicalName string
+	isScalar      bool
 	isBool        bool
 }
 
-var scalarFieldCache sync.Map // map[reflect.Type]map[string]scalarFieldInfo
+var structFieldCache sync.Map // map[reflect.Type]map[string]structFieldInfo
 
 func isScalarKind(k reflect.Kind) bool {
 	switch k {
@@ -86,28 +87,28 @@ func isScalarKind(k reflect.Kind) bool {
 	}
 }
 
-func scalarFieldsForType(t reflect.Type) map[string]scalarFieldInfo {
-	if cached, ok := scalarFieldCache.Load(t); ok {
-		return cached.(map[string]scalarFieldInfo)
+func structQueryFields(t reflect.Type) map[string]structFieldInfo {
+	if cached, ok := structFieldCache.Load(t); ok {
+		return cached.(map[string]structFieldInfo)
 	}
-	fields := make(map[string]scalarFieldInfo)
+	fields := make(map[string]structFieldInfo)
 	seen := make(map[string]struct{})
-	collectScalarFields(t, fields, seen)
-	actual, _ := scalarFieldCache.LoadOrStore(t, fields)
-	return actual.(map[string]scalarFieldInfo)
+	collectStructFields(t, fields, seen)
+	actual, _ := structFieldCache.LoadOrStore(t, fields)
+	return actual.(map[string]structFieldInfo)
 }
 
-func collectScalarFields(t reflect.Type, out map[string]scalarFieldInfo, seen map[string]struct{}) {
+func collectStructFields(t reflect.Type, out map[string]structFieldInfo, seen map[string]struct{}) {
 	// Collect direct (non-anonymous) fields first so outer fields shadow embedded
 	// fields with the same name, matching Go's field promotion rules.
 	var embedded []reflect.Type
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
-		if !f.IsExported() {
-			continue
-		}
 		tagName, _, _ := strings.Cut(f.Tag.Get("schema"), ",")
 		if tagName == "-" {
+			if !f.Anonymous && f.IsExported() {
+				seen[CanonicalFoldKey(f.Name)] = struct{}{}
+			}
 			continue
 		}
 		ft := f.Type
@@ -116,6 +117,9 @@ func collectScalarFields(t reflect.Type, out map[string]scalarFieldInfo, seen ma
 		}
 		if f.Anonymous && tagName == "" && ft.Kind() == reflect.Struct {
 			embedded = append(embedded, ft)
+			continue
+		}
+		if !f.IsExported() {
 			continue
 		}
 
@@ -127,31 +131,26 @@ func collectScalarFields(t reflect.Type, out map[string]scalarFieldInfo, seen ma
 			}
 		}
 
-		if isScalarKind(ft.Kind()) {
-			canonical := f.Name
-			if tagName != "" {
-				canonical = tagName
+		canonical := f.Name
+		if tagName != "" {
+			canonical = tagName
+		}
+		info := structFieldInfo{
+			canonicalName: canonical,
+			isScalar:      isScalarKind(ft.Kind()),
+			isBool:        ft.Kind() == reflect.Bool,
+		}
+		for _, n := range names {
+			if _, exists := seen[n]; exists {
+				continue
 			}
-			info := scalarFieldInfo{
-				canonicalName: canonical,
-				isBool:        ft.Kind() == reflect.Bool,
-			}
-			for _, n := range names {
-				if _, exists := seen[n]; exists {
-					continue
-				}
-				seen[n] = struct{}{}
-				out[n] = info
-			}
-		} else {
-			for _, n := range names {
-				seen[n] = struct{}{}
-			}
+			seen[n] = struct{}{}
+			out[n] = info
 		}
 	}
 
 	for _, et := range embedded {
-		collectScalarFields(et, out, seen)
+		collectStructFields(et, out, seen)
 	}
 }
 
@@ -168,12 +167,16 @@ func collectScalarFields(t reflect.Type, out map[string]scalarFieldInfo, seen ma
 // would otherwise decode nondeterministically across calls.
 //
 // Rules:
-//  1. Across ALL keys in values (scalars, slices, nested/indexed paths), if
-//     two or more distinct keys share the same canonicalPathKey and do not
-//     carry identical value slices, the request is rejected. Identical value
-//     slices under colliding spellings (e.g., NamePrefix=/foo/&namePrefix=/foo/,
-//     Tags=1&tags=1, MetaQuery.0.Key=a&MetaQuery.00.Key=a) are deterministic
-//     and allowed, and repeated values under ONE spelling (e.g., Tags=1&Tags=2,
+//  1. Across keys decoded into dst (scalars, slices, nested/indexed paths — or
+//     all keys when dst is nil), if two or more distinct keys share the same
+//     canonicalPathKey and do not carry identical value slices, the request is
+//     rejected. Unknown keys that dst does not decode (e.g., presentation/UI
+//     keys like Page/page, Columns/columns, TimelineMode/timelineMode when
+//     decoding ResourceSearchQuery) are ignored, matching gorilla/schema's
+//     IgnoreUnknownKeys(true). Identical value slices under colliding spellings
+//     (e.g., NamePrefix=/foo/&namePrefix=/foo/, Tags=1&tags=1,
+//     MetaQuery.0.Key=a&MetaQuery.00.Key=a) are deterministic and allowed, and
+//     repeated values under ONE spelling (e.g., Tags=1&Tags=2,
 //     SortBy=created_at desc&SortBy=id desc) work normally.
 //  2. For any non-boolean scalar field on dst's struct type (matched via
 //     CanonicalFoldKey), repeated conflicting values under the same key (e.g.,
@@ -185,11 +188,28 @@ func RejectConflictingQueryParams(dst any, values url.Values) error {
 		return nil
 	}
 
+	var fields map[string]structFieldInfo
+	if dst != nil {
+		t := reflect.TypeOf(dst)
+		for t.Kind() == reflect.Ptr {
+			t = t.Elem()
+		}
+		if t.Kind() == reflect.Struct {
+			fields = structQueryFields(t)
+		}
+	}
+
 	// Pass 1: Reject distinct colliding parameter spellings (under Unicode
 	// simple case-folding and gorilla/schema numeric index parsing) whose value
-	// slices differ.
+	// slices differ, restricted to keys decoded into dst when dst is a struct.
 	foldedKeys := make(map[string][]string, len(values))
 	for k := range values {
+		if fields != nil {
+			root, _, _ := strings.Cut(k, ".")
+			if _, ok := fields[CanonicalFoldKey(root)]; !ok {
+				continue
+			}
+		}
 		fold := canonicalPathKey(k)
 		foldedKeys[fold] = append(foldedKeys[fold], k)
 	}
@@ -215,18 +235,6 @@ func RejectConflictingQueryParams(dst any, values url.Values) error {
 
 	// Pass 2: Reject same-key repeated conflicting values on non-bool scalar
 	// fields of dst.
-	if dst == nil {
-		return nil
-	}
-	t := reflect.TypeOf(dst)
-	for t.Kind() == reflect.Ptr {
-		t = t.Elem()
-	}
-	if t.Kind() != reflect.Struct {
-		return nil
-	}
-
-	fields := scalarFieldsForType(t)
 	if len(fields) == 0 {
 		return nil
 	}
@@ -237,7 +245,7 @@ func RejectConflictingQueryParams(dst any, values url.Values) error {
 			continue
 		}
 		info, ok := fields[CanonicalFoldKey(k)]
-		if !ok || info.isBool {
+		if !ok || !info.isScalar || info.isBool {
 			continue
 		}
 		first := vals[0]

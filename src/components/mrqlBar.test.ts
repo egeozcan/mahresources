@@ -1180,4 +1180,98 @@ describe('MRQL editor handoff and NamePrefix handling', () => {
         expect(target.searchParams.getAll('NamePrefix')).toEqual(['/a\nb/']);
         expect(target.searchParams.getAll('mrql')).toEqual(['width >= 800']);
     });
+
+    test('submit removes lowercase and indexed metaquery params when editing or clearing MRQL', () => {
+        const assign = vi.fn();
+        window.location.pathname = '/resources';
+        window.location.search = '?NamePrefix=%2Fa%2F&metaquery=color:EQ:red';
+        window.location.assign = assign;
+
+        const bar = mrqlBar({ entity: 'resource', value: 'meta.color = "red"', namePrefix: '/a/' });
+        bar.query = 'meta.color = "blue"';
+        bar.submit();
+
+        expect(assign).toHaveBeenCalledOnce();
+        const edited = new URL(assign.mock.calls[0][0], 'http://localhost');
+        expect(edited.searchParams.get('NamePrefix')).toBe('/a/');
+        expect(edited.searchParams.get('mrql')).toBe('meta.color = "blue"');
+        expect(Array.from(edited.searchParams.keys()).some((k) => k.toLowerCase().startsWith('metaquery'))).toBe(false);
+
+        assign.mockClear();
+        bar.query = '';
+        bar.submit();
+
+        expect(assign).toHaveBeenCalledOnce();
+        const cleared = new URL(assign.mock.calls[0][0], 'http://localhost');
+        expect([...cleared.searchParams.keys()]).toEqual(['NamePrefix']);
+        expect(cleared.searchParams.get('NamePrefix')).toBe('/a/');
+
+        assign.mockClear();
+        window.location.search = '?NamePrefix=%2Fa%2F&metaquery.0.key=color&metaquery.0.operation=EQ&metaquery.0.value=red&METAQUERY.1=size:GT:10';
+        bar.query = 'meta.color = "green"';
+        bar.submit();
+
+        expect(assign).toHaveBeenCalledOnce();
+        const editedIndexed = new URL(assign.mock.calls[0][0], 'http://localhost');
+        expect([...editedIndexed.searchParams.keys()]).toEqual(['NamePrefix', 'mrql']);
+        expect(editedIndexed.searchParams.get('NamePrefix')).toBe('/a/');
+        expect(editedIndexed.searchParams.get('mrql')).toBe('meta.color = "green"');
+
+        assign.mockClear();
+        bar.query = '';
+        bar.submit();
+
+        expect(assign).toHaveBeenCalledOnce();
+        const clearedIndexed = new URL(assign.mock.calls[0][0], 'http://localhost');
+        expect([...clearedIndexed.searchParams.keys()]).toEqual(['NamePrefix']);
+    });
+
+    test('submit removes case-variant schema bootstrap params when changing or clearing category/noteType', () => {
+        const assign = vi.fn();
+        window.location.pathname = '/resources';
+        window.location.search = '?NamePrefix=%2Fa%2F&resourceCategoryId=1&NAME=keep.jpg';
+        window.location.assign = assign;
+
+        const bar = mrqlBar({ entity: 'resource', value: 'category = 1', namePrefix: '/a/' });
+        bar.query = 'category = 2';
+        bar.submit();
+
+        expect(assign).toHaveBeenCalledOnce();
+        const changed = new URL(assign.mock.calls[0][0], 'http://localhost');
+        expect(changed.searchParams.has('resourceCategoryId')).toBe(false);
+        expect(changed.searchParams.getAll('ResourceCategoryId')).toEqual(['2']);
+        expect(changed.searchParams.get('NamePrefix')).toBe('/a/');
+        expect(changed.searchParams.get('NAME')).toBe('keep.jpg');
+        expect(changed.searchParams.get('mrql')).toBe('category = 2');
+
+        assign.mockClear();
+        bar.query = '';
+        bar.submit();
+
+        expect(assign).toHaveBeenCalledOnce();
+        const cleared = new URL(assign.mock.calls[0][0], 'http://localhost');
+        expect(cleared.searchParams.has('resourceCategoryId')).toBe(false);
+        expect(cleared.searchParams.has('ResourceCategoryId')).toBe(false);
+        expect(cleared.searchParams.get('NamePrefix')).toBe('/a/');
+        expect(cleared.searchParams.get('NAME')).toBe('keep.jpg');
+
+        // Also cover note and group schema bootstrap fields.
+        assign.mockClear();
+        window.location.pathname = '/notes';
+        window.location.search = '?noteTypeId=3';
+        const noteBar = mrqlBar({ entity: 'note', value: 'noteType = 4' });
+        noteBar.submit();
+        const noteTarget = new URL(assign.mock.calls[0][0], 'http://localhost');
+        expect(noteTarget.searchParams.has('noteTypeId')).toBe(false);
+        expect(noteTarget.searchParams.getAll('NoteTypeId')).toEqual(['4']);
+
+        assign.mockClear();
+        window.location.pathname = '/groups';
+        window.location.search = '?Categories=5';
+        const groupBar = mrqlBar({ entity: 'group', value: 'category = 6' });
+        groupBar.submit();
+        const groupTarget = new URL(assign.mock.calls[0][0], 'http://localhost');
+        expect(groupTarget.searchParams.has('Categories')).toBe(false);
+        expect(groupTarget.searchParams.getAll('categories')).toEqual(['6']);
+    });
 });

@@ -456,13 +456,14 @@ func (ctx *MahresourcesContext) buildPostgresNamePrefixPageQuery(offset, resLimi
 	recentWindow := namePrefixRecentWindow(need)
 
 	// Push a single-owner restriction into the chronological recent_window
-	// subquery so PostgreSQL can seek idx_resources_owner_created for a
-	// historical owner instead of scanning newer rows from other owners. When
-	// directOwnerFilter already enforces owner_id inside the inner subquery,
-	// omit the duplicate outer owner_id predicate so PostgreSQL does not square
-	// owner_id selectivity across the LIMIT boundary; full applyFilters
-	// (including scopeReadCallback and MRQL) still runs on the outer
-	// recentHitsSub so zero out-of-subtree rows can ever leak.
+	// subquery so PostgreSQL can seek idx_resources_owner_created_id for a
+	// historical owner (including tied created_at timestamps) instead of
+	// scanning newer rows from other owners. When directOwnerFilter already
+	// enforces owner_id inside the inner subquery, omit the duplicate outer
+	// owner_id predicate so PostgreSQL does not square owner_id selectivity
+	// across the LIMIT boundary; full applyFilters (including scopeReadCallback
+	// and MRQL) still runs on the outer recentHitsSub so zero out-of-subtree
+	// rows can ever leak.
 	recentBase := ctx.db.Session(&gorm.Session{NewDB: true}).
 		Model(&models.Resource{})
 	recentQuery := query
@@ -560,15 +561,18 @@ func (ctx *MahresourcesContext) buildPostgresNamePrefixPageQuery(offset, resLimi
 //  3. `need_fallback AS MATERIALIZED` + `fallback_ids AS MATERIALIZED`:
 //     `need_fallback` emits 1 row iff
 //     `(SELECT count(*) FROM recent_hits) < need AND (SELECT count(*) FROM recent_window) >= recentWindow`
-//     (0 rows otherwise). `fallback_ids` selects only (resources.id,
-//     resources.created_at) fenced from outer ORDER BY/LIMIT and drives
-//     `resources` via `need_fallback CROSS JOIN resources`, so when
+//     (0 rows otherwise). `fallback_ids` drives `resources` via
+//     `need_fallback CROSS JOIN resources` and applies
+//     `ORDER BY +resources.created_at DESC, +resources.id DESC LIMIT ? OFFSET ?`
+//     directly inside the CTE: the unary `+` disqualifies chronological indexes
+//     (`idx_resources_created_at_id` / `idx_resources_owner_created`) so SQLite
+//     still seeks COVERING INDEX `idx_resources_owner_name_prefix` /
+//     `idx_resources_name_prefix`, while the co-located `LIMIT ? OFFSET ?`
+//     lets SQLite keep a bounded top-N temp B-tree (at most `resLimit +
+//     effectiveOffset` entries) and materialize at most `resLimit` rows in
+//     `fallback_ids` instead of materializing all historical matches. When
 //     `need_fallback` is empty SQLite exits on Rewind with zero seeks on the
-//     prefix indexes. When fallback does run without extra non-indexed column
-//     filters, SQLite satisfies it 100% from COVERING INDEX
-//     idx_resources_owner_name_prefix (owner/scoped) or
-//     idx_resources_name_prefix (unscoped) without touching the resources table
-//     B-tree during scan/sort.
+//     prefix indexes.
 //  4. `page_ids` keeps at most resLimit winning (id, created_at) pairs, and the
 //     final JOIN fetches full `resources.*` rows by primary key in the same
 //     single statement.
@@ -637,16 +641,13 @@ func (ctx *MahresourcesContext) buildSQLiteNamePrefixPageQuery(offset, resLimit 
 		rawDB := ctx.db.Model(&models.Resource{}).Raw(`
 			WITH fallback_ids AS MATERIALIZED (
 				?
-			),
-			page_ids AS (
-				SELECT id, created_at FROM fallback_ids
-				ORDER BY created_at DESC, id DESC
+				ORDER BY +resources.created_at DESC, +resources.id DESC
 				LIMIT ? OFFSET ?
 			)
 			SELECT resources.*
-			FROM page_ids
-			JOIN resources ON resources.id = page_ids.id
-			ORDER BY page_ids.created_at DESC, page_ids.id DESC`,
+			FROM fallback_ids
+			JOIN resources ON resources.id = fallback_ids.id
+			ORDER BY fallback_ids.created_at DESC, fallback_ids.id DESC`,
 			baseSub,
 			resLimit,
 			effectiveOffset,
@@ -716,9 +717,8 @@ func (ctx *MahresourcesContext) buildSQLiteNamePrefixPageQuery(offset, resLimit 
 	rawArgs = append(rawArgs,
 		recentHitsSub,
 		need, recentWindow,
-		fallbackSub,
+		fallbackSub, resLimit, effectiveOffset,
 		need, recentWindow, resLimit, effectiveOffset,
-		resLimit, effectiveOffset,
 	)
 	rawDB := ctx.db.Model(&models.Resource{}).Raw(`
 		WITH recent_window AS MATERIALIZED (
@@ -734,6 +734,8 @@ func (ctx *MahresourcesContext) buildSQLiteNamePrefixPageQuery(offset, resLimit 
 		),
 		fallback_ids AS MATERIALIZED (
 			?
+			ORDER BY +resources.created_at DESC, +resources.id DESC
+			LIMIT ? OFFSET ?
 		),
 		page_ids AS (
 			SELECT id, created_at FROM (
@@ -744,11 +746,7 @@ func (ctx *MahresourcesContext) buildSQLiteNamePrefixPageQuery(offset, resLimit 
 				LIMIT ? OFFSET ?
 			)
 			UNION ALL
-			SELECT id, created_at FROM (
-				SELECT id, created_at FROM fallback_ids
-				ORDER BY created_at DESC, id DESC
-				LIMIT ? OFFSET ?
-			)
+			SELECT id, created_at FROM fallback_ids
 		)
 		SELECT resources.*
 		FROM page_ids

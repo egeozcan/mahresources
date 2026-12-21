@@ -3,6 +3,10 @@ import { morphAndReinitChangedComponents } from '../../utils/shortcodeElementMor
 import { findListContainer, LIST_CONTAINER_SELECTOR } from '../../utils/listContainer.js';
 import { focusFirstIn, focusOn, focusedElement, restoreFocus } from '../../utils/focus.js';
 import { isViewerType } from './mediaKind.js';
+import {
+  beginResourceNameMutation,
+  isLatestResourceNameMutation,
+} from '../../webcomponents/resourceNamePath.js';
 
 /**
  * Edit panel state/methods for the lightbox store.
@@ -53,6 +57,9 @@ export const editPanelState = {
 
   // Track if changes were made that require refreshing the page content
   needsRefreshOnClose: false,
+  // Optional refresh callback registered by views whose preview is not backed by
+  // window.location.pathname + '.body' (e.g., timeline bucket preview).
+  _previewRefresh: null,
 
   // The last failed write per field and image, keyed by the id of the image the write was for.
   // The live region alone is gone the moment it is spoken, and a sighted user saw a typed name
@@ -377,10 +384,20 @@ export const editPanelMethods = {
       list ?? document.querySelector('main'));
   },
 
+  setPreviewRefresh(fn) {
+    this._previewRefresh = typeof fn === 'function' ? fn : null;
+  },
+
   async _refreshPageContentOnce() {
     if (this._listSelection?.refresh) {
       await this._listSelection.refresh();
       this.updateItemsFromDOM();
+      return;
+    }
+    if (typeof this._previewRefresh === 'function') {
+      await this._previewRefresh();
+      this.updateItemsFromDOM();
+      this.initFromDOM();
       return;
     }
     const listContainer = findListContainer(document);
@@ -759,6 +776,7 @@ export const editPanelMethods = {
     const writeGeneration = this._beginDetailsWrite(resourceId);
     const session = this._session;
     const seq = ++this._writeSeq;
+    const mutationSeq = beginResourceNameMutation(resourceId);
     details.Name = newName;
     if (item) {
       item.name = newName;
@@ -778,6 +796,11 @@ export const editPanelMethods = {
         throw new Error(`Failed to update name: ${response.status}`);
       }
 
+      if (!isLatestResourceNameMutation(resourceId, mutationSeq)) {
+        this.detailsCache.delete(resourceId);
+        return;
+      }
+
       const superseded = this._isSuperseded('name', resourceId, seq);
       this._settleDetailsCache(resourceId, writeGeneration, { ...details });
       this._refreshOnClose(session);
@@ -792,6 +815,7 @@ export const editPanelMethods = {
               value: newName,
               previous: oldName,
               source: 'lightbox',
+              mutationSeq,
             },
           }));
         }
@@ -801,7 +825,7 @@ export const editPanelMethods = {
       console.error('Failed to update name:', err);
       // A rename that started later has already saved. Rolling back would put a name on screen
       // the server no longer has, and with no panel open nothing would refetch to correct it.
-      if (this._isSuperseded('name', resourceId, seq)) return;
+      if (this._isSuperseded('name', resourceId, seq) || !isLatestResourceNameMutation(resourceId, mutationSeq)) return;
       details.Name = oldName;
       if (item) {
         item.name = oldName;

@@ -1,17 +1,97 @@
 export const TIMELINE_PARAMS = ['timelineMode', 'timelineGranularity', 'timelineAnchor'];
 
+export function deleteParamCaseInsensitive(params, targetName) {
+    const lower = targetName.toLowerCase();
+    for (const key of Array.from(params.keys())) {
+        if (key.toLowerCase() === lower) {
+            params.delete(key);
+        }
+    }
+}
+
+function getParamCaseInsensitive(params, targetName) {
+    if (params.has(targetName)) {
+        return params.get(targetName);
+    }
+    const lower = targetName.toLowerCase();
+    for (const [key, value] of params.entries()) {
+        if (key.toLowerCase() === lower) {
+            return value;
+        }
+    }
+    return null;
+}
+
 export function readTimelineState(search, today = new Date().toISOString().slice(0, 10)) {
     const params = new URLSearchParams(search);
-    const anchor = params.get('timelineAnchor') || '';
+    const mode = getParamCaseInsensitive(params, 'timelineMode');
+    const granularity = getParamCaseInsensitive(params, 'timelineGranularity');
+    const anchor = getParamCaseInsensitive(params, 'timelineAnchor') || '';
     const validDate = /^\d{4}-\d{2}-\d{2}$/.test(anchor)
         && !Number.isNaN(Date.parse(anchor))
         && new Date(anchor).toISOString().slice(0, 10) === anchor;
     return {
-        timelineMode: params.get('timelineMode') === 'updated' ? 'updated' : 'created',
-        granularity: ['week', 'month', 'year'].includes(params.get('timelineGranularity'))
-            ? params.get('timelineGranularity') : 'month',
+        timelineMode: mode === 'updated' ? 'updated' : 'created',
+        granularity: ['week', 'month', 'year'].includes(granularity)
+            ? granularity : 'month',
         anchor: validDate ? anchor : today,
     };
+}
+
+function resolveTimelineParams(stateOrUrl) {
+    if (stateOrUrl instanceof URLSearchParams) {
+        return Object.fromEntries(
+            TIMELINE_PARAMS.map((name) => [name, getParamCaseInsensitive(stateOrUrl, name) || '']),
+        );
+    }
+    if (stateOrUrl instanceof URL) {
+        return resolveTimelineParams(stateOrUrl.searchParams);
+    }
+    if (typeof stateOrUrl === 'string') {
+        if (stateOrUrl.startsWith('?')) {
+            return resolveTimelineParams(new URLSearchParams(stateOrUrl));
+        }
+        try {
+            return resolveTimelineParams(new URL(stateOrUrl, window.location.href).searchParams);
+        } catch {
+            return resolveTimelineParams(new URLSearchParams(stateOrUrl));
+        }
+    }
+    if (stateOrUrl && typeof stateOrUrl === 'object') {
+        return {
+            timelineMode: stateOrUrl.timelineMode || '',
+            timelineGranularity: stateOrUrl.timelineGranularity || stateOrUrl.granularity || '',
+            timelineAnchor: stateOrUrl.timelineAnchor || stateOrUrl.anchor || '',
+        };
+    }
+    return resolveTimelineParams(new URLSearchParams(window.location.search));
+}
+
+export function syncNamePrefixBarTimelineLinks(stateOrUrl) {
+    if (typeof document === 'undefined' || typeof window === 'undefined') return;
+    const links = document.querySelectorAll('[data-testid="name-prefix-bar"] a[href]');
+    if (!links.length) return;
+
+    const resolved = resolveTimelineParams(stateOrUrl);
+    for (const link of links) {
+        const rawHref = link.getAttribute('href');
+        if (!rawHref) continue;
+        let url;
+        try {
+            url = new URL(rawHref, window.location.href);
+        } catch {
+            continue;
+        }
+        TIMELINE_PARAMS.forEach((name) => deleteParamCaseInsensitive(url.searchParams, name));
+        deleteParamCaseInsensitive(url.searchParams, 'page');
+        for (const name of TIMELINE_PARAMS) {
+            const val = resolved[name];
+            if (typeof val === 'string' && val !== '') {
+                url.searchParams.set(name, val);
+            }
+        }
+        link.setAttribute('href', url.pathname + (url.search || '') + (url.hash || ''));
+    }
 }
 
 // Chart state belongs in the URL so saved searches and ordinary links agree.
@@ -21,6 +101,7 @@ export function writeTimelineState(state) {
     const values = [state.timelineMode, state.granularity, state.anchor];
     const form = document.querySelector('aside form[aria-label^="Filter"]');
     TIMELINE_PARAMS.forEach((name, i) => {
+        deleteParamCaseInsensitive(params, name);
         params.set(name, values[i]);
         if (!form) return;
         let input = form.querySelector(`input[name="${name}"]`);
@@ -33,4 +114,5 @@ export function writeTimelineState(state) {
         input.value = values[i];
     });
     window.history.replaceState(window.history.state, '', `${window.location.pathname}?${params}${window.location.hash}`);
+    syncNamePrefixBarTimelineLinks(params);
 }

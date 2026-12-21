@@ -2,6 +2,7 @@ package models
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -1017,4 +1018,151 @@ func TestSQLiteIdentifierASCIIEqualFoldRefusesUnicodeLongS(t *testing.T) {
 	if row.TblName != longSTable || row.SQL != longSIndexDDL {
 		t.Fatalf("distinct table %q index was dropped or modified: got %+v, want tbl=%q sql=%q", longSTable, row, longSTable, longSIndexDDL)
 	}
+}
+
+// R7-1: On a shared-cache SQLite database, an uncommitted CREATE INDEX on
+// another connection holds a schema lock that causes read-only sqlite_master
+// inspection to fail with "database schema is locked" (SQLITE_LOCKED).
+// EnsureResourceListIndexes must recognize this error as transient and retry
+// the initial read-only inspection with bounded backoff (still skipping the
+// writer lock once healthy indexes are verified).
+func TestSQLiteReadOnlyInspectionRetriesSchemaLock(t *testing.T) {
+	registerSQLiteDriver()
+
+	if !isSQLiteBusyError(errors.New("database schema is locked: main")) {
+		t.Fatal("isSQLiteBusyError must recognize \"database schema is locked\"")
+	}
+	if !isSQLiteBusyError(errors.New("SQLITE_LOCKED")) {
+		t.Fatal("isSQLiteBusyError must recognize \"SQLITE_LOCKED\"")
+	}
+
+	openShared := func(dsn string) *gorm.DB {
+		t.Helper()
+		db, err := gorm.Open(sqlite.Dialector{
+			DriverName: SQLiteDriverName,
+			DSN:        dsn,
+		}, &gorm.Config{Logger: logger.Discard})
+		if err != nil {
+			t.Fatalf("open sqlite: %v", err)
+		}
+		sqlDB, err := db.DB()
+		if err != nil {
+			t.Fatalf("db.DB: %v", err)
+		}
+		sqlDB.SetMaxOpenConns(1)
+		t.Cleanup(func() { _ = sqlDB.Close() })
+		if err := db.Exec("PRAGMA busy_timeout = 50").Error; err != nil {
+			t.Fatalf("set busy_timeout: %v", err)
+		}
+		return db
+	}
+
+	t.Run("healthy_indexes_retry_transient_schema_lock", func(t *testing.T) {
+		dsn := "file:r7_1_schema_lock_healthy?mode=memory&cache=shared"
+		conn1 := openShared(dsn)
+		conn2 := openShared(dsn)
+
+		if err := conn1.Exec("CREATE TABLE resources (id integer primary key, name text, owner_id integer, resource_category_id integer, created_at datetime)").Error; err != nil {
+			t.Fatalf("create table: %v", err)
+		}
+		if err := EnsureResourceListIndexes(conn1); err != nil {
+			t.Fatalf("initial EnsureResourceListIndexes: %v", err)
+		}
+
+		sqlDB2, err := conn2.DB()
+		if err != nil {
+			t.Fatalf("conn2.DB: %v", err)
+		}
+		tx2, err := sqlDB2.BeginTx(context.Background(), nil)
+		if err != nil {
+			t.Fatalf("conn2 BeginTx: %v", err)
+		}
+		if _, err := tx2.Exec("CREATE INDEX idx_temp_r7_1_schema_lock ON resources(name)"); err != nil {
+			_ = tx2.Rollback()
+			t.Fatalf("conn2 uncommitted CREATE INDEX: %v", err)
+		}
+
+		// Confirm read-only inspection on conn1 genuinely hits
+		// "database schema is locked" while tx2 holds the schema lock.
+		var probe []string
+		probeErr := conn1.Transaction(func(tx *gorm.DB) error {
+			return tx.Raw("SELECT tbl_name FROM sqlite_master WHERE type = 'index'").Scan(&probe).Error
+		}, ReadOnlyTxOptions(conn1)...)
+		if probeErr == nil || !strings.Contains(strings.ToLower(probeErr.Error()), "database schema is locked") {
+			_ = tx2.Rollback()
+			t.Fatalf("expected direct read-only probe to hit 'database schema is locked', got %v", probeErr)
+		}
+
+		releaseDone := make(chan error, 1)
+		go func() {
+			time.Sleep(200 * time.Millisecond)
+			releaseDone <- tx2.Rollback()
+		}()
+
+		start := time.Now()
+		err = EnsureResourceListIndexes(conn1)
+		elapsed := time.Since(start)
+		rollbackErr := <-releaseDone
+		if rollbackErr != nil {
+			t.Fatalf("tx2 rollback: %v", rollbackErr)
+		}
+		if err != nil {
+			t.Fatalf("EnsureResourceListIndexes failed under transient schema lock: %v", err)
+		}
+		if elapsed < 150*time.Millisecond {
+			t.Fatalf("EnsureResourceListIndexes returned too quickly (%v); expected retry across 200ms schema lock", elapsed)
+		}
+	})
+
+	t.Run("missing_index_retries_transient_schema_lock_then_repairs", func(t *testing.T) {
+		dsn := "file:r7_1_schema_lock_repair?mode=memory&cache=shared"
+		conn1 := openShared(dsn)
+		conn2 := openShared(dsn)
+
+		if err := conn1.Exec("CREATE TABLE resources (id integer primary key, name text, owner_id integer, resource_category_id integer, created_at datetime)").Error; err != nil {
+			t.Fatalf("create table: %v", err)
+		}
+		if err := EnsureResourceListIndexes(conn1); err != nil {
+			t.Fatalf("initial EnsureResourceListIndexes: %v", err)
+		}
+		if err := conn1.Exec("DROP INDEX idx_resources_name_prefix").Error; err != nil {
+			t.Fatalf("drop index: %v", err)
+		}
+
+		sqlDB2, err := conn2.DB()
+		if err != nil {
+			t.Fatalf("conn2.DB: %v", err)
+		}
+		tx2, err := sqlDB2.BeginTx(context.Background(), nil)
+		if err != nil {
+			t.Fatalf("conn2 BeginTx: %v", err)
+		}
+		if _, err := tx2.Exec("CREATE INDEX idx_temp_r7_1_schema_lock_2 ON resources(name)"); err != nil {
+			_ = tx2.Rollback()
+			t.Fatalf("conn2 uncommitted CREATE INDEX: %v", err)
+		}
+
+		releaseDone := make(chan error, 1)
+		go func() {
+			time.Sleep(200 * time.Millisecond)
+			releaseDone <- tx2.Rollback()
+		}()
+
+		err = EnsureResourceListIndexes(conn1)
+		rollbackErr := <-releaseDone
+		if rollbackErr != nil {
+			t.Fatalf("tx2 rollback: %v", rollbackErr)
+		}
+		if err != nil {
+			t.Fatalf("EnsureResourceListIndexes failed to repair after transient schema lock: %v", err)
+		}
+
+		var xinfo []sqliteIndexKeyInfo
+		if err := conn1.Raw(`SELECT COALESCE(name, '') AS name, "desc" AS "desc", coll FROM pragma_index_xinfo('idx_resources_name_prefix') WHERE key = 1 ORDER BY seqno`).Scan(&xinfo).Error; err != nil {
+			t.Fatalf("inspect repaired index: %v", err)
+		}
+		if len(xinfo) != 3 || !asciiEqualFold(xinfo[0].Name, "name") || !asciiEqualFold(xinfo[0].Coll, "BINARY") {
+			t.Fatalf("repaired idx_resources_name_prefix xinfo = %+v, want [name(BINARY), created_at, id]", xinfo)
+		}
+	})
 }

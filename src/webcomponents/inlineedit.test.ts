@@ -1,8 +1,10 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from 'vitest';
+import { resetResourceNameMutationSeqs } from './resourceNamePath.js';
 import './inlineedit.js';
 
 afterEach(() => {
+  resetResourceNameMutationSeqs();
   vi.unstubAllGlobals();
   document.body.replaceChildren();
   document.title = '';
@@ -635,4 +637,73 @@ it('preserves focus across server-rendered + space encoding and JS %20 encoding 
   expect(oldLink.isConnected).toBe(false);
   expect(newLink.isConnected).toBe(true);
   expect(document.activeElement).toBe(newLink);
+});
+
+it('preserves meaningful leading/trailing whitespace on actual resource-name inline edits', async () => {
+  const fetchSpy = vi.fn().mockImplementation(() => Promise.resolve(new Response('{}')));
+  vi.stubGlobal('fetch', fetchSpy);
+
+  document.body.innerHTML = `
+    <h1 id="page-title">
+      <inline-edit name="name" post="/v1/resource/editName?id=31" data-raw-name="  album/old.jpg" data-raw-name-json="&quot;  album/old.jpg&quot;" data-resource-path-heading="true">
+        <span slot="display">  album/old.jpg</span>
+      </inline-edit>
+    </h1>
+    <span data-entity-field="name" data-resource-path-links="true" data-raw-name="  album/old.jpg" data-raw-name-json="&quot;  album/old.jpg&quot;">  album/old.jpg</span>
+  `;
+
+  const editor = document.querySelector<HTMLElement>('inline-edit')!;
+  const meta = document.querySelector<HTMLElement>('[data-entity-field="name"]')!;
+  const root = editor.shadowRoot!;
+  const pencil = root.querySelector('button')!;
+  const display = editor.querySelector('[slot="display"]')!;
+
+  pencil.click();
+  const input = root.querySelector('input')!;
+  expect(input.value).toBe('  album/old.jpg');
+  input.value = '  album/new.jpg';
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+  await vi.waitFor(() => expect(pencil.hasAttribute('aria-disabled')).toBe(false));
+
+  expect(fetchSpy).toHaveBeenCalledTimes(1);
+  const [, init] = fetchSpy.mock.calls[0];
+  expect((init.body as FormData).get('name')).toBe('  album/new.jpg');
+
+  expect(editor.dataset.rawName).toBe('  album/new.jpg');
+  expect(JSON.parse(editor.dataset.rawNameJson!)).toBe('  album/new.jpg');
+  expect([...display.querySelectorAll('a.resource-name-path-link')].map(a => [a.textContent, a.getAttribute('href')])).toEqual([
+    ['  album', '/resources?NamePrefix=%20%20album%2F'],
+  ]);
+  expect(JSON.parse(meta.dataset.rawNameJson!)).toBe('  album/new.jpg');
+  expect([...meta.querySelectorAll('a.resource-name-path-link')].map(a => a.getAttribute('href'))).toEqual([
+    '/resources?NamePrefix=%20%20album%2F',
+  ]);
+});
+
+it('rejects and reverts whitespace-only edits on a resource-name inline editor without POSTing', () => {
+  const fetchSpy = vi.fn();
+  vi.stubGlobal('fetch', fetchSpy);
+
+  document.body.innerHTML = `
+    <h1 id="page-title">
+      <inline-edit name="name" post="/v1/resource/editName?id=32" data-raw-name="  album/old.jpg" data-raw-name-json="&quot;  album/old.jpg&quot;" data-resource-path-heading="true">
+        <span slot="display">  album/old.jpg</span>
+      </inline-edit>
+    </h1>
+  `;
+
+  const editor = document.querySelector('inline-edit') as HTMLElement & { _value: string };
+  const root = editor.shadowRoot!;
+  const pencil = root.querySelector('button')!;
+
+  pencil.click();
+  const input = root.querySelector('input')!;
+  input.value = '   ';
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+
+  expect(fetchSpy).not.toHaveBeenCalled();
+  expect(editor._value).toBe('  album/old.jpg');
+  expect(editor.dataset.rawName).toBe('  album/old.jpg');
+  expect(JSON.parse(editor.dataset.rawNameJson!)).toBe('  album/old.jpg');
+  expect(root.activeElement).toBe(pencil);
 });

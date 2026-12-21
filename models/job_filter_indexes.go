@@ -332,8 +332,35 @@ func isSQLiteBusyError(err error) bool {
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "database is locked") ||
 		strings.Contains(msg, "database table is locked") ||
+		strings.Contains(msg, "database schema is locked") ||
 		strings.Contains(msg, "sqlite_busy") ||
 		strings.Contains(msg, "sqlite_locked")
+}
+
+func retrySQLiteOnBusy(deadline time.Time, fn func() error) error {
+	backoff := sqliteIndexRepairMinBackoff
+	for {
+		err := fn()
+		if err == nil || !isSQLiteBusyError(err) {
+			return err
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return err
+		}
+		sleep := backoff
+		if jitterRange := backoff / 4; jitterRange > 0 {
+			sleep += time.Duration(rand.Int64N(int64(jitterRange)))
+		}
+		if sleep > remaining {
+			sleep = remaining
+		}
+		time.Sleep(sleep)
+		backoff *= 2
+		if backoff > sqliteIndexRepairMaxBackoff {
+			backoff = sqliteIndexRepairMaxBackoff
+		}
+	}
 }
 
 // inspectSQLitePlannedIndex checks whether index already exists with the
@@ -389,29 +416,32 @@ func inspectSQLitePlannedIndex(tx *gorm.DB, index plannedIndex) (sqliteIndexStat
 
 // ensureSQLitePlannedIndex inspects and, if needed, rebuilds one SQLite index.
 //
-// It first inspects inside a read-only transaction so healthy indexes (and
+// It first inspects inside a read-only transaction (with bounded retry/backoff
+// on transient SQLite busy/schema-lock contention) so healthy indexes (and
 // permanent conflicts) never acquire the writer lock at startup. Only when
-// creation or repair is needed does it open a writer transaction (with bounded
-// retry/backoff on transient SQLite busy/lock contention) and re-inspect before
-// dropping/creating so a failed CREATE rolls back the DROP and concurrent
-// connections serialize cleanly.
+// creation or repair is needed does it open a writer transaction (sharing the
+// same bounded retry deadline) and re-inspect before dropping/creating so a
+// failed CREATE rolls back the DROP and concurrent connections serialize
+// cleanly.
 func ensureSQLitePlannedIndex(db *gorm.DB, index plannedIndex) error {
+	deadline := time.Now().Add(sqliteIndexRepairMaxWait)
+
 	var status sqliteIndexStatus
-	if err := db.Transaction(func(tx *gorm.DB) error {
-		var err error
-		status, err = inspectSQLitePlannedIndex(tx, index)
-		return err
-	}, ReadOnlyTxOptions(db)...); err != nil {
+	if err := retrySQLiteOnBusy(deadline, func() error {
+		return db.Transaction(func(tx *gorm.DB) error {
+			var err error
+			status, err = inspectSQLitePlannedIndex(tx, index)
+			return err
+		}, ReadOnlyTxOptions(db)...)
+	}); err != nil {
 		return err
 	}
 	if status == sqliteIndexHealthy {
 		return nil
 	}
 
-	deadline := time.Now().Add(sqliteIndexRepairMaxWait)
-	backoff := sqliteIndexRepairMinBackoff
-	for {
-		err := db.Transaction(func(tx *gorm.DB) error {
+	return retrySQLiteOnBusy(deadline, func() error {
+		return db.Transaction(func(tx *gorm.DB) error {
 			// Re-inspect inside the writer transaction: a concurrent startup
 			// may have already created or repaired the index while we waited.
 			curStatus, err := inspectSQLitePlannedIndex(tx, index)
@@ -432,26 +462,7 @@ func ensureSQLitePlannedIndex(db *gorm.DB, index plannedIndex) error {
 			}
 			return nil
 		})
-		if err == nil || !isSQLiteBusyError(err) {
-			return err
-		}
-		remaining := time.Until(deadline)
-		if remaining <= 0 {
-			return err
-		}
-		sleep := backoff
-		if jitterRange := backoff / 4; jitterRange > 0 {
-			sleep += time.Duration(rand.Int64N(int64(jitterRange)))
-		}
-		if sleep > remaining {
-			sleep = remaining
-		}
-		time.Sleep(sleep)
-		backoff *= 2
-		if backoff > sqliteIndexRepairMaxBackoff {
-			backoff = sqliteIndexRepairMaxBackoff
-		}
-	}
+	})
 }
 
 // pollAdvisoryLock takes a session advisory lock by polling pg_try_advisory_lock
@@ -546,6 +557,12 @@ func onOwnConnection(dsn, what string, ensure func(*gorm.DB) error) error {
 //     is unsupported — and skips creating idx_resources_name_prefix when an
 //     equivalent valid non-partial B-tree index (such as idx_resources_name on a
 //     COLLATE "C" column) already exists.
+//   - idx_resources_owner_created_id (PostgreSQL) extends (owner_id, created_at)
+//     with id so ORDER BY created_at DESC, id DESC LIMIT N on an owner with
+//     thousands of tied created_at timestamps reads backward in index order with
+//     no sort (SQLite's idx_resources_owner_created already carries id as the
+//     implicit rowid). idx_resources_owner_created is kept untouched to avoid
+//     dropping or rebuilding an existing index.
 var resourceListIndexes = []plannedIndex{
 	{"idx_resources_owner_created", "resources", "owner_id, created_at"},
 	{"idx_resources_adjacent_created", "resources", "owner_id, resource_category_id, created_at, id"},
@@ -558,14 +575,15 @@ var (
 		{"idx_resources_name_prefix", "resources", "name COLLATE BINARY, created_at, id"},
 		{"idx_resources_owner_name_prefix", "resources", "owner_id, name COLLATE BINARY, created_at, id"},
 	}
+	resourceOwnerCreatedIDPostgres  = plannedIndex{"idx_resources_owner_created_id", "resources", "owner_id, created_at, id"}
 	resourceNamePrefixIndexPostgres = plannedIndex{"idx_resources_name_prefix", "resources", `name COLLATE pg_catalog."C"`}
 )
 
 func resourceListIndexesFor(dialect string) []plannedIndex {
 	if dialect == "postgres" {
-		out := make([]plannedIndex, 0, len(resourceListIndexes)+1)
+		out := make([]plannedIndex, 0, len(resourceListIndexes)+2)
 		out = append(out, resourceListIndexes...)
-		out = append(out, resourceNamePrefixIndexPostgres)
+		out = append(out, resourceOwnerCreatedIDPostgres, resourceNamePrefixIndexPostgres)
 		return out
 	}
 	out := make([]plannedIndex, 0, len(resourceListIndexes)+len(resourceNamePrefixIndexesSQLite))

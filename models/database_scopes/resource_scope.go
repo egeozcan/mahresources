@@ -2,6 +2,7 @@ package database_scopes
 
 import (
 	"encoding/json"
+	"math"
 	"strconv"
 
 	"gorm.io/gorm"
@@ -31,19 +32,24 @@ func ResourceQuery(query *query_models.ResourceSearchQuery, ignoreSort bool, ori
 		}
 
 		if len(query.Ids) > 0 {
-			if len(query.Ids) <= maxInlineResourceIDs {
-				dbQuery = dbQuery.Where("resources.id IN (?)", query.Ids)
-			} else {
-				ids := deduplicateUints(query.Ids)
-				if len(ids) <= maxInlineResourceIDs {
-					dbQuery = dbQuery.Where("resources.id IN (?)", ids)
+			dedup := deduplicateUints(query.Ids)
+			validIds := make([]int64, 0, len(dedup))
+			for _, id := range dedup {
+				if uint64(id) <= math.MaxInt64 {
+					validIds = append(validIds, int64(id))
+				}
+			}
+			switch {
+			case len(validIds) == 0:
+				dbQuery = dbQuery.Where("1 = 0")
+			case len(validIds) <= maxInlineResourceIDs:
+				dbQuery = dbQuery.Where("resources.id IN (?)", validIds)
+			default:
+				encoded, _ := json.Marshal(validIds) // []int64 always encodes
+				if db.Config.Dialector.Name() == "postgres" {
+					dbQuery = dbQuery.Where("resources.id IN (SELECT (value)::bigint FROM jsonb_array_elements_text(?::jsonb) AS value)", string(encoded))
 				} else {
-					encoded, _ := json.Marshal(ids) // []uint always encodes
-					if db.Config.Dialector.Name() == "postgres" {
-						dbQuery = dbQuery.Where("resources.id IN (SELECT (value)::bigint FROM jsonb_array_elements_text(?::jsonb) AS value)", string(encoded))
-					} else {
-						dbQuery = dbQuery.Where("resources.id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))", string(encoded))
-					}
+					dbQuery = dbQuery.Where("resources.id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))", string(encoded))
 				}
 			}
 		}

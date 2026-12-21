@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import timeline from './timeline.js';
 
 // Mock ResizeObserver to be constructable
@@ -19,6 +19,9 @@ describe('timeline component', () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+        vi.restoreAllMocks();
+        document.body.innerHTML = '';
+        delete (window as any).Alpine;
         window.history.replaceState(null, '', '/resources/timeline');
         component = timeline({
             apiUrl: mockApiUrl,
@@ -27,6 +30,11 @@ describe('timeline component', () => {
         });
         // Mock $el
         component.$el = { clientWidth: 1200 };
+    });
+
+    afterEach(() => {
+        component?.destroy?.();
+        vi.unstubAllGlobals();
     });
 
     it('should calculate columns without mutating state in calculateColumns', () => {
@@ -139,5 +147,276 @@ describe('timeline component', () => {
         expect(drillUrl.searchParams.has('updatedAfter')).toBe(false);
         expect(drillUrl.searchParams.has('UPDATEDBEFORE')).toBe(false);
         expect(drillUrl.searchParams.has('Page')).toBe(false);
+    });
+
+    it('canonicalizes case-variant Columns, Granularity, Anchor, and TimelineMode in fetchBuckets and init', async () => {
+        const fetchMock = vi.fn(async () => ({
+            ok: true,
+            json: async () => ({ buckets: [], hasMore: { left: false, right: false } }),
+        }));
+        vi.stubGlobal('fetch', fetchMock);
+
+        window.history.replaceState(
+            null,
+            '',
+            '/resources/timeline?NamePrefix=%2Fa%2F&Columns=12&Granularity=yearly&Anchor=2025-01-01&TimelineMode=updated&TimelineGranularity=week&TimelineAnchor=2026-08-01',
+        );
+        component = timeline({
+            apiUrl: '/v1/resources/timeline',
+            entityType: 'resources',
+            defaultView: '/resources',
+        });
+        component.$el = { clientWidth: 1200 };
+        component.$refs = { chart: document.createElement('div') };
+
+        component.init();
+        await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+
+        // URL state is canonicalized to lowercase timeline* params without duplicates.
+        const pageParams = new URLSearchParams(window.location.search);
+        expect(pageParams.has('TimelineMode')).toBe(false);
+        expect(pageParams.has('TimelineGranularity')).toBe(false);
+        expect(pageParams.has('TimelineAnchor')).toBe(false);
+        expect(pageParams.getAll('timelineMode')).toEqual(['updated']);
+        expect(pageParams.getAll('timelineGranularity')).toEqual(['week']);
+        expect(pageParams.getAll('timelineAnchor')).toEqual(['2026-08-01']);
+
+        // API request deduplicates Columns/Granularity/Anchor and drops Timeline* page params.
+        const apiUrl = new URL(fetchMock.mock.calls[0][0], 'http://localhost');
+        expect(apiUrl.pathname).toBe('/v1/resources/timeline');
+        expect(apiUrl.searchParams.has('Columns')).toBe(false);
+        expect(apiUrl.searchParams.has('Granularity')).toBe(false);
+        expect(apiUrl.searchParams.has('Anchor')).toBe(false);
+        expect(apiUrl.searchParams.has('TimelineMode')).toBe(false);
+        expect(apiUrl.searchParams.has('timelineMode')).toBe(false);
+        expect(apiUrl.searchParams.getAll('columns')).toEqual(['20']);
+        expect(apiUrl.searchParams.getAll('granularity')).toEqual(['weekly']);
+        expect(apiUrl.searchParams.getAll('anchor')).toEqual(['2026-08-01']);
+        expect(apiUrl.searchParams.get('NamePrefix')).toBe('/a/');
+    });
+
+    it('registers preview refresh with lightbox store and re-fetches /resources.body and chart buckets', async () => {
+        window.history.replaceState(
+            null,
+            '',
+            '/resources/timeline?NamePrefix=%2Fa%2F&timelineMode=created&timelineGranularity=month&timelineAnchor=2026-03-31',
+        );
+
+        let registeredRefresh: (() => Promise<void>) | null = null;
+        const initFromDOM = vi.fn();
+        const setPreviewRefresh = vi.fn((fn: (() => Promise<void>) | null) => {
+            registeredRefresh = fn;
+            lightboxStore._previewRefresh = fn;
+        });
+        const lightboxStore: Record<string, any> = {
+            isOpen: false,
+            _previewRefresh: null,
+            initFromDOM,
+            setPreviewRefresh,
+        };
+        (window as any).Alpine = {
+            store: (name: string) => (name === 'lightbox' ? lightboxStore : null),
+        };
+
+        let previewCall = 0;
+        const fetchMock = vi.fn(async (url: string) => {
+            if (url.startsWith('/resources.body?')) {
+                previewCall++;
+                return {
+                    ok: true,
+                    text: async () => previewCall === 1
+                        ? '<div data-list-container><a data-lightbox-item data-resource-id="1">/a/old.jpg</a></div>'
+                        : '<div data-list-container><a data-lightbox-item data-resource-id="2">/a/remaining.jpg</a></div>',
+                };
+            }
+            if (url.startsWith('/v1/resources/timeline?')) {
+                return {
+                    ok: true,
+                    json: async () => ({
+                        buckets: [
+                            { label: '2026-03', start: '2026-03-01T00:00:00Z', end: '2026-04-01T00:00:00Z', created: 1, updated: 1 },
+                        ],
+                        hasMore: { left: false, right: false },
+                    }),
+                };
+            }
+            throw new Error(`Unexpected fetch URL: ${url}`);
+        });
+        vi.stubGlobal('fetch', fetchMock);
+
+        const chartEl = document.createElement('div');
+        component = timeline({
+            apiUrl: '/v1/resources/timeline',
+            entityType: 'resources',
+            defaultView: '/resources',
+        });
+        component.$el = document.createElement('section');
+        component.$refs = { chart: chartEl };
+        component.$nextTick = (cb: () => void) => cb();
+        component.buckets = [
+            { label: '2026-03', start: '2026-03-01T00:00:00Z', end: '2026-04-01T00:00:00Z', created: 2, updated: 1 },
+        ];
+
+        await component.selectBar(0, 'created');
+        expect(setPreviewRefresh).toHaveBeenCalledTimes(1);
+        expect(typeof registeredRefresh).toBe('function');
+        expect(component.previewHtml).toContain('/a/old.jpg');
+        expect(component.previewTotalCount).toBe(2);
+
+        fetchMock.mockClear();
+        initFromDOM.mockClear();
+
+        // Simulate lightbox calling the registered preview refresh callback after rename + close.
+        await registeredRefresh!();
+
+        const requestedUrls = fetchMock.mock.calls.map(([u]) => String(u));
+        expect(requestedUrls.some((u) => u.startsWith('/resources/timeline.body'))).toBe(false);
+        const bodyReq = requestedUrls.find((u) => u.startsWith('/resources.body?'));
+        const timelineReq = requestedUrls.find((u) => u.startsWith('/v1/resources/timeline?'));
+        expect(bodyReq).toBeDefined();
+        expect(timelineReq).toBeDefined();
+
+        const bodyUrl = new URL(bodyReq!, 'http://localhost');
+        expect(bodyUrl.searchParams.get('NamePrefix')).toBe('/a/');
+        expect(bodyUrl.searchParams.get('CreatedAfter')).toBe('2026-03-01');
+        expect(bodyUrl.searchParams.get('CreatedBefore')).toBe('2026-04-01');
+        expect(bodyUrl.searchParams.get('pageSize')).toBe('20');
+
+        expect(component.previewHtml).toContain('/a/remaining.jpg');
+        expect(component.previewHtml).not.toContain('/a/old.jpg');
+        expect(component.buckets[0].created).toBe(1);
+        expect(component.previewTotalCount).toBe(1);
+        expect(component.previewTitle).toBe('2026-03 \u2014 1 created');
+        expect(initFromDOM).toHaveBeenCalledTimes(1);
+
+        // Closing preview unregisters the lightbox callback.
+        component.closePreview();
+        expect(setPreviewRefresh).toHaveBeenLastCalledWith(null);
+        expect(registeredRefresh).toBeNull();
+    });
+
+    it('refreshes open bucket preview on direct inline-edit:saved without double-fetching while lightbox is open', async () => {
+        window.history.replaceState(null, '', '/resources/timeline?NamePrefix=%2Fa%2F');
+
+        const lightboxStore: Record<string, any> = {
+            isOpen: false,
+            _previewRefresh: null,
+            initFromDOM: vi.fn(),
+            setPreviewRefresh: vi.fn((fn: any) => {
+                lightboxStore._previewRefresh = fn;
+            }),
+        };
+        (window as any).Alpine = {
+            store: (name: string) => (name === 'lightbox' ? lightboxStore : null),
+        };
+
+        const fetchMock = vi.fn(async (url: string) => {
+            if (url.startsWith('/resources.body?')) {
+                return { ok: true, text: async () => '<div>updated preview</div>' };
+            }
+            return {
+                ok: true,
+                json: async () => ({
+                    buckets: [
+                        { label: '2026-03', start: '2026-03-01T00:00:00Z', end: '2026-04-01T00:00:00Z', created: 1, updated: 0 },
+                    ],
+                    hasMore: { left: false, right: false },
+                }),
+            };
+        });
+        vi.stubGlobal('fetch', fetchMock);
+
+        component = timeline({
+            apiUrl: '/v1/resources/timeline',
+            entityType: 'resources',
+            defaultView: '/resources',
+        });
+        component.$el = document.createElement('section');
+        component.$refs = { chart: document.createElement('div') };
+        component.$nextTick = (cb: () => void) => cb();
+
+        component.init();
+        await vi.waitFor(() => expect(component.buckets).toHaveLength(1));
+        await component.selectBar(0, 'created');
+        fetchMock.mockClear();
+
+        // While lightbox is open, inline-edit:saved must not double-fetch.
+        lightboxStore.isOpen = true;
+        window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+            detail: { entityType: 'resource', entityId: '1', field: 'name', value: '/b/new.jpg', source: 'lightbox' },
+        }));
+        expect(fetchMock).not.toHaveBeenCalled();
+
+        // Even after close, lightbox-sourced event skips because setPreviewRefresh handles it.
+        lightboxStore.isOpen = false;
+        window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+            detail: { entityType: 'resource', entityId: '1', field: 'name', value: '/b/new.jpg', source: 'lightbox' },
+        }));
+        expect(fetchMock).not.toHaveBeenCalled();
+
+        // Direct inline-edit outside lightbox refreshes preview and buckets immediately.
+        window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+            detail: { entityType: 'resource', entityId: '1', field: 'name', value: '/b/direct.jpg' },
+        }));
+        await vi.waitFor(() => {
+            const urls = fetchMock.mock.calls.map(([u]) => String(u));
+            expect(urls.some((u) => u.startsWith('/resources.body?'))).toBe(true);
+            expect(urls.some((u) => u.startsWith('/v1/resources/timeline?'))).toBe(true);
+        });
+
+        // Destroy removes the listener and clears the registered lightbox refresh hook.
+        fetchMock.mockClear();
+        component.destroy();
+        expect(lightboxStore.setPreviewRefresh).toHaveBeenLastCalledWith(null);
+        window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+            detail: { entityType: 'resource', entityId: '1', field: 'name', value: '/c/after-destroy.jpg' },
+        }));
+        expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('updates name-prefix-bar parent and clear links when timelineMode and granularity change', () => {
+        window.history.replaceState(
+            null,
+            '',
+            '/resources/timeline?NamePrefix=%2Fa%2Fb%2F&SortBy=name&timelineMode=created&timelineGranularity=month&timelineAnchor=2026-09-01',
+        );
+        document.body.innerHTML = `
+            <div class="name-prefix-bar" data-testid="name-prefix-bar">
+                <span class="name-prefix-bar-value">
+                    <a id="prefix-parent" href="/resources/timeline?NamePrefix=%2Fa%2F&amp;SortBy=name&amp;timelineMode=created&amp;timelineGranularity=month&amp;timelineAnchor=2026-09-01&amp;page=2">a</a>
+                </span>
+                <a id="prefix-clear" href="/resources/timeline?SortBy=name&amp;timelineMode=created&amp;timelineGranularity=month&amp;timelineAnchor=2026-09-01&amp;page=4" class="name-prefix-bar-clear">Clear</a>
+            </div>
+        `;
+
+        component = timeline({
+            apiUrl: '/v1/resources/timeline',
+            entityType: 'resources',
+            defaultView: '/resources',
+        });
+        component.$el = { clientWidth: 1200 };
+        component.$refs = { chart: document.createElement('div') };
+        component.fetchBuckets = vi.fn();
+
+        component.setTimelineMode('updated');
+        component.setGranularity('week');
+
+        const parentUrl = new URL(document.getElementById('prefix-parent')!.getAttribute('href')!, 'http://localhost');
+        expect(parentUrl.pathname).toBe('/resources/timeline');
+        expect(parentUrl.searchParams.get('NamePrefix')).toBe('/a/');
+        expect(parentUrl.searchParams.get('SortBy')).toBe('name');
+        expect(parentUrl.searchParams.get('timelineMode')).toBe('updated');
+        expect(parentUrl.searchParams.get('timelineGranularity')).toBe('week');
+        expect(parentUrl.searchParams.get('timelineAnchor')).toBe(component.anchor);
+        expect(parentUrl.searchParams.has('page')).toBe(false);
+
+        const clearUrl = new URL(document.getElementById('prefix-clear')!.getAttribute('href')!, 'http://localhost');
+        expect(clearUrl.pathname).toBe('/resources/timeline');
+        expect(clearUrl.searchParams.has('NamePrefix')).toBe(false);
+        expect(clearUrl.searchParams.get('SortBy')).toBe('name');
+        expect(clearUrl.searchParams.get('timelineMode')).toBe('updated');
+        expect(clearUrl.searchParams.get('timelineGranularity')).toBe('week');
+        expect(clearUrl.searchParams.get('timelineAnchor')).toBe(component.anchor);
+        expect(clearUrl.searchParams.has('page')).toBe(false);
     });
 });

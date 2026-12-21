@@ -502,3 +502,78 @@ describe('contact-sheet path popover dismissal on focus leave and lightbox open'
     expect(popover.hidePopover).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('contact-sheet hover overlay dismissal on Escape (WCAG 1.4.13)', () => {
+  it('adds path-trigger-dismissed to a hovered .simple .card on Escape and removes it on pointerleave', () => {
+    document.body.innerHTML = `
+      <div class="simple">
+        <div id="card-1" class="card">
+          <div class="card-image"><a href="/resource?id=1">Thumb 1</a></div>
+          <button type="button" class="resource-name-path-simple-trigger">Path</button>
+          <div class="card-header"><div class="card-title">Title 1</div></div>
+        </div>
+        <div id="card-2" class="card">
+          <div class="card-image"><a href="/resource?id=2">Thumb 2</a></div>
+          <button type="button" class="resource-name-path-simple-trigger">Path</button>
+        </div>
+      </div>
+    `;
+
+    const card1 = document.getElementById('card-1')!;
+    const card2 = document.getElementById('card-2')!;
+    const origMatches = card1.matches.bind(card1);
+    let isHovered = true;
+    card1.matches = (sel: string) => (sel === ':hover' ? isHovered : origMatches(sel));
+
+    // Pressing Escape while pointer remains stationary over card-1 dismisses its hover overlay.
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(card1.classList.contains('path-trigger-dismissed')).toBe(true);
+    expect(card2.classList.contains('path-trigger-dismissed')).toBe(false);
+
+    // Moving the pointer out of card-1 clears the dismissed class so the next hover reveals it normally.
+    isHovered = false;
+    card1.dispatchEvent(new Event('pointerleave'));
+    expect(card1.classList.contains('path-trigger-dismissed')).toBe(false);
+  });
+
+  it('does not dismiss hovered card when a path popover or visible dialog is open, but does when dialogs are hidden', () => {
+    document.body.innerHTML = `
+      <div class="simple">
+        <div id="card-1" class="card">
+          <button type="button" class="resource-name-path-simple-trigger">Path</button>
+        </div>
+      </div>
+      <div id="path-popover" popover="auto" class="resource-name-path-popover"></div>
+      <div id="modal" role="dialog" aria-modal="true" style="display: none;"></div>
+    `;
+
+    const card1 = document.getElementById('card-1')!;
+    const popover = document.getElementById('path-popover')!;
+    const modal = document.getElementById('modal') as HTMLElement;
+
+    const origCardMatches = card1.matches.bind(card1);
+    card1.matches = (sel: string) => (sel === ':hover' ? true : origCardMatches(sel));
+
+    const origPopoverMatches = popover.matches.bind(popover);
+    let popoverOpen = true;
+    popover.matches = (sel: string) => (sel === ':popover-open' ? popoverOpen : origPopoverMatches(sel));
+
+    // Open path popover blocks card overlay dismissal.
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(card1.classList.contains('path-trigger-dismissed')).toBe(false);
+
+    // Closed popover + visible dialog still blocks card overlay dismissal.
+    popoverOpen = false;
+    modal.style.display = 'flex';
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(card1.classList.contains('path-trigger-dismissed')).toBe(false);
+
+    // Hidden dialog (e.g. closed Alpine x-show lightbox) allows Escape to dismiss the hover overlay.
+    modal.style.display = 'none';
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(card1.classList.contains('path-trigger-dismissed')).toBe(true);
+
+    card1.dispatchEvent(new Event('pointerleave'));
+    expect(card1.classList.contains('path-trigger-dismissed')).toBe(false);
+  });
+});

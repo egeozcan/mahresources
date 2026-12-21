@@ -2,7 +2,9 @@ package database_scopes
 
 import (
 	"fmt"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -291,5 +293,80 @@ func TestResourceScope_DefaultSortTiebreakerAndOwnerIndexSQLite(t *testing.T) {
 	}
 	if len(seen) != len(expectedIDs) {
 		t.Fatalf("paged %d distinct IDs, want %d", len(seen), len(expectedIDs))
+	}
+}
+
+// R7-2: query.Ids values exceeding math.MaxInt64 cannot match any SQLite
+// INTEGER or PostgreSQL bigint primary key. At 501+ IDs, passing them through
+// SQLite's CAST(value AS INTEGER) previously saturated math.MaxInt64+1 to
+// math.MaxInt64 and returned the wrong resource (and errored on PostgreSQL
+// ::bigint). Filtering out IDs > math.MaxInt64 (emitting 1 = 0 if none remain)
+// keeps both inline (<= 500) and JSON (> 500) paths exact.
+func TestResourceScope_IdsOverflowMaxInt64(t *testing.T) {
+	if strconv.IntSize < 64 {
+		t.Skip("uint cannot exceed math.MaxInt64 on 32-bit platforms")
+	}
+
+	db := newResourceTestDB(t)
+	maxInt64 := uint(math.MaxInt64)
+	overflowID := maxInt64 + 1 // 9223372036854775808
+
+	if err := db.Exec(
+		"INSERT INTO resources (id, name, created_at, updated_at, resource_category_id) VALUES (?, ?, datetime('now'), datetime('now'), 1)",
+		int64(math.MaxInt64), "/max-int64.jpg",
+	).Error; err != nil {
+		t.Fatalf("insert maxInt64 resource: %v", err)
+	}
+
+	queryIDs := func(ids []uint) []uint {
+		t.Helper()
+		var got []models.Resource
+		if err := db.Model(&models.Resource{}).
+			Scopes(ResourceQuery(&query_models.ResourceSearchQuery{Ids: ids}, false, db, Visibility{})).
+			Find(&got).Error; err != nil {
+			t.Fatalf("query with %d IDs failed: %v", len(ids), err)
+		}
+		out := make([]uint, len(got))
+		for i, r := range got {
+			out[i] = r.ID
+		}
+		return out
+	}
+
+	buildPadded := func(total int, target uint) []uint {
+		ids := make([]uint, total)
+		ids[0] = target
+		for i := 1; i < total; i++ {
+			ids[i] = uint(1_000_000 + i)
+		}
+		return ids
+	}
+
+	// Only overflow IDs -> 0 rows (both single and >500).
+	if got := queryIDs([]uint{overflowID}); len(got) != 0 {
+		t.Fatalf("single overflow ID returned %v, want empty", got)
+	}
+	allOverflow := make([]uint, maxInlineResourceIDs+1)
+	for i := range allOverflow {
+		allOverflow[i] = overflowID + uint(i)
+	}
+	if got := queryIDs(allOverflow); len(got) != 0 {
+		t.Fatalf("501 all-overflow IDs returned %v, want empty", got)
+	}
+
+	// Overflow ID mixed with nonexistent valid IDs at 500, 501, and 502 (hits
+	// inline <= 500 and JSON > 500 paths) must NEVER saturate to math.MaxInt64.
+	for _, n := range []int{maxInlineResourceIDs, maxInlineResourceIDs + 1, maxInlineResourceIDs + 2} {
+		if got := queryIDs(buildPadded(n, overflowID)); len(got) != 0 {
+			t.Fatalf("%d IDs containing math.MaxInt64+1 returned %v (saturated to maxInt64!), want empty", n, got)
+		}
+	}
+
+	// Exact math.MaxInt64 IS matched at both 500 (inline) and 501 (JSON) IDs.
+	for _, n := range []int{maxInlineResourceIDs, maxInlineResourceIDs + 1} {
+		got := queryIDs(buildPadded(n, maxInt64))
+		if !slices.Equal(got, []uint{maxInt64}) {
+			t.Fatalf("%d IDs containing exact math.MaxInt64 returned %v, want [%d]", n, got, maxInt64)
+		}
 	}
 }

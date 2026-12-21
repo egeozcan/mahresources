@@ -3,9 +3,12 @@ package api_tests
 import (
 	"encoding/json"
 	"fmt"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -428,5 +431,77 @@ func TestHTMLResourceListCaseInsensitiveQueryValuesAndMaxResultsIgnored(t *testi
 		for _, name := range names {
 			assert.Contains(t, body, name, "expected all 6 matching resources to render on page 1 despite MaxResults=1")
 		}
+	})
+}
+
+func TestConflictingQueryParamsIgnoreUnknownPresentationKeysAndCanonicalizePagination(t *testing.T) {
+	tc := SetupTestEnv(t)
+
+	for i, name := range []string{"/a/first.jpg", "/a/second.jpg", "/a/third.jpg"} {
+		res := &models.Resource{
+			Name:        name,
+			Location:    fmt.Sprintf("2026/pres-a-%d.jpg", i),
+			ContentType: "image/jpeg",
+			FileSize:    10,
+		}
+		require.NoError(t, tc.DB.Create(res).Error)
+	}
+
+	t.Run("HTML /resources with uppercase Page=1 generates canonical next-page link without duplicate Page", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/resources?NamePrefix=/a/&Page=1&pageSize=1", nil)
+		req.Header.Set("Accept", "text/html")
+		rr := httptest.NewRecorder()
+		tc.Router.ServeHTTP(rr, req)
+
+		require.Equal(t, http.StatusOK, rr.Code)
+		body := rr.Body.String()
+
+		nextLinkRe := regexp.MustCompile(`href="([^"]+)"\s+data-pagination-next`)
+		matches := nextLinkRe.FindStringSubmatch(body)
+		require.Len(t, matches, 2, "expected data-pagination-next anchor in HTML pagination")
+
+		nextHref := html.UnescapeString(matches[1])
+		parsedNext, err := url.Parse(nextHref)
+		require.NoError(t, err)
+		q := parsedNext.Query()
+		for k := range q {
+			if strings.EqualFold(k, "page") {
+				assert.Equal(t, "page", k, "pagination link must not retain non-canonical Page key: %s", nextHref)
+			}
+		}
+		assert.Equal(t, []string{"2"}, q["page"], "nextHref=%s", nextHref)
+		assert.Equal(t, "/a/", q.Get("NamePrefix"), "nextHref=%s", nextHref)
+		assert.Equal(t, "1", q.Get("pageSize"), "nextHref=%s", nextHref)
+
+		// Following the generated next-page link succeeds with 200.
+		reqNext := httptest.NewRequest(http.MethodGet, nextHref, nil)
+		reqNext.Header.Set("Accept", "text/html")
+		rrNext := httptest.NewRecorder()
+		tc.Router.ServeHTTP(rrNext, reqNext)
+		assert.Equal(t, http.StatusOK, rrNext.Code)
+
+		// Even if a caller manually sends mixed-case Page=1&page=2 on /resources,
+		// ResourceSearchQuery does not decode Page so it returns 200 rather than 400.
+		reqMixed := httptest.NewRequest(http.MethodGet, "/resources?NamePrefix=/a/&Page=1&page=2&pageSize=1", nil)
+		reqMixed.Header.Set("Accept", "text/html")
+		rrMixed := httptest.NewRecorder()
+		tc.Router.ServeHTTP(rrMixed, reqMixed)
+		assert.Equal(t, http.StatusOK, rrMixed.Code)
+	})
+
+	t.Run("timeline API and HTML ignore mixed-case presentation params like Columns/columns and TimelineMode/timelineMode", func(t *testing.T) {
+		rrAPI := tc.MakeRequest(http.MethodGet, "/v1/resources/timeline?NamePrefix=/a/&Columns=12&columns=13", nil)
+		assert.Equal(t, http.StatusOK, rrAPI.Code, rrAPI.Body.String())
+
+		reqHTML := httptest.NewRequest(http.MethodGet, "/resources/timeline?NamePrefix=/a/&Columns=12&columns=13&TimelineMode=updated&timelineMode=created", nil)
+		reqHTML.Header.Set("Accept", "text/html")
+		rrHTML := httptest.NewRecorder()
+		tc.Router.ServeHTTP(rrHTML, reqHTML)
+		assert.Equal(t, http.StatusOK, rrHTML.Code)
+	})
+
+	t.Run("entity picker still rejects conflicting Page=1&page=2 because EntityPickerQuery decodes Page", func(t *testing.T) {
+		rr := tc.MakeRequest(http.MethodGet, "/v1/entity-picker?entity=resource&Page=1&page=2", nil)
+		assert.Equal(t, http.StatusBadRequest, rr.Code, rr.Body.String())
 	})
 }

@@ -405,7 +405,7 @@ test.describe('Clickable path segments on path-like resource names', () => {
     expect(canonicalUrl.searchParams.get('mrql')).toBe('name ~ "bar"');
     expect(canonicalUrl.searchParams.get('NamePrefix')).toBe(barPrefix);
 
-    // 4. R5-4: Uppercase ?NAME=... filter populates sidebar + MRQL bar and survives clicking Filter without broadening results.
+    // 4. R5-4: Uppercase ?NAME=... filter survives clicking Filter without broadening results.
     await page.goto(`/resources?NamePrefix=${encodeURIComponent(`${prefixRoot}/bar/`)}&NAME=1.jpg`);
     await page.waitForLoadState('load');
     await expect(page.locator(`.card-title a[href="/resource?id=${deepId}"]`)).toBeVisible();
@@ -414,6 +414,33 @@ test.describe('Clickable path segments on path-like resource names', () => {
     await page.waitForLoadState('load');
     await expect(page.locator(`.card-title a[href="/resource?id=${deepId}"]`)).toBeVisible();
     await expect(page.locator(`.card-title a[href="/resource?id=${siblingId}"]`)).toHaveCount(0);
+
+    // 5. R7-3 & R7-5: Editing lowercase ?metaquery=... replaces it cleanly, and ?Page=1&pageSize=1 next-page works (200).
+    await page.goto(
+      `/resources?NamePrefix=${encodeURIComponent(`${prefixRoot}/bar/`)}&metaquery=${encodeURIComponent('color:EQ:red')}`,
+    );
+    await page.waitForLoadState('load');
+    await page.locator('.mrql-bar input[name="mrql"]').fill('meta.color = "blue"');
+    await page.locator('.mrql-bar button[type="submit"]').click();
+    await page.waitForLoadState('load');
+    const metaUrl = new URL(page.url());
+    expect(metaUrl.searchParams.has('metaquery')).toBe(false);
+    expect(metaUrl.searchParams.get('mrql')).toBe('meta.color = "blue"');
+    expect(metaUrl.searchParams.get('NamePrefix')).toBe(`${prefixRoot}/bar/`);
+
+    const page1Resp = await page.goto(
+      `/resources?NamePrefix=${encodeURIComponent(`${prefixRoot}/bar/`)}&Page=1&pageSize=1`,
+    );
+    expect(page1Resp?.status()).toBe(200);
+    const nextLink = page.locator('nav[aria-label*="Pagination"] a', { hasText: /Next/i }).first();
+    await expect(nextLink).toBeVisible();
+    const nextHref = await nextLink.getAttribute('href');
+    expect(nextHref).toBeTruthy();
+    const nextParsed = new URL(nextHref!, page.url());
+    expect(nextParsed.searchParams.has('Page')).toBe(false);
+    expect(nextParsed.searchParams.get('page')).toBe('2');
+    const page2Resp = await page.goto(nextHref!);
+    expect(page2Resp?.status()).toBe(200);
   });
 
   test('whitespace-only and invisible Unicode path segments and active prefixes render visible non-zero targets', async ({ page }) => {
@@ -541,6 +568,20 @@ test.describe('Clickable path segments on path-like resource names', () => {
       has: page.locator(`a[href="/resource?id=${plainId}"]`),
     });
     await expect(plainCard.locator('button.resource-name-path-simple-trigger')).toHaveCount(0);
+
+    // R7-12 (WCAG 2.2 1.4.13): Hover-revealed Path button on desktop is dismissible with Escape without moving pointer.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`/resources/simple?NamePrefix=${encodeURIComponent(`${prefixRoot}/bar/`)}`);
+    await page.waitForLoadState('load');
+    const hoverCard = page.locator('article.resource-card', {
+      has: page.locator(`a[href="/resource?id=${deepId}"]`),
+    });
+    const hoverPathBtn = hoverCard.locator('button.resource-name-path-simple-trigger');
+    await hoverCard.hover();
+    await expect(hoverPathBtn).toHaveCSS('opacity', '1');
+    await page.keyboard.press('Escape');
+    await expect(hoverPathBtn).toHaveCSS('opacity', '0');
+    await expect(hoverPathBtn).toHaveCSS('pointer-events', 'none');
   });
 
   test('contact sheet exposes immediately visible Path button and unobstructed thumbnail on touch devices without hover', async ({ browser, baseURL }) => {
@@ -618,7 +659,7 @@ test.describe('Clickable path segments on path-like resource names', () => {
     await expect(singleCard.locator(`.card-title a.resource-name-path-open-link[href="/resource?id=${singleTrailingId}"]`)).toBeVisible();
   });
 
-  test('timeline preview fragment does not emit /resources.body prefix links', async ({ page }) => {
+  test('timeline preview fragment does not emit /resources.body prefix links and syncs mode changes into prefix bar', async ({ page }) => {
     await page.goto(`/resources/timeline?NamePrefix=${encodeURIComponent(`${prefixRoot}/bar/`)}`);
     await page.waitForLoadState('load');
 
@@ -627,6 +668,17 @@ test.describe('Clickable path segments on path-like resource names', () => {
     const parentHref = await prefixBar.locator('a.resource-name-path-link').first().getAttribute('href');
     expect(parentHref).toContain('/resources/timeline?');
     expect(parentHref).not.toContain('.body');
+
+    // R7-11: Switching timeline mode updates parent & Clear links in the prefix bar.
+    const updatedModeBtn = page.getByRole('button', { name: 'Updated', exact: true });
+    if (await updatedModeBtn.count()) {
+      await updatedModeBtn.click();
+      await expect
+        .poll(async () => new URL((await prefixBar.locator('a.resource-name-path-link').first().getAttribute('href'))!, page.url()).searchParams.get('timelineMode'))
+        .toBe('updated');
+      const clearHref = await prefixBar.locator('a', { hasText: /Clear/i }).first().getAttribute('href');
+      expect(new URL(clearHref!, page.url()).searchParams.get('timelineMode')).toBe('updated');
+    }
 
     const bodyResp = await page.request.get(`/resources.body?NamePrefix=${encodeURIComponent(`${prefixRoot}/bar/`)}`);
     expect(bodyResp.ok()).toBe(true);

@@ -1202,3 +1202,218 @@ func TestNamePrefixPaginationTiedTimestamps_SQLite(t *testing.T) {
 		})
 	}
 }
+
+// TestNamePrefixHighCardinalityFallbackBoundedTopN_SQLite verifies R7-9:
+// When fallback_ids runs over 50,000 matching historical rows (behind 2,500
+// newer non-matching rows), ORDER BY +resources.created_at DESC,
+// +resources.id DESC LIMIT ? OFFSET ? inside fallback_ids keeps SQLite on the
+// covering prefix index (idx_resources_name_prefix /
+// idx_resources_owner_name_prefix) AND uses SQLite's bounded top-N temp B-tree
+// (IdxDelete) instead of materializing all 50,000 rows before LIMIT.
+func TestNamePrefixHighCardinalityFallbackBoundedTopN_SQLite(t *testing.T) {
+	ctx := newNamePrefixSQLiteContext(t)
+	db := ctx.db
+
+	histOwner := &models.Group{Name: "r79-hist-owner"}
+	newerOwner := &models.Group{Name: "r79-newer-owner"}
+	if err := db.Create(histOwner).Error; err != nil {
+		t.Fatalf("create histOwner: %v", err)
+	}
+	if err := db.Create(newerOwner).Error; err != nil {
+		t.Fatalf("create newerOwner: %v", err)
+	}
+
+	const histMatches = 50000
+	const newerNonMatches = 2500
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		// 50,000 older matching rows under /hist/ owned by histOwner.
+		if err := tx.Exec(`
+			WITH RECURSIVE cnt(x) AS (
+				SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < ?
+			)
+			INSERT INTO resources (name, owner_id, resource_category_id, created_at, updated_at, hash)
+			SELECT printf('/hist/item-%05d.jpg', x), ?, 1,
+			       datetime('2018-01-01 00:00:00', '+' || x || ' seconds'),
+			       datetime('2018-01-01 00:00:00'),
+			       'r79-h-' || x
+			FROM cnt`, histMatches, histOwner.ID).Error; err != nil {
+			return fmt.Errorf("seed hist matches: %w", err)
+		}
+		// 2,500 newer non-matching rows owned by newerOwner (forces global fallback).
+		if err := tx.Exec(`
+			WITH RECURSIVE cnt(x) AS (
+				SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < ?
+			)
+			INSERT INTO resources (name, owner_id, resource_category_id, created_at, updated_at, hash)
+			SELECT printf('/newer-other/item-%04d.jpg', x), ?, 1,
+			       datetime('2025-06-01 00:00:00', '+' || x || ' seconds'),
+			       datetime('2025-06-01 00:00:00'),
+			       'r79-n-' || x
+			FROM cnt`, newerNonMatches, newerOwner.ID).Error; err != nil {
+			return fmt.Errorf("seed newerOwner nonmatches: %w", err)
+		}
+		// 2,500 newer non-matching rows owned by histOwner (forces owner fallback).
+		if err := tx.Exec(`
+			WITH RECURSIVE cnt(x) AS (
+				SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < ?
+			)
+			INSERT INTO resources (name, owner_id, resource_category_id, created_at, updated_at, hash)
+			SELECT printf('/hist-newer/item-%04d.jpg', x), ?, 1,
+			       datetime('2025-05-01 00:00:00', '+' || x || ' seconds'),
+			       datetime('2025-05-01 00:00:00'),
+			       'r79-hn-' || x
+			FROM cnt`, newerNonMatches, histOwner.ID).Error; err != nil {
+			return fmt.Errorf("seed histOwner nonmatches: %w", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed R7-9 data: %v", err)
+	}
+	if err := db.Exec("ANALYZE").Error; err != nil {
+		t.Fatalf("ANALYZE: %v", err)
+	}
+
+	extractFallbackSection := func(plan string) string {
+		idx := strings.Index(plan, "MATERIALIZE fallback_ids")
+		if idx < 0 {
+			t.Fatalf("expected MATERIALIZE fallback_ids in plan:\n%s", plan)
+		}
+		sec := plan[idx:]
+		if end := strings.Index(sec, "COMPOUND QUERY"); end > 0 {
+			sec = sec[:end]
+		}
+		return sec
+	}
+
+	cases := []struct {
+		name      string
+		query     *query_models.ResourceSearchQuery
+		offset    int
+		limit     int
+		wantIndex string
+		wantFirst string
+		wantLast  string
+	}{
+		{
+			name:      "unscoped_50k_historical_page1",
+			query:     &query_models.ResourceSearchQuery{NamePrefix: "/hist/"},
+			offset:    0,
+			limit:     50,
+			wantIndex: "COVERING INDEX idx_resources_name_prefix",
+			wantFirst: "/hist/item-50000.jpg",
+			wantLast:  "/hist/item-49951.jpg",
+		},
+		{
+			name:      "owner_50k_historical_page1",
+			query:     &query_models.ResourceSearchQuery{NamePrefix: "/hist/", OwnerId: histOwner.ID},
+			offset:    0,
+			limit:     50,
+			wantIndex: "COVERING INDEX idx_resources_owner_name_prefix",
+			wantFirst: "/hist/item-50000.jpg",
+			wantLast:  "/hist/item-49951.jpg",
+		},
+		{
+			name:      "unscoped_50k_historical_page2",
+			query:     &query_models.ResourceSearchQuery{NamePrefix: "/hist/"},
+			offset:    50,
+			limit:     50,
+			wantIndex: "COVERING INDEX idx_resources_name_prefix",
+			wantFirst: "/hist/item-49950.jpg",
+			wantLast:  "/hist/item-49901.jpg",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, plan, vdbe := inspectSQLiteProductionListQuery(t, ctx, tc.offset, tc.limit, tc.query)
+			t.Logf("[R7-9 %s] EXPLAIN QUERY PLAN:\n%s", tc.name, plan)
+
+			fallbackSec := extractFallbackSection(plan)
+			if !strings.Contains(fallbackSec, tc.wantIndex) {
+				t.Errorf("[%s] fallback_ids did not use %s:\n%s", tc.name, tc.wantIndex, fallbackSec)
+			}
+			if strings.Contains(fallbackSec, "idx_resources_created_at") || strings.Contains(fallbackSec, "idx_resources_owner_created") || strings.Contains(fallbackSec, "idx_resources_owner_id") {
+				t.Errorf("[%s] fallback_ids scanned chronological/owner index instead of prefix index:\n%s", tc.name, fallbackSec)
+			}
+			if !strings.Contains(fallbackSec, "USE TEMP B-TREE FOR ORDER BY") {
+				t.Errorf("[%s] expected bounded top-N USE TEMP B-TREE FOR ORDER BY inside fallback_ids:\n%s", tc.name, fallbackSec)
+			}
+			// Verify Rewind on need_fallback still precedes SeekGE on the prefix index,
+			// and that fallback_ids itself uses SQLite's bounded top-N ephemeral B-tree
+			// (OffsetLimit + Last + IdxLE + Delete + IdxInsert) instead of a Sorter
+			// that buffers all 50,000 rows before LIMIT.
+			seekIdx := strings.Index(vdbe, "SeekGE")
+			if seekIdx < 0 || strings.LastIndex(vdbe[:seekIdx], "Rewind") < 0 {
+				t.Errorf("[%s] expected Rewind on need_fallback before SeekGE in VDBE", tc.name)
+			}
+			fbStart := max(0, strings.LastIndex(vdbe[:seekIdx], "OpenEphemeral"))
+			fbEndRel := strings.Index(vdbe[seekIdx:], "EndCoroutine")
+			if fbEndRel < 0 {
+				fbEndRel = len(vdbe) - seekIdx
+			}
+			fbVDBE := vdbe[fbStart : seekIdx+fbEndRel]
+			for _, op := range []string{"OffsetLimit", "Last", "IdxLE", "Delete", "IdxInsert"} {
+				if !strings.Contains(fbVDBE, op) {
+					t.Errorf("[%s] expected bounded top-N opcode %q inside fallback_ids VDBE:\n%s", tc.name, op, fbVDBE)
+				}
+			}
+			if strings.Contains(fbVDBE, "SorterOpen") {
+				t.Errorf("[%s] unexpected SorterOpen inside fallback_ids VDBE:\n%s", tc.name, fbVDBE)
+			}
+
+			got, err := ctx.GetResources(tc.offset, tc.limit, tc.query)
+			if err != nil {
+				t.Fatalf("[%s] GetResources: %v", tc.name, err)
+			}
+			if len(got) != tc.limit {
+				t.Fatalf("[%s] returned %d rows, want %d", tc.name, len(got), tc.limit)
+			}
+			if got[0].Name != tc.wantFirst || got[len(got)-1].Name != tc.wantLast {
+				t.Fatalf("[%s] boundary = (%q .. %q), want (%q .. %q)", tc.name, got[0].Name, got[len(got)-1].Name, tc.wantFirst, tc.wantLast)
+			}
+		})
+	}
+
+	// Single-branch (!useRecentWindow) fallback also bounds top-N inside
+	// fallback_ids via unary '+' + LIMIT/OFFSET rather than materializing all
+	// matching rows before LIMIT.
+	t.Run("single_branch_deep_fallback_bounded_top_n", func(t *testing.T) {
+		deepOffset := namePrefixMaxRecentWindow + 10
+		prodSQL, _, plan, vdbe := inspectSQLiteProductionListQuery(t, ctx, deepOffset, 50, &query_models.ResourceSearchQuery{NamePrefix: "/hist/"})
+		t.Logf("[R7-9 single-branch deep] EXPLAIN QUERY PLAN:\n%s", plan)
+		if strings.Contains(prodSQL, "recent_window") {
+			t.Fatalf("expected single-branch query without recent_window")
+		}
+		if !strings.Contains(plan, "COVERING INDEX idx_resources_name_prefix") {
+			t.Errorf("single-branch fallback did not use COVERING INDEX idx_resources_name_prefix:\n%s", plan)
+		}
+		if !strings.Contains(plan, "USE TEMP B-TREE FOR ORDER BY") {
+			t.Errorf("single-branch fallback missing bounded top-N temp B-tree:\n%s", plan)
+		}
+		seekIdx := strings.Index(vdbe, "SeekGE")
+		if seekIdx < 0 {
+			t.Fatalf("expected SeekGE in single-branch VDBE")
+		}
+		fbStart := max(0, strings.LastIndex(vdbe[:seekIdx], "OpenEphemeral"))
+		fbEndRel := strings.Index(vdbe[seekIdx:], "Return")
+		if fbEndRel < 0 {
+			fbEndRel = len(vdbe) - seekIdx
+		}
+		fbVDBE := vdbe[fbStart : seekIdx+fbEndRel]
+		for _, op := range []string{"OffsetLimit", "Last", "IdxLE", "Delete", "IdxInsert"} {
+			if !strings.Contains(fbVDBE, op) {
+				t.Errorf("expected bounded top-N opcode %q in single-branch fallback_ids VDBE:\n%s", op, fbVDBE)
+			}
+		}
+		if strings.Contains(fbVDBE, "SorterOpen") {
+			t.Errorf("unexpected SorterOpen inside single-branch fallback_ids VDBE:\n%s", fbVDBE)
+		}
+		got, err := ctx.GetResources(deepOffset, 50, &query_models.ResourceSearchQuery{NamePrefix: "/hist/"})
+		if err != nil {
+			t.Fatalf("single-branch deep GetResources: %v", err)
+		}
+		if len(got) != 0 {
+			t.Fatalf("single-branch deep GetResources returned %d rows, want 0", len(got))
+		}
+	})
+}

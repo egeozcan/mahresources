@@ -5,7 +5,20 @@ import (
 	"math"
 	"net/url"
 	"strconv"
+	"strings"
 )
+
+func setCanonicalPageParam(u *url.URL, page int) string {
+	q := u.Query()
+	for k := range q {
+		if strings.EqualFold(k, "page") {
+			delete(q, k)
+		}
+	}
+	q.Set("page", strconv.FormatInt(int64(page), 10))
+	u.RawQuery = q.Encode()
+	return u.String()
+}
 
 type paginationEntry struct {
 	Display  string
@@ -43,26 +56,18 @@ func GeneratePagination(baseUrl string, numResults int64, pageSize int, currentP
 	paginationEntries := make([]paginationEntry, 0, 14)
 
 	if currentPage > 1 && numPages > 1 {
-		q := parsedBaseUrl.Query()
-		q.Set("page", strconv.FormatInt(int64(currentPage-1), 10))
-		parsedBaseUrl.RawQuery = q.Encode()
-
 		res.PrevLink = &paginationEntry{
 			Display:  "Previous",
 			Selected: true,
-			Link:     parsedBaseUrl.String(),
+			Link:     setCanonicalPageParam(parsedBaseUrl, currentPage-1),
 		}
 	}
 
 	if currentPage < numPages {
-		q := parsedBaseUrl.Query()
-		q.Set("page", strconv.FormatInt(int64(currentPage+1), 10))
-		parsedBaseUrl.RawQuery = q.Encode()
-
 		res.NextLink = &paginationEntry{
 			Display:  "Next",
 			Selected: true,
-			Link:     parsedBaseUrl.String(),
+			Link:     setCanonicalPageParam(parsedBaseUrl, currentPage+1),
 		}
 	}
 
@@ -87,14 +92,10 @@ func GeneratePagination(baseUrl string, numResults int64, pageSize int, currentP
 			paginationEntries = append(paginationEntries, paginationEntry{Display: "..."})
 		}
 		for i := lo; i <= hi; i++ {
-			q := parsedBaseUrl.Query()
-			q.Set("page", strconv.FormatInt(int64(i), 10))
-			parsedBaseUrl.RawQuery = q.Encode()
-
 			paginationEntries = append(paginationEntries, paginationEntry{
 				Display:  fmt.Sprintf("%d", i),
 				Selected: i == currentPage,
-				Link:     parsedBaseUrl.String(),
+				Link:     setCanonicalPageParam(parsedBaseUrl, i),
 			})
 		}
 		shown = hi

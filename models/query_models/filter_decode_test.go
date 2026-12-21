@@ -275,12 +275,121 @@ func TestRejectConflictingScalarParams(t *testing.T) {
 		assert.True(t, errors.Is(err, ErrConflictingQueryParam))
 	})
 
-	t.Run("conflicting parameter spellings rejected even for unknown keys", func(t *testing.T) {
-		vals := url.Values{
+	t.Run("unknown presentation and UI keys ignored when dst does not decode them", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			dst  any
+			vals url.Values
+		}{
+			{
+				name: "Page vs page on ResourceSearchQuery",
+				dst:  &ResourceSearchQuery{},
+				vals: url.Values{"NamePrefix": {"/a/"}, "Page": {"1"}, "page": {"2"}},
+			},
+			{
+				name: "Columns vs columns on ResourceSearchQuery",
+				dst:  &ResourceSearchQuery{},
+				vals: url.Values{"NamePrefix": {"/a/"}, "Columns": {"12"}, "columns": {"13"}},
+			},
+			{
+				name: "TimelineMode vs timelineMode on ResourceSearchQuery",
+				dst:  &ResourceSearchQuery{},
+				vals: url.Values{"NamePrefix": {"/a/"}, "TimelineMode": {"updated"}, "timelineMode": {"created"}},
+			},
+			{
+				name: "other unknown UI keys and dotted unknown keys on ResourceSearchQuery",
+				dst:  &ResourceSearchQuery{},
+				vals: url.Values{
+					"granularity":   {"monthly"},
+					"Granularity":   {"weekly"},
+					"anchor":        {"2026-01-01"},
+					"Anchor":        {"2026-02-01"},
+					"pageSize":      {"10"},
+					"PageSize":      {"20"},
+					"utm_source":    {"a"},
+					"UTM_SOURCE":    {"b"},
+					"Unknown.0.Key": {"x"},
+					"unknown.0.key": {"y"},
+				},
+			},
+			{
+				name: "unknown keys on ResourceEditor",
+				dst:  &ResourceEditor{},
+				vals: url.Values{"unknownKey": {"a"}, "UNKNOWNKEY": {"b"}},
+			},
+			{
+				name: "schema-ignored field on ResourceFromRemoteCreator",
+				dst:  &ResourceFromRemoteCreator{},
+				vals: url.Values{"Headers": {"a"}, "headers": {"b"}},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				assert.NoError(t, RejectConflictingQueryParams(tc.dst, tc.vals))
+			})
+		}
+
+		// Real ResourceSearchQuery fields still strictly reject conflicts even when
+		// accompanied by unknown presentation keys.
+		for _, tc := range []struct {
+			name string
+			vals url.Values
+		}{
+			{
+				name: "NamePrefix conflict alongside Page/page",
+				vals: url.Values{"Page": {"1"}, "page": {"2"}, "NamePrefix": {"/a/"}, "namePrefix": {"/b/"}},
+			},
+			{
+				name: "Tags conflict alongside Columns/columns",
+				vals: url.Values{"Columns": {"12"}, "columns": {"13"}, "Tags": {"1"}, "tags": {"2"}},
+			},
+			{
+				name: "SeriesId long-s conflict",
+				vals: url.Values{"Page": {"1"}, "page": {"2"}, "SeriesId": {"1"}, "ſeriesId": {"2"}},
+			},
+			{
+				name: "MetaQuery numeric index conflict",
+				vals: url.Values{"Page": {"1"}, "page": {"2"}, "MetaQuery.0.Key": {"a"}, "MetaQuery.00.Key": {"b"}},
+			},
+			{
+				name: "ResourceCategoryId conflict",
+				vals: url.Values{"ResourceCategoryId": {"1"}, "resourcecategoryid": {"2"}},
+			},
+			{
+				name: "MRQL conflict",
+				vals: url.Values{"MRQL": {`name~"a"`}, "mrql": {`name~"b"`}},
+			},
+			{
+				name: "SortBy conflict",
+				vals: url.Values{"SortBy": {"id asc"}, "sortby": {"id desc"}},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				err := RejectConflictingQueryParams(&ResourceSearchQuery{}, tc.vals)
+				require.Error(t, err)
+				assert.True(t, errors.Is(err, ErrConflictingQueryParam))
+			})
+		}
+
+		// Page IS a decoded field on EntityPickerQuery, so Page=1&page=2 MUST still be rejected there.
+		err := RejectConflictingQueryParams(&EntityPickerQuery{}, url.Values{
+			"Page": {"1"},
+			"page": {"2"},
+		})
+		require.Error(t, err)
+		assert.True(t, errors.Is(err, ErrConflictingQueryParam))
+
+		// Same-key conflicting Page on EntityPickerQuery is also rejected.
+		err = RejectConflictingQueryParams(&EntityPickerQuery{}, url.Values{
+			"page": {"1", "2"},
+		})
+		require.Error(t, err)
+		assert.True(t, errors.Is(err, ErrConflictingQueryParam))
+
+		// When dst is nil, all colliding parameter spellings are still rejected.
+		err = RejectConflictingQueryParams(nil, url.Values{
 			"unknownKey": {"a"},
 			"UNKNOWNKEY": {"b"},
-		}
-		err := RejectConflictingQueryParams(&ResourceEditor{}, vals)
+		})
 		require.Error(t, err)
 		assert.True(t, errors.Is(err, ErrConflictingQueryParam))
 	})

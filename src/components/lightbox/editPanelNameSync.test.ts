@@ -5,6 +5,7 @@ vi.mock('../../index.js', () => ({ abortableFetch: vi.fn() }));
 vi.mock('../../userSettings.js', () => ({ whenLoaded: vi.fn().mockResolvedValue(undefined), get: vi.fn(), set: vi.fn() }));
 
 import { editPanelMethods, editPanelState } from './editPanel.js';
+import { resetResourceNameMutationSeqs } from '../../webcomponents/resourceNamePath.js';
 import '../../webcomponents/inlineedit.js';
 
 function makeStore(resourceId: number, initialName: string) {
@@ -28,11 +29,13 @@ function makeStore(resourceId: number, initialName: string) {
     },
     announce: vi.fn(),
     refreshPageContent: vi.fn(),
+    initFromDOM: vi.fn(),
   };
   return { store, details, item };
 }
 
 afterEach(() => {
+  resetResourceNameMutationSeqs();
   vi.unstubAllGlobals();
   document.body.replaceChildren();
   document.title = '';
@@ -79,6 +82,7 @@ describe('editPanel updateName synchronization', () => {
         value: nextName,
         previous: 'old.jpg',
         source: 'lightbox',
+        mutationSeq: 1,
       });
 
       const editor = document.querySelector<HTMLElement>('inline-edit')!;
@@ -231,9 +235,151 @@ describe('editPanel updateName synchronization', () => {
         value: '/photos/renamed.jpg',
         previous: storedName,
         source: 'lightbox',
+        mutationSeq: 1,
       });
     } finally {
       window.removeEventListener('inline-edit:saved', onSaved);
     }
+  });
+
+  it('prevents a delayed lightbox rename from overwriting a newer successful inline heading rename', async () => {
+    let resolveLightbox!: (res: Response) => void;
+    let resolveHeading!: (res: Response) => void;
+    const fetchSpy = vi.fn()
+      .mockReturnValueOnce(new Promise<Response>(r => { resolveLightbox = r; }))
+      .mockReturnValueOnce(new Promise<Response>(r => { resolveHeading = r; }));
+    vi.stubGlobal('fetch', fetchSpy);
+
+    document.title = 'old.jpg - mahresources';
+    document.body.innerHTML = `
+      <h1 id="page-title">
+        <inline-edit name="name" post="/v1/resource/editName?id=55" data-raw-name="old.jpg" data-raw-name-json="&quot;old.jpg&quot;" data-resource-path-heading="true">
+          <span slot="display">old.jpg</span>
+        </inline-edit>
+      </h1>
+      <span data-entity-field="name" data-resource-path-links="true" data-raw-name="old.jpg" data-raw-name-json="&quot;old.jpg&quot;">old.jpg</span>
+      <a data-lightbox-item data-testid="resource-main-preview" data-resource-id="55" data-resource-name="old.jpg">
+        <img data-resource-preview-img alt="Preview of old.jpg" src="/preview" />
+        <span class="sr-only" data-resource-preview-sr-label> Preview of old.jpg</span>
+      </a>
+      <a data-testid="resource-open-original" aria-label="Open original file for old.jpg">Open original</a>
+    `;
+
+    const { store } = makeStore(55, 'old.jpg');
+    const editor = document.querySelector<HTMLElement>('inline-edit')!;
+    const root = editor.shadowRoot!;
+    const pencil = root.querySelector('button')!;
+    const display = editor.querySelector('[slot="display"]')!;
+    const meta = document.querySelector<HTMLElement>('[data-entity-field="name"]')!;
+    const preview = document.querySelector<HTMLElement>('[data-testid="resource-main-preview"]')!;
+
+    // 1. Slow lightbox rename starts first (seq=1).
+    const slowLightbox = store.updateName('/stale/lightbox.jpg');
+
+    // 2. Fast inline heading rename starts second (seq=2) and finishes first.
+    pencil.click();
+    const input = root.querySelector('input')!;
+    input.value = '/newer/heading.jpg';
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    resolveHeading(new Response('{}', { status: 200 }));
+    await vi.waitFor(() => expect(pencil.hasAttribute('aria-disabled')).toBe(false));
+
+    // 3. Slow lightbox rename resolves later and must NOT overwrite the newer heading rename.
+    resolveLightbox(new Response('{}', { status: 200 }));
+    await slowLightbox;
+
+    expect([...display.querySelectorAll('a.resource-name-path-link')].map(a => a.getAttribute('href'))).toEqual([
+      '/resources?NamePrefix=%2Fnewer%2F',
+    ]);
+    expect(editor.dataset.rawName).toBe('/newer/heading.jpg');
+    expect(JSON.parse(editor.dataset.rawNameJson!)).toBe('/newer/heading.jpg');
+    expect([...meta.querySelectorAll('a.resource-name-path-link')].map(a => a.getAttribute('href'))).toEqual([
+      '/resources?NamePrefix=%2Fnewer%2F',
+    ]);
+    expect(JSON.parse(meta.dataset.rawNameJson!)).toBe('/newer/heading.jpg');
+    expect(preview.dataset.resourceName).toBe('/newer/heading.jpg');
+    expect(document.title).toBe('/newer/heading.jpg - mahresources');
+    expect(store.detailsCache.has(55)).toBe(false);
+  });
+
+  it('prevents a delayed inline heading rename from overwriting a newer successful lightbox rename', async () => {
+    let resolveHeading!: (res: Response) => void;
+    let resolveLightbox!: (res: Response) => void;
+    const fetchSpy = vi.fn()
+      .mockReturnValueOnce(new Promise<Response>(r => { resolveHeading = r; }))
+      .mockReturnValueOnce(new Promise<Response>(r => { resolveLightbox = r; }));
+    vi.stubGlobal('fetch', fetchSpy);
+
+    document.title = 'old.jpg - mahresources';
+    document.body.innerHTML = `
+      <h1 id="page-title">
+        <inline-edit name="name" post="/v1/resource/editName?id=56" data-raw-name="old.jpg" data-raw-name-json="&quot;old.jpg&quot;" data-resource-path-heading="true">
+          <span slot="display">old.jpg</span>
+        </inline-edit>
+      </h1>
+      <span data-entity-field="name" data-resource-path-links="true" data-raw-name="old.jpg" data-raw-name-json="&quot;old.jpg&quot;">old.jpg</span>
+      <a data-lightbox-item data-testid="resource-main-preview" data-resource-id="56" data-resource-name="old.jpg">
+        <img data-resource-preview-img alt="Preview of old.jpg" src="/preview" />
+        <span class="sr-only" data-resource-preview-sr-label> Preview of old.jpg</span>
+      </a>
+      <a data-testid="resource-open-original" aria-label="Open original file for old.jpg">Open original</a>
+    `;
+
+    const { store } = makeStore(56, 'old.jpg');
+    const editor = document.querySelector<HTMLElement>('inline-edit')!;
+    const root = editor.shadowRoot!;
+    const pencil = root.querySelector('button')!;
+    const display = editor.querySelector('[slot="display"]')!;
+    const meta = document.querySelector<HTMLElement>('[data-entity-field="name"]')!;
+    const preview = document.querySelector<HTMLElement>('[data-testid="resource-main-preview"]')!;
+
+    // 1. Slow inline heading rename starts first (seq=1).
+    pencil.click();
+    const input = root.querySelector('input')!;
+    input.value = '/stale/heading.jpg';
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+
+    // 2. Fast lightbox rename starts second (seq=2) and finishes first.
+    const fastLightbox = store.updateName('/newer/lightbox.jpg');
+    resolveLightbox(new Response('{}', { status: 200 }));
+    await fastLightbox;
+
+    // 3. Slow inline heading rename resolves later and must NOT overwrite the newer lightbox rename.
+    resolveHeading(new Response('{}', { status: 200 }));
+    await vi.waitFor(() => expect(pencil.hasAttribute('aria-disabled')).toBe(false));
+
+    expect([...display.querySelectorAll('a.resource-name-path-link')].map(a => a.getAttribute('href'))).toEqual([
+      '/resources?NamePrefix=%2Fnewer%2F',
+    ]);
+    expect(editor.dataset.rawName).toBe('/newer/lightbox.jpg');
+    expect(JSON.parse(editor.dataset.rawNameJson!)).toBe('/newer/lightbox.jpg');
+    expect([...meta.querySelectorAll('a.resource-name-path-link')].map(a => a.getAttribute('href'))).toEqual([
+      '/resources?NamePrefix=%2Fnewer%2F',
+    ]);
+    expect(JSON.parse(meta.dataset.rawNameJson!)).toBe('/newer/lightbox.jpg');
+    expect(preview.dataset.resourceName).toBe('/newer/lightbox.jpg');
+    expect(document.title).toBe('/newer/lightbox.jpg - mahresources');
+  });
+
+  it('calls registered _previewRefresh instead of fetching .body in _refreshPageContentOnce', async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+
+    document.body.innerHTML = '<div class="list-container"></div>';
+    const { store } = makeStore(60, 'item.jpg');
+    const updateSpy = vi.spyOn(store, 'updateItemsFromDOM');
+    const previewRefresh = vi.fn().mockResolvedValue(undefined);
+
+    store.setPreviewRefresh(previewRefresh);
+    await store._refreshPageContentOnce();
+
+    expect(previewRefresh).toHaveBeenCalledTimes(1);
+    expect(updateSpy).toHaveBeenCalledTimes(1);
+    expect(store.initFromDOM).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Clearing the callback restores null state cleanly.
+    store.setPreviewRefresh(null);
+    expect(store._previewRefresh).toBeNull();
   });
 });
