@@ -185,7 +185,7 @@ name ~ "Q?-report"        # Q1-report, Q2-report, etc.
 ```
 
 :::info Wildcard behavior
-When your value contains **no** `*` or `?` wildcards, `~` automatically wraps it with `*` on both sides, making it a substring/contains match. As soon as you include any wildcard, the value is used as-is, giving you precise control over anchoring.
+When your value contains **no** unescaped `*` or `?` wildcards, `~` automatically wraps it with `*` on both sides, making it a substring/contains match. As soon as you include any wildcard, the value is used as-is, giving you precise control over anchoring.
 :::
 
 The `!~` operator is the negated form:
@@ -280,7 +280,15 @@ Strings are double-quoted. Use `\"` to include a literal quote and `\\` for a ba
 
 ```
 name = "O\"Brien"
-originalName ~ "C:\\Users\\*"
+originalName = "C:\\Users\\me\\a.jpg"
+```
+
+In a `~` or `!~` pattern a backslash also makes the next character literal, so a `*`, `?` or backslash that should match itself is escaped once more (a backslash at the end of a pattern is a literal backslash):
+
+```
+name ~ "\\*"                      # contains a literal *
+name ~ "what\\?*"                 # starts with "what?"
+originalName ~ "C:\\\\Users\\\\*"    # starts with C:\Users\
 ```
 
 ## Relative Dates

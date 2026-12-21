@@ -109,7 +109,8 @@
             <div>
                 <h3 class="font-semibold text-stone-700">Wildcards in <code class="bg-stone-200 px-1 rounded">~</code></h3>
                 <p class="text-xs">Without wildcards, <code class="bg-stone-200 px-1 rounded">~</code> is a <strong>substring</strong> match: <code>contentType ~ "image"</code> matches <code>image/png</code>, <code>image/jpeg</code>, etc.
-                Use <code class="bg-stone-200 px-1 rounded">*</code> (any characters) and <code class="bg-stone-200 px-1 rounded">?</code> (single character) for anchored patterns: <code>name ~ "project*"</code> matches only names starting with "project".</p>
+                Use <code class="bg-stone-200 px-1 rounded">*</code> (any characters) and <code class="bg-stone-200 px-1 rounded">?</code> (single character) for anchored patterns: <code>name ~ "project*"</code> matches only names starting with "project".
+                A backslash makes the next character literal: <code>name ~ "\\*"</code> matches names containing <code>*</code>.</p>
             </div>
             <div>
                 <h3 class="font-semibold text-stone-700">Regex Match <span class="text-xs font-normal text-stone-400">(PostgreSQL only)</span></h3>
@@ -186,7 +187,9 @@
                 <h3 class="font-semibold text-stone-700">String Escaping</h3>
                 <p class="text-xs">Strings are double-quoted. Use <code class="bg-stone-200 px-1 rounded">\"</code> for a literal quote and <code class="bg-stone-200 px-1 rounded">\\</code> for a backslash.</p>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto">name = "O\"Brien"</pre>
-                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto">originalName ~ "C:\\Users\\*"</pre>
+                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto">originalName = "C:\\Users\\me\\a.jpg"</pre>
+                <p class="text-xs mt-1">In a <code class="bg-stone-200 px-1 rounded">~</code> pattern a literal <code>*</code>, <code>?</code> or backslash is escaped once more:</p>
+                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto">originalName ~ "C:\\\\Users\\\\*"</pre>
             </div>
             <div>
                 <h3 class="font-semibold text-stone-700">Traversal</h3>

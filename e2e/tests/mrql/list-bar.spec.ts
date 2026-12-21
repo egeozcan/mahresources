@@ -82,6 +82,39 @@ test.describe('MRQL list-page filter bar', () => {
     await expect(bar).toHaveValue('name ~ "*autumn*" AND width >= 900');
   });
 
+  // Issue #239: the sidebar Name filter is a literal substring match, so an
+  // unchanged bar submit must keep `*` literal and keep edge whitespace.
+  test('an unchanged bar submit keeps literal Name filters literal', async ({ page, apiClient }) => {
+    await withoutSuggestions(page);
+    const names = {
+      star: `lit-${runId}*.png`,
+      notStar: `lit-${runId}X.png`,
+      space: `ws-${runId} x.png`,
+      noSpace: `ws-${runId}x.png`,
+    };
+    const assets = ['sample-image-12.png', 'sample-image-13.png', 'sample-image-14.png', 'sample-image-15.png'];
+    for (const [i, name] of Object.values(names).entries()) {
+      await apiClient.createResource({ filePath: path.join(__dirname, '../../test-assets', assets[i]), name });
+    }
+    const bar = page.locator('.mrql-bar input[role="combobox"]');
+    const nameInput = page.locator('form[aria-label="Filter resources"] input[name="Name"]');
+
+    for (const { filter, match, other } of [
+      { filter: `${runId}*`, match: names.star, other: names.notStar },
+      { filter: `${runId} `, match: names.space, other: names.noSpace },
+    ]) {
+      await page.goto('/resources?Name=' + encodeURIComponent(filter));
+      await expect(page.locator(`a[title="${match}"]`)).toBeVisible();
+      await expect(page.locator(`a[title="${other}"]`)).toHaveCount(0);
+
+      await expect(bar).not.toHaveValue('');
+      await Promise.all([page.waitForURL(/mrql=/), bar.press('Enter')]);
+      await expect(page.locator(`a[title="${match}"]`)).toBeVisible();
+      await expect(page.locator(`a[title="${other}"]`)).toHaveCount(0);
+      await expect(nameInput).toHaveValue(filter);
+    }
+  });
+
   test('immediate MRQL submit replaces a stale schema bootstrap category', async ({ page }) => {
     await withoutSuggestions(page);
     await page.goto(

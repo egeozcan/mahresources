@@ -102,6 +102,29 @@ function unquoteMRQL(value) {
     try { return JSON.parse(value); } catch (_) { return null; }
 }
 
+// A sidebar contains filter is a literal substring. In an MRQL ~ pattern a
+// backslash makes the next character literal, so escape \, * and ?.
+function containsPatternMRQL(value) {
+    return quoteMRQL(`*${value.replace(/[\\*?]/g, '\\$&')}*`);
+}
+
+// The literal substring a ~ pattern built by containsPatternMRQL matches, or
+// null when the pattern is anything richer.
+function containsValueFromMRQL(pattern) {
+    if (pattern.length < 2 || !pattern.startsWith('*') || !pattern.endsWith('*')) return null;
+    let value = '';
+    for (let i = 1; i < pattern.length - 1; i++) {
+        const ch = pattern[i];
+        if (ch === '*' || ch === '?') return null;
+        if (ch === '\\') {
+            // A backslash before the closing star makes that star literal.
+            if (i === pattern.length - 2) return null;
+            value += pattern[++i];
+        } else value += ch;
+    }
+    return value;
+}
+
 // Group name filters predate MRQL and give a value wrapped in double quotes
 // exact-match semantics. Preserve that URL/form contract when building MRQL.
 function groupNamePredicate(value) {
@@ -109,7 +132,7 @@ function groupNamePredicate(value) {
         const exact = value.slice(1, -1).replace(/\\"/g, '"');
         return { operator: '=', literal: quoteMRQL(exact) };
     }
-    return { operator: '~', literal: quoteMRQL(`*${value}*`) };
+    return { operator: '~', literal: containsPatternMRQL(value) };
 }
 
 function exactGroupNameFormValue(value) {
@@ -231,7 +254,8 @@ export function formValuesToMRQL(entity, formData, relationValues = new Map()) {
             ? relationValues.get(name)
             : formData.getAll(name);
         for (const raw of rawValues) {
-            const value = String(raw || '').trim();
+            // A contains filter matches its value literally, edge whitespace included.
+            const value = kind === 'contains' ? String(raw || '') : String(raw || '').trim();
             if (!value) continue;
             if (entity === 'group' && name === 'Name') {
                 const fieldsForName = ['name'];
@@ -254,7 +278,7 @@ export function formValuesToMRQL(entity, formData, relationValues = new Map()) {
                 const ancestorField = !hasRelationNames && /^\d+$/.test(value)
                     ? 'ancestors.id' : 'ancestors.name';
                 clauses.push(`(owner = ${literal} OR ${ancestorField} = ${literal})`);
-            } else if (kind === 'contains') clauses.push(`${field} ~ ${quoteMRQL(`*${value}*`)}`);
+            } else if (kind === 'contains') clauses.push(`${field} ~ ${containsPatternMRQL(value)}`);
             else if (kind === 'equals') clauses.push(`${field} = ${quoteMRQL(value)}`);
             else if (kind === 'number') clauses.push(`${field} = ${Number(value)}`);
             else if (kind === 'boolean') clauses.push(`${field} = true`);
@@ -433,8 +457,9 @@ function parseGroupExpansion(clause, values, nameLookups) {
         const parsed = unquoteMRQL(literal);
         if (parsed === null || !fields.includes('name')) return false;
         if (matches[0][2] === '~') {
-            if (!parsed.startsWith('*') || !parsed.endsWith('*')) return false;
-            values.set('Name', [parsed.slice(1, -1)]);
+            const value = containsValueFromMRQL(parsed);
+            if (value === null) return false;
+            values.set('Name', [value]);
         } else {
             values.set('Name', [exactGroupNameFormValue(parsed)]);
         }
@@ -594,9 +619,10 @@ export function mrqlToFormValues(entity, query) {
         const [, field, op, literal] = match;
         let kind, value;
         if (op === '~') {
-            value = unquoteMRQL(literal.trim());
-            if (value === null || !value.startsWith('*') || !value.endsWith('*')) return { compatible: false, values };
-            value = value.slice(1, -1); kind = 'contains';
+            const pattern = unquoteMRQL(literal.trim());
+            value = pattern === null ? null : containsValueFromMRQL(pattern);
+            if (value === null) return { compatible: false, values };
+            kind = 'contains';
         } else if (/^-?\d+(?:\.\d+)?$/.test(literal.trim())) {
             value = literal.trim();
             kind = op === '=' ? 'number' : `${op}number`;
