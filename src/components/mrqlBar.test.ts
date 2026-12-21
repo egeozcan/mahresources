@@ -535,7 +535,7 @@ describe('MRQL editor handoff and NamePrefix handling', () => {
     function mountResourceFilterForm(
         bar: ReturnType<typeof mrqlBar>,
         initialNamePrefixInputValue: string,
-        options?: { rawNamePrefixJson?: string; callInit?: boolean },
+        options?: { rawNamePrefixJson?: string; callInit?: boolean; sortByValues?: string[] },
     ) {
         const namePrefixControl = {
             name: 'NamePrefix',
@@ -549,12 +549,18 @@ describe('MRQL editor handoff and NamePrefix handling', () => {
             disabled: false,
             closest: () => null,
         } as unknown as HTMLInputElement;
+        const sortByControls = (options?.sortByValues || []).map((val) => ({
+            name: 'SortBy',
+            value: val,
+            disabled: false,
+            closest: () => null,
+        } as unknown as HTMLInputElement));
         let hiddenMrql: { type: string; name: string; value: string } | null = null;
         const listeners = new Map<string, Array<(event: unknown) => void>>();
         let mutationCallback: ((mutations: unknown[]) => void) | null = null;
 
         const form = {
-            elements: [namePrefixControl, otherControl],
+            elements: [namePrefixControl, otherControl, ...sortByControls],
             querySelector: vi.fn((selector: string) => {
                 if (selector === '[name="NamePrefix"]') return namePrefixControl;
                 if (selector === 'input[type="hidden"][name="mrql"]') return hiddenMrql;
@@ -562,6 +568,7 @@ describe('MRQL editor handoff and NamePrefix handling', () => {
             }),
             querySelectorAll: vi.fn((selector: string) => {
                 if (selector === '[name="Name"]') return [otherControl];
+                if (selector === '[name="SortBy"]') return sortByControls;
                 return [];
             }),
             addEventListener: vi.fn((type: string, handler: (event: unknown) => void) => {
@@ -1275,7 +1282,7 @@ describe('MRQL editor handoff and NamePrefix handling', () => {
         expect(groupTarget.searchParams.getAll('categories')).toEqual(['6']);
     });
 
-    test('submit replaces case-variant sortBy/SORTBY with canonical SortBy when MRQL ordering changes or clears', () => {
+    test('submit replaces case-variant sortBy/SORTBY when MRQL specifies ORDER BY, and preserves unrepresented sortBy when untouched', () => {
         const assign = vi.fn();
         window.location.pathname = '/resources';
         window.location.search = '?NamePrefix=%2Ffoo%2F&sortBy=name+asc';
@@ -1305,18 +1312,6 @@ describe('MRQL editor handoff and NamePrefix handling', () => {
         expect(replacedUpper.searchParams.getAll('SortBy')).toEqual(['created_at desc']);
         expect(replacedUpper.searchParams.get('NamePrefix')).toBe('/foo/');
 
-        // Clearing ORDER BY removes case-variant sortBy too.
-        assign.mockClear();
-        window.location.search = '?NamePrefix=%2Ffoo%2F&sortBy=name+asc';
-        bar.query = '';
-        bar.submit();
-
-        expect(assign).toHaveBeenCalledOnce();
-        const cleared = new URL(assign.mock.calls[0][0], 'http://localhost');
-        expect(cleared.searchParams.has('sortBy')).toBe(false);
-        expect(cleared.searchParams.has('SortBy')).toBe(false);
-        expect(cleared.searchParams.get('NamePrefix')).toBe('/foo/');
-
         // Untouched legacy case-variant sortBy is preserved when MRQL ORDER BY is incompatible.
         assign.mockClear();
         window.location.search = '?NamePrefix=%2Ffoo%2F&sortBy=name+asc';
@@ -1328,5 +1323,62 @@ describe('MRQL editor handoff and NamePrefix handling', () => {
         expect(incompatible.searchParams.getAll('sortBy')).toEqual(['name asc']);
         expect(incompatible.searchParams.has('SortBy')).toBe(false);
         expect(incompatible.searchParams.get('NamePrefix')).toBe('/foo/');
+    });
+
+    test('init from lowercase sortBy preserves it on untouched submit and replaces it when MRQL adds ORDER BY', () => {
+        const assign = vi.fn();
+        window.location.pathname = '/resources';
+        window.location.search = '?NamePrefix=%2F&sortBy=name+desc';
+        window.location.assign = assign;
+
+        // Mirrors multiSort.js: lowercase sortBy is not read into SortBy form controls,
+        // so mrqlBar initializes with an empty MRQL query.
+        const bar = mrqlBar({ entity: 'resource', value: '', namePrefix: '/' });
+        mountResourceFilterForm(bar, '/', { callInit: true });
+
+        expect(bar.query).toBe('');
+
+        // 1. Untouched submit preserves sortBy=name+desc and NamePrefix=/.
+        bar.submit();
+        expect(assign).toHaveBeenCalledOnce();
+        const untouched = new URL(assign.mock.calls[0][0], 'http://localhost');
+        expect(untouched.pathname).toBe('/resources');
+        expect(untouched.searchParams.getAll('sortBy')).toEqual(['name desc']);
+        expect(untouched.searchParams.has('SortBy')).toBe(false);
+        expect(untouched.searchParams.get('NamePrefix')).toBe('/');
+
+        // 2. Adding an explicit ORDER BY in MRQL replaces lowercase sortBy with canonical SortBy.
+        assign.mockClear();
+        bar.query = 'ORDER BY created DESC';
+        bar.submit();
+        expect(assign).toHaveBeenCalledOnce();
+        const edited = new URL(assign.mock.calls[0][0], 'http://localhost');
+        expect(edited.pathname).toBe('/resources');
+        expect(edited.searchParams.has('sortBy')).toBe(false);
+        expect(edited.searchParams.getAll('SortBy')).toEqual(['created_at desc']);
+        expect(edited.searchParams.get('NamePrefix')).toBe('/');
+    });
+
+    test('init from canonical SortBy removes SortBy when user clears ORDER BY', () => {
+        const assign = vi.fn();
+        window.location.pathname = '/resources';
+        window.location.search = '?NamePrefix=%2F&SortBy=name+desc';
+        window.location.assign = assign;
+
+        // Mirrors multiSort.js reading exact-case SortBy into the filter form.
+        const bar = mrqlBar({ entity: 'resource', value: '', namePrefix: '/' });
+        mountResourceFilterForm(bar, '/', { callInit: true, sortByValues: ['name desc'] });
+
+        expect(bar.query).toBe('ORDER BY name DESC');
+
+        // Clearing ORDER BY and submitting removes canonical SortBy while keeping NamePrefix.
+        bar.query = '';
+        bar.submit();
+        expect(assign).toHaveBeenCalledOnce();
+        const cleared = new URL(assign.mock.calls[0][0], 'http://localhost');
+        expect(cleared.pathname).toBe('/resources');
+        expect(cleared.searchParams.has('SortBy')).toBe(false);
+        expect(cleared.searchParams.has('sortBy')).toBe(false);
+        expect(cleared.searchParams.get('NamePrefix')).toBe('/');
     });
 });

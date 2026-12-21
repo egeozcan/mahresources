@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import timeline from './timeline.js';
+import timeline, { parseDateBound, compareDateBounds } from './timeline.js';
 import { expandPathSegments } from '../webcomponents/resourceNamePath.js';
 
 // Mock ResizeObserver to be constructable
@@ -642,15 +642,100 @@ describe('timeline component', () => {
         drillUrl = new URL(component.showAllUrl, 'http://localhost');
         expect(drillUrl.searchParams.getAll('CreatedAfter')).toEqual(['2026-03-01T00:00:00-02:00']);
 
-        // Unparseable existing bounds fall back safely to bucket bounds without NaN.
+        // Unparseable non-empty existing bounds fail closed and are preserved
+        // rather than silently widened to the bucket bounds.
         window.history.replaceState(
             null,
             '',
             '/resources/timeline?createdAfter=not-a-date&createdBefore=2026-02-30',
         );
         drillUrl = new URL(component.showAllUrl, 'http://localhost');
+        expect(drillUrl.searchParams.getAll('CreatedAfter')).toEqual(['not-a-date']);
+        expect(drillUrl.searchParams.getAll('CreatedBefore')).toEqual(['2026-02-30']);
+
+        // Empty existing bounds are treated as unset and narrow to the bucket bounds.
+        window.history.replaceState(
+            null,
+            '',
+            '/resources/timeline?createdAfter=&createdBefore=',
+        );
+        drillUrl = new URL(component.showAllUrl, 'http://localhost');
         expect(drillUrl.searchParams.getAll('CreatedAfter')).toEqual(['2026-03-01']);
         expect(drillUrl.searchParams.getAll('CreatedBefore')).toEqual(['2026-04-01']);
+    });
+
+    it('handles Go-accepted >9-digit RFC3339 fractional seconds, nanosecond precision, and truncation past 9 digits', () => {
+        const decBucket = {
+            label: '2026-12',
+            start: '2026-12-01T00:00:00Z',
+            end: '2027-01-01T00:00:00Z',
+            created: 4,
+            updated: 2,
+        };
+
+        component = timeline({
+            apiUrl: '/v1/resources/timeline',
+            entityType: 'resource',
+            defaultView: '/resources',
+        });
+        component.buckets = [decBucket];
+        component.selectedBar = 0;
+        component.selectedBarType = 'created';
+
+        // 10 fractional digits on CreatedAfter inside December bucket must NOT widen to 2026-12-01.
+        window.history.replaceState(
+            null,
+            '',
+            '/resources/timeline?CreatedAfter=2026-12-01T01:00:00.1234567890Z',
+        );
+        let drillUrl = new URL(component.showAllUrl, 'http://localhost');
+        expect(drillUrl.searchParams.getAll('CreatedAfter')).toEqual(['2026-12-01T01:00:00.1234567890Z']);
+        expect(drillUrl.searchParams.getAll('CreatedBefore')).toEqual(['2027-01-01']);
+
+        // 12 fractional digits on CreatedBefore inside December bucket preserves the tighter upper bound.
+        window.history.replaceState(
+            null,
+            '',
+            '/resources/timeline?CreatedBefore=2026-12-15T23:59:59.999999999999Z',
+        );
+        drillUrl = new URL(component.showAllUrl, 'http://localhost');
+        expect(drillUrl.searchParams.getAll('CreatedAfter')).toEqual(['2026-12-01']);
+        expect(drillUrl.searchParams.getAll('CreatedBefore')).toEqual(['2026-12-15T23:59:59.999999999999Z']);
+
+        // Wider >9-digit bound outside December bucket still narrows cleanly to the bucket bound.
+        window.history.replaceState(
+            null,
+            '',
+            '/resources/timeline?CreatedAfter=2026-11-15T01:00:00.1234567890Z&CreatedBefore=2027-02-01T00:00:00,1234567890Z',
+        );
+        drillUrl = new URL(component.showAllUrl, 'http://localhost');
+        expect(drillUrl.searchParams.getAll('CreatedAfter')).toEqual(['2026-12-01']);
+        expect(drillUrl.searchParams.getAll('CreatedBefore')).toEqual(['2027-01-01']);
+
+        // Sub-millisecond instants differing only at nanosecond digit 9 order accurately.
+        const ns1 = parseDateBound('2026-12-01T00:00:00.000000001Z');
+        const ns2 = parseDateBound('2026-12-01T00:00:00.000000002Z');
+        expect(ns1).not.toBeNull();
+        expect(ns2).not.toBeNull();
+        expect(compareDateBounds(ns1!, ns2!)).toBe(-1);
+        expect(compareDateBounds(ns2!, ns1!)).toBe(1);
+
+        // Digits past the 9th fractional digit are truncated to match Go's time.Parse.
+        const trunc0 = parseDateBound('2026-12-01T01:00:00.1234567890Z');
+        const trunc9 = parseDateBound('2026-12-01T01:00:00.1234567899Z');
+        expect(trunc0).not.toBeNull();
+        expect(trunc9).not.toBeNull();
+        expect(compareDateBounds(trunc0!, trunc9!)).toBe(0);
+
+        // Duplicate params differing at digit 9 pick the tighter nanosecond instant.
+        window.history.replaceState(
+            null,
+            '',
+            '/resources/timeline?createdAfter=2026-12-01T00:00:00.000000001Z&CreatedAfter=2026-12-01T00:00:00.000000002Z&createdBefore=2026-12-01T00:00:00.000000002Z&CreatedBefore=2026-12-01T00:00:00.000000001Z',
+        );
+        drillUrl = new URL(component.showAllUrl, 'http://localhost');
+        expect(drillUrl.searchParams.getAll('CreatedAfter')).toEqual(['2026-12-01T00:00:00.000000002Z']);
+        expect(drillUrl.searchParams.getAll('CreatedBefore')).toEqual(['2026-12-01T00:00:00.000000001Z']);
     });
 
     it('intersects updatedAfter/updatedBefore in updated mode without modifying unrelated createdAfter filters and applies to preview fetch', async () => {

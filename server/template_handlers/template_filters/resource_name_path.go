@@ -545,11 +545,16 @@ func RenderResourceNamePathHTML(name string) string {
 // names).
 func RenderResourceNamePathLinkHTML(name string, id uint) string {
 	escapedName := html.EscapeString(name)
-	plainLink := fmt.Sprintf(`<a href="/resource?id=%d" title="%s">%s</a>`, id, escapedName, escapedName)
+	if id == 0 {
+		return fmt.Sprintf(`<a href="/resource?id=%d" title="%s">%s</a>`, id, escapedName, escapedName)
+	}
+
+	href := fmt.Sprintf("/resource?id=%d", id)
+	syncAttrs := fmt.Sprintf(` data-resource-path-links="true" data-resource-id="%d" data-resource-href="%s"`, id, href)
 
 	tokens, ok := ParseResourceNamePath(name)
-	if !ok || id == 0 {
-		return plainLink
+	if !ok {
+		return fmt.Sprintf(`<a href="%s" title="%s"%s>%s</a>`, href, escapedName, syncAttrs, escapedName)
 	}
 
 	dirTokens := tokens
@@ -560,7 +565,7 @@ func RenderResourceNamePathLinkHTML(name string, id uint) string {
 	}
 
 	var b strings.Builder
-	b.WriteString(`<span class="resource-name-path resource-name-path--card">`)
+	fmt.Fprintf(&b, `<span class="resource-name-path resource-name-path--card"%s>`, syncAttrs)
 	b.WriteString(`<span class="resource-name-path-dirs">`)
 	renderPathTokens(&b, dirTokens, pathRenderOptions{
 		basePath: "/resources",
@@ -569,16 +574,16 @@ func RenderResourceNamePathLinkHTML(name string, id uint) string {
 	b.WriteString(`</span><span class="resource-name-path-target">`)
 	if leafText != "" && blankPathDisplayLabel(leafText) == "" {
 		displayTitle := truncateMiddleRunes(name, maxAriaPrefixRunes)
-		fmt.Fprintf(&b, `<a href="/resource?id=%d" class="resource-name-path-leaf-link" aria-label="%s" title="%s">%s</a>`,
-			id,
+		fmt.Fprintf(&b, `<a href="%s" class="resource-name-path-leaf-link" aria-label="%s" title="%s">%s</a>`,
+			href,
 			html.EscapeString(formatLeafAriaLabel(leafText, name)),
 			html.EscapeString(displayTitle),
 			html.EscapeString(leafText),
 		)
 	} else {
 		openLabel := formatOpenAriaLabel(name)
-		fmt.Fprintf(&b, `<a href="/resource?id=%d" class="resource-name-path-leaf-link resource-name-path-open-link" aria-label="%s" title="%s">Open</a>`,
-			id,
+		fmt.Fprintf(&b, `<a href="%s" class="resource-name-path-leaf-link resource-name-path-open-link" aria-label="%s" title="%s">Open</a>`,
+			href,
 			html.EscapeString(openLabel),
 			html.EscapeString(openLabel),
 		)

@@ -1754,15 +1754,18 @@ func TestNamePrefixOwnerRecentWindow_Postgres(t *testing.T) {
 	})
 }
 
-// R8-4: On non-UTF-8 PostgreSQL databases (e.g. WIN1252 and LATIN1),
-// COLLATE pg_catalog."C" orders by server-encoded bytes rather than UTF-8
-// bytes, so Unicode-scalar successor bounds from PrefixRangeBounds either admit
-// intermediate characters (WIN1252 0x93 '“' between 0x8E 'Ž' and 0x9E 'ž') or
-// produce a successor that cannot be encoded in the server encoding (U+0100 'Ā'
-// as successor of U+00FF 'ÿ' on LATIN1). PostgresSupportsBinaryUTF8Prefix must
-// detect non-UTF-8 server_encoding (including inside a single-connection
-// transaction) and fall back to left(col, ?) COLLATE pg_catalog."C" = ? for
-// both GetResources and GetResourceCount.
+// R8-4, R11-10 & R11-12: On non-UTF-8 PostgreSQL databases (e.g. WIN1252,
+// LATIN1, and SQL_ASCII):
+//  1. EnsureResourceListIndexes creates chronological/adjacent indexes while
+//     skipping the unused dedicated prefix indexes (idx_resources_name_prefix
+//     and idx_resources_owner_name_prefix).
+//  2. PostgresSupportsBinaryUTF8Prefix detects non-UTF-8 server_encoding
+//     (including inside a single-connection transaction) and falls back to
+//     substring(convert_to(col, 'UTF8') FROM 1 FOR ?) = ? with UTF-8 bytea
+//     parameters so representable prefixes (including those whose Unicode
+//     successor is unrepresentable, like 'ÿ' on LATIN1 or 'Ž' on WIN1252) match
+//     accurately AND unrepresentable prefixes (like emoji '/😀/' on LATIN1 or
+//     WIN1252) return 0 rows cleanly with zero encoding error.
 func TestNamePrefixNonUTF8ServerEncoding_Postgres(t *testing.T) {
 	adminDB, adminDSN := pgContainer.CreateTestDBWithDSN(t)
 
@@ -1771,6 +1774,10 @@ func TestNamePrefixNonUTF8ServerEncoding_Postgres(t *testing.T) {
 		t.Fatal("default UTF8 PostgreSQL DB reported PostgresSupportsBinaryUTF8Prefix = false, want true")
 	}
 
+	type extraPrefixCheck struct {
+		prefix string
+		want   []string
+	}
 	cases := []struct {
 		name              string
 		encoding          string
@@ -1778,24 +1785,35 @@ func TestNamePrefixNonUTF8ServerEncoding_Postgres(t *testing.T) {
 		seed              []string
 		prefix            string
 		want              []string
+		extraChecks       []extraPrefixCheck
 		wantOctetLenFirst int
 	}{
 		{
-			name:              "WIN1252_no_false_match_between_0x8E_and_0x9E",
-			encoding:          "WIN1252",
-			clientEncoding:    "UTF8",
-			seed:              []string{"Žfoo", "“bar", "žbaz", "Zfoo"},
-			prefix:            "Ž",
-			want:              []string{"Žfoo"},
+			name:           "WIN1252_no_false_match_between_0x8E_and_0x9E",
+			encoding:       "WIN1252",
+			clientEncoding: "UTF8",
+			seed:           []string{"Žfoo", "“bar", "žbaz", "Zfoo", "/€/price.jpg", "/café/menu.jpg"},
+			prefix:         "Ž",
+			want:           []string{"Žfoo"},
+			extraChecks: []extraPrefixCheck{
+				{prefix: "/😀/", want: nil}, // unrepresentable in WIN1252 -> 0 rows, no error
+				{prefix: "/€/", want: []string{"/€/price.jpg"}},
+				{prefix: "/café/", want: []string{"/café/menu.jpg"}},
+			},
 			wantOctetLenFirst: 4, // 0x8E + "foo"
 		},
 		{
-			name:              "LATIN1_no_encoding_error_on_0xFF_successor",
-			encoding:          "LATIN1",
-			clientEncoding:    "UTF8",
-			seed:              []string{"ÿfoo", "zfoo", "ýfoo", "þfoo"},
-			prefix:            "ÿ",
-			want:              []string{"ÿfoo"},
+			name:           "LATIN1_no_encoding_error_on_0xFF_successor",
+			encoding:       "LATIN1",
+			clientEncoding: "UTF8",
+			seed:           []string{"ÿfoo", "zfoo", "ýfoo", "þfoo", "/ÿ/item.jpg", "/café/menu.jpg"},
+			prefix:         "ÿ",
+			want:           []string{"ÿfoo"},
+			extraChecks: []extraPrefixCheck{
+				{prefix: "/😀/", want: nil}, // unrepresentable in LATIN1 -> 0 rows, no error
+				{prefix: "/ÿ", want: []string{"/ÿ/item.jpg"}},
+				{prefix: "/café/", want: []string{"/café/menu.jpg"}},
+			},
 			wantOctetLenFirst: 4, // 0xFF + "foo"
 		},
 		{
@@ -1874,6 +1892,35 @@ func TestNamePrefixNonUTF8ServerEncoding_Postgres(t *testing.T) {
 			}
 			if err := models.EnsureResourceListIndexes(encDB); err != nil {
 				t.Fatalf("EnsureResourceListIndexes on %s db: %v", tc.encoding, err)
+			}
+
+			// R11-12: Non-UTF-8 PostgreSQL databases must create the
+			// chronological/adjacent indexes and SKIP the unused dedicated
+			// prefix indexes.
+			var pgIndexNames []string
+			if err := encDB.Raw(`SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE i.indrelid = 'resources'::regclass`).Scan(&pgIndexNames).Error; err != nil {
+				t.Fatalf("[%s] list resources indexes: %v", tc.encoding, err)
+			}
+			havePGIdx := make(map[string]bool, len(pgIndexNames))
+			for _, name := range pgIndexNames {
+				havePGIdx[name] = true
+			}
+			for _, wantIdx := range []string{
+				"idx_resources_owner_created_id",
+				"idx_resources_adjacent_created",
+				"idx_resources_created_at_id",
+			} {
+				if !havePGIdx[wantIdx] {
+					t.Errorf("[%s] expected %s to be created; got %v", tc.encoding, wantIdx, pgIndexNames)
+				}
+			}
+			for _, skipIdx := range []string{
+				"idx_resources_name_prefix",
+				"idx_resources_owner_name_prefix",
+			} {
+				if havePGIdx[skipIdx] {
+					t.Errorf("[%s] expected unused prefix index %s to be skipped on non-UTF-8 Postgres; got %v", tc.encoding, skipIdx, pgIndexNames)
+				}
 			}
 
 			for i, name := range tc.seed {
@@ -1963,6 +2010,31 @@ func TestNamePrefixNonUTF8ServerEncoding_Postgres(t *testing.T) {
 			}
 			if cnt != int64(len(tc.want)) {
 				t.Fatalf("[%s] GetResourceCount(%q) = %d, want %d", tc.encoding, tc.prefix, cnt, len(tc.want))
+			}
+
+			// R11-10: Verify unrepresentable emoji prefixes return 0 rows with
+			// zero encoding error, and additional representable prefixes match
+			// accurately for both GetResources and GetResourceCount.
+			for _, extra := range tc.extraChecks {
+				gotExtra, err := encCtx.GetResources(0, 50, &query_models.ResourceSearchQuery{NamePrefix: extra.prefix})
+				if err != nil {
+					t.Fatalf("[%s] GetResources(%q): %v", tc.encoding, extra.prefix, err)
+				}
+				var gotExtraNames []string
+				for _, r := range gotExtra {
+					gotExtraNames = append(gotExtraNames, r.Name)
+				}
+				slices.Sort(gotExtraNames)
+				if !slices.Equal(gotExtraNames, extra.want) {
+					t.Fatalf("[%s] GetResources(%q) = %v, want %v", tc.encoding, extra.prefix, gotExtraNames, extra.want)
+				}
+				cntExtra, err := encCtx.GetResourceCount(&query_models.ResourceSearchQuery{NamePrefix: extra.prefix})
+				if err != nil {
+					t.Fatalf("[%s] GetResourceCount(%q): %v", tc.encoding, extra.prefix, err)
+				}
+				if cntExtra != int64(len(extra.want)) {
+					t.Fatalf("[%s] GetResourceCount(%q) = %d, want %d", tc.encoding, extra.prefix, cntExtra, len(extra.want))
+				}
 			}
 		})
 	}
@@ -2332,22 +2404,87 @@ func explainProductionCountQuery(t *testing.T, conn *gorm.DB, pinnedCtx *Mahreso
 	return strings.Join(planLines, "\n")
 }
 
-// R10-8: PostgreSQL maintains composite idx_resources_owner_name_prefix on
-// (owner_id, name COLLATE pg_catalog."C") so selective owner + NamePrefix
-// intersections (e.g. Owner A with 20k /other/ rows and Owner B with 20k /foo/
-// rows queried for OwnerId=A & NamePrefix=/foo/) seek one B-tree range instead
-// of intersecting two huge sets, for both GetResources and GetResourceCount
-// under auto and force_generic_plan.
+// R10-8 & R11-1: PostgreSQL maintains composite idx_resources_owner_name_prefix
+// on (owner_id, left(name, 256) COLLATE pg_catalog."C") so:
+//   - Long names near PostgreSQL's single-column B-tree v4 limit (e.g. a
+//     2,692-byte incompressible ASCII path or 300-rune 4-byte emoji path with a
+//     non-null owner_id) never fail index creation or inserts.
+//   - Selective owner + NamePrefix intersections (e.g. Owner A with 20k /other/
+//     rows and Owner B with 20k /foo/ rows queried for OwnerId=A &
+//     NamePrefix=/foo/) seek one composite B-tree range instead of intersecting
+//     two huge sets, for both GetResources and GetResourceCount under auto and
+//     force_generic_plan.
+//   - Prefixes longer than 256 runes seek on left(name, 256) COLLATE "C" = ?
+//     and apply exact full-name residual filtering.
 func TestOwnerNamePrefixIndexAndSkewPlan_Postgres(t *testing.T) {
 	ctx := newMassEditPGContext(t)
 	db := ctx.db
 
+	// R11-1: Generate deterministic incompressible 2,692-byte ASCII names (each
+	// character varied via LCG across printable non-slash/slash path chars so
+	// PostgreSQL TOAST cannot shrink them) plus 300-rune 4-byte emoji paths.
+	incompressibleASCIIPath := func(seed uint64, targetBytes int) string {
+		const alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_"
+		var b strings.Builder
+		b.Grow(targetBytes)
+		b.WriteByte('/')
+		state := seed
+		for b.Len() < targetBytes {
+			if b.Len()%32 == 0 && b.Len() < targetBytes-1 {
+				b.WriteByte('/')
+				continue
+			}
+			state = state*6364136223846793005 + 1442695040888963407
+			b.WriteByte(alphabet[(state>>32)%uint64(len(alphabet))])
+		}
+		return b.String()
+	}
+
+	longOwner := &models.Group{Name: "r11-1-long-name-owner"}
+	if err := db.Create(longOwner).Error; err != nil {
+		t.Fatalf("create longOwner: %v", err)
+	}
+
+	// Insert long names with non-null owner_id BEFORE EnsureResourceListIndexes
+	// (testing upgrade/migration on existing long rows).
+	preASCII := incompressibleASCIIPath(101, 2692)
+	if len(preASCII) != 2692 {
+		t.Fatalf("preASCII len = %d, want 2692", len(preASCII))
+	}
+	preEmoji := "/" + strings.Repeat("😀", 300) + "/pre.jpg"
+	for i, name := range []string{preASCII, preEmoji} {
+		r := &models.Resource{
+			Name:               name,
+			OwnerId:            &longOwner.ID,
+			ResourceCategoryId: 1,
+			Hash:               fmt.Sprintf("r11-1-pre-%d", i),
+		}
+		if err := db.Create(r).Error; err != nil {
+			t.Fatalf("pre-index insert len=%d failed: %v", len(name), err)
+		}
+	}
+
 	if err := models.EnsureResourceListIndexes(db); err != nil {
-		t.Fatalf("EnsureResourceListIndexes pass 1: %v", err)
+		t.Fatalf("EnsureResourceListIndexes pass 1 (with pre-existing 2692-byte & 300-emoji names): %v", err)
 	}
 	def, coll, keyCols, filenode1 := inspectPostgresIndexInfo(t, db, "idx_resources_owner_name_prefix")
-	if !strings.Contains(def, `USING btree (owner_id, name COLLATE "C")`) || coll != ",pg_catalog.C" || keyCols != "owner_id,name" {
+	if !strings.Contains(def, `USING btree (owner_id, "left"(name, 256) COLLATE "C")`) || coll != ",pg_catalog.C" || keyCols != "owner_id," {
 		t.Fatalf("idx_resources_owner_name_prefix mismatch: def=%q coll=%q keyCols=%q", def, coll, keyCols)
+	}
+
+	// Insert long names AFTER EnsureResourceListIndexes (testing live inserts).
+	postASCII := incompressibleASCIIPath(202, 2692)
+	postEmoji := "/" + strings.Repeat("🎉", 300) + "/post.jpg"
+	for i, name := range []string{postASCII, postEmoji} {
+		r := &models.Resource{
+			Name:               name,
+			OwnerId:            &longOwner.ID,
+			ResourceCategoryId: 1,
+			Hash:               fmt.Sprintf("r11-1-post-%d", i),
+		}
+		if err := db.Create(r).Error; err != nil {
+			t.Fatalf("post-index insert len=%d failed: %v", len(name), err)
+		}
 	}
 
 	// Idempotent second pass does not rebuild idx_resources_owner_name_prefix.
@@ -2359,11 +2496,15 @@ func TestOwnerNamePrefixIndexAndSkewPlan_Postgres(t *testing.T) {
 		t.Fatalf("idempotent pass rebuilt idx_resources_owner_name_prefix (relfilenode %d -> %d)", filenode1, filenode2)
 	}
 
-	// Repair pass replaces wrong-collation (owner_id, name) and legacy
-	// text_pattern_ops variants.
+	// Repair pass replaces wrong-collation (owner_id, left(name, 256)),
+	// wrong-length (owner_id, left(name, 128) COLLATE "C"), and older
+	// full-column variants (tested after temporarily removing the 2,692-byte
+	// rows so PG allows creating the legacy full-column index for the repair
+	// check).
 	for _, wrong := range []string{
-		"CREATE INDEX idx_resources_owner_name_prefix ON resources (owner_id, name)",
-		"CREATE INDEX idx_resources_owner_name_prefix ON resources (owner_id, name text_pattern_ops)",
+		"CREATE INDEX idx_resources_owner_name_prefix ON resources (owner_id, left(name, 256))",
+		`CREATE INDEX idx_resources_owner_name_prefix ON resources (owner_id, left(name, 128) COLLATE "C")`,
+		"CREATE INDEX idx_resources_owner_name_prefix ON resources (owner_id, left(name, 256) text_pattern_ops)",
 	} {
 		if err := db.Exec("DROP INDEX idx_resources_owner_name_prefix").Error; err != nil {
 			t.Fatalf("drop index: %v", err)
@@ -2375,9 +2516,105 @@ func TestOwnerNamePrefixIndexAndSkewPlan_Postgres(t *testing.T) {
 			t.Fatalf("repair pass after %q: %v", wrong, err)
 		}
 		def, coll, keyCols, _ = inspectPostgresIndexInfo(t, db, "idx_resources_owner_name_prefix")
-		if !strings.Contains(def, `USING btree (owner_id, name COLLATE "C")`) || coll != ",pg_catalog.C" || keyCols != "owner_id,name" {
+		if !strings.Contains(def, `USING btree (owner_id, "left"(name, 256) COLLATE "C")`) || coll != ",pg_catalog.C" || keyCols != "owner_id," {
 			t.Fatalf("repaired idx_resources_owner_name_prefix after %q: def=%q coll=%q keyCols=%q", wrong, def, coll, keyCols)
 		}
+	}
+
+	// Verify upgrading from an older full-column `(owner_id, name COLLATE "C")`
+	// index on a separate table/clean state repairs it to `left(name, 256)`.
+	t.Run("repairs_legacy_full_column_owner_name_index", func(t *testing.T) {
+		legacyCtx := newMassEditPGContext(t)
+		legacyDB := legacyCtx.db
+		for _, stmt := range []string{
+			`DROP INDEX IF EXISTS idx_resources_owner_name_prefix`,
+			`CREATE INDEX idx_resources_owner_name_prefix ON resources (owner_id, name COLLATE pg_catalog."C")`,
+		} {
+			if err := legacyDB.Exec(stmt).Error; err != nil {
+				t.Fatalf("setup legacy index %q: %v", stmt, err)
+			}
+		}
+		_, _, legacyCols, legacyNode := inspectPostgresIndexInfo(t, legacyDB, "idx_resources_owner_name_prefix")
+		if legacyCols != "owner_id,name" {
+			t.Fatalf("expected legacy keyCols=owner_id,name, got %q", legacyCols)
+		}
+		if err := models.EnsureResourceListIndexes(legacyDB); err != nil {
+			t.Fatalf("repair legacy index: %v", err)
+		}
+		rDef, rColl, rCols, rNode := inspectPostgresIndexInfo(t, legacyDB, "idx_resources_owner_name_prefix")
+		if !strings.Contains(rDef, `USING btree (owner_id, "left"(name, 256) COLLATE "C")`) || rColl != ",pg_catalog.C" || rCols != "owner_id," || rNode == legacyNode {
+			t.Fatalf("failed to repair legacy full-column index: def=%q coll=%q cols=%q node %d->%d", rDef, rColl, rCols, legacyNode, rNode)
+		}
+	})
+
+	// Exact >256-rune prefix filtering with shared 260-rune head.
+	shared260 := "/" + strings.Repeat("a", 259)
+	longMatchA := &models.Resource{
+		Name:               shared260 + "/alpha/file.jpg",
+		OwnerId:            &longOwner.ID,
+		ResourceCategoryId: 1,
+		Hash:               "r11-1-long-alpha",
+	}
+	longMatchB := &models.Resource{
+		Name:               shared260 + "/beta/file.jpg",
+		OwnerId:            &longOwner.ID,
+		ResourceCategoryId: 1,
+		Hash:               "r11-1-long-beta",
+	}
+	for _, r := range []*models.Resource{longMatchA, longMatchB} {
+		if err := db.Create(r).Error; err != nil {
+			t.Fatalf("seed >256-rune row %q: %v", r.Name, err)
+		}
+	}
+	gotAlpha, err := ctx.GetResources(0, 50, &query_models.ResourceSearchQuery{
+		OwnerId:    longOwner.ID,
+		NamePrefix: shared260 + "/alpha/",
+	})
+	if err != nil {
+		t.Fatalf(">256-rune GetResources(alpha): %v", err)
+	}
+	if len(gotAlpha) != 1 || gotAlpha[0].ID != longMatchA.ID {
+		t.Fatalf(">256-rune GetResources(alpha) = %+v, want only [%d]", gotAlpha, longMatchA.ID)
+	}
+	cntAlpha, err := ctx.GetResourceCount(&query_models.ResourceSearchQuery{
+		OwnerId:    longOwner.ID,
+		NamePrefix: shared260 + "/alpha/",
+	})
+	if err != nil {
+		t.Fatalf(">256-rune GetResourceCount(alpha): %v", err)
+	}
+	if cntAlpha != 1 {
+		t.Fatalf(">256-rune GetResourceCount(alpha) = %d, want 1", cntAlpha)
+	}
+	gotGamma, err := ctx.GetResources(0, 50, &query_models.ResourceSearchQuery{
+		OwnerId:    longOwner.ID,
+		NamePrefix: shared260 + "/gamma/",
+	})
+	if err != nil {
+		t.Fatalf(">256-rune GetResources(gamma): %v", err)
+	}
+	if len(gotGamma) != 0 {
+		t.Fatalf(">256-rune GetResources(gamma) returned %d rows, want 0", len(gotGamma))
+	}
+	gotPreASCII, err := ctx.GetResources(0, 50, &query_models.ResourceSearchQuery{
+		OwnerId:    longOwner.ID,
+		NamePrefix: preASCII[:400],
+	})
+	if err != nil {
+		t.Fatalf("400-char prefix on 2692-byte ASCII name: %v", err)
+	}
+	if len(gotPreASCII) != 1 || gotPreASCII[0].Name != preASCII {
+		t.Fatalf("400-char prefix returned %d rows, want exact 2692-byte preASCII match", len(gotPreASCII))
+	}
+	gotPreEmoji, err := ctx.GetResources(0, 50, &query_models.ResourceSearchQuery{
+		OwnerId:    longOwner.ID,
+		NamePrefix: "/" + strings.Repeat("😀", 280),
+	})
+	if err != nil {
+		t.Fatalf("281-rune emoji prefix: %v", err)
+	}
+	if len(gotPreEmoji) != 1 || gotPreEmoji[0].Name != preEmoji {
+		t.Fatalf("281-rune emoji prefix returned %d rows, want exact preEmoji match", len(gotPreEmoji))
 	}
 
 	// Skew benchmark/EXPLAIN: interleave Owner A (20,000 /other/ rows),
@@ -2503,4 +2740,144 @@ func TestOwnerNamePrefixIndexAndSkewPlan_Postgres(t *testing.T) {
 		t.Fatalf("ANALYZE after rare matches: %v", err)
 	}
 	verifyPlans(t, "small_subset", 5)
+}
+
+// R11-11: Unowned-resource searches (ShowWithoutOwner=true) push
+// `owner_id IS NULL` into PostgreSQL's chronological recent_window probe so
+// skewed libraries where recent uploads are owned seek
+// idx_resources_owner_created_id for unowned rows directly without scanning
+// owned rows (with slow_page never executed), under both auto and
+// force_generic_plan.
+func TestNamePrefixShowWithoutOwnerRecentWindow_Postgres(t *testing.T) {
+	ctx := newMassEditPGContext(t)
+	db := ctx.db
+	if err := models.EnsureResourceListIndexes(db); err != nil {
+		t.Fatalf("EnsureResourceListIndexes: %v", err)
+	}
+
+	const newerOwnerCount = 500
+	if err := db.Exec(`
+		INSERT INTO groups (name, created_at, updated_at)
+		SELECT 'r11-11-pg-owner-' || lpad(g::text, 3, '0'), now(), now()
+		FROM generate_series(1, ?) g`, newerOwnerCount).Error; err != nil {
+		t.Fatalf("create newer owners: %v", err)
+	}
+	var newerOwnerIDs []uint
+	if err := db.Raw(`SELECT id FROM groups ORDER BY id`).Scan(&newerOwnerIDs).Error; err != nil {
+		t.Fatalf("load newer owner ids: %v", err)
+	}
+	if len(newerOwnerIDs) < newerOwnerCount {
+		t.Fatalf("newerOwnerIDs len = %d, want >= %d", len(newerOwnerIDs), newerOwnerCount)
+	}
+	idList := make([]string, newerOwnerCount)
+	for i := 0; i < newerOwnerCount; i++ {
+		idList[i] = strconv.FormatUint(uint64(newerOwnerIDs[i]), 10)
+	}
+
+	// Seed 5,000 historical unowned rows (exceeding recentWindow=2000, 5 years
+	// ago) + 50,000 newer owned rows so BOTH auto and force_generic_plan choose
+	// Index Scan Backward using idx_resources_owner_created_id stopping after
+	// 50 rows with zero sort and zero scan of owned rows.
+	for _, stmt := range []string{
+		`INSERT INTO resources (name, owner_id, resource_category_id, created_at, updated_at, hash)
+		 SELECT '/unowned/item-' || lpad(g::text, 4, '0') || '.jpg',
+		        NULL,
+		        1,
+		        now() - interval '5 years' + (g || ' seconds')::interval,
+		        now(),
+		        'r11-11-unowned-' || g
+		 FROM generate_series(1, 5000) g`,
+		fmt.Sprintf(`INSERT INTO resources (name, owner_id, resource_category_id, created_at, updated_at, hash)
+		 SELECT '/owned/item-' || lpad(g::text, 5, '0') || '.jpg',
+		        (ARRAY[%s])[1 + ((g - 1) %% %d)],
+		        1,
+		        now() - ((50001 - g) || ' seconds')::interval,
+		        now(),
+		        'r11-11-owned-' || g
+		 FROM generate_series(1, 50000) g`, strings.Join(idList, ","), newerOwnerCount),
+		`VACUUM ANALYZE resources`,
+	} {
+		if err := db.Exec(stmt).Error; err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+
+	qUnowned := &query_models.ResourceSearchQuery{
+		NamePrefix:       "/",
+		ShowWithoutOwner: true,
+	}
+
+	for _, mode := range []string{"auto", "force_generic_plan"} {
+		t.Run("plan_cache_mode="+mode, func(t *testing.T) {
+			err := db.Connection(func(conn *gorm.DB) error {
+				conn = conn.Session(&gorm.Session{})
+				if err := conn.Exec("SET plan_cache_mode = " + mode).Error; err != nil {
+					return err
+				}
+				defer conn.Exec("RESET plan_cache_mode")
+
+				pinned := *ctx
+				pinned.db = conn
+
+				got, err := pinned.GetResources(0, 50, qUnowned)
+				if err != nil {
+					t.Fatalf("GetResources: %v", err)
+				}
+				if len(got) != 50 {
+					t.Fatalf("GetResources returned %d rows, want 50", len(got))
+				}
+				if got[0].Name != "/unowned/item-5000.jpg" || got[49].Name != "/unowned/item-4951.jpg" {
+					t.Fatalf("unexpected rows: first=%q last=%q", got[0].Name, got[49].Name)
+				}
+				for _, r := range got {
+					if r.OwnerId != nil {
+						t.Fatalf("leaked owned row: %+v", r)
+					}
+				}
+
+				plan := explainProductionListQuery(t, conn, &pinned, "np_r1111_unowned_"+mode, 0, 50, qUnowned)
+				t.Logf("[R11-11 %s] EXPLAIN ANALYZE:\n%s", mode, plan)
+				if !strings.Contains(plan, "Index Scan Backward using idx_resources_owner_created_id") &&
+					!strings.Contains(plan, "Index Only Scan Backward using idx_resources_owner_created_id") {
+					t.Errorf("expected recent_hits to use Backward scan on idx_resources_owner_created_id for owner_id IS NULL:\n%s", plan)
+				}
+				if removed := totalRowsRemovedByFilter(plan); removed != 0 {
+					t.Errorf("expected 0 rows removed by filter (should not scan owned rows), got %d:\n%s", removed, plan)
+				}
+				if !strings.Contains(plan, "(never executed)") {
+					t.Errorf("expected slow_page to be skipped (never executed):\n%s", plan)
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatalf("connection block: %v", err)
+			}
+		})
+	}
+
+	// Contradictory combinations return 0 rows cleanly.
+	gotConflict, err := ctx.GetResources(0, 50, &query_models.ResourceSearchQuery{
+		NamePrefix:       "/",
+		OwnerId:          newerOwnerIDs[0],
+		ShowWithoutOwner: true,
+	})
+	if err != nil {
+		t.Fatalf("OwnerId+ShowWithoutOwner: %v", err)
+	}
+	if len(gotConflict) != 0 {
+		t.Fatalf("OwnerId+ShowWithoutOwner returned %d rows, want 0", len(gotConflict))
+	}
+
+	scoped := ctx.WithPrincipal(&auth.Principal{
+		UserID:       88,
+		Role:         models.RoleUser,
+		ScopeGroupID: &newerOwnerIDs[0],
+	})
+	gotScoped, err := scoped.GetResources(0, 50, qUnowned)
+	if err != nil {
+		t.Fatalf("scoped ShowWithoutOwner: %v", err)
+	}
+	if len(gotScoped) != 0 {
+		t.Fatalf("scoped ShowWithoutOwner returned %d rows, want 0", len(gotScoped))
+	}
 }

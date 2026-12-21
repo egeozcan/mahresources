@@ -8,7 +8,7 @@ import {
 
 const TIMELINE_API_PARAMS = ['granularity', 'anchor', 'columns'];
 const DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
-const RFC3339_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:[.,](\d{1,9}))?(Z|([+-])(\d{2}):(\d{2}))$/;
+const RFC3339_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:[.,](\d+))?(Z|([+-])(\d{2}):(\d{2}))$/;
 
 function getParamsCaseInsensitive(params, targetName) {
     const lower = targetName.toLowerCase();
@@ -26,7 +26,7 @@ function getParamsCaseInsensitive(params, targetName) {
 // Both bare dates (YYYY-MM-DD) and RFC 3339 instants represent UTC instants
 // (a bare date is midnight 00:00:00Z of that day; ApplyDateRange compares
 // bare dates lexically / as midnight UTC with >= for After and <= for Before).
-function parseDateBound(raw) {
+export function parseDateBound(raw) {
     if (typeof raw !== 'string' || raw === '') return null;
 
     const dateMatch = DATE_ONLY_RE.exec(raw);
@@ -80,7 +80,7 @@ function parseDateBound(raw) {
         ) {
             return null;
         }
-        const paddedFrac = frac.padEnd(9, '0');
+        const paddedFrac = frac.slice(0, 9).padEnd(9, '0');
         const msFrac = Number(paddedFrac.slice(0, 3));
         const subMsNanos = Number(paddedFrac.slice(3, 9));
         let offsetMs = 0;
@@ -94,18 +94,21 @@ function parseDateBound(raw) {
     return null;
 }
 
-function compareDateBounds(a, b) {
+export function compareDateBounds(a, b) {
     if (a.ms !== b.ms) return a.ms < b.ms ? -1 : 1;
     if (a.subMsNanos !== b.subMsNanos) return a.subMsNanos < b.subMsNanos ? -1 : 1;
     return 0;
 }
 
-function intersectAfterBound(bucketStart, existingValues) {
+export function intersectAfterBound(bucketStart, existingValues) {
     let best = parseDateBound(bucketStart);
     if (!best) return bucketStart;
     for (const raw of existingValues) {
+        if (raw === '') continue;
         const parsed = parseDateBound(raw);
-        if (!parsed) continue;
+        // Fail closed: if the server accepted a non-empty bound the client
+        // cannot parse, preserve it rather than silently widening to the bucket.
+        if (!parsed) return raw;
         const cmp = compareDateBounds(parsed, best);
         if (cmp > 0 || (cmp === 0 && parsed.isInstant && !best.isInstant)) {
             best = parsed;
@@ -114,12 +117,15 @@ function intersectAfterBound(bucketStart, existingValues) {
     return best.raw;
 }
 
-function intersectBeforeBound(bucketEnd, existingValues) {
+export function intersectBeforeBound(bucketEnd, existingValues) {
     let best = parseDateBound(bucketEnd);
     if (!best) return bucketEnd;
     for (const raw of existingValues) {
+        if (raw === '') continue;
         const parsed = parseDateBound(raw);
-        if (!parsed) continue;
+        // Fail closed: if the server accepted a non-empty bound the client
+        // cannot parse, preserve it rather than silently widening to the bucket.
+        if (!parsed) return raw;
         const cmp = compareDateBounds(parsed, best);
         if (cmp < 0) {
             best = parsed;

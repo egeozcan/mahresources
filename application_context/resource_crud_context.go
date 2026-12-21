@@ -431,9 +431,12 @@ func (ctx *MahresourcesContext) buildPostgresNamePrefixPageQuery(offset, resLimi
 
 	useRecentWindow := effectiveOffset <= math.MaxInt-resLimit && effectiveOffset+resLimit <= namePrefixMaxRecentWindow
 	directOwnerFilter := query.OwnerId != 0 && !query.IncludeSubgroups
-	if sf != nil && (len(sf.allowed) == 0 || (directOwnerFilter && !sf.containsGroup(query.OwnerId))) {
-		// Deny-all scoped principal or requested owner outside the principal's
-		// subtree: skip recent_window and let fallbackSub short-circuit.
+	if (sf != nil && (len(sf.allowed) == 0 || query.ShowWithoutOwner || (directOwnerFilter && !sf.containsGroup(query.OwnerId)))) ||
+		(query.OwnerId != 0 && query.ShowWithoutOwner) {
+		// Contradictory owner filters (owner_id = ? / IN (...) combined with
+		// owner_id IS NULL), deny-all scoped principal, or requested owner
+		// outside the principal's subtree: skip recent_window and let
+		// fallbackSub short-circuit.
 		useRecentWindow = false
 	}
 	if useRecentWindow {
@@ -473,10 +476,11 @@ func (ctx *MahresourcesContext) buildPostgresNamePrefixPageQuery(offset, resLimi
 	need := effectiveOffset + resLimit
 	recentWindow := namePrefixRecentWindow(need)
 
-	// Push a single-owner restriction into the chronological recent_window
-	// subquery so PostgreSQL can seek idx_resources_owner_created_id for a
-	// historical owner (including tied created_at timestamps) instead of
-	// scanning newer rows from other owners. When directOwnerFilter already
+	// Push a single-owner (or unowned owner_id IS NULL) restriction into the
+	// chronological recent_window subquery so PostgreSQL can seek
+	// idx_resources_owner_created_id for a historical owner or unowned slice
+	// (including tied created_at timestamps) instead of scanning newer rows
+	// from other owners. When directOwnerFilter or ShowWithoutOwner already
 	// enforces owner_id inside the inner subquery, omit the duplicate outer
 	// owner_id predicate so PostgreSQL does not square owner_id selectivity
 	// across the LIMIT boundary; full applyFilters (including scopeReadCallback
@@ -485,6 +489,7 @@ func (ctx *MahresourcesContext) buildPostgresNamePrefixPageQuery(offset, resLimi
 	recentBase := ctx.db.Session(&gorm.Session{NewDB: true}).
 		Model(&models.Resource{})
 	recentQuery := query
+	recentOrder := "resources.created_at DESC, resources.id DESC"
 	switch {
 	case directOwnerFilter:
 		recentBase = recentBase.Table(
@@ -499,6 +504,23 @@ func (ctx *MahresourcesContext) buildPostgresNamePrefixPageQuery(offset, resLimi
 			"(SELECT resources.* FROM resources WHERE owner_id = ? ORDER BY created_at DESC, id DESC LIMIT ?) AS resources",
 			sf.allowed[0], recentWindow,
 		)
+	case sf == nil && query.OwnerId == 0 && query.ShowWithoutOwner:
+		// PostgreSQL does not derive an EquivalenceClass constant from
+		// `owner_id IS NULL`, so `ORDER BY created_at DESC, id DESC` alone does
+		// not match the backward pathkey of idx_resources_owner_created_id
+		// (owner_id, created_at, id). Prefixing `owner_id DESC NULLS FIRST` on
+		// both the inner window and outer recentHitsSub leaves the row order
+		// identical (all rows have owner_id IS NULL) while matching the index's
+		// exact backward order with zero sort, early stop at `need`, and zero
+		// scan of owned rows.
+		recentBase = recentBase.Table(
+			"(SELECT resources.* FROM resources WHERE owner_id IS NULL ORDER BY owner_id DESC NULLS FIRST, created_at DESC, id DESC LIMIT ?) AS resources",
+			recentWindow,
+		)
+		recentOrder = "resources.owner_id DESC NULLS FIRST, resources.created_at DESC, resources.id DESC"
+		qCopy := *query
+		qCopy.ShowWithoutOwner = false
+		recentQuery = &qCopy
 	default:
 		recentBase = recentBase.Table(
 			"(SELECT resources.* FROM resources ORDER BY created_at DESC, id DESC LIMIT ?) AS resources",
@@ -513,7 +535,7 @@ func (ctx *MahresourcesContext) buildPostgresNamePrefixPageQuery(offset, resLimi
 		return nil, err
 	}
 	recentHitsSub = recentHitsSub.
-		Order("resources.created_at DESC, resources.id DESC").
+		Order(recentOrder).
 		Limit(need)
 
 	dualArgs := append(append([]any(nil), requestedIDsArgs...),
@@ -662,9 +684,12 @@ func (ctx *MahresourcesContext) buildSQLiteNamePrefixPageQuery(offset, resLimit 
 
 	useRecentWindow := effectiveOffset <= math.MaxInt-resLimit && effectiveOffset+resLimit <= namePrefixMaxRecentWindow
 	directOwnerFilter := query.OwnerId != 0 && !query.IncludeSubgroups
-	if sf != nil && (len(sf.allowed) == 0 || (directOwnerFilter && !sf.containsGroup(query.OwnerId))) {
-		// Deny-all scoped principal or requested owner outside the principal's
-		// subtree: skip recent_window and let fallback_ids short-circuit.
+	if (sf != nil && (len(sf.allowed) == 0 || query.ShowWithoutOwner || (directOwnerFilter && !sf.containsGroup(query.OwnerId)))) ||
+		(query.OwnerId != 0 && query.ShowWithoutOwner) {
+		// Contradictory owner filters (owner_id = ? / IN (...) combined with
+		// owner_id IS NULL), deny-all scoped principal, or requested owner
+		// outside the principal's subtree: skip recent_window and let
+		// fallback_ids short-circuit.
 		useRecentWindow = false
 	}
 	if useRecentWindow {
@@ -716,6 +741,9 @@ func (ctx *MahresourcesContext) buildSQLiteNamePrefixPageQuery(offset, resLimit 
 	case query.OwnerId == 0 && sf != nil && len(sf.allowed) == 1:
 		recentWindowSQL = "SELECT id AS rw_id FROM resources WHERE owner_id = ? ORDER BY created_at DESC, id DESC LIMIT ?"
 		rawArgs = append(rawArgs, sf.allowed[0], recentWindow)
+	case sf == nil && query.OwnerId == 0 && query.ShowWithoutOwner:
+		recentWindowSQL = "SELECT id AS rw_id FROM resources WHERE owner_id IS NULL ORDER BY created_at DESC, id DESC LIMIT ?"
+		rawArgs = append(rawArgs, recentWindow)
 	default:
 		recentWindowSQL = "SELECT id AS rw_id FROM resources ORDER BY created_at DESC, id DESC LIMIT ?"
 		rawArgs = append(rawArgs, recentWindow)

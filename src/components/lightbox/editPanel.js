@@ -793,39 +793,27 @@ export const editPanelMethods = {
     this._onExternalNameSaved = null;
   },
 
-  handleExternalNameSaved(event) {
-    if (!event) return;
-    this._handledExternalNameEvents ??= new WeakSet();
-    if (this._handledExternalNameEvents.has(event)) return;
-    this._handledExternalNameEvents.add(event);
+  _applyCommittedResourceName(resourceId, newName, seq, { previousName, applyToLiveState = true } = {}) {
+    const entityId = resourceId != null && resourceId !== '' ? String(resourceId) : '';
+    if (!entityId) return false;
 
-    const detail = event.detail || {};
-    const field = typeof detail.field === 'string' ? detail.field.toLowerCase() : '';
-    const entityType = detail.entityType ? String(detail.entityType).toLowerCase() : '';
-    if (field !== 'name' || entityType !== 'resource' || detail.source === 'lightbox') return;
-    if (typeof detail.value !== 'string') return;
-    const entityId = detail.entityId != null && detail.entityId !== '' ? String(detail.entityId) : '';
-    if (!entityId) return;
-
-    // Never let an external rename overwrite a pending/in-flight lightbox name write.
-    if ((this._pendingNameWrites?.get(entityId) ?? 0) > 0) return;
-
-    // Ignore older/stale external events if this store has already committed or applied a newer seq.
+    // Ignore older/stale events if this store has already committed or applied a newer seq.
     const lastSeq = this._committedNameSeqById?.get(entityId) ?? 0;
-    if (typeof detail.seq === 'number' && detail.seq <= lastSeq) return;
-    if (typeof detail.seq === 'number') {
+    if (typeof seq === 'number' && seq <= lastSeq) return false;
+    if (typeof seq === 'number') {
       this._committedNameSeqById ??= new Map();
-      this._committedNameSeqById.set(entityId, detail.seq);
+      this._committedNameSeqById.set(entityId, seq);
     }
 
-    const newName = detail.value;
-    const previousName = typeof detail.previous === 'string'
-      ? detail.previous
+    const resolvedPreviousName = typeof previousName === 'string'
+      ? previousName
       : (this.resourceDetails && String(this.resourceDetails.ID) === entityId ? this.resourceDetails.Name : undefined);
 
     this._externalNameTick = (this._externalNameTick ?? 0) + 1;
     this._externalNameById ??= new Map();
     this._externalNameById.set(entityId, { name: newName, tick: this._externalNameTick });
+
+    if (!applyToLiveState) return true;
 
     if (Array.isArray(this.items)) {
       for (const item of this.items) {
@@ -871,9 +859,33 @@ export const editPanelMethods = {
     if (String(this.getCurrentItem()?.id) === entityId && typeof document !== 'undefined' && typeof document.getElementById === 'function') {
       const nameInput = document.getElementById('lightbox-edit-name');
       if (nameInput) {
-        this.syncNameInput(nameInput, { previousName });
+        this.syncNameInput(nameInput, { previousName: resolvedPreviousName });
       }
     }
+
+    return true;
+  },
+
+  handleExternalNameSaved(event) {
+    if (!event) return;
+    this._handledExternalNameEvents ??= new WeakSet();
+    if (this._handledExternalNameEvents.has(event)) return;
+    this._handledExternalNameEvents.add(event);
+
+    const detail = event.detail || {};
+    const field = typeof detail.field === 'string' ? detail.field.toLowerCase() : '';
+    const entityType = detail.entityType ? String(detail.entityType).toLowerCase() : '';
+    if (field !== 'name' || entityType !== 'resource' || detail.source === 'lightbox') return;
+    if (typeof detail.value !== 'string') return;
+    const entityId = detail.entityId != null && detail.entityId !== '' ? String(detail.entityId) : '';
+    if (!entityId) return;
+
+    // Never let an external rename overwrite a pending/in-flight lightbox name write.
+    if ((this._pendingNameWrites?.get(entityId) ?? 0) > 0) return;
+
+    this._applyCommittedResourceName(entityId, detail.value, detail.seq, {
+      previousName: detail.previous,
+    });
   },
 
   cancelNameEdit(inputEl) {
@@ -897,6 +909,7 @@ export const editPanelMethods = {
     const cancelled = this._nameEditCancelled;
     const initialValue = this._nameEditInitialValue;
     const initialResourceId = this._nameEditResourceId;
+    const wasDirty = this._nameDraftDirty;
     this._nameEditCancelled = false;
     this._nameEditInitialValue = null;
     this._nameEditResourceId = null;
@@ -916,7 +929,15 @@ export const editPanelMethods = {
 
     const oldName = details.Name;
     if (newName === oldName) return;
-    if (initialValue !== null && initialResourceId === resourceId && String(newName ?? '') === initialValue) {
+    if (wasDirty) {
+      // User explicitly edited the input: compare against the latest authoritative
+      // committed name (normalized for single-line <input>), NOT stale initialValue,
+      // so renaming back to an earlier value A after an intervening external commit B
+      // still submits A.
+      if (String(newName ?? '') === String(oldName ?? '').replace(/[\r\n]/g, '')) {
+        return;
+      }
+    } else if (initialValue !== null && initialResourceId === resourceId && String(newName ?? '') === initialValue) {
       return;
     }
 
@@ -953,18 +974,18 @@ export const editPanelMethods = {
           }
 
           recordCommittedResourceName(resourceId, newName);
-          this._committedNameSeqById ??= new Map();
-          if (mutationSeq > (this._committedNameSeqById.get(idKey) ?? 0)) {
-            this._committedNameSeqById.set(idKey, mutationSeq);
-          }
-          this._externalNameById?.delete(idKey);
-          if (this._latestNameSeqById?.get(resourceId) === seq) {
+          const isLatestWrite = this._latestNameSeqById?.get(resourceId) === seq;
+          if (isLatestWrite) {
             details.Name = newName;
             if (item) {
               item.name = newName;
             }
           }
           this._settleDetailsCache(resourceId, writeGeneration, { ...details });
+          this._applyCommittedResourceName(resourceId, newName, mutationSeq, {
+            previousName,
+            applyToLiveState: isLatestWrite,
+          });
           this._refreshOnClose(session);
           this._clearWriteError('name', resourceId, session, seq);
           if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent !== 'undefined') {
@@ -990,6 +1011,26 @@ export const editPanelMethods = {
             details.Name = revertName;
             if (item) {
               item.name = revertName;
+            }
+            if (Array.isArray(this.items)) {
+              for (const liveItem of this.items) {
+                if (liveItem && String(liveItem.id) === idKey) {
+                  liveItem.name = revertName;
+                }
+              }
+            }
+            if (Array.isArray(this._itemsBeforeStandalone)) {
+              for (const parkedItem of this._itemsBeforeStandalone) {
+                if (parkedItem && String(parkedItem.id) === idKey) {
+                  parkedItem.name = revertName;
+                }
+              }
+            }
+            if (this.resourceDetails && String(this.resourceDetails.ID) === idKey) {
+              this.resourceDetails.Name = revertName;
+              if (typeof this.resourceDetails.name === 'string') {
+                this.resourceDetails.name = revertName;
+              }
             }
           }
           // The cached copy for this resource is now uncertain — drop it so a later view refetches.

@@ -916,4 +916,39 @@ test.describe('Clickable path segments on path-like resource names', () => {
     await copyNameBtn.click();
     expect(await page.evaluate(() => (window as any).__copiedText)).toBe(pathFromLightbox);
   });
+
+  test('MRQL bar preserves untouched lowercase sortBy and cleanly replaces it when ordering changes (R10-3, R11-4)', async ({ page }) => {
+    const startUrl = `/resources?NamePrefix=${encodeURIComponent(`${prefixRoot}/`)}&sortBy=name+desc`;
+    const firstResp = await page.goto(startUrl);
+    expect(firstResp?.status()).toBe(200);
+    await page.waitForLoadState('load');
+
+    const mrqlSubmit = page.locator('.mrql-bar button[type="submit"]');
+    await expect(mrqlSubmit).toBeVisible();
+
+    // 1. Untouched submit must preserve the unrepresented lowercase sortBy parameter.
+    await Promise.all([
+      page.waitForNavigation({ waitUntil: 'load' }),
+      mrqlSubmit.click(),
+    ]);
+    const untouchedParams = new URL(page.url()).searchParams;
+    expect(untouchedParams.get('NamePrefix')).toBe(`${prefixRoot}/`);
+    expect(untouchedParams.get('sortBy')).toBe('name desc');
+    expect(untouchedParams.getAll('SortBy')).toEqual([]);
+
+    // 2. Explicitly typing an ORDER BY in MRQL must replace lowercase sortBy with canonical SortBy and return 200 (not 400).
+    const mrqlInput = page.locator('.mrql-bar input[name="mrql"]');
+    await expect(mrqlInput).toBeVisible();
+    await mrqlInput.fill('ORDER BY created DESC');
+    const [orderedResp] = await Promise.all([
+      page.waitForResponse((res) => res.url().includes('/resources?') && res.request().isNavigationRequest()),
+      mrqlSubmit.click(),
+    ]);
+    await page.waitForLoadState('load');
+    expect(orderedResp.status()).toBe(200);
+    const orderedParams = new URL(page.url()).searchParams;
+    expect(orderedParams.get('NamePrefix')).toBe(`${prefixRoot}/`);
+    expect(orderedParams.getAll('sortBy')).toEqual([]);
+    expect(orderedParams.getAll('SortBy')).toEqual(['created_at desc']);
+  });
 });

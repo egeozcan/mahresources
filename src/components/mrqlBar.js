@@ -1239,7 +1239,11 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
                 for (const value of values) params.append(name, value);
             }
             const sort = parseMRQLSort(this.entity, queryParts.order);
-            if (sort.compatible) {
+            // Exact-case SortBy was already removed with synchronizedFormFields()
+            // above (so clearing an imported ORDER BY removes SortBy). Only
+            // replace case-variant sortBy params when MRQL specifies an explicit
+            // ORDER BY, preserving unrepresented legacy sortBy on untouched submits.
+            if (sort.compatible && sort.values.length > 0) {
                 deleteParamCaseInsensitive(params, 'SortBy');
                 for (const value of sort.values) params.append('SortBy', value);
             }

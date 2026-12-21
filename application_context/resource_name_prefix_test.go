@@ -5,9 +5,12 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	"gorm.io/gorm"
+	"mahresources/auth"
 	"mahresources/models"
 	"mahresources/models/database_scopes"
 	"mahresources/models/query_models"
@@ -132,4 +135,129 @@ func TestGetResourceTimelineCountsLargeIDsAndNamePrefix(t *testing.T) {
 		}
 	}
 	_ = fmt.Sprintf("verified %d buckets in %v", len(byLabel), elapsed)
+}
+
+// R11-11: Unowned-resource searches (ShowWithoutOwner=true) push
+// `owner_id IS NULL` into SQLite's chronological recent_window probe so skewed
+// libraries with thousands of recent owned uploads seek
+// idx_resources_owner_created for unowned rows directly without scanning owned
+// rows, while contradictory owner constraints return 0 rows cleanly.
+func TestNamePrefixShowWithoutOwnerRecentWindowSQLite(t *testing.T) {
+	ctx := newNamePrefixSQLiteContext(t)
+	db := ctx.db
+
+	owner := &models.Group{Name: "r11-11-sqlite-owner"}
+	if err := db.Create(owner).Error; err != nil {
+		t.Fatalf("create owner: %v", err)
+	}
+
+	// Seed 200 historical unowned rows (5 years ago) matching prefix "/".
+	baseOld := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	unownedBatch := make([]models.Resource, 0, 200)
+	for i := 1; i <= 200; i++ {
+		unownedBatch = append(unownedBatch, models.Resource{
+			Name:               fmt.Sprintf("/unowned/item-%03d.jpg", i),
+			ResourceCategoryId: 1,
+			CreatedAt:          baseOld.Add(time.Duration(i) * time.Second),
+			Hash:               fmt.Sprintf("r11-11-unowned-%d", i),
+		})
+	}
+	if err := db.CreateInBatches(&unownedBatch, 100).Error; err != nil {
+		t.Fatalf("seed unowned rows: %v", err)
+	}
+
+	// Seed 4,000 newer owned rows (exceeding namePrefixMinRecentWindow=2000).
+	baseNew := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	ownedBatch := make([]models.Resource, 0, 4000)
+	for i := 1; i <= 4000; i++ {
+		oid := owner.ID
+		ownedBatch = append(ownedBatch, models.Resource{
+			Name:               fmt.Sprintf("/owned/item-%04d.jpg", i),
+			OwnerId:            &oid,
+			ResourceCategoryId: 1,
+			CreatedAt:          baseNew.Add(time.Duration(i) * time.Second),
+			Hash:               fmt.Sprintf("r11-11-owned-%d", i),
+		})
+	}
+	if err := db.CreateInBatches(&ownedBatch, 200).Error; err != nil {
+		t.Fatalf("seed owned rows: %v", err)
+	}
+
+	qUnowned := &query_models.ResourceSearchQuery{
+		NamePrefix:       "/",
+		ShowWithoutOwner: true,
+	}
+
+	got, err := ctx.GetResources(0, 50, qUnowned)
+	if err != nil {
+		t.Fatalf("GetResources(ShowWithoutOwner): %v", err)
+	}
+	if len(got) != 50 {
+		t.Fatalf("GetResources(ShowWithoutOwner) returned %d rows, want 50", len(got))
+	}
+	if got[0].Name != "/unowned/item-200.jpg" || got[49].Name != "/unowned/item-151.jpg" {
+		t.Fatalf("unexpected unowned rows: first=%q last=%q", got[0].Name, got[49].Name)
+	}
+	for _, r := range got {
+		if r.OwnerId != nil {
+			t.Fatalf("leaked owned row %d (owner_id=%d)", r.ID, *r.OwnerId)
+		}
+	}
+
+	// Verify the production SQL pushes `owner_id IS NULL` into recent_window
+	// and SQLite seeks COVERING INDEX idx_resources_owner_created (owner_id=?).
+	listDB, err := ctx.buildResourceListQuery(0, 50, qUnowned)
+	if err != nil {
+		t.Fatalf("buildResourceListQuery: %v", err)
+	}
+	stmt := listDB.Session(&gorm.Session{DryRun: true}).Find(&[]models.Resource{}).Statement
+	if stmt.Error != nil {
+		t.Fatalf("DryRun: %v", stmt.Error)
+	}
+	prodSQL := stmt.SQL.String()
+	if !strings.Contains(prodSQL, "SELECT id AS rw_id FROM resources WHERE owner_id IS NULL ORDER BY created_at DESC, id DESC LIMIT ?") {
+		t.Fatalf("expected recent_window to push owner_id IS NULL, got SQL:\n%s", prodSQL)
+	}
+
+	var planRows []struct {
+		Detail string
+	}
+	if err := db.Raw("EXPLAIN QUERY PLAN "+prodSQL, stmt.Vars...).Scan(&planRows).Error; err != nil {
+		t.Fatalf("EXPLAIN QUERY PLAN: %v", err)
+	}
+	var planLines []string
+	for _, r := range planRows {
+		planLines = append(planLines, r.Detail)
+	}
+	plan := strings.Join(planLines, "\n")
+	if !strings.Contains(plan, "COVERING INDEX idx_resources_owner_created (owner_id=?)") {
+		t.Fatalf("expected recent_window to seek COVERING INDEX idx_resources_owner_created (owner_id=?), got plan:\n%s", plan)
+	}
+
+	// Contradictory filters: OwnerId + ShowWithoutOwner and scoped principal +
+	// ShowWithoutOwner both return 0 rows cleanly.
+	gotConflict, err := ctx.GetResources(0, 50, &query_models.ResourceSearchQuery{
+		NamePrefix:       "/",
+		OwnerId:          owner.ID,
+		ShowWithoutOwner: true,
+	})
+	if err != nil {
+		t.Fatalf("GetResources(OwnerId+ShowWithoutOwner): %v", err)
+	}
+	if len(gotConflict) != 0 {
+		t.Fatalf("OwnerId+ShowWithoutOwner returned %d rows, want 0", len(gotConflict))
+	}
+
+	scoped := ctx.WithPrincipal(&auth.Principal{
+		UserID:       55,
+		Role:         models.RoleUser,
+		ScopeGroupID: &owner.ID,
+	})
+	gotScoped, err := scoped.GetResources(0, 50, qUnowned)
+	if err != nil {
+		t.Fatalf("scoped GetResources(ShowWithoutOwner): %v", err)
+	}
+	if len(gotScoped) != 0 {
+		t.Fatalf("scoped ShowWithoutOwner returned %d rows, want 0", len(gotScoped))
+	}
 }

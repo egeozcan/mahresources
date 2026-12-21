@@ -117,9 +117,12 @@ func splitTopLevel(s string) []string {
 // than by comparing its columns.
 func (i plannedIndex) isExpression() bool { return strings.Contains(i.columns, "(") }
 
-// plannedIndexKey is one parsed plain column entry from plannedIndex.columns.
+// plannedIndexKey is one parsed key entry from plannedIndex.columns — either a
+// plain column (column != "") or an expression (expr != ""), each with an
+// optional COLLATE clause.
 type plannedIndexKey struct {
 	column          string
+	expr            string
 	collationSchema string // optional schema qualifier (e.g. "pg_catalog")
 	collation       string // empty when no explicit COLLATE clause was given
 }
@@ -138,6 +141,11 @@ func (k plannedIndexKey) postgresCollation() string {
 // such as `name`, `"name"`, `name COLLATE BINARY`, `name COLLATE "C"`, or
 // `name COLLATE pg_catalog."C"`.
 var plannedKeySpec = regexp.MustCompile(`(?i)^\s*(?:"([a-z_][a-z0-9_]*)"|([a-z_][a-z0-9_]*))(?:\s+collate\s+(?:(?:"([^"]+)"|([a-z_][a-z0-9_]*))\s*\.\s*)?(?:"([^"]+)"|([a-z_][a-z0-9_]*)))?\s*$`)
+
+// trailingCollateSpec matches an optional COLLATE clause at the very end of a
+// PostgreSQL index key expression (rejecting keys with trailing DESC, NULLS
+// FIRST, or non-default operator classes).
+var trailingCollateSpec = regexp.MustCompile(`(?i)\s+collate\s+(?:(?:"([^"]+)"|([a-z_][a-z0-9_]*))\s*\.\s*)?(?:"([^"]+)"|([a-z_][a-z0-9_]*))\s*$`)
 
 func (p plannedIndex) parsedKeys() ([]plannedIndexKey, bool) {
 	parts := splitTopLevel(p.columns)
@@ -166,6 +174,193 @@ func (p plannedIndex) parsedKeys() ([]plannedIndexKey, bool) {
 		})
 	}
 	return keys, len(keys) > 0
+}
+
+// parsedPostgresKeys parses plain column keys and expression keys (each with an
+// optional trailing COLLATE clause) for PostgreSQL index inspection and
+// equivalence matching.
+func (p plannedIndex) parsedPostgresKeys() ([]plannedIndexKey, bool) {
+	parts := splitTopLevel(p.columns)
+	keys := make([]plannedIndexKey, 0, len(parts))
+	for _, part := range parts {
+		if m := plannedKeySpec.FindStringSubmatch(part); m != nil {
+			col := m[1]
+			if col == "" {
+				col = strings.ToLower(m[2])
+			}
+			schema := m[3]
+			if schema == "" && m[4] != "" {
+				schema = strings.ToLower(m[4])
+			}
+			coll := m[5]
+			if coll == "" {
+				coll = m[6]
+			}
+			keys = append(keys, plannedIndexKey{
+				column:          col,
+				collationSchema: schema,
+				collation:       coll,
+			})
+			continue
+		}
+		trimmed := strings.TrimSpace(part)
+		if !strings.Contains(trimmed, "(") {
+			return nil, false
+		}
+		var schema, coll string
+		exprPart := trimmed
+		if cm := trailingCollateSpec.FindStringSubmatchIndex(trimmed); cm != nil {
+			exprPart = strings.TrimSpace(trimmed[:cm[0]])
+			sub := trailingCollateSpec.FindStringSubmatch(trimmed)
+			schema = sub[1]
+			if schema == "" && sub[2] != "" {
+				schema = strings.ToLower(sub[2])
+			}
+			coll = sub[3]
+			if coll == "" {
+				coll = sub[4]
+			}
+		}
+		if exprPart == "" || normalizePostgresKeyExpr(exprPart) == "" {
+			return nil, false
+		}
+		keys = append(keys, plannedIndexKey{
+			expr:            exprPart,
+			collationSchema: schema,
+			collation:       coll,
+		})
+	}
+	return keys, len(keys) > 0
+}
+
+func stripBalancedOuterParens(s string) string {
+	for {
+		s = strings.TrimSpace(s)
+		if len(s) < 2 || s[0] != '(' || s[len(s)-1] != ')' {
+			return s
+		}
+		depth := 0
+		var quote byte
+		matchesOuter := true
+		for i := 0; i < len(s); i++ {
+			ch := s[i]
+			if quote != 0 {
+				if ch == quote {
+					quote = 0
+				}
+				continue
+			}
+			switch ch {
+			case '"', '\'':
+				quote = ch
+			case '(':
+				depth++
+			case ')':
+				depth--
+				if depth == 0 && i < len(s)-1 {
+					matchesOuter = false
+				}
+			}
+			if !matchesOuter {
+				break
+			}
+		}
+		if !matchesOuter || depth != 0 {
+			return s
+		}
+		s = s[1 : len(s)-1]
+	}
+}
+
+func isLowerASCIIIdent(s string) bool {
+	if len(s) == 0 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if i == 0 {
+			if !((ch >= 'a' && ch <= 'z') || ch == '_') {
+				return false
+			}
+		} else if !((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// normalizePostgresKeyExpr normalizes a PostgreSQL index key expression for
+// structural comparison: it unwraps redundant outer parentheses, removes
+// literal type casts (e.g. 256::integer, 'x'::text), removes unquoted
+// whitespace, unquotes strictly-lowercase double-quoted identifiers (which
+// pg_get_indexdef emits for SQL keywords like "left"(name, 256)), and
+// lowercases unquoted SQL tokens while preserving exact case and quoting of
+// mixed-case or special double-quoted identifiers (e.g. "Name") and
+// single-quoted string literals.
+func normalizePostgresKeyExpr(s string) string {
+	s = stripBalancedOuterParens(s)
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		ch := s[i]
+		switch ch {
+		case '"':
+			end := i + 1
+			for end < len(s) {
+				if s[end] == '"' {
+					if end+1 < len(s) && s[end+1] == '"' {
+						end += 2
+						continue
+					}
+					break
+				}
+				end++
+			}
+			if end >= len(s) {
+				b.WriteString(s[i:])
+				i = len(s)
+				continue
+			}
+			inner := s[i+1 : end]
+			if isLowerASCIIIdent(inner) {
+				b.WriteString(inner)
+			} else {
+				b.WriteString(s[i : end+1])
+			}
+			i = end + 1
+		case '\'':
+			end := i + 1
+			for end < len(s) {
+				if s[end] == '\'' {
+					if end+1 < len(s) && s[end+1] == '\'' {
+						end += 2
+						continue
+					}
+					break
+				}
+				end++
+			}
+			if end >= len(s) {
+				b.WriteString(s[i:])
+				i = len(s)
+				continue
+			}
+			b.WriteString(s[i : end+1])
+			i = end + 1
+		case ' ', '\t', '\n', '\r':
+			i++
+		default:
+			if ch >= 'A' && ch <= 'Z' {
+				ch += 'a' - 'A'
+			}
+			b.WriteByte(ch)
+			i++
+		}
+	}
+	norm := b.String()
+	norm = stringLiteralCast.ReplaceAllString(norm, "$1")
+	norm = numericLiteralCast.ReplaceAllString(norm, "$1$2")
+	return norm
 }
 
 // jobFilterIndexes serve the list filters added after the jobs tables were
@@ -229,29 +424,36 @@ func EnsureJobFilterIndexes(db *gorm.DB) error {
 	return ensurePlannedIndexes(db, "job filter indexes", jobFilterIndexLockKey, jobFilterIndexes)
 }
 
-// ensurePlannedIndexes is EnsureJobFilterIndexes for any set of planned
-// indexes; each set takes its own advisory lock.
-func ensurePlannedIndexes(db *gorm.DB, what string, lockKey int64, indexes []plannedIndex) error {
-	switch db.Dialector.Name() {
-	case "postgres":
+func ensurePostgresPlannedIndexes(db *gorm.DB, what string, lockKey int64, resolve func(conn *gorm.DB) []plannedIndex) error {
+	return db.Connection(func(conn *gorm.DB) error {
+		conn = conn.Session(&gorm.Session{})
+		if err := pollAdvisoryLock(conn, lockKey); err != nil {
+			return fmt.Errorf("lock %s: %w", what, err)
+		}
+		defer conn.Exec("SELECT pg_advisory_unlock(?)", lockKey)
+		indexes := resolve(conn)
 		plannedNames := make(map[string]bool, len(indexes))
 		for _, index := range indexes {
 			plannedNames[index.name] = true
 		}
 		verified := make(map[string]bool, len(indexes))
-		return db.Connection(func(conn *gorm.DB) error {
-			conn = conn.Session(&gorm.Session{})
-			if err := pollAdvisoryLock(conn, lockKey); err != nil {
-				return fmt.Errorf("lock %s: %w", what, err)
+		for _, index := range indexes {
+			if err := ensurePostgresPlannedIndex(conn, index, plannedNames, verified); err != nil {
+				return err
 			}
-			defer conn.Exec("SELECT pg_advisory_unlock(?)", lockKey)
-			for _, index := range indexes {
-				if err := ensurePostgresPlannedIndex(conn, index, plannedNames, verified); err != nil {
-					return err
-				}
-				verified[index.name] = true
-			}
-			return nil
+			verified[index.name] = true
+		}
+		return nil
+	})
+}
+
+// ensurePlannedIndexes is EnsureJobFilterIndexes for any set of planned
+// indexes; each set takes its own advisory lock.
+func ensurePlannedIndexes(db *gorm.DB, what string, lockKey int64, indexes []plannedIndex) error {
+	switch db.Dialector.Name() {
+	case "postgres":
+		return ensurePostgresPlannedIndexes(db, what, lockKey, func(*gorm.DB) []plannedIndex {
+			return indexes
 		})
 	default:
 		for _, index := range indexes {
@@ -634,6 +836,14 @@ func onOwnConnection(dsn, what string, ensure func(*gorm.DB) error) error {
 	return ensure(db)
 }
 
+// PostgresOwnerNamePrefixKeyRunes bounds the prefix key length of PostgreSQL's
+// composite (owner_id, left(name, N) COLLATE pg_catalog."C") index.
+// 256 UTF-8 runes are at most 1,024 bytes (plus 8-byte owner_id and B-tree
+// tuple overhead = ~1,056 bytes), far below PostgreSQL's 2,704-byte B-tree v4
+// tuple limit, so inserting any name accepted by existing (name) indexes never
+// fails on the composite owner+name index.
+const PostgresOwnerNamePrefixKeyRunes = 256
+
 // resourceListIndexes serve the resource list:
 //
 //   - idx_resources_owner_created reads one owner's resources newest first,
@@ -647,7 +857,10 @@ func onOwnConnection(dsn, what string, ensure func(*gorm.DB) error) error {
 //     resource category, in created_at, id order. It sits in this set because a
 //     concurrent build on resources must take the resources table lock.
 //   - idx_resources_name_prefix and idx_resources_owner_name_prefix cover
-//     prefix searches (?NamePrefix=/foo/bar/) on both SQLite and PostgreSQL.
+//     prefix searches (?NamePrefix=/foo/bar/) on UTF-8 SQLite and UTF-8
+//     PostgreSQL databases (databases with non-UTF-8 encodings such as UTF-16
+//     SQLite or LATIN1/WIN1252 PostgreSQL use substring fallbacks and skip
+//     these unused dedicated prefix indexes).
 //     SQLite keeps any existing idx_resources_name untouched (so deployments
 //     with a COLLATE NOCASE name column keep their ORDER BY name index) and
 //     adds two dedicated covering BINARY prefix indexes:
@@ -655,13 +868,16 @@ func onOwnConnection(dsn, what string, ensure func(*gorm.DB) error) error {
 //     (owner_id COLLATE BINARY, name COLLATE BINARY, created_at, id) for
 //     owner-filtered and subtree-scoped queries/counts. PostgreSQL specifies
 //     `name COLLATE pg_catalog."C"` on idx_resources_name_prefix and
-//     `owner_id, name COLLATE pg_catalog."C"` on idx_resources_owner_name_prefix
-//     so bytewise prefix ranges (`COLLATE pg_catalog."C" >= ? AND < ?`) work
-//     across every locale — including nondeterministic ICU collations where
-//     text_pattern_ops is unsupported — and owner+prefix intersections seek one
-//     composite B-tree instead of intersecting two large bitmaps. PostgreSQL
-//     skips creating either index when an equivalent valid non-partial B-tree
-//     index (such as idx_resources_name on a COLLATE "C" column) already exists.
+//     `owner_id, left(name, 256) COLLATE pg_catalog."C"` on
+//     idx_resources_owner_name_prefix so bytewise prefix ranges
+//     (`COLLATE pg_catalog."C" >= ? AND < ?`) work across every locale —
+//     including nondeterministic ICU collations where text_pattern_ops is
+//     unsupported — owner+prefix intersections seek one composite B-tree
+//     instead of intersecting two large bitmaps, and long names near the
+//     single-column B-tree limit (~2,692 bytes) never trip the 2,704-byte
+//     B-tree v4 tuple ceiling. PostgreSQL skips creating either index when an
+//     equivalent valid non-partial B-tree index (such as idx_resources_name on
+//     a COLLATE "C" column) already exists.
 //   - idx_resources_owner_created_id (PostgreSQL) extends (owner_id, created_at)
 //     with id so ORDER BY created_at DESC, id DESC LIMIT N on an owner with
 //     thousands of tied created_at timestamps reads backward in index order with
@@ -684,21 +900,68 @@ var (
 	}
 	resourceOwnerCreatedIDPostgres       = plannedIndex{"idx_resources_owner_created_id", "resources", "owner_id, created_at, id"}
 	resourceNamePrefixIndexPostgres      = plannedIndex{"idx_resources_name_prefix", "resources", `name COLLATE pg_catalog."C"`}
-	resourceOwnerNamePrefixIndexPostgres = plannedIndex{"idx_resources_owner_name_prefix", "resources", `owner_id, name COLLATE pg_catalog."C"`}
+	resourceOwnerNamePrefixIndexPostgres = plannedIndex{
+		"idx_resources_owner_name_prefix",
+		"resources",
+		fmt.Sprintf(`owner_id, left(name, %d) COLLATE pg_catalog."C"`, PostgresOwnerNamePrefixKeyRunes),
+	}
 )
 
-func resourceListIndexesFor(dialect string) []plannedIndex {
+func resourceListIndexesFor(dialect string, includePrefix bool) []plannedIndex {
 	if dialect == "postgres" {
 		out := make([]plannedIndex, 0, len(resourceListIndexes)+3)
 		out = append(out, resourceOwnerCreatedIDPostgres)
 		out = append(out, resourceListIndexes...)
-		out = append(out, resourceNamePrefixIndexPostgres, resourceOwnerNamePrefixIndexPostgres)
+		if includePrefix {
+			out = append(out, resourceNamePrefixIndexPostgres, resourceOwnerNamePrefixIndexPostgres)
+		}
 		return out
 	}
 	out := make([]plannedIndex, 0, len(resourceListIndexes)+len(resourceNamePrefixIndexesSQLite))
 	out = append(out, resourceListIndexes...)
-	out = append(out, resourceNamePrefixIndexesSQLite...)
+	if includePrefix {
+		out = append(out, resourceNamePrefixIndexesSQLite...)
+	}
 	return out
+}
+
+// sqliteShouldSkipPrefixIndexes probes PRAGMA encoding and returns true ONLY
+// when the probe succeeds and reports a known non-UTF-8 SQLite encoding (such
+// as UTF-16le or UTF-16be). Transient probe failures return false so dedicated
+// prefix indexes are never erroneously skipped on UTF-8 databases.
+func sqliteShouldSkipPrefixIndexes(db *gorm.DB) bool {
+	baseCtx := context.Background()
+	if db.Statement != nil && db.Statement.Context != nil {
+		baseCtx = db.Statement.Context
+	}
+	probeCtx, cancel := context.WithTimeout(baseCtx, sqliteIndexRepairMaxWait)
+	defer cancel()
+	var enc string
+	if err := db.WithContext(probeCtx).Raw("PRAGMA encoding").Scan(&enc).Error; err != nil {
+		return false
+	}
+	enc = strings.TrimSpace(enc)
+	if enc == "" {
+		return false
+	}
+	return !asciiEqualFold(enc, "UTF-8")
+}
+
+// postgresShouldSkipPrefixIndexes probes SHOW server_encoding on conn and
+// returns true ONLY when the probe succeeds and reports a known non-UTF-8
+// PostgreSQL server_encoding (such as LATIN1, WIN1252, or SQL_ASCII). Transient
+// probe failures return false so dedicated prefix indexes are never erroneously
+// skipped on UTF-8 databases.
+func postgresShouldSkipPrefixIndexes(conn *gorm.DB) bool {
+	var enc string
+	if err := conn.Raw("SHOW server_encoding").Scan(&enc).Error; err != nil {
+		return false
+	}
+	enc = strings.TrimSpace(enc)
+	if enc == "" {
+		return false
+	}
+	return !asciiEqualFold(enc, "UTF8") && !asciiEqualFold(enc, "UTF-8")
 }
 
 // resourceListIndexLockKey is the PostgreSQL advisory lock one server holds
@@ -712,7 +975,18 @@ const resourceListIndexLockKey = constants.ResourceTableIndexBuildLockKey
 // the way EnsureJobFilterIndexes does: CONCURRENTLY on PostgreSQL, so a build on
 // a large resources table does not block uploads, and before serving on SQLite.
 func EnsureResourceListIndexes(db *gorm.DB) error {
-	return ensurePlannedIndexes(db, "resource list indexes", resourceListIndexLockKey, resourceListIndexesFor(db.Dialector.Name()))
+	if db.Dialector.Name() == "postgres" {
+		return ensurePostgresPlannedIndexes(db, "resource list indexes", resourceListIndexLockKey, func(conn *gorm.DB) []plannedIndex {
+			return resourceListIndexesFor("postgres", !postgresShouldSkipPrefixIndexes(conn))
+		})
+	}
+	if err := ensurePlannedIndexes(db, "resource list indexes", resourceListIndexLockKey, resourceListIndexesFor("sqlite", false)); err != nil {
+		return err
+	}
+	if sqliteShouldSkipPrefixIndexes(db) {
+		return nil
+	}
+	return ensurePlannedIndexes(db, "resource list prefix indexes", resourceListIndexLockKey, resourceNamePrefixIndexesSQLite)
 }
 
 // EnsureResourceListIndexesOnOwnConnection is EnsureResourceListIndexes on
@@ -783,11 +1057,11 @@ func postgresPlannedIndexMatches(index plannedIndex, def string, actualCollation
 	if strings.HasPrefix(def, "CREATE UNIQUE") {
 		return false
 	}
-	if index.isExpression() {
-		return index.definitionMatches(def)
-	}
-	planned, ok := index.parsedKeys()
+	planned, ok := index.parsedPostgresKeys()
 	if !ok {
+		if index.isExpression() {
+			return index.definitionMatches(def)
+		}
 		shape := fmt.Sprintf(" USING btree (%s)", index.columns)
 		return strings.HasSuffix(def, shape)
 	}
@@ -800,6 +1074,51 @@ func postgresPlannedIndexMatches(index plannedIndex, def string, actualCollation
 		return false
 	}
 	for i, want := range planned {
+		gotKey := strings.TrimSpace(actualKeys[i])
+		if want.expr != "" {
+			// Expression key: pg_index.indkey[i] is 0 so keyColumns[i] MUST be "".
+			// This also rejects an older plain-column index such as
+			// (owner_id, name COLLATE "C") where keyColumns[1] == "name".
+			if keyColumns[i] != "" {
+				return false
+			}
+			var gotSchema, gotColl string
+			exprPart := gotKey
+			if cm := trailingCollateSpec.FindStringSubmatchIndex(gotKey); cm != nil {
+				exprPart = strings.TrimSpace(gotKey[:cm[0]])
+				sub := trailingCollateSpec.FindStringSubmatch(gotKey)
+				gotSchema = sub[1]
+				if gotSchema == "" && sub[2] != "" {
+					gotSchema = strings.ToLower(sub[2])
+				}
+				gotColl = sub[3]
+				if gotColl == "" {
+					gotColl = sub[4]
+				}
+			}
+			if normalizePostgresKeyExpr(exprPart) != normalizePostgresKeyExpr(want.expr) {
+				return false
+			}
+			if want.collation != "" {
+				wantPGColl := want.postgresCollation()
+				if i >= len(actualCollations) || actualCollations[i] != wantPGColl {
+					return false
+				}
+				wantSchema := want.collationSchema
+				if wantSchema == "" {
+					wantSchema = "pg_catalog"
+				}
+				if gotSchema != "" && gotSchema != wantSchema {
+					return false
+				}
+				if gotColl != "" && gotColl != want.collation {
+					return false
+				}
+			} else if gotColl != "" {
+				return false
+			}
+			continue
+		}
 		// Exact case-sensitive comparison against pg_attribute.attname from
 		// pg_index.indkey, so a quoted mixed-case column like "Name" never
 		// matches lowercase column name (and expression keys with empty
@@ -807,7 +1126,6 @@ func postgresPlannedIndexMatches(index plannedIndex, def string, actualCollation
 		if keyColumns[i] != want.column {
 			return false
 		}
-		gotKey := strings.TrimSpace(actualKeys[i])
 		if want.collation == "" {
 			if strings.HasPrefix(gotKey, `"`) && strings.HasSuffix(gotKey, `"`) {
 				if strings.Trim(gotKey, `"`) != want.column {
@@ -864,6 +1182,7 @@ func postgresPlannedIndexMatches(index plannedIndex, def string, actualCollation
 
 type postgresIndexCandidate struct {
 	KeyColumns     []string
+	KeyExprs       []string
 	Collations     []string
 	Options        []int
 	DefaultOpclass []bool
@@ -872,13 +1191,11 @@ type postgresIndexCandidate struct {
 
 // postgresEquivalentIndexMatches reports whether an existing valid, ready,
 // non-partial PostgreSQL B-tree index on the target table already covers
-// index's leading key columns with matching schema-qualified collations,
-// default ASC/NULLS LAST ordering, and default B-tree operator classes.
+// index's leading key columns/expressions with matching schema-qualified
+// collations, default ASC/NULLS LAST ordering, and default B-tree operator
+// classes.
 func postgresEquivalentIndexMatches(index plannedIndex, cand postgresIndexCandidate) bool {
-	if index.isExpression() {
-		return false
-	}
-	planned, ok := index.parsedKeys()
+	planned, ok := index.parsedPostgresKeys()
 	if !ok || len(planned) == 0 {
 		return false
 	}
@@ -890,16 +1207,29 @@ func postgresEquivalentIndexMatches(index plannedIndex, cand postgresIndexCandid
 		return false
 	}
 	for i, want := range planned {
-		// Reject expression keys (empty attname) and mismatched column names.
-		if cand.KeyColumns[i] == "" || cand.KeyColumns[i] != want.column {
-			return false
-		}
 		// indoption == 0 requires standard ASC NULLS LAST (no DESC, no NULLS FIRST).
 		if cand.Options[i] != 0 {
 			return false
 		}
 		// Require the default B-tree opclass (rejects text_pattern_ops, etc.).
 		if !cand.DefaultOpclass[i] {
+			return false
+		}
+		if want.expr != "" {
+			// Expression key: must have empty attname and matching expression.
+			if cand.KeyColumns[i] != "" || i >= len(cand.KeyExprs) {
+				return false
+			}
+			if normalizePostgresKeyExpr(cand.KeyExprs[i]) != normalizePostgresKeyExpr(want.expr) {
+				return false
+			}
+			if want.collation != "" && cand.Collations[i] != want.postgresCollation() {
+				return false
+			}
+			continue
+		}
+		// Reject expression keys (empty attname) and mismatched column names.
+		if cand.KeyColumns[i] == "" || cand.KeyColumns[i] != want.column {
 			return false
 		}
 		if want.collation != "" {
@@ -914,16 +1244,14 @@ func postgresEquivalentIndexMatches(index plannedIndex, cand postgresIndexCandid
 }
 
 func postgresEquivalentIndexExists(conn *gorm.DB, index plannedIndex, plannedNames, verified map[string]bool) (bool, error) {
-	if index.isExpression() {
-		return false, nil
-	}
-	planned, ok := index.parsedKeys()
+	planned, ok := index.parsedPostgresKeys()
 	if !ok || len(planned) == 0 {
 		return false, nil
 	}
 	var rows []struct {
 		IndexName      string
 		KeyColumns     string
+		KeyExprs       string
 		Collations     string
 		KeyOptions     string
 		DefaultOpclass string
@@ -937,6 +1265,10 @@ func postgresEquivalentIndexExists(conn *gorm.DB, index plannedIndex, plannedNam
 			LEFT JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
 			WHERE k.ord <= i.indnkeyatts
 		), '[]') AS key_columns,
+		COALESCE((
+			SELECT json_agg(COALESCE(pg_get_indexdef(i.indexrelid, k.ord::int, true), '') ORDER BY k.ord)::text
+			FROM generate_series(1, i.indnkeyatts) AS k(ord)
+		), '[]') AS key_exprs,
 		COALESCE((
 			SELECT json_agg(CASE WHEN col.oid IS NULL THEN '' ELSE cn.nspname || '.' || col.collname END ORDER BY k.ord)::text
 			FROM unnest(i.indcollation) WITH ORDINALITY AS k(colloid, ord)
@@ -985,6 +1317,9 @@ func postgresEquivalentIndexExists(conn *gorm.DB, index plannedIndex, plannedNam
 		}
 		var cand postgresIndexCandidate
 		if err := json.Unmarshal([]byte(r.KeyColumns), &cand.KeyColumns); err != nil {
+			continue
+		}
+		if err := json.Unmarshal([]byte(r.KeyExprs), &cand.KeyExprs); err != nil {
 			continue
 		}
 		if err := json.Unmarshal([]byte(r.Collations), &cand.Collations); err != nil {

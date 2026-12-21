@@ -1,6 +1,7 @@
 package database_scopes
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
@@ -536,21 +537,46 @@ func TestPostgresSupportsBinaryUTF8Prefix_FailsClosedOnProbeError(t *testing.T) 
 		}
 
 		// When non-UTF-8 (or probe fails), ApplyPrefixFilter must emit the
-		// encoding-independent left(col, char_length(?)) COLLATE pg_catalog."C" = ? predicate.
+		// encoding-independent bytea fallback using convert_to(col, 'UTF8') so
+		// unrepresentable characters (e.g. emoji on LATIN1) never trigger a
+		// PostgreSQL client->server text encoding error.
 		postgresUTF8Cache.Store(sqlDB, false)
 		t.Cleanup(func() { postgresUTF8Cache.Delete(sqlDB) })
 
-		stmt := ApplyPrefixFilter(
+		for _, prefix := range []string{"ÿ", "/😀/"} {
+			stmt := ApplyPrefixFilter(
+				pgDB.Session(&gorm.Session{DryRun: true}).Model(&models.Resource{}),
+				"resources.name",
+				prefix,
+			).Find(&[]models.Resource{}).Statement
+			gotSQL := stmt.SQL.String()
+			wantFrag := `substring(convert_to(resources.name, 'UTF8') FROM 1 FOR $1) = $2`
+			if !strings.Contains(gotSQL, wantFrag) {
+				t.Fatalf("non-UTF-8 Postgres SQL for %q = %q, want %q", prefix, gotSQL, wantFrag)
+			}
+			wantBytes := []byte(prefix)
+			if len(stmt.Vars) != 2 {
+				t.Fatalf("non-UTF-8 Postgres vars for %q = %#v, want 2 args", prefix, stmt.Vars)
+			}
+			gotLen, okLen := stmt.Vars[0].(int)
+			gotBytes, okBytes := stmt.Vars[1].([]byte)
+			if !okLen || gotLen != len(wantBytes) || !okBytes || !bytes.Equal(gotBytes, wantBytes) {
+				t.Fatalf("non-UTF-8 Postgres vars for %q = %#v, want [%d %x]", prefix, stmt.Vars, len(wantBytes), wantBytes)
+			}
+		}
+
+		// ApplyOwnerPrefixFilter on non-UTF-8 Postgres must also delegate to
+		// the bytea fallback without emitting left(resources.name, 256).
+		ownerNonUTF8Stmt := ApplyOwnerPrefixFilter(
 			pgDB.Session(&gorm.Session{DryRun: true}).Model(&models.Resource{}),
 			"resources.name",
-			"ÿ",
+			"/😀/",
 		).Find(&[]models.Resource{}).Statement
-		gotSQL := stmt.SQL.String()
-		if !strings.Contains(gotSQL, `left(resources.name, char_length($1)) COLLATE pg_catalog."C" = $2`) {
-			t.Fatalf("non-UTF-8 Postgres SQL = %q, want left(resources.name, char_length($1)) COLLATE pg_catalog.\"C\" = $2", gotSQL)
+		if strings.Contains(ownerNonUTF8Stmt.SQL.String(), "left(resources.name") {
+			t.Fatalf("non-UTF-8 ApplyOwnerPrefixFilter unexpectedly emitted left(): %q", ownerNonUTF8Stmt.SQL.String())
 		}
-		if len(stmt.Vars) != 2 || stmt.Vars[0] != "ÿ" || stmt.Vars[1] != "ÿ" {
-			t.Fatalf("non-UTF-8 Postgres vars = %#v, want [\"ÿ\" \"ÿ\"]", stmt.Vars)
+		if !strings.Contains(ownerNonUTF8Stmt.SQL.String(), `substring(convert_to(resources.name, 'UTF8') FROM 1 FOR $1) = $2`) {
+			t.Fatalf("non-UTF-8 ApplyOwnerPrefixFilter SQL = %q", ownerNonUTF8Stmt.SQL.String())
 		}
 	})
 
@@ -569,6 +595,65 @@ func TestPostgresSupportsBinaryUTF8Prefix_FailsClosedOnProbeError(t *testing.T) 
 		gotSQL := stmt.SQL.String()
 		if !strings.Contains(gotSQL, `resources.name COLLATE pg_catalog."C" >= $1 AND resources.name COLLATE pg_catalog."C" < $2`) {
 			t.Fatalf("DryRun Postgres SQL = %q, want COLLATE pg_catalog.\"C\" >= / < range", gotSQL)
+		}
+
+		// R11-1: For prefixes <= 256 runes, ApplyOwnerPrefixFilter emits the
+		// exact bounded left(col, 256) range (avoiding redundant BitmapAnd with
+		// idx_resources_name_prefix); for > 256 runes, it pairs equality on the
+		// 256-rune head with the full-column exact residual range predicate.
+		shortOwnerStmt := ApplyOwnerPrefixFilter(
+			dryDB.Model(&models.Resource{}),
+			"resources.name",
+			"/foo/",
+		).Find(&[]models.Resource{}).Statement
+		shortSQL := shortOwnerStmt.SQL.String()
+		if !strings.Contains(shortSQL, `left(resources.name, 256) COLLATE pg_catalog."C" >= $1 AND left(resources.name, 256) COLLATE pg_catalog."C" < $2`) ||
+			len(shortOwnerStmt.Vars) != 2 {
+			t.Fatalf("ApplyOwnerPrefixFilter short SQL = %q vars=%v", shortSQL, shortOwnerStmt.Vars)
+		}
+
+		// Exact 256-rune prefix still uses only the exact bounded range on left(col, 256).
+		exact256 := strings.Repeat("a", models.PostgresOwnerNamePrefixKeyRunes)
+		exact256Stmt := ApplyOwnerPrefixFilter(
+			dryDB.Model(&models.Resource{}),
+			"resources.name",
+			exact256,
+		).Find(&[]models.Resource{}).Statement
+		if !strings.Contains(exact256Stmt.SQL.String(), `left(resources.name, 256) COLLATE pg_catalog."C" >= $1 AND left(resources.name, 256) COLLATE pg_catalog."C" < $2`) ||
+			len(exact256Stmt.Vars) != 2 {
+			t.Fatalf("ApplyOwnerPrefixFilter exact-256 SQL = %q vars=%d", exact256Stmt.SQL.String(), len(exact256Stmt.Vars))
+		}
+
+		// >256-rune multi-byte prefix emits equality on the first 256 runes plus
+		// the full exact residual range predicate.
+		head256 := strings.Repeat("é", models.PostgresOwnerNamePrefixKeyRunes)
+		longPrefix := head256 + "/tail/"
+		longOwnerStmt := ApplyOwnerPrefixFilter(
+			dryDB.Model(&models.Resource{}),
+			"resources.name",
+			longPrefix,
+		).Find(&[]models.Resource{}).Statement
+		longSQL := longOwnerStmt.SQL.String()
+		if !strings.Contains(longSQL, `left(resources.name, 256) COLLATE pg_catalog."C" = $1`) ||
+			!strings.Contains(longSQL, `resources.name COLLATE pg_catalog."C" >= $2 AND resources.name COLLATE pg_catalog."C" < $3`) {
+			t.Fatalf("ApplyOwnerPrefixFilter >256-rune SQL = %q", longSQL)
+		}
+		if len(longOwnerStmt.Vars) != 3 || longOwnerStmt.Vars[0] != head256 || longOwnerStmt.Vars[1] != longPrefix {
+			t.Fatalf("ApplyOwnerPrefixFilter >256-rune vars mismatch: len=%d", len(longOwnerStmt.Vars))
+		}
+
+		// MaxRune prefix (!hasUpper) emits >= without upper bound.
+		maxPrefix := string(rune(0x10FFFF))
+		maxOwnerStmt := ApplyOwnerPrefixFilter(
+			dryDB.Model(&models.Resource{}),
+			"resources.name",
+			maxPrefix,
+		).Find(&[]models.Resource{}).Statement
+		maxSQL := maxOwnerStmt.SQL.String()
+		if !strings.Contains(maxSQL, `left(resources.name, 256) COLLATE pg_catalog."C" >= $1`) ||
+			len(maxOwnerStmt.Vars) != 1 ||
+			strings.Contains(maxSQL, `<`) {
+			t.Fatalf("ApplyOwnerPrefixFilter MaxRune SQL = %q vars=%v", maxSQL, maxOwnerStmt.Vars)
 		}
 	})
 

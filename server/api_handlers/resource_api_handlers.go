@@ -157,6 +157,8 @@ func GetResourceContentHandler(ctx contracts.ResourceReader) func(writer http.Re
 				http_utils.HandleError(fmt.Errorf("invalid value for \"id\": must be a valid number"), writer, request, http.StatusBadRequest)
 				return
 			}
+			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+			return
 		}
 
 		if query.ID == 0 {
@@ -211,6 +213,10 @@ func GetResourceContentHandler(ctx contracts.ResourceReader) func(writer http.Re
 
 			resource = &resources[0]
 		} else {
+			if err := rejectGETBodyWithURLParams(request, &detailsQuery); err != nil {
+				http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+				return
+			}
 			var err error
 			resource, err = ctx.GetResource(query.ID)
 
@@ -238,9 +244,11 @@ func GetResourceContentHandler(ctx contracts.ResourceReader) func(writer http.Re
 		// this resource above on every later open by whoever is signed in on
 		// that browser, leaving the raw file guard, which knows a path and not
 		// a resource, as the only check.
-		if v := request.URL.Query().Get("v"); v != "" && v == resource.Hash {
-			if p := auth.PrincipalFromContext(request.Context()); p != nil && p.SuperUser {
-				writer.Header().Set("Cache-Control", "private, max-age=86400")
+		if vals, err := query_models.ParseQueryStrict(request.URL.RawQuery); err == nil {
+			if v := vals.Get("v"); v != "" && v == resource.Hash {
+				if p := auth.PrincipalFromContext(request.Context()); p != nil && p.SuperUser {
+					writer.Header().Set("Cache-Control", "private, max-age=86400")
+				}
 			}
 		}
 		http.Redirect(writer, request, path.Join("/", storage, resource.GetCleanLocation()), http.StatusFound)

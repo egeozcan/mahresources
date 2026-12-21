@@ -300,6 +300,7 @@ func TestNamePrefixLargeIDFiltersBoundary(t *testing.T) {
 				accept string
 			}{
 				{path: "/v1/resources", accept: "application/json"},
+				{path: "/v1/resources/timeline", accept: "application/json"},
 				{path: "/resources.json", accept: "application/json"},
 				{path: "/resources", accept: "text/html"},
 				{path: "/resources/timeline", accept: "text/html"},
@@ -389,6 +390,162 @@ func TestNamePrefixLargeIDFiltersBoundary(t *testing.T) {
 		require.Len(t, tplFoo.Resources, 1)
 		assert.Equal(t, rFoo1.ID, tplFoo.Resources[0].ID)
 		assert.Equal(t, int64(1), tplFoo.TotalCount)
+
+		// /v1/resources/timeline with /other/ -> 0 total across buckets
+		rrTimelineOther := tc.MakeRequest(http.MethodGet, "/v1/resources/timeline?granularity=monthly&columns=3&NamePrefix="+url.QueryEscape("/other/")+"&Ids="+commaIDs, nil)
+		require.Equal(t, http.StatusOK, rrTimelineOther.Code, rrTimelineOther.Body.String())
+		var tlOther models.TimelineResponse
+		require.NoError(t, json.Unmarshal(rrTimelineOther.Body.Bytes(), &tlOther))
+		var tlOtherTotal int64
+		for _, b := range tlOther.Buckets {
+			tlOtherTotal += b.Created
+		}
+		assert.Equal(t, int64(0), tlOtherTotal, "timeline with NamePrefix=/other/ must count 0 resources")
+
+		// /v1/resources/timeline with /foo/ -> exactly 1 (rFoo1, not rFoo2)
+		rrTimelineFoo := tc.MakeRequest(http.MethodGet, "/v1/resources/timeline?granularity=monthly&columns=3&NamePrefix="+url.QueryEscape("/foo/")+"&Ids="+commaIDs, nil)
+		require.Equal(t, http.StatusOK, rrTimelineFoo.Code, rrTimelineFoo.Body.String())
+		var tlFoo models.TimelineResponse
+		require.NoError(t, json.Unmarshal(rrTimelineFoo.Body.Bytes(), &tlFoo))
+		var tlFooTotal int64
+		for _, b := range tlFoo.Buckets {
+			tlFooTotal += b.Created
+		}
+		assert.Equal(t, int64(1), tlFooTotal, "timeline with NamePrefix=/foo/ and comma-separated Ids must count only rFoo1")
+	})
+}
+
+func TestNamePrefixGETContentTypeDispatchStrict(t *testing.T) {
+	tc := SetupTestEnv(t)
+
+	rFoo1 := tc.CreateDummyResource(t, "/foo/one.jpg")
+	rFoo2 := tc.CreateDummyResource(t, "/foo/two.jpg")
+	_ = rFoo2
+
+	var overLimit strings.Builder
+	overLimit.WriteString("NamePrefix=" + url.QueryEscape("/other/"))
+	for i := 1; i <= 10000; i++ {
+		fmt.Fprintf(&overLimit, "&Ids=%d", i)
+	}
+	overLimitQuery := overLimit.String()
+
+	largeIDs := make([]uint, 0, 10005)
+	largeIDs = append(largeIDs, rFoo1.ID)
+	for i := uint(0); i < 10004; i++ {
+		largeIDs = append(largeIDs, uint(1000000)+i)
+	}
+
+	t.Run("bodyless GET honors NamePrefix regardless of Content-Type", func(t *testing.T) {
+		for _, ct := range []string{
+			"application/x-www-form-urlencoded",
+			"multipart/form-data",
+			"application/json",
+		} {
+			// /other/ -> 0 matches
+			reqOther := httptest.NewRequest(http.MethodGet, "/v1/resources?NamePrefix="+url.QueryEscape("/other/"), nil)
+			reqOther.Header.Set("Content-Type", ct)
+			reqOther.Header.Set("Accept", "application/json")
+			rrOther := httptest.NewRecorder()
+			tc.Router.ServeHTTP(rrOther, reqOther)
+			require.Equal(t, http.StatusOK, rrOther.Code, "ct=%s body=%s", ct, rrOther.Body.String())
+			var otherItems []models.Resource
+			require.NoError(t, json.Unmarshal(rrOther.Body.Bytes(), &otherItems))
+			assert.Empty(t, otherItems, "ct=%s must honor NamePrefix=/other/ and not return /foo/ resources", ct)
+
+			// /foo/ -> 2 matches
+			reqFoo := httptest.NewRequest(http.MethodGet, "/v1/resources?NamePrefix="+url.QueryEscape("/foo/"), nil)
+			reqFoo.Header.Set("Content-Type", ct)
+			reqFoo.Header.Set("Accept", "application/json")
+			rrFoo := httptest.NewRecorder()
+			tc.Router.ServeHTTP(rrFoo, reqFoo)
+			require.Equal(t, http.StatusOK, rrFoo.Code, "ct=%s body=%s", ct, rrFoo.Body.String())
+			var fooItems []models.Resource
+			require.NoError(t, json.Unmarshal(rrFoo.Body.Bytes(), &fooItems))
+			assert.Len(t, fooItems, 2, "ct=%s must return both /foo/ resources", ct)
+		}
+	})
+
+	t.Run("GET with JSON body rejects over-limit query string and conflicting URL search params", func(t *testing.T) {
+		// 10,000+ params with JSON body {} -> 400
+		reqOver := httptest.NewRequest(http.MethodGet, "/v1/resources", strings.NewReader("{}"))
+		reqOver.URL.RawQuery = overLimitQuery
+		reqOver.Header.Set("Content-Type", "application/json")
+		reqOver.Header.Set("Accept", "application/json")
+		rrOver := httptest.NewRecorder()
+		tc.Router.ServeHTTP(rrOver, reqOver)
+		assert.Equal(t, http.StatusBadRequest, rrOver.Code, rrOver.Body.String())
+		assert.NotContains(t, rrOver.Body.String(), "/foo/one.jpg")
+
+		// ?NamePrefix=/other/ with JSON body {} -> 400
+		reqCombo := httptest.NewRequest(http.MethodGet, "/v1/resources?NamePrefix="+url.QueryEscape("/other/"), strings.NewReader("{}"))
+		reqCombo.Header.Set("Content-Type", "application/json")
+		reqCombo.Header.Set("Accept", "application/json")
+		rrCombo := httptest.NewRecorder()
+		tc.Router.ServeHTTP(rrCombo, reqCombo)
+		assert.Equal(t, http.StatusBadRequest, rrCombo.Code, rrCombo.Body.String())
+		assert.NotContains(t, rrCombo.Body.String(), "/foo/one.jpg")
+
+		// ?NamePrefix=/other/ with non-empty form body -> 400
+		reqFormCombo := httptest.NewRequest(http.MethodGet, "/v1/resources?NamePrefix="+url.QueryEscape("/other/"), strings.NewReader("NamePrefix=%2Ffoo%2F"))
+		reqFormCombo.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		reqFormCombo.Header.Set("Accept", "application/json")
+		rrFormCombo := httptest.NewRecorder()
+		tc.Router.ServeHTTP(rrFormCombo, reqFormCombo)
+		assert.Equal(t, http.StatusBadRequest, rrFormCombo.Code, rrFormCombo.Body.String())
+	})
+
+	t.Run("GET with JSON body and non-DTO pagination params preserves >10000 IDs path", func(t *testing.T) {
+		payload, err := json.Marshal(map[string]any{
+			"NamePrefix": "/foo/",
+			"Ids":        largeIDs,
+		})
+		require.NoError(t, err)
+
+		req := httptest.NewRequest(http.MethodGet, "/v1/resources?offset=0&limit=10", strings.NewReader(string(payload)))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json")
+		rr := httptest.NewRecorder()
+		tc.Router.ServeHTTP(rr, req)
+		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+
+		var items []models.Resource
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &items))
+		require.Len(t, items, 1)
+		assert.Equal(t, rFoo1.ID, items[0].ID)
+	})
+
+	t.Run("/v1/resource/view enforces same GET content-type rules", func(t *testing.T) {
+		// Bodyless urlencoded GET honors NamePrefix=/other/ -> 404 (not /foo/)
+		reqFormOther := httptest.NewRequest(http.MethodGet, "/v1/resource/view?NamePrefix="+url.QueryEscape("/other/"), nil)
+		reqFormOther.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		reqFormOther.Header.Set("Accept", "application/json")
+		rrFormOther := httptest.NewRecorder()
+		tc.Router.ServeHTTP(rrFormOther, reqFormOther)
+		assert.Equal(t, http.StatusNotFound, rrFormOther.Code, rrFormOther.Body.String())
+
+		// Bodyless urlencoded GET honors NamePrefix=/foo/ -> 302
+		reqFormFoo := httptest.NewRequest(http.MethodGet, "/v1/resource/view?NamePrefix="+url.QueryEscape("/foo/"), nil)
+		reqFormFoo.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		reqFormFoo.Header.Set("Accept", "application/json")
+		rrFormFoo := httptest.NewRecorder()
+		tc.Router.ServeHTTP(rrFormFoo, reqFormFoo)
+		assert.Equal(t, http.StatusFound, rrFormFoo.Code, rrFormFoo.Body.String())
+
+		// ?NamePrefix=/other/ with JSON body {} -> 400
+		reqJSONEmptyObj := httptest.NewRequest(http.MethodGet, "/v1/resource/view?NamePrefix="+url.QueryEscape("/other/"), strings.NewReader("{}"))
+		reqJSONEmptyObj.Header.Set("Content-Type", "application/json")
+		reqJSONEmptyObj.Header.Set("Accept", "application/json")
+		rrJSONEmptyObj := httptest.NewRecorder()
+		tc.Router.ServeHTTP(rrJSONEmptyObj, reqJSONEmptyObj)
+		assert.Equal(t, http.StatusBadRequest, rrJSONEmptyObj.Code, rrJSONEmptyObj.Body.String())
+
+		// ?NamePrefix=/other/ with JSON body {"ID": rFoo1.ID} -> 400 (cannot bypass URL search filter with JSON body)
+		reqJSONID := httptest.NewRequest(http.MethodGet, "/v1/resource/view?NamePrefix="+url.QueryEscape("/other/"), strings.NewReader(fmt.Sprintf(`{"ID":%d}`, rFoo1.ID)))
+		reqJSONID.Header.Set("Content-Type", "application/json")
+		reqJSONID.Header.Set("Accept", "application/json")
+		rrJSONID := httptest.NewRecorder()
+		tc.Router.ServeHTTP(rrJSONID, reqJSONID)
+		assert.Equal(t, http.StatusBadRequest, rrJSONID.Code, rrJSONID.Body.String())
 	})
 }
 

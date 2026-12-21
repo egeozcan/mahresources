@@ -372,6 +372,22 @@ func PrefixRangeBounds(prefix string) (lower, upper string, hasUpper bool) {
 	return lower, "", false
 }
 
+// truncateRunes returns the first maxRunes UTF-8 runes of s and reports whether
+// s had more than maxRunes runes.
+func truncateRunes(s string, maxRunes int) (string, bool) {
+	if maxRunes <= 0 {
+		return "", len(s) > 0
+	}
+	count := 0
+	for i := range s {
+		if count == maxRunes {
+			return s[:i], true
+		}
+		count++
+	}
+	return s, false
+}
+
 // ApplyPrefixFilter restricts column to rows starting with prefix using an
 // exact, case-sensitive prefix predicate on both SQLite and PostgreSQL.
 //
@@ -387,10 +403,10 @@ func PrefixRangeBounds(prefix string) (lower, upper string, hasUpper bool) {
 // or search_path (immune to custom collations named "C" in another schema),
 // even when the column uses a nondeterministic ICU collation and under generic
 // prepared-statement plans. On non-UTF-8 PostgreSQL databases (e.g. WIN1252,
-// LATIN1, or SQL_ASCII), COLLATE pg_catalog."C" compares server-encoded bytes
-// rather than UTF-8 bytes, so an encoding-independent
-// left(column, char_length(?)) COLLATE pg_catalog."C" = ? predicate is used
-// instead (computing character length in the server's own encoding).
+// LATIN1, or SQL_ASCII), binding prefix as text fails with a server encoding
+// error when prefix contains characters unrepresentable in the server encoding
+// (such as emoji on LATIN1), so prefix is bound as UTF-8 bytea and compared
+// against substring(convert_to(column, 'UTF8') FROM 1 FOR ?) = ? instead.
 func ApplyPrefixFilter(db *gorm.DB, column, prefix string) *gorm.DB {
 	if prefix == "" {
 		return db
@@ -401,7 +417,8 @@ func ApplyPrefixFilter(db *gorm.DB, column, prefix string) *gorm.DB {
 	lower, upper, hasUpper := PrefixRangeBounds(prefix)
 	if db.Config.Dialector.Name() == "postgres" {
 		if !PostgresSupportsBinaryUTF8Prefix(db) {
-			return db.Where(`left(`+column+`, char_length(?)) COLLATE pg_catalog."C" = ?`, prefix, prefix)
+			prefixBytes := []byte(prefix)
+			return db.Where("substring(convert_to("+column+", 'UTF8') FROM 1 FOR ?) = ?", len(prefixBytes), prefixBytes)
 		}
 		if hasUpper {
 			return db.Where(column+` COLLATE pg_catalog."C" >= ? AND `+column+` COLLATE pg_catalog."C" < ?`, lower, upper)
@@ -415,6 +432,45 @@ func ApplyPrefixFilter(db *gorm.DB, column, prefix string) *gorm.DB {
 		return db.Where(column+" COLLATE BINARY >= ? AND "+column+" COLLATE BINARY < ?", lower, upper)
 	}
 	return db.Where(column+" COLLATE BINARY >= ?", lower)
+}
+
+// ApplyOwnerPrefixFilter is ApplyPrefixFilter for resource queries that also
+// filter by owner (OwnerId, ShowWithoutOwner, or a subtree-scoped principal).
+//
+// On UTF-8 PostgreSQL databases:
+//   - For prefixes up to models.PostgresOwnerNamePrefixKeyRunes (256) runes,
+//     left(column, 256) COLLATE pg_catalog."C" >= lower [AND < upper] is
+//     mathematically equivalent to the full-column prefix predicate (because
+//     the first 256 runes fully determine any prefix of length <= 256), while
+//     seeking the bounded composite idx_resources_owner_name_prefix directly
+//     without triggering a redundant BitmapAnd against idx_resources_name_prefix
+//     under generic prepared-statement plans.
+//   - For prefixes longer than 256 runes, it emits BOTH an equality seek on
+//     left(column, 256) COLLATE pg_catalog."C" = head256 AND the full-column
+//     residual predicate on column COLLATE pg_catalog."C", guaranteeing exact
+//     prefix semantics for prefixes of any length.
+//
+// On SQLite and non-UTF-8 PostgreSQL databases, it delegates directly to
+// ApplyPrefixFilter.
+func ApplyOwnerPrefixFilter(db *gorm.DB, column, prefix string) *gorm.DB {
+	if prefix == "" {
+		return db
+	}
+	if LikeTermIsUnmatchable(prefix) {
+		return db.Where("1 = 0")
+	}
+	if db.Config.Dialector.Name() == "postgres" && PostgresSupportsBinaryUTF8Prefix(db) {
+		keyExpr := fmt.Sprintf(`left(%s, %d) COLLATE pg_catalog."C"`, column, models.PostgresOwnerNamePrefixKeyRunes)
+		if head, truncated := truncateRunes(prefix, models.PostgresOwnerNamePrefixKeyRunes); truncated {
+			return ApplyPrefixFilter(db.Where(keyExpr+" = ?", head), column, prefix)
+		}
+		lower, upper, hasUpper := PrefixRangeBounds(prefix)
+		if hasUpper {
+			return db.Where(keyExpr+" >= ? AND "+keyExpr+" < ?", lower, upper)
+		}
+		return db.Where(keyExpr+" >= ?", lower)
+	}
+	return ApplyPrefixFilter(db, column, prefix)
 }
 
 // deduplicateUints returns a new slice with duplicate values removed, preserving order.

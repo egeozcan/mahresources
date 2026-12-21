@@ -1022,3 +1022,255 @@ it('preserves a dirty heading draft when external lightbox rename completes, can
   expect(editor._value).toBe('/draft-submit/a.jpg');
   expect(editor.dataset.rawName).toBe('/draft-submit/a.jpg');
 });
+
+it('rebuilds secondary detail-page card path links, plain->path upgrades, and popovers while leaving custom titles untouched and preserving focus (R11-5)', () => {
+  document.title = 'main.jpg - mahresources';
+  document.body.innerHTML = `
+    <h1 id="page-title">
+      <inline-edit name="name" post="/v1/resource/editName?id=42" data-raw-name="main.jpg" data-raw-name-json="&quot;main.jpg&quot;" data-resource-path-heading="true">
+        <span slot="display">main.jpg</span>
+      </inline-edit>
+    </h1>
+    <section id="notes-panel" class="list-container">
+      <article class="card note-card">Note 1</article>
+    </section>
+    <section id="series-panel" class="list-container">
+      <article id="sibling-card" class="card resource-card">
+        <a data-lightbox-item data-resource-id="99" data-resource-name="/before/foo/file.png">Thumb</a>
+        <h3 class="card-title">
+          <span class="resource-name-path resource-name-path--card" data-resource-path-links="true" data-resource-id="99" data-resource-href="/resource?id=99">
+            <span class="resource-name-path-dirs">
+              <span class="resource-name-path-sep">/</span><a href="/resources?NamePrefix=%2Fbefore%2F" class="resource-name-path-link">before</a><span class="resource-name-path-sep">/</span><a href="/resources?NamePrefix=%2Fbefore%2Ffoo%2F" class="resource-name-path-link">foo</a><span class="resource-name-path-sep">/</span>
+            </span>
+            <span class="resource-name-path-target">
+              <a href="/resource?id=99" class="resource-name-path-leaf-link">file.png</a>
+            </span>
+          </span>
+        </h3>
+        <button type="button" popovertarget="resource-path-popover-99" class="resource-name-path-simple-trigger" aria-label="Path segments for /before/foo/file.png">Path</button>
+        <div id="resource-path-popover-99" popover="auto" class="resource-name-path-popover">
+          <div class="resource-name-path-popover-body">
+            <span class="resource-name-path resource-name-path--card" data-resource-path-links="true" data-resource-id="99" data-resource-href="/resource?id=99">
+              <span class="resource-name-path-dirs">
+                <span class="resource-name-path-sep">/</span><a href="/resources?NamePrefix=%2Fbefore%2F" class="resource-name-path-link">before</a><span class="resource-name-path-sep">/</span>
+              </span>
+              <span class="resource-name-path-target">
+                <a href="/resource?id=99" class="resource-name-path-leaf-link">file.png</a>
+              </span>
+            </span>
+          </div>
+        </div>
+      </article>
+      <article id="plain-sibling-card" class="card resource-card">
+        <h3 class="card-title">
+          <a href="/resource?id=100" title="plain.jpg" data-resource-path-links="true" data-resource-id="100" data-resource-href="/resource?id=100">plain.jpg</a>
+        </h3>
+      </article>
+      <article id="custom-title-card" class="card resource-card">
+        <h3 class="card-title">
+          <a href="/resource?id=99" title="/before/foo/file.png"><strong>Custom Styled 99</strong></a>
+        </h3>
+      </article>
+    </section>
+  `;
+
+  const mainEditor = document.querySelector<HTMLElement>('inline-edit')!;
+  const siblingCard = document.querySelector<HTMLElement>('#sibling-card')!;
+  const customCardTitle = document.querySelector<HTMLElement>('#custom-title-card .card-title')!;
+  const trigger99 = document.querySelector<HTMLButtonElement>('button[popovertarget="resource-path-popover-99"]')!;
+  const popover99 = document.querySelector<HTMLElement>('#resource-path-popover-99')!;
+
+  // Focus the /before/ directory link on the sibling card before renaming.
+  const oldBeforeLink = siblingCard.querySelector<HTMLAnchorElement>('a[href="/resources?NamePrefix=%2Fbefore%2F"]')!;
+  oldBeforeLink.focus();
+  expect(document.activeElement).toBe(oldBeforeLink);
+
+  // 1. Path -> path rename on secondary sibling ID 99.
+  window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+    detail: {
+      entityType: 'resource',
+      entityId: '99',
+      field: 'name',
+      value: '/after/foo/file.png',
+      previous: '/before/foo/file.png',
+      source: 'lightbox',
+    },
+  }));
+
+  // Main detail heading stays untouched.
+  expect(mainEditor.dataset.rawName).toBe('main.jpg');
+  expect(document.title).toBe('main.jpg - mahresources');
+
+  // Sibling card path links and leaf href updated cleanly.
+  const siblingTitle = siblingCard.querySelector<HTMLElement>('.card-title')!;
+  expect([...siblingTitle.querySelectorAll('a.resource-name-path-link')].map(a => a.getAttribute('href'))).toEqual([
+    '/resources?NamePrefix=%2Fafter%2F',
+    '/resources?NamePrefix=%2Fafter%2Ffoo%2F',
+  ]);
+  const newLeaf99 = siblingTitle.querySelector<HTMLAnchorElement>('a.resource-name-path-leaf-link')!;
+  expect(newLeaf99.getAttribute('href')).toBe('/resource?id=99');
+  expect(newLeaf99.textContent).toBe('file.png');
+  // Removed /before/ focus falls back to the sibling's leaf link instead of BODY.
+  expect(document.activeElement).toBe(newLeaf99);
+
+  // Contact-sheet trigger aria-label and popover body also updated.
+  expect(trigger99.getAttribute('aria-label')).toBe('Path segments for /after/foo/file.png');
+  expect([...popover99.querySelectorAll('a.resource-name-path-link')].map(a => a.getAttribute('href'))).toEqual([
+    '/resources?NamePrefix=%2Fafter%2F',
+    '/resources?NamePrefix=%2Fafter%2Ffoo%2F',
+  ]);
+
+  // Custom title card (without data-resource-path-links) stays completely untouched.
+  expect(customCardTitle.innerHTML).toContain('<strong>Custom Styled 99</strong>');
+
+  // 2. Surviving prefix link keeps focus across another path->path rename.
+  const afterLink = siblingTitle.querySelector<HTMLAnchorElement>('a[href="/resources?NamePrefix=%2Fafter%2F"]')!;
+  afterLink.focus();
+  expect(document.activeElement).toBe(afterLink);
+  window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+    detail: {
+      entityType: 'resource',
+      entityId: '99',
+      field: 'name',
+      value: '/after/bar/next.png',
+      previous: '/after/foo/file.png',
+      source: 'lightbox',
+    },
+  }));
+  const survivingAfterLink = siblingTitle.querySelector<HTMLAnchorElement>('a[href="/resources?NamePrefix=%2Fafter%2F"]')!;
+  expect(survivingAfterLink).not.toBe(afterLink);
+  expect(document.activeElement).toBe(survivingAfterLink);
+
+  // 3. Path -> plain downgrade on sibling ID 99 keeps sync attributes and moves focus to the plain <a>.
+  window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+    detail: {
+      entityType: 'resource',
+      entityId: '99',
+      field: 'name',
+      value: 'plain99.png',
+      previous: '/after/bar/next.png',
+      source: 'lightbox',
+    },
+  }));
+  const plain99Link = siblingTitle.querySelector<HTMLAnchorElement>('a[data-resource-path-links="true"][data-resource-id="99"]')!;
+  expect(plain99Link).not.toBeNull();
+  expect(plain99Link.getAttribute('href')).toBe('/resource?id=99');
+  expect(plain99Link.textContent).toBe('plain99.png');
+  expect(document.activeElement).toBe(plain99Link);
+
+  // 4. Plain -> path upgrade on secondary card ID 100 preserves focus onto the new leaf link.
+  const plainCardTitle = document.querySelector<HTMLElement>('#plain-sibling-card .card-title')!;
+  const plainLink100 = plainCardTitle.querySelector<HTMLAnchorElement>('a')!;
+  plainLink100.focus();
+  expect(document.activeElement).toBe(plainLink100);
+  window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+    detail: {
+      entityType: 'resource',
+      entityId: '100',
+      field: 'name',
+      value: '/upgraded/sub/photo.jpg',
+      previous: 'plain.jpg',
+      source: 'lightbox',
+    },
+  }));
+  expect([...plainCardTitle.querySelectorAll('a.resource-name-path-link')].map(a => a.getAttribute('href'))).toEqual([
+    '/resources?NamePrefix=%2Fupgraded%2F',
+    '/resources?NamePrefix=%2Fupgraded%2Fsub%2F',
+  ]);
+  const upgradedLeaf100 = plainCardTitle.querySelector<HTMLAnchorElement>('a.resource-name-path-leaf-link')!;
+  expect(upgradedLeaf100.getAttribute('href')).toBe('/resource?id=100');
+  expect(upgradedLeaf100.textContent).toBe('photo.jpg');
+  expect(document.activeElement).toBe(upgradedLeaf100);
+});
+
+it('submits an explicitly edited rename back to original value A after an intervening external commit B (R11-7)', async () => {
+  const sentNames: string[] = [];
+  let resolveExternalB!: (res: Response) => void;
+  let resolveHeadingA!: (res: Response) => void;
+  const fetchSpy = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+    const body = init?.body as FormData;
+    sentNames.push(String(body.get('Name') ?? body.get('name') ?? ''));
+    if (sentNames.length === 1) {
+      return new Promise<Response>(r => { resolveExternalB = r; });
+    }
+    return new Promise<Response>(r => { resolveHeadingA = r; });
+  });
+  vi.stubGlobal('fetch', fetchSpy);
+
+  document.title = '/orig/a.jpg - mahresources';
+  document.body.innerHTML = `
+    <h1 id="page-title">
+      <inline-edit name="name" post="/v1/resource/editName?id=85" data-raw-name="/orig/a.jpg" data-raw-name-json="&quot;/orig/a.jpg&quot;" data-resource-path-heading="true">
+        <span slot="display">/orig/a.jpg</span>
+      </inline-edit>
+    </h1>
+    <span data-entity-field="name" data-resource-path-links="true" data-raw-name="/orig/a.jpg" data-raw-name-json="&quot;/orig/a.jpg&quot;">/orig/a.jpg</span>
+  `;
+
+  const editor = document.querySelector('inline-edit') as HTMLElement & { isEditing: boolean; _value: string };
+  const root = editor.shadowRoot!;
+  const pencil = root.querySelector('button')!;
+  const display = editor.querySelector('[slot="display"]')!;
+  const meta = document.querySelector<HTMLElement>('[data-entity-field="name"]')!;
+
+  // 1. Delayed external lightbox rename A -> B is in flight.
+  const externalReq = fetch('/v1/resource/editName?id=85', {
+    method: 'POST',
+    body: (() => { const fd = new FormData(); fd.append('Name', '/external/b.jpg'); return fd; })(),
+  });
+  expect(sentNames).toEqual(['/external/b.jpg']);
+
+  // 2. Open heading editor while A is still displayed and type draft C (dirty = true).
+  pencil.click();
+  const input = root.querySelector('input')!;
+  expect(input.value).toBe('/orig/a.jpg');
+  input.value = '/draft/c.jpg';
+  input.dispatchEvent(new Event('input'));
+
+  // 3. External rename B commits -> _originalValue becomes B while dirty draft C stays in input.
+  resolveExternalB(new Response('{}', { status: 200 }));
+  await externalReq;
+  window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+    detail: {
+      entityType: 'resource',
+      entityId: '85',
+      field: 'name',
+      value: '/external/b.jpg',
+      previous: '/orig/a.jpg',
+      source: 'lightbox',
+    },
+  }));
+  expect(editor.isEditing).toBe(true);
+  expect(input.value).toBe('/draft/c.jpg');
+
+  // 4. User explicitly types original value A back and presses Enter -> MUST POST A (not silently discard!).
+  input.value = '/orig/a.jpg';
+  input.dispatchEvent(new Event('input'));
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+
+  await vi.waitFor(() => expect(sentNames).toEqual(['/external/b.jpg', '/orig/a.jpg']));
+  resolveHeadingA(new Response('{}', { status: 200 }));
+  await vi.waitFor(() => expect(pencil.hasAttribute('aria-disabled')).toBe(false));
+
+  expect(fetchSpy).toHaveBeenCalledTimes(2);
+  expect(sentNames).toEqual(['/external/b.jpg', '/orig/a.jpg']);
+  expect(editor._value).toBe('/orig/a.jpg');
+  expect(editor.dataset.rawName).toBe('/orig/a.jpg');
+  expect(JSON.parse(editor.dataset.rawNameJson!)).toBe('/orig/a.jpg');
+  expect([...display.querySelectorAll('a.resource-name-path-link')].map(a => a.getAttribute('href'))).toEqual([
+    '/resources?NamePrefix=%2Forig%2F',
+  ]);
+  expect(meta.dataset.rawName).toBe('/orig/a.jpg');
+  expect(document.title).toBe('/orig/a.jpg - mahresources');
+
+  // 5. Conversely, editing to the ALREADY-committed value sends 0 extra POSTs.
+  pencil.click();
+  const input2 = root.querySelector('input')!;
+  input2.value = '/temp/d.jpg';
+  input2.dispatchEvent(new Event('input'));
+  input2.value = '/orig/a.jpg';
+  input2.dispatchEvent(new Event('input'));
+  input2.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+  await Promise.resolve();
+  expect(fetchSpy).toHaveBeenCalledTimes(2);
+});

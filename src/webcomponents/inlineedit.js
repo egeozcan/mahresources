@@ -1,11 +1,228 @@
 import {
+    blankPathDisplayLabel,
     enqueueResourceNameMutation,
+    formatLeafAriaLabel,
+    formatOpenAriaLabel,
+    formatSegmentAriaLabel,
     getCommittedResourceName,
     nextResourceNameMutationSeq,
+    parseResourceNamePath,
     recordCommittedResourceName,
     renderResourceNamePath,
     seedCommittedResourceName,
 } from './resourceNamePath.js';
+
+const MAX_VISIBLE_PATH_SEGMENTS = 6;
+const HEAD_VISIBLE_PATH_SEGMENTS = 2;
+const TAIL_VISIBLE_PATH_SEGMENTS = 2;
+const MAX_ARIA_PREFIX_RUNES = 160;
+const MAX_EXPAND_CHUNK = 64;
+
+function truncateMiddleRunes(s, maxLen) {
+    if (maxLen <= 0 || s.length <= maxLen) return s;
+    const runes = Array.from(s);
+    if (runes.length <= maxLen) return s;
+    const head = Math.floor((maxLen - 1) / 2);
+    const tail = maxLen - 1 - head;
+    return `${runes.slice(0, head).join('')}…${runes.slice(runes.length - tail).join('')}`;
+}
+
+function isRepeatedSeparatorRun(s) {
+    if (!s || s.length <= 2) return false;
+    const first = s[0];
+    if (first !== '/' && first !== '\\') return false;
+    for (let i = 1; i < s.length; i++) {
+        if (s[i] !== first) return false;
+    }
+    return true;
+}
+
+function createCardSeparatorSpan(text) {
+    const sep = document.createElement('span');
+    if (isRepeatedSeparatorRun(text)) {
+        sep.className = 'resource-name-path-sep resource-name-path-sep--run';
+        sep.title = truncateMiddleRunes(text, MAX_ARIA_PREFIX_RUNES);
+    } else {
+        sep.className = 'resource-name-path-sep';
+    }
+    sep.textContent = text;
+    return sep;
+}
+
+function createCardSegmentLink(text, prefix) {
+    const link = document.createElement('a');
+    link.setAttribute('href', `/resources?NamePrefix=${encodeURIComponent(prefix)}`);
+    const blankLabel = blankPathDisplayLabel(text);
+    const displayText = blankLabel || text;
+    link.className = blankLabel
+        ? 'resource-name-path-link resource-name-path-blank-seg'
+        : 'resource-name-path-link';
+    link.setAttribute('aria-label', formatSegmentAriaLabel(displayText, prefix));
+    link.textContent = displayText;
+    return link;
+}
+
+function createCardExpandButton(rawPath, start, end) {
+    const hiddenCount = end - start;
+    const revealCount = Math.min(hiddenCount, MAX_EXPAND_CHUNK);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'resource-name-path-expand';
+    btn.dataset.pathExpand = rawPath;
+    btn.dataset.pathBase = '/resources';
+    btn.dataset.pathStart = String(start);
+    btn.dataset.pathEnd = String(end);
+    btn.setAttribute('aria-expanded', 'false');
+    let ariaLabel;
+    if (hiddenCount > revealCount) {
+        ariaLabel = `Show ${revealCount} more of ${hiddenCount} hidden path segments`;
+    } else if (revealCount === 1) {
+        ariaLabel = 'Show 1 more hidden path segment';
+    } else {
+        ariaLabel = `Show ${revealCount} more hidden path segments`;
+    }
+    btn.setAttribute('aria-label', ariaLabel);
+    btn.textContent = `Show ${revealCount} more`;
+    return btn;
+}
+
+function buildResourceNamePathLinkNode(name, resourceId, href) {
+    const idStr = String(resourceId);
+    const resolvedHref = href || `/resource?id=${encodeURIComponent(idStr)}`;
+    const tokens = parseResourceNamePath(name);
+    if (!tokens) {
+        const plainLink = document.createElement('a');
+        plainLink.setAttribute('href', resolvedHref);
+        plainLink.setAttribute('title', name);
+        plainLink.dataset.resourcePathLinks = 'true';
+        plainLink.dataset.resourceId = idStr;
+        plainLink.dataset.resourceHref = resolvedHref;
+        plainLink.textContent = name;
+        return plainLink;
+    }
+
+    let dirTokens = tokens;
+    let leafText = '';
+    const last = tokens[tokens.length - 1];
+    if (last && !last.isSep && !last.prefix) {
+        dirTokens = tokens.slice(0, -1);
+        leafText = last.text;
+    }
+
+    const clickableIndices = [];
+    for (let i = 0; i < dirTokens.length; i++) {
+        if (dirTokens[i].prefix) clickableIndices.push(i);
+    }
+    const collapse = clickableIndices.length > MAX_VISIBLE_PATH_SEGMENTS;
+    const hideStartClick = collapse ? HEAD_VISIBLE_PATH_SEGMENTS : 0;
+    const hideEndClick = collapse ? clickableIndices.length - TAIL_VISIBLE_PATH_SEGMENTS : 0;
+    const hideStartTok = collapse ? clickableIndices[hideStartClick] : -1;
+    const hideEndTok = collapse ? clickableIndices[hideEndClick - 1] : -1;
+
+    const wrapper = document.createElement('span');
+    wrapper.className = 'resource-name-path resource-name-path--card';
+    wrapper.dataset.resourcePathLinks = 'true';
+    wrapper.dataset.resourceId = idStr;
+    wrapper.dataset.resourceHref = resolvedHref;
+
+    const dirs = document.createElement('span');
+    dirs.className = 'resource-name-path-dirs';
+    for (let i = 0; i < dirTokens.length; i++) {
+        if (collapse && i === hideStartTok) {
+            dirs.appendChild(createCardExpandButton(name, hideStartClick, hideEndClick));
+            i = hideEndTok;
+            continue;
+        }
+        const tok = dirTokens[i];
+        if (tok.prefix) {
+            dirs.appendChild(createCardSegmentLink(tok.text, tok.prefix));
+        } else if (tok.isSep) {
+            dirs.appendChild(createCardSeparatorSpan(tok.text));
+        } else {
+            const leaf = document.createElement('span');
+            const blankLabel = blankPathDisplayLabel(tok.text);
+            leaf.className = blankLabel
+                ? 'resource-name-path-leaf resource-name-path-blank-seg'
+                : 'resource-name-path-leaf';
+            leaf.textContent = blankLabel || tok.text;
+            dirs.appendChild(leaf);
+        }
+    }
+
+    const target = document.createElement('span');
+    target.className = 'resource-name-path-target';
+    const leafLink = document.createElement('a');
+    leafLink.setAttribute('href', resolvedHref);
+    if (leafText && !blankPathDisplayLabel(leafText)) {
+        leafLink.className = 'resource-name-path-leaf-link';
+        leafLink.setAttribute('aria-label', formatLeafAriaLabel(leafText, name));
+        leafLink.setAttribute('title', truncateMiddleRunes(name, MAX_ARIA_PREFIX_RUNES));
+        leafLink.textContent = leafText;
+    } else {
+        const openLabel = formatOpenAriaLabel(name);
+        leafLink.className = 'resource-name-path-leaf-link resource-name-path-open-link';
+        leafLink.setAttribute('aria-label', openLabel);
+        leafLink.setAttribute('title', openLabel);
+        leafLink.textContent = 'Open';
+    }
+    target.appendChild(leafLink);
+    wrapper.append(dirs, target);
+    return wrapper;
+}
+
+function replacePathLinkElementPreservingFocus(el, replacement) {
+    const active = document.activeElement;
+    const hadFocus = Boolean(active && (active === el || el.contains(active)));
+    let focusedHref = null;
+    let wasExpandBtn = false;
+    let wasLeafLink = false;
+    if (hadFocus) {
+        const pathLink = active.closest?.('a.resource-name-path-link');
+        if (pathLink && el.contains(pathLink)) {
+            focusedHref = pathLink.getAttribute('href');
+        } else {
+            const expandBtn = active.closest?.('button.resource-name-path-expand');
+            if (expandBtn && el.contains(expandBtn)) {
+                wasExpandBtn = true;
+            } else if (active === el || active.closest?.('a.resource-name-path-leaf-link')) {
+                wasLeafLink = true;
+            }
+        }
+    }
+
+    el.replaceWith(replacement);
+
+    if (!hadFocus) return;
+
+    if (focusedHref) {
+        const match = findMatchingPathLink(replacement, focusedHref);
+        if (match) {
+            match.focus();
+            return;
+        }
+    } else if (wasExpandBtn) {
+        const expandBtn = replacement.querySelector('button.resource-name-path-expand');
+        if (expandBtn) {
+            expandBtn.focus();
+            return;
+        }
+    } else if (wasLeafLink) {
+        const leafTarget = replacement.tagName === 'A'
+            ? replacement
+            : replacement.querySelector('a.resource-name-path-leaf-link');
+        if (leafTarget) {
+            leafTarget.focus();
+            return;
+        }
+    }
+
+    const fallback = replacement.tagName === 'A'
+        ? replacement
+        : (replacement.querySelector('a.resource-name-path-leaf-link') || replacement.querySelector('a, button'));
+    if (fallback && fallback.isConnected && typeof fallback.focus === 'function') {
+        fallback.focus();
+    }
+}
 
 function hasRawName(el) {
     return el.hasAttribute('data-raw-name-json') || el.hasAttribute('data-raw-name');
@@ -239,8 +456,18 @@ function handleInlineEditSaved(event) {
     }
 
     if (field === 'name' && (!entityType || entityType === 'resource') && entityId) {
-        document.querySelectorAll(`[data-lightbox-item][data-resource-id="${CSS.escape(entityId)}"]`).forEach((el) => {
+        const escapedId = CSS.escape(entityId);
+        document.querySelectorAll(`[data-lightbox-item][data-resource-id="${escapedId}"]`).forEach((el) => {
             el.dataset.resourceName = value;
+        });
+        document.querySelectorAll(`[data-resource-path-links="true"][data-resource-id="${escapedId}"]`).forEach((el) => {
+            if (el.closest('inline-edit') || el.hasAttribute('data-entity-field')) return;
+            const href = el.dataset.resourceHref || `/resource?id=${encodeURIComponent(entityId)}`;
+            const replacement = buildResourceNamePathLinkNode(value, entityId, href);
+            replacePathLinkElementPreservingFocus(el, replacement);
+        });
+        document.querySelectorAll(`button.resource-name-path-simple-trigger[popovertarget="resource-path-popover-${escapedId}"]`).forEach((trigger) => {
+            trigger.setAttribute('aria-label', `Path segments for ${truncateMiddleRunes(value, MAX_ARIA_PREFIX_RUNES)}`);
         });
     }
 
@@ -533,6 +760,11 @@ class InlineEdit extends HTMLElement {
         return false;
     }
 
+    _normalizeForInput(value) {
+        const str = String(value ?? '');
+        return this.multiline ? str.replace(/\r\n?/g, '\n') : str.replace(/[\r\n]/g, '');
+    }
+
     _syncExternalValue(value, previous) {
         const prevValue = (typeof previous === 'string' && previous) ? previous : (this._value ?? '');
         const hadRejectedDraft = this._rejectedDraft !== null;
@@ -557,7 +789,7 @@ class InlineEdit extends HTMLElement {
             }
         } else if (hadRejectedDraft) {
             this._originalValue = value;
-            this._initialInputValue = this.multiline ? String(value ?? '') : String(value ?? '').replace(/[\r\n]/g, '');
+            this._initialInputValue = this._normalizeForInput(value);
         }
         if (value) {
             this._placeholder = '';
@@ -793,6 +1025,7 @@ class InlineEdit extends HTMLElement {
         }
 
         this.isEditing = false;
+        const wasDirty = this._inputDirty;
         this._inputDirty = false;
         this._restoreHostLayout();
 
@@ -812,10 +1045,19 @@ class InlineEdit extends HTMLElement {
             return;
         }
 
-        // Check raw input value against what the browser loaded BEFORE trimming
-        // so opening and leaving an editor on a stored name with leading/trailing
-        // whitespace or CR/LF/CRLF never POSTs a silent rename.
-        if (this.inputElement.value === this._initialInputValue) {
+        // Check raw input value BEFORE trimming:
+        // - If the user never edited the input (`!wasDirty`), compare against what
+        //   the browser loaded (`_initialInputValue`) so untouched open/blur/Enter
+        //   on a stored name with leading/trailing whitespace or CR/LF/CRLF never
+        //   POSTs a silent rename.
+        // - If the user deliberately edited the input (`wasDirty`), compare against
+        //   the latest authoritative committed value normalized for this input so
+        //   explicitly renaming back to an earlier value A after an intervening
+        //   external commit B still submits A.
+        const isUnchanged = wasDirty
+            ? this.inputElement.value === this._normalizeForInput(this._originalValue)
+            : this.inputElement.value === this._initialInputValue;
+        if (isUnchanged) {
             this.clearError();
             this._value = this._originalValue;
             this._renderValue();
@@ -929,9 +1171,7 @@ class InlineEdit extends HTMLElement {
                     // The stored value is unchanged, so every *display* of it reverts…
                     this._value = revertValue;
                     this._originalValue = revertValue;
-                    if (revertValue !== originalValue) {
-                        this._initialInputValue = this.multiline ? String(revertValue ?? '') : String(revertValue ?? '').replace(/[\r\n]/g, '');
-                    }
+                    this._initialInputValue = this._normalizeForInput(revertValue);
                     this._renderValue();
                     if (!hasRawName(this)) this.textContent = revertValue;
                     this.displayText.style.transition = 'background-color 0.3s';

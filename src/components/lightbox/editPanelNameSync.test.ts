@@ -1210,4 +1210,185 @@ describe('editPanel updateName synchronization', () => {
       store.destroyExternalNameSync();
     }
   });
+
+  it('updates a reopened viewer holding fresh item objects when a delayed lightbox rename resolves (R11-6)', async () => {
+    let resolveDelayedSave!: (res: Response) => void;
+    const fetchSpy = vi.fn().mockImplementationOnce(() => new Promise<Response>(r => { resolveDelayedSave = r; }));
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const { store } = makeStore(75, '/before/old.jpg');
+
+    // 1. Start a delayed lightbox rename POST.
+    const pendingSave = store.updateName('/after/committed.jpg');
+    await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+
+    // 2. Close the viewer (bumping session, clearing cache & resourceDetails) and reopen
+    //    the same resource, allocating brand-new items/parked items with the pre-commit name.
+    store._session += 1;
+    store.detailsCache.clear();
+    store.resourceDetails = null;
+    store.editPanelOpen = false;
+    const reopenedItem = { id: 75, name: '/before/old.jpg' };
+    const reopenedParkedItem = { id: 75, name: '/before/old.jpg' };
+    store.items = [reopenedItem];
+    (store as unknown as { _itemsBeforeStandalone: Array<{ id: number; name: string }> })._itemsBeforeStandalone = [reopenedParkedItem];
+    store.currentIndex = 0;
+
+    // Simulate reopened details state (e.g. reopened info panel holding pre-commit snapshot).
+    const reopenedDetails = { ID: 75, Name: '/before/old.jpg' };
+    store.resourceDetails = reopenedDetails;
+
+    // 3. Delayed POST resolves -> reopened viewer's new items, parked items, cache, and resourceDetails ALL update.
+    resolveDelayedSave(new Response('{}', { status: 200 }));
+    await pendingSave;
+
+    expect(store.getCurrentItem()?.name).toBe('/after/committed.jpg');
+    expect(store.items[0].name).toBe('/after/committed.jpg');
+    expect(reopenedParkedItem.name).toBe('/after/committed.jpg');
+    expect(store.detailsCache.get(75)?.Name).toBe('/after/committed.jpg');
+    expect(store.resourceDetails?.Name).toBe('/after/committed.jpg');
+  });
+
+  it('prevents an in-flight fetchResourceDetails on a reopened viewer from overwriting a delayed lightbox rename (R11-6)', async () => {
+    const { abortableFetch } = await import('../../index.js');
+    let resolveDelayedSave!: (res: Response) => void;
+    let resolveReopenGet!: (res: unknown) => void;
+    const fetchSpy = vi.fn().mockImplementationOnce(() => new Promise<Response>(r => { resolveDelayedSave = r; }));
+    vi.stubGlobal('fetch', fetchSpy);
+    vi.mocked(abortableFetch).mockImplementationOnce(() => ({
+      abort: vi.fn(),
+      ready: new Promise(resolve => { resolveReopenGet = resolve; }),
+    }));
+
+    const { store } = makeStore(76, '/before/old.jpg');
+    Object.assign(store, {
+      resetZoom: vi.fn(),
+      _armMediaLoad: vi.fn(),
+      scheduleMediaCheck: vi.fn(),
+    });
+
+    // 1. Start delayed lightbox rename.
+    const pendingSave = store.updateName('/after/committed.jpg');
+    await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+
+    // 2. Close and reopen the viewer with a new item object (edit panel closed).
+    store._session += 1;
+    store.detailsCache.clear();
+    store.resourceDetails = null;
+    store.items = [{
+      id: 76,
+      name: '/before/old.jpg',
+      hash: 'h76',
+      viewUrl: '/v1/resource/view?id=76&v=h76',
+      contentType: 'image/jpeg',
+      width: 100,
+      height: 100,
+    }];
+    store.currentIndex = 0;
+
+    // 3. Start a details fetch on the reopened viewer while the save is still pending.
+    const detailsFetch = store.fetchResourceDetails(76, true);
+
+    // 4. Delayed lightbox save resolves first.
+    resolveDelayedSave(new Response('{}', { status: 200 }));
+    await pendingSave;
+    expect(store.getCurrentItem()?.name).toBe('/after/committed.jpg');
+    expect(store.detailsCache.get(76)?.Name).toBe('/after/committed.jpg');
+
+    // 5. Stale GET response resolves with old name -> MUST NOT overwrite the committed lightbox name.
+    resolveReopenGet({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        resource: {
+          ID: 76,
+          Name: '/before/old.jpg',
+          Hash: 'h76',
+          ContentType: 'image/jpeg',
+        },
+      }),
+    });
+    await detailsFetch;
+
+    expect(store.getCurrentItem()?.name).toBe('/after/committed.jpg');
+    expect(store.items[0].name).toBe('/after/committed.jpg');
+    expect(store.detailsCache.get(76)?.Name).toBe('/after/committed.jpg');
+  });
+
+  it('submits an explicitly edited lightbox rename back to original value A after an intervening heading commit B (R11-7)', async () => {
+    const sentNames: string[] = [];
+    const fetchSpy = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+      const value = String((init?.body as FormData).get('Name') ?? '');
+      sentNames.push(value);
+      return Promise.resolve(new Response('{}', { status: 200 }));
+    });
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const { store, details, item } = makeStore(77, '/orig/a.jpg');
+    store.detailsCache.set(77, { ID: 77, Name: '/orig/a.jpg' });
+    store.installExternalNameSync();
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.id = 'lightbox-edit-name';
+    input.addEventListener('focus', () => store.beginNameEdit(input.value));
+    input.addEventListener('input', () => store.markNameDraftDirty());
+    input.addEventListener('blur', () => {
+      void store.updateName(input.value);
+      store.syncNameInput(input);
+    });
+    document.body.appendChild(input);
+    store.syncNameInput(input);
+
+    try {
+      // 1. Focus #lightbox-edit-name on A and type draft C (dirty = true).
+      input.focus();
+      input.value = '/draft/c.jpg';
+      input.dispatchEvent(new Event('input'));
+      expect(store._nameDraftDirty).toBe(true);
+
+      // 2. External heading rename commits B -> underlying store updates to B while draft C stays.
+      window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+        detail: {
+          entityType: 'resource',
+          entityId: '77',
+          field: 'name',
+          value: '/external/b.jpg',
+          previous: '/orig/a.jpg',
+          source: 'inline-edit',
+          seq: 1,
+        },
+      }));
+      expect(details.Name).toBe('/external/b.jpg');
+      expect(item.name).toBe('/external/b.jpg');
+      expect(input.value).toBe('/draft/c.jpg');
+
+      // 3. User explicitly types A back and blurs/submits -> MUST POST A (not silently discard!).
+      input.value = '/orig/a.jpg';
+      input.dispatchEvent(new Event('input'));
+      input.blur();
+
+      await vi.waitFor(() => expect(sentNames).toEqual(['/orig/a.jpg']));
+      await vi.waitFor(() => expect(store.announce).toHaveBeenLastCalledWith('Name updated'));
+      store.syncNameInput(input);
+
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(details.Name).toBe('/orig/a.jpg');
+      expect(item.name).toBe('/orig/a.jpg');
+      expect(store.detailsCache.get(77)?.Name).toBe('/orig/a.jpg');
+      expect(input.value).toBe('/orig/a.jpg');
+
+      // 4. Editing and returning to the ALREADY-committed value sends 0 extra POSTs.
+      input.focus();
+      input.value = '/temp/d.jpg';
+      input.dispatchEvent(new Event('input'));
+      input.value = '/orig/a.jpg';
+      input.dispatchEvent(new Event('input'));
+      input.blur();
+      await Promise.resolve();
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      store.destroyExternalNameSync();
+    }
+  });
 });

@@ -113,10 +113,11 @@ func TestRenderResourceNamePathHTMLAndXSSSafety(t *testing.T) {
 
 func TestRenderResourceNamePathLinkHTML(t *testing.T) {
 	// Standard path: two-part layout; directory segments link to NamePrefix,
-	// leaf links to resource with destination context in aria-label.
+	// leaf links to resource with destination context in aria-label, and outer
+	// element carries sync attributes for live in-place renames.
 	got := RenderResourceNamePathLinkHTML("/foo/bar/1.jpg", 42)
 	for _, want := range []string{
-		`class="resource-name-path resource-name-path--card"`,
+		`class="resource-name-path resource-name-path--card" data-resource-path-links="true" data-resource-id="42" data-resource-href="/resource?id=42"`,
 		`class="resource-name-path-dirs"`,
 		`class="resource-name-path-target"`,
 		`href="/resources?NamePrefix=%2Ffoo%2F"`,
@@ -155,10 +156,24 @@ func TestRenderResourceNamePathLinkHTML(t *testing.T) {
 		}
 	}
 
-	// Non-path falls back to plain resource link.
+	// Non-path falls back to plain resource link with sync attributes so
+	// plain->path renames can upgrade secondary cards in place without reload.
 	nonPath := RenderResourceNamePathLinkHTML("sunset.jpg", 42)
-	if nonPath != `<a href="/resource?id=42" title="sunset.jpg">sunset.jpg</a>` {
-		t.Fatalf("non-path = %q", nonPath)
+	wantNonPath := `<a href="/resource?id=42" title="sunset.jpg" data-resource-path-links="true" data-resource-id="42" data-resource-href="/resource?id=42">sunset.jpg</a>`
+	if nonPath != wantNonPath {
+		t.Fatalf("non-path = %q, want %q", nonPath, wantNonPath)
+	}
+
+	// Zero ID omits live-sync attributes.
+	zeroID := RenderResourceNamePathLinkHTML("sunset.jpg", 0)
+	if zeroID != `<a href="/resource?id=0" title="sunset.jpg">sunset.jpg</a>` {
+		t.Fatalf("zero id = %q", zeroID)
+	}
+
+	// Contact-sheet popover embeds the tagged path-link element in its body.
+	popover := RenderResourceNamePathSimplePopoverHTML("/foo/bar/1.jpg", 42)
+	if !strings.Contains(popover, `data-resource-path-links="true" data-resource-id="42" data-resource-href="/resource?id=42"`) {
+		t.Fatalf("simple popover missing sync attributes:\n%s", popover)
 	}
 }
 

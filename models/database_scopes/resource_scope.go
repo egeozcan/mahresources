@@ -226,7 +226,11 @@ func ResourceQueryWithIDFilter(query *query_models.ResourceSearchQuery, ignoreSo
 		}
 
 		if query.NamePrefix != "" {
-			dbQuery = ApplyPrefixFilter(dbQuery, "resources.name", query.NamePrefix)
+			if query.OwnerId != 0 || query.ShowWithoutOwner || vis.Confined {
+				dbQuery = ApplyOwnerPrefixFilter(dbQuery, "resources.name", query.NamePrefix)
+			} else {
+				dbQuery = ApplyPrefixFilter(dbQuery, "resources.name", query.NamePrefix)
+			}
 		}
 
 		if query.ExactName != "" {

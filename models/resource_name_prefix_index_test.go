@@ -663,43 +663,99 @@ func TestPostgresPlannedIndexMatchesCollationSpellings(t *testing.T) {
 			want:       false,
 		},
 		{
-			name:       "composite owner_id + name COLLATE C matches",
+			name:       "composite owner_id + pg_get_indexdef quoted \"left\"(name, 256) COLLATE C matches",
+			index:      ownerPrefixIdx,
+			def:        `CREATE INDEX idx_resources_owner_name_prefix ON public.resources USING btree (owner_id, "left"(name, 256) COLLATE "C")`,
+			collations: []string{"", "pg_catalog.C"},
+			keyCols:    []string{"owner_id", ""},
+			want:       true,
+		},
+		{
+			name:       "composite owner_id + left(name, 256) COLLATE C matches",
+			index:      ownerPrefixIdx,
+			def:        `CREATE INDEX idx_resources_owner_name_prefix ON public.resources USING btree (owner_id, left(name, 256) COLLATE "C")`,
+			collations: []string{"", "pg_catalog.C"},
+			keyCols:    []string{"owner_id", ""},
+			want:       true,
+		},
+		{
+			name:       "composite owner_id + left(name, 256) explicit pg_catalog.C matches",
+			index:      ownerPrefixIdx,
+			def:        `CREATE INDEX idx_resources_owner_name_prefix ON public.resources USING btree (owner_id, left(name, 256) COLLATE pg_catalog."C")`,
+			collations: []string{"", "pg_catalog.C"},
+			keyCols:    []string{"owner_id", ""},
+			want:       true,
+		},
+		{
+			name:       "composite owner_id + left(name, 256) on COLLATE C column (omitted COLLATE) matches",
+			index:      ownerPrefixIdx,
+			def:        `CREATE INDEX idx_resources_owner_name_prefix ON public.resources USING btree (owner_id, left(name, 256))`,
+			collations: []string{"", "pg_catalog.C"},
+			keyCols:    []string{"owner_id", ""},
+			want:       true,
+		},
+		{
+			name:       "older full-column composite owner_id + name COLLATE C rejected for repair",
 			index:      ownerPrefixIdx,
 			def:        `CREATE INDEX idx_resources_owner_name_prefix ON public.resources USING btree (owner_id, name COLLATE "C")`,
 			collations: []string{"", "pg_catalog.C"},
 			keyCols:    []string{"owner_id", "name"},
-			want:       true,
+			want:       false,
 		},
 		{
-			name:       "composite owner_id + name on COLLATE C column (omitted COLLATE) matches",
+			name:       "composite owner_id + left(name, 256) with default collation rejected",
 			index:      ownerPrefixIdx,
-			def:        `CREATE INDEX idx_resources_owner_name_prefix ON public.resources USING btree (owner_id, name)`,
-			collations: []string{"", "pg_catalog.C"},
-			keyCols:    []string{"owner_id", "name"},
-			want:       true,
-		},
-		{
-			name:       "composite owner_id + name with default collation rejected",
-			index:      ownerPrefixIdx,
-			def:        `CREATE INDEX idx_resources_owner_name_prefix ON public.resources USING btree (owner_id, name)`,
+			def:        `CREATE INDEX idx_resources_owner_name_prefix ON public.resources USING btree (owner_id, left(name, 256))`,
 			collations: []string{"", "pg_catalog.default"},
-			keyCols:    []string{"owner_id", "name"},
+			keyCols:    []string{"owner_id", ""},
 			want:       false,
 		},
 		{
-			name:       "composite owner_id + name with custom schema C collation rejected",
+			name:       "composite owner_id + left(name, 256) with custom schema C collation rejected",
 			index:      ownerPrefixIdx,
-			def:        `CREATE INDEX idx_resources_owner_name_prefix ON public.resources USING btree (owner_id, name COLLATE custom_s."C")`,
+			def:        `CREATE INDEX idx_resources_owner_name_prefix ON public.resources USING btree (owner_id, left(name, 256) COLLATE custom_s."C")`,
 			collations: []string{"", "custom_s.C"},
-			keyCols:    []string{"owner_id", "name"},
+			keyCols:    []string{"owner_id", ""},
 			want:       false,
 		},
 		{
-			name:       "composite owner_id DESC + name COLLATE C rejected",
+			name:       "composite owner_id + left(name, 128) wrong prefix length rejected",
 			index:      ownerPrefixIdx,
-			def:        `CREATE INDEX idx_resources_owner_name_prefix ON public.resources USING btree (owner_id DESC, name COLLATE "C")`,
+			def:        `CREATE INDEX idx_resources_owner_name_prefix ON public.resources USING btree (owner_id, left(name, 128) COLLATE "C")`,
 			collations: []string{"", "pg_catalog.C"},
-			keyCols:    []string{"owner_id", "name"},
+			keyCols:    []string{"owner_id", ""},
+			want:       false,
+		},
+		{
+			name:       "composite owner_id + left(\"Name\", 256) quoted mixed-case column rejected",
+			index:      ownerPrefixIdx,
+			def:        `CREATE INDEX idx_resources_owner_name_prefix ON public.resources USING btree (owner_id, left("Name", 256) COLLATE "C")`,
+			collations: []string{"", "pg_catalog.C"},
+			keyCols:    []string{"owner_id", ""},
+			want:       false,
+		},
+		{
+			name:       "composite owner_id DESC + left(name, 256) COLLATE C rejected",
+			index:      ownerPrefixIdx,
+			def:        `CREATE INDEX idx_resources_owner_name_prefix ON public.resources USING btree (owner_id DESC, left(name, 256) COLLATE "C")`,
+			collations: []string{"", "pg_catalog.C"},
+			keyCols:    []string{"owner_id", ""},
+			want:       false,
+		},
+		{
+			name:       "composite owner_id + left(name, 256) COLLATE C DESC rejected",
+			index:      ownerPrefixIdx,
+			def:        `CREATE INDEX idx_resources_owner_name_prefix ON public.resources USING btree (owner_id, left(name, 256) COLLATE "C" DESC)`,
+			collations: []string{"", "pg_catalog.C"},
+			keyCols:    []string{"owner_id", ""},
+			want:       false,
+		},
+		{
+			name:       "composite owner_id + left(name, 256) text_pattern_ops rejected",
+			index:      ownerPrefixIdx,
+			def:        `CREATE INDEX idx_resources_owner_name_prefix ON public.resources USING btree (owner_id, left(name, 256) text_pattern_ops)`,
+			collations: []string{"", "pg_catalog.C"},
+			keyCols:    []string{"owner_id", ""},
 			want:       false,
 		},
 	}
@@ -869,10 +925,11 @@ func TestPostgresEquivalentIndexMatches(t *testing.T) {
 			want: false,
 		},
 		{
-			name:  "composite owner_id + name COLLATE C super-index matches",
+			name:  "composite owner_id + quoted \"left\"(name, 256) COLLATE C super-index matches",
 			index: ownerPrefixIdx,
 			cand: postgresIndexCandidate{
-				KeyColumns:     []string{"owner_id", "name", "created_at", "id"},
+				KeyColumns:     []string{"owner_id", "", "created_at", "id"},
+				KeyExprs:       []string{"owner_id", `"left"(name, 256)`, "created_at", "id"},
 				Collations:     []string{"", "pg_catalog.C", "", ""},
 				Options:        []int{0, 0, 0, 0},
 				DefaultOpclass: []bool{true, true, true, true},
@@ -881,14 +938,54 @@ func TestPostgresEquivalentIndexMatches(t *testing.T) {
 			want: true,
 		},
 		{
-			name:  "composite owner_id + name with default collation rejected",
+			name:  "composite owner_id + full name COLLATE C is not equivalent to left(name, 256)",
 			index: ownerPrefixIdx,
 			cand: postgresIndexCandidate{
 				KeyColumns:     []string{"owner_id", "name"},
+				KeyExprs:       []string{"owner_id", "name"},
+				Collations:     []string{"", "pg_catalog.C"},
+				Options:        []int{0, 0},
+				DefaultOpclass: []bool{true, true},
+				MatchesAttColl: []bool{true, false},
+			},
+			want: false,
+		},
+		{
+			name:  "composite owner_id + left(name, 256) with default collation rejected",
+			index: ownerPrefixIdx,
+			cand: postgresIndexCandidate{
+				KeyColumns:     []string{"owner_id", ""},
+				KeyExprs:       []string{"owner_id", "left(name, 256)"},
 				Collations:     []string{"", "pg_catalog.default"},
 				Options:        []int{0, 0},
 				DefaultOpclass: []bool{true, true},
-				MatchesAttColl: []bool{true, true},
+				MatchesAttColl: []bool{true, false},
+			},
+			want: false,
+		},
+		{
+			name:  "composite owner_id + left(name, 128) rejected",
+			index: ownerPrefixIdx,
+			cand: postgresIndexCandidate{
+				KeyColumns:     []string{"owner_id", ""},
+				KeyExprs:       []string{"owner_id", "left(name, 128)"},
+				Collations:     []string{"", "pg_catalog.C"},
+				Options:        []int{0, 0},
+				DefaultOpclass: []bool{true, true},
+				MatchesAttColl: []bool{true, false},
+			},
+			want: false,
+		},
+		{
+			name:  "composite owner_id + left(\"Name\", 256) rejected",
+			index: ownerPrefixIdx,
+			cand: postgresIndexCandidate{
+				KeyColumns:     []string{"owner_id", ""},
+				KeyExprs:       []string{"owner_id", `left("Name", 256)`},
+				Collations:     []string{"", "pg_catalog.C"},
+				Options:        []int{0, 0},
+				DefaultOpclass: []bool{true, true},
+				MatchesAttColl: []bool{true, false},
 			},
 			want: false,
 		},
@@ -1517,4 +1614,72 @@ func TestSQLiteIndexRepairDeadlineBoundsConnAcquisition(t *testing.T) {
 			t.Fatalf("SELECT 42 = %d, want 42", got)
 		}
 	})
+}
+
+// R11-12: UTF-16 SQLite databases use substring fallbacks instead of binary
+// prefix-range predicates, so EnsureResourceListIndexes must create the
+// chronological/adjacent indexes while skipping the unused dedicated prefix
+// indexes (idx_resources_name_prefix and idx_resources_owner_name_prefix).
+func TestEnsureResourceListIndexesSkipsPrefixIndexesOnUTF16SQLite(t *testing.T) {
+	for _, enc := range []string{"UTF-16le", "UTF-16be"} {
+		t.Run(enc, func(t *testing.T) {
+			dbPath := filepath.Join(t.TempDir(), strings.ToLower(enc)+".db")
+			db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{Logger: logger.Discard})
+			if err != nil {
+				t.Fatalf("open sqlite: %v", err)
+			}
+			sqlDB, err := db.DB()
+			if err != nil {
+				t.Fatalf("db.DB: %v", err)
+			}
+			sqlDB.SetMaxOpenConns(1)
+			t.Cleanup(func() { _ = sqlDB.Close() })
+
+			if err := db.Exec(fmt.Sprintf(`PRAGMA encoding = '%s'`, enc)).Error; err != nil {
+				t.Fatalf("PRAGMA encoding = %s: %v", enc, err)
+			}
+			if err := db.Exec("CREATE TABLE resources (id integer primary key, name text, owner_id integer, resource_category_id integer, created_at datetime)").Error; err != nil {
+				t.Fatalf("create table: %v", err)
+			}
+
+			var actualEnc string
+			if err := db.Raw("PRAGMA encoding").Scan(&actualEnc).Error; err != nil {
+				t.Fatalf("read PRAGMA encoding: %v", err)
+			}
+			if !asciiEqualFold(strings.TrimSpace(actualEnc), enc) {
+				t.Fatalf("PRAGMA encoding = %q, want %q", actualEnc, enc)
+			}
+
+			if err := EnsureResourceListIndexes(db); err != nil {
+				t.Fatalf("EnsureResourceListIndexes on %s: %v", enc, err)
+			}
+
+			var created []string
+			if err := db.Raw("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'resources'").Scan(&created).Error; err != nil {
+				t.Fatalf("list sqlite indexes: %v", err)
+			}
+			have := make(map[string]bool, len(created))
+			for _, name := range created {
+				have[name] = true
+			}
+
+			for _, wantIdx := range []string{
+				"idx_resources_owner_created",
+				"idx_resources_adjacent_created",
+				"idx_resources_created_at_id",
+			} {
+				if !have[wantIdx] {
+					t.Errorf("[%s] expected chronological/adjacent index %s to be created; got %v", enc, wantIdx, created)
+				}
+			}
+			for _, skipIdx := range []string{
+				"idx_resources_name_prefix",
+				"idx_resources_owner_name_prefix",
+			} {
+				if have[skipIdx] {
+					t.Errorf("[%s] expected unused prefix index %s to be skipped on UTF-16 SQLite; got %v", enc, skipIdx, created)
+				}
+			}
+		})
+	}
 }
