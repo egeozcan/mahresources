@@ -160,7 +160,7 @@ func GroupQuery(query *query_models.GroupQuery, ignoreSort bool, originalDB *gor
 			var operator = likeOperator
 			name, likeEsc := LikePattern(query.Name)
 
-			if strings.HasPrefix(query.Name, "\"") && strings.HasSuffix(query.Name, "\"") {
+			if len(query.Name) >= 2 && strings.HasPrefix(query.Name, "\"") && strings.HasSuffix(query.Name, "\"") {
 				operator = "="
 				likeEsc = ""
 				name = strings.ReplaceAll(query.Name[1:len(query.Name)-1], "\\\"", "\"")
