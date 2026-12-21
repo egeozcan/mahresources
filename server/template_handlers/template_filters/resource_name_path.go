@@ -52,13 +52,6 @@ func ParseResourceNamePath(name string) ([]ResourcePathToken, bool) {
 	}
 	sepStr := string(sep)
 
-	// Prose like "Before / After", "1 /2", "1/ 2" puts spaces directly next to
-	// the separator; paths may hold spaces inside a segment ("My Photos/2026/a.jpg")
-	// but not adjacent to the separator.
-	if strings.Contains(name, " "+sepStr) || strings.Contains(name, sepStr+" ") {
-		return nil, false
-	}
-
 	var tokens []ResourcePathToken
 	pos := 0
 	isAbsSlash := false
@@ -90,14 +83,27 @@ func ParseResourceNamePath(name string) ([]ResourcePathToken, bool) {
 		}
 	}
 
+	// Prose like "Before / After", "1 /2", "1/ 2" puts spaces directly next to
+	// the separator. Apply this heuristic only when unanchored so unambiguous
+	// absolute, URL, UNC, and Windows drive paths preserve exact whitespace.
+	if !isAbsSlash && !isURL && !isUNC && !isWinDrive {
+		if strings.Contains(name, " "+sepStr) || strings.Contains(name, sepStr+" ") {
+			return nil, false
+		}
+	}
+
 	clickableCount := 0
 	for pos < len(name) {
 		if name[pos] == sep {
+			sepEnd := pos
+			for sepEnd < len(name) && name[sepEnd] == sep {
+				sepEnd++
+			}
 			tokens = append(tokens, ResourcePathToken{
-				Text:  name[pos : pos+1],
+				Text:  name[pos:sepEnd],
 				IsSep: true,
 			})
-			pos++
+			pos = sepEnd
 			continue
 		}
 		end := pos
@@ -292,6 +298,33 @@ func formatOpenAriaLabel(fullName string) string {
 	return "Open " + truncateMiddleRunes(fullName, maxAriaPrefixRunes)
 }
 
+func isRepeatedSeparatorRun(s string) bool {
+	if len(s) <= 2 {
+		return false
+	}
+	first := s[0]
+	if first != '/' && first != '\\' {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		if s[i] != first {
+			return false
+		}
+	}
+	return true
+}
+
+func writePathSeparator(b *strings.Builder, text string) {
+	if isRepeatedSeparatorRun(text) {
+		fmt.Fprintf(b, `<span class="resource-name-path-sep resource-name-path-sep--run" title="%s">%s</span>`,
+			html.EscapeString(truncateMiddleRunes(text, maxAriaPrefixRunes)),
+			html.EscapeString(text),
+		)
+		return
+	}
+	fmt.Fprintf(b, `<span class="resource-name-path-sep">%s</span>`, html.EscapeString(text))
+}
+
 func writePathSegmentLink(b *strings.Builder, basePath string, baseQuery url.Values, text, prefix string) {
 	href := resourcePrefixHref(basePath, baseQuery, prefix)
 	ariaLabel := formatSegmentAriaLabel(text, prefix)
@@ -367,7 +400,7 @@ func renderPathTokens(b *strings.Builder, tokens []ResourcePathToken, opts pathR
 		case tok.Prefix != "":
 			writePathSegmentLink(b, basePath, cleanedQuery, tok.Text, tok.Prefix)
 		case tok.IsSep:
-			fmt.Fprintf(b, `<span class="resource-name-path-sep">%s</span>`, html.EscapeString(tok.Text))
+			writePathSeparator(b, tok.Text)
 		case opts.activePrefix != "":
 			fmt.Fprintf(b, `<span class="resource-name-path-current" aria-current="page">%s</span>`, html.EscapeString(tok.Text))
 		default:
@@ -476,11 +509,6 @@ func RenderActiveNamePrefixWithQueryHTML(prefix, basePath string, baseQuery url.
 	return b.String()
 }
 
-func isResourceNamePathFilter(in *pongo2.Value, _ *pongo2.Value) (*pongo2.Value, error) {
-	_, ok := ParseResourceNamePath(in.String())
-	return pongo2.AsValue(ok), nil
-}
-
 func resourceNamePathFilter(in *pongo2.Value, _ *pongo2.Value) (*pongo2.Value, error) {
 	return pongo2.AsSafeValue(RenderResourceNamePathHTML(in.String())), nil
 }
@@ -504,12 +532,4 @@ func resourceNamePathLinkFilter(in *pongo2.Value, param *pongo2.Value) (*pongo2.
 		}
 	}
 	return pongo2.AsSafeValue(RenderResourceNamePathLinkHTML(in.String(), id)), nil
-}
-
-func activeNamePrefixPathFilter(in *pongo2.Value, param *pongo2.Value) (*pongo2.Value, error) {
-	basePath := "/resources"
-	if param != nil && param.String() != "" {
-		basePath = param.String()
-	}
-	return pongo2.AsSafeValue(RenderActiveNamePrefixHTML(in.String(), basePath)), nil
 }

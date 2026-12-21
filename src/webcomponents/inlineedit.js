@@ -43,11 +43,11 @@ document.addEventListener('inline-edit:saved', (event) => {
         const preview = document.querySelector('[data-testid="resource-main-preview"]');
         if (preview) {
             preview.dataset.resourceName = value;
-            const img = preview.querySelector('img');
+            const img = preview.querySelector('[data-resource-preview-img]');
             if (img) {
                 img.alt = `Preview of ${value}`;
             }
-            const srOnly = preview.querySelector('.sr-only');
+            const srOnly = preview.querySelector('[data-resource-preview-sr-label]');
             if (srOnly) {
                 srOnly.textContent = ` Preview of ${value}`;
             }
@@ -377,6 +377,10 @@ class InlineEdit extends HTMLElement {
         this._borrowHostLayout();
         this._originalValue = this._value ?? '';
         this.inputElement.value = this._originalValue;
+        // Capture what the input actually holds after browser sanitization
+        // (single-line <input> strips \r and \n per the HTML spec) so an
+        // untouched blur/Enter never mistakes that stripping for a user edit.
+        this._initialInputValue = this.inputElement.value;
         this.shadowRoot.replaceChild(this.inputElement, this.displayContainer);
         this.inputElement.focus();
         this.inputElement.select();
@@ -470,9 +474,10 @@ class InlineEdit extends HTMLElement {
             return;
         }
 
-        // Check raw value BEFORE trimming so opening and leaving an editor on a
-        // stored name with leading/trailing whitespace never POSTs a silent rename.
-        if (this.inputElement.value === this._originalValue) {
+        // Check raw input value against what the browser loaded BEFORE trimming
+        // so opening and leaving an editor on a stored name with leading/trailing
+        // whitespace or CR/LF/CRLF never POSTs a silent rename.
+        if (this.inputElement.value === this._initialInputValue) {
             this.clearError();
             this._value = this._originalValue;
             this._renderValue();

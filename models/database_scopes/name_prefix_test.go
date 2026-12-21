@@ -1,9 +1,11 @@
 package database_scopes
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"mahresources/models"
@@ -218,5 +220,76 @@ func TestResourceScope_NamePrefix_CollateNocaseColumnExactCaseAndIndex(t *testin
 	}
 	if !strings.Contains(plan.String(), "idx_resources_name") || strings.Contains(plan.String(), "SCAN resources") {
 		t.Fatalf("COLLATE NOCASE column query did not seek idx_resources_name:\n%s", plan.String())
+	}
+}
+
+func TestResourceScope_DefaultSortTiebreakerAndOwnerIndexSQLite(t *testing.T) {
+	db := newResourceTestDB(t)
+	if err := models.EnsureResourceListIndexes(db); err != nil {
+		t.Fatalf("EnsureResourceListIndexes: %v", err)
+	}
+
+	// Owner-filtered default sort (created_at desc, id desc) must still read
+	// idx_resources_owner_created in order without a TEMP B-TREE on SQLite.
+	ownerStmt := db.Session(&gorm.Session{DryRun: true}).Model(&models.Resource{}).
+		Scopes(ResourceQuery(&query_models.ResourceSearchQuery{OwnerId: 7}, false, db, Visibility{})).
+		Limit(50).Find(&[]models.Resource{}).Statement
+	rows, err := db.Raw("EXPLAIN QUERY PLAN "+ownerStmt.SQL.String(), ownerStmt.Vars...).Rows()
+	if err != nil {
+		t.Fatalf("explain owner query: %v", err)
+	}
+	var ownerPlan strings.Builder
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatalf("scan plan: %v", err)
+		}
+		ownerPlan.WriteString(detail + "\n")
+	}
+	_ = rows.Close()
+	if !strings.Contains(ownerPlan.String(), "idx_resources_owner_created") || strings.Contains(ownerPlan.String(), "TEMP B-TREE") {
+		t.Fatalf("owner-filtered query with id desc tiebreaker did not read idx_resources_owner_created in order:\n%s", ownerPlan.String())
+	}
+
+	// Seed 200 resources across 3 identical timestamps and verify 4 pages of 50
+	// return all 200 distinct IDs with zero duplicates and zero omissions.
+	stamps := []time.Time{
+		time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC),
+		time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC),
+		time.Date(2026, 1, 3, 12, 0, 0, 0, time.UTC),
+	}
+	expectedIDs := make(map[uint]bool, 200)
+	for i := 0; i < 200; i++ {
+		r := models.Resource{
+			Name:      fmt.Sprintf("/tied/item-%03d.jpg", i),
+			CreatedAt: stamps[i%len(stamps)],
+		}
+		if err := db.Create(&r).Error; err != nil {
+			t.Fatalf("seed %d: %v", i, err)
+		}
+		expectedIDs[r.ID] = true
+	}
+
+	seen := make(map[uint]bool, 200)
+	for page := 0; page < 4; page++ {
+		var got []models.Resource
+		if err := db.Model(&models.Resource{}).
+			Scopes(ResourceQuery(&query_models.ResourceSearchQuery{NamePrefix: "/tied/"}, false, db, Visibility{})).
+			Offset(page * 50).Limit(50).Find(&got).Error; err != nil {
+			t.Fatalf("page %d: %v", page, err)
+		}
+		if len(got) != 50 {
+			t.Fatalf("page %d returned %d rows, want 50", page, len(got))
+		}
+		for _, r := range got {
+			if seen[r.ID] {
+				t.Fatalf("duplicate resource ID %d on page %d", r.ID, page)
+			}
+			seen[r.ID] = true
+		}
+	}
+	if len(seen) != len(expectedIDs) {
+		t.Fatalf("paged %d distinct IDs, want %d", len(seen), len(expectedIDs))
 	}
 }

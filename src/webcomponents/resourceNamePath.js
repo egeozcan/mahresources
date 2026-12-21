@@ -107,7 +107,6 @@ export function parseResourceNamePath(name) {
     if (hasSlash === hasBackslash) return null;
 
     const sep = hasBackslash ? '\\' : '/';
-    if (name.includes(' ' + sep) || name.includes(sep + ' ')) return null;
 
     const tokens = [];
     let pos = 0;
@@ -133,11 +132,17 @@ export function parseResourceNamePath(name) {
         isWinDrive = true;
     }
 
+    if (!isAbsSlash && !isURL && !isUNC && !isWinDrive) {
+        if (name.includes(' ' + sep) || name.includes(sep + ' ')) return null;
+    }
+
     let clickableCount = 0;
     while (pos < name.length) {
         if (name[pos] === sep) {
-            tokens.push({ text: sep, prefix: '', isSep: true });
-            pos++;
+            let sepEnd = pos;
+            while (sepEnd < name.length && name[sepEnd] === sep) sepEnd++;
+            tokens.push({ text: name.slice(pos, sepEnd), prefix: '', isSep: true });
+            pos = sepEnd;
             continue;
         }
         let end = pos;
@@ -178,6 +183,28 @@ export function parseResourceNamePath(name) {
         return tokens;
     }
     return null;
+}
+
+function isRepeatedSeparatorRun(s) {
+    if (!s || s.length <= 2) return false;
+    const first = s[0];
+    if (first !== '/' && first !== '\\') return false;
+    for (let i = 1; i < s.length; i++) {
+        if (s[i] !== first) return false;
+    }
+    return true;
+}
+
+function createSeparatorSpan(text) {
+    const sep = document.createElement('span');
+    if (isRepeatedSeparatorRun(text)) {
+        sep.className = 'resource-name-path-sep resource-name-path-sep--run';
+        sep.title = truncateMiddleRunes(text, MAX_ARIA_PREFIX_RUNES);
+    } else {
+        sep.className = 'resource-name-path-sep';
+    }
+    sep.textContent = text;
+    return sep;
 }
 
 function createSegmentLink(basePath, baseQuery, text, prefix) {
@@ -249,10 +276,7 @@ export function renderResourceNamePath(container, name) {
         if (tok.prefix) {
             wrapper.appendChild(createSegmentLink('/resources', '', tok.text, tok.prefix));
         } else if (tok.isSep) {
-            const sep = document.createElement('span');
-            sep.className = 'resource-name-path-sep';
-            sep.textContent = tok.text;
-            wrapper.appendChild(sep);
+            wrapper.appendChild(createSeparatorSpan(tok.text));
         } else {
             const leaf = document.createElement('span');
             leaf.className = 'resource-name-path-leaf';
@@ -297,10 +321,7 @@ export function expandPathSegments(btn) {
             if (!firstLink) firstLink = link;
             fragment.appendChild(link);
         } else if (tok.isSep) {
-            const sep = document.createElement('span');
-            sep.className = 'resource-name-path-sep';
-            sep.textContent = tok.text;
-            fragment.appendChild(sep);
+            fragment.appendChild(createSeparatorSpan(tok.text));
         }
     }
 

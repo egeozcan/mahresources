@@ -528,6 +528,95 @@ describe('MRQL list form synchronization', () => {
 });
 
 describe('MRQL editor handoff and NamePrefix handling', () => {
+    const NativeFormData = globalThis.FormData;
+    const mountedBars: Array<ReturnType<typeof mrqlBar>> = [];
+
+    function mountResourceFilterForm(
+        bar: ReturnType<typeof mrqlBar>,
+        initialNamePrefixInputValue: string,
+    ) {
+        const namePrefixControl = {
+            name: 'NamePrefix',
+            value: initialNamePrefixInputValue,
+        } as HTMLInputElement;
+        const otherControl = {
+            name: 'Name',
+            value: '',
+        } as HTMLInputElement;
+        let hiddenMrql: { type: string; name: string; value: string } | null = null;
+        const listeners = new Map<string, Array<(event: unknown) => void>>();
+        let mutationCallback: ((mutations: unknown[]) => void) | null = null;
+
+        const form = {
+            elements: [namePrefixControl, otherControl],
+            querySelector: vi.fn((selector: string) => {
+                if (selector === '[name="NamePrefix"]') return namePrefixControl;
+                if (selector === 'input[type="hidden"][name="mrql"]') return hiddenMrql;
+                return null;
+            }),
+            querySelectorAll: vi.fn(() => []),
+            addEventListener: vi.fn((type: string, handler: (event: unknown) => void) => {
+                const list = listeners.get(type) || [];
+                list.push(handler);
+                listeners.set(type, list);
+            }),
+            removeEventListener: vi.fn((type: string, handler: (event: unknown) => void) => {
+                const list = listeners.get(type) || [];
+                listeners.set(type, list.filter((fn) => fn !== handler));
+            }),
+            appendChild: vi.fn((node: { type: string; name: string; value: string }) => {
+                if (node.name === 'mrql') hiddenMrql = node;
+                return node;
+            }),
+            setAttribute: vi.fn(),
+        } as unknown as HTMLFormElement;
+
+        vi.stubGlobal('document', {
+            querySelector: vi.fn((selector: string) => (
+                selector === 'form[aria-label="Filter resources"]' ? form : null
+            )),
+            createElement: vi.fn(() => ({ type: '', name: '', value: '' })),
+        });
+        vi.stubGlobal('MutationObserver', class {
+            constructor(cb: (mutations: unknown[]) => void) {
+                mutationCallback = cb;
+            }
+            observe() {}
+            disconnect() {}
+        });
+        vi.stubGlobal('FormData', class extends NativeFormData {
+            constructor(source?: HTMLFormElement) {
+                super();
+                if (source?.elements) {
+                    for (const el of source.elements as unknown as Array<{ name?: string; value?: string; disabled?: boolean }>) {
+                        if (el.name && !el.disabled && el.value !== undefined && el.value !== '') {
+                            this.append(el.name, el.value);
+                        }
+                    }
+                }
+            }
+        });
+        (window as unknown as { dispatchEvent: ReturnType<typeof vi.fn> }).dispatchEvent = vi.fn();
+        (bar as unknown as { $nextTick: (cb: () => void) => void }).$nextTick = (cb) => cb();
+
+        bar.initFormSync();
+        mountedBars.push(bar);
+
+        return {
+            form,
+            namePrefixControl,
+            otherControl,
+            dispatch(type: string, target: unknown = namePrefixControl) {
+                for (const handler of listeners.get(type) || []) {
+                    handler({ type, target });
+                }
+            },
+            triggerMutation() {
+                mutationCallback?.([]);
+            },
+        };
+    }
+
     beforeEach(() => {
         vi.stubGlobal('CSS', { escape: (value: string) => value });
         vi.stubGlobal('window', {
@@ -536,10 +625,14 @@ describe('MRQL editor handoff and NamePrefix handling', () => {
                 search: '',
                 assign: vi.fn(),
             },
+            dispatchEvent: vi.fn(),
         });
     });
 
     afterEach(() => {
+        while (mountedBars.length > 0) {
+            mountedBars.pop()?.destroy();
+        }
         vi.unstubAllGlobals();
     });
 
@@ -587,23 +680,15 @@ describe('MRQL editor handoff and NamePrefix handling', () => {
 
     test('re-enables editorLink when NamePrefix is cleared in the sidebar form and disables again when entered', () => {
         window.location.search = '?NamePrefix=%2Ffoo%2Fbar%2F';
-        const namePrefixControl = { value: '/foo/bar/' } as HTMLInputElement;
-        const form = {
-            querySelector: vi.fn((selector: string) => (
-                selector === '[name="NamePrefix"]' ? namePrefixControl : null
-            )),
-        } as unknown as HTMLFormElement;
-
         const bar = mrqlBar({ entity: 'resource', value: 'tags = "vacation"', namePrefix: '/foo/bar/' });
-        bar.filterForm = form;
-        bar.syncNamePrefixFromForm();
+        const { namePrefixControl, dispatch } = mountResourceFilterForm(bar, '/foo/bar/');
 
         expect(bar.editorLinkDisabled()).toBe(true);
         expect(bar.editorLink()).toBeNull();
 
         // Clearing the sidebar NamePrefix input re-enables the MRQL editor handoff.
         namePrefixControl.value = '';
-        bar.syncNamePrefixFromForm();
+        dispatch('input', namePrefixControl);
         expect(bar.namePrefix).toBe('');
         expect(bar.editorLinkDisabled()).toBe(false);
         expect(bar.editorLinkDisabledReason()).toBe('');
@@ -613,10 +698,118 @@ describe('MRQL editor handoff and NamePrefix handling', () => {
 
         // Entering a NamePrefix again immediately disables the handoff.
         namePrefixControl.value = '/archive/';
-        bar.syncNamePrefixFromForm();
+        dispatch('input', namePrefixControl);
         expect(bar.namePrefix).toBe('/archive/');
         expect(bar.editorLinkDisabled()).toBe(true);
         expect(bar.editorLink()).toBeNull();
+    });
+
+    test('preserves raw newline NamePrefix when mounted input strips it to empty string', () => {
+        const assign = vi.fn();
+        window.location.pathname = '/resources';
+        window.location.search = '?NamePrefix=%0A';
+        window.location.assign = assign;
+
+        // Simulates <input type="search" name="NamePrefix" value="\n"> normalized to "" by the browser.
+        const bar = mrqlBar({ entity: 'resource', value: '', namePrefix: '\n' });
+        const { namePrefixControl, otherControl, dispatch, triggerMutation } = mountResourceFilterForm(bar, '');
+
+        expect(bar.namePrefix).toBe('\n');
+        expect(bar.editorLinkDisabled()).toBe(true);
+        expect(bar.editorLink()).toBeNull();
+
+        // Unrelated form activity or unchanged events must not overwrite the raw prefix.
+        triggerMutation();
+        dispatch('click', otherControl);
+        otherControl.value = 'report';
+        dispatch('input', otherControl);
+        dispatch('change', namePrefixControl);
+        bar.syncMRQLFromForm();
+        expect(bar.namePrefix).toBe('\n');
+        expect(bar.editorLinkDisabled()).toBe(true);
+        expect(bar.editorLink()).toBeNull();
+
+        bar.submit();
+
+        expect(assign).toHaveBeenCalledOnce();
+        const target = new URL(assign.mock.calls[0][0], 'http://localhost');
+        expect(target.searchParams.get('NamePrefix')).toBe('\n');
+        expect(assign.mock.calls[0][0]).toContain('NamePrefix=%0A');
+        expect(target.searchParams.get('mrql')).toBe('name ~ "*report*"');
+    });
+
+    test('preserves trailing newline in NamePrefix on submit without shortening to browser-normalized input value', () => {
+        const assign = vi.fn();
+        window.location.pathname = '/resources';
+        window.location.search = '?NamePrefix=%2Ffoo%2Fbar%2F%0A';
+        window.location.assign = assign;
+
+        // Simulates <input type="search" name="NamePrefix" value="/foo/bar/\n"> normalized to "/foo/bar/".
+        const bar = mrqlBar({ entity: 'resource', value: 'width >= 800', namePrefix: '/foo/bar/\n' });
+        mountResourceFilterForm(bar, '/foo/bar/');
+
+        expect(bar.namePrefix).toBe('/foo/bar/\n');
+        expect(bar.editorLinkDisabled()).toBe(true);
+        expect(bar.editorLink()).toBeNull();
+
+        bar.submit();
+
+        expect(assign).toHaveBeenCalledOnce();
+        const target = new URL(assign.mock.calls[0][0], 'http://localhost');
+        expect(target.searchParams.get('NamePrefix')).toBe('/foo/bar/\n');
+        expect(target.searchParams.get('mrql')).toBe('width >= 800');
+    });
+
+    test('updates NamePrefix and re-enables editorLink after a genuine user edit on a newline-normalized input', () => {
+        const assign = vi.fn();
+        window.location.pathname = '/resources';
+        window.location.search = '?NamePrefix=%2Ffoo%2Fbar%2F%0A';
+        window.location.assign = assign;
+
+        const bar = mrqlBar({ entity: 'resource', value: 'tags = "vacation"', namePrefix: '/foo/bar/\n' });
+        const { namePrefixControl, dispatch } = mountResourceFilterForm(bar, '/foo/bar/');
+
+        // Genuine user clear via input event overrides the initial raw prefix.
+        namePrefixControl.value = '';
+        dispatch('input', namePrefixControl);
+        expect(bar.namePrefix).toBe('');
+        expect(bar.editorLinkDisabled()).toBe(false);
+        expect(bar.editorLink()).toBe(
+            '/mrql?q=' + encodeURIComponent('type = resource AND (tags = "vacation")'),
+        );
+
+        bar.submit();
+        const clearedTarget = new URL(assign.mock.calls[0][0], 'http://localhost');
+        expect(clearedTarget.searchParams.has('NamePrefix')).toBe(false);
+
+        // Once edited, typing a new value (even matching the initial normalized string) is authoritative.
+        assign.mockClear();
+        namePrefixControl.value = '/foo/bar/';
+        dispatch('input', namePrefixControl);
+        expect(bar.namePrefix).toBe('/foo/bar/');
+        expect(bar.editorLinkDisabled()).toBe(true);
+        expect(bar.editorLink()).toBeNull();
+
+        bar.submit();
+        const editedTarget = new URL(assign.mock.calls[0][0], 'http://localhost');
+        expect(editedTarget.searchParams.get('NamePrefix')).toBe('/foo/bar/');
+
+        // Starting from ?NamePrefix=%0A (initial input ""), typing then clearing re-enables editorLink.
+        window.location.search = '?NamePrefix=%0A';
+        const nlBar = mrqlBar({ entity: 'resource', value: '', namePrefix: '\n' });
+        const nlForm = mountResourceFilterForm(nlBar, '');
+        expect(nlBar.editorLinkDisabled()).toBe(true);
+
+        nlForm.namePrefixControl.value = '/docs/';
+        nlForm.dispatch('input', nlForm.namePrefixControl);
+        expect(nlBar.namePrefix).toBe('/docs/');
+        expect(nlBar.editorLinkDisabled()).toBe(true);
+
+        nlForm.namePrefixControl.value = '';
+        nlForm.dispatch('input', nlForm.namePrefixControl);
+        expect(nlBar.namePrefix).toBe('');
+        expect(nlBar.editorLinkDisabled()).toBe(false);
+        expect(nlBar.editorLink()).toBe('/mrql?q=' + encodeURIComponent('type = resource'));
     });
 
     test('does not disable editorLink for non-resource entities', () => {
@@ -636,15 +829,8 @@ describe('MRQL editor handoff and NamePrefix handling', () => {
         window.location.search = '?NamePrefix=%2Ffoo%2Fbar%2F&Name=old&page=3';
         window.location.assign = assign;
 
-        const namePrefixControl = { value: '/foo/bar/' } as HTMLInputElement;
-        const form = {
-            querySelector: vi.fn((selector: string) => (
-                selector === '[name="NamePrefix"]' ? namePrefixControl : null
-            )),
-        } as unknown as HTMLFormElement;
-
         const bar = mrqlBar({ entity: 'resource', value: 'tags = "vacation"', namePrefix: '/foo/bar/' });
-        bar.filterForm = form;
+        mountResourceFilterForm(bar, '/foo/bar/');
         bar.submit();
 
         expect(assign).toHaveBeenCalledOnce();
@@ -677,15 +863,11 @@ describe('MRQL editor handoff and NamePrefix handling', () => {
         window.location.search = '?nameprefix=%2Ffoo%2Fbar%2F&mrql=tags+%3D+%22old%22';
         window.location.assign = assign;
 
-        const namePrefixControl = { value: '' } as HTMLInputElement;
-        const form = {
-            querySelector: vi.fn((selector: string) => (
-                selector === '[name="NamePrefix"]' ? namePrefixControl : null
-            )),
-        } as unknown as HTMLFormElement;
-
         const bar = mrqlBar({ entity: 'resource', value: 'tags = "new"', namePrefix: '/foo/bar/' });
-        bar.filterForm = form;
+        const { namePrefixControl, dispatch } = mountResourceFilterForm(bar, '/foo/bar/');
+
+        namePrefixControl.value = '';
+        dispatch('input', namePrefixControl);
         bar.submit();
 
         const clearedTarget = new URL(assign.mock.calls[0][0], 'http://localhost');
@@ -697,6 +879,7 @@ describe('MRQL editor handoff and NamePrefix handling', () => {
         assign.mockClear();
         window.location.search = '?mrql=tags+%3D+%22new%22';
         namePrefixControl.value = '/foo/baz/';
+        dispatch('input', namePrefixControl);
         bar.query = '';
         bar.submit();
 

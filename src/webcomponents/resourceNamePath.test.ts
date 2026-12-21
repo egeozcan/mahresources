@@ -128,22 +128,52 @@ describe('renderResourceNamePath, aria labels, and collapse expansion', () => {
     expect(host.querySelector('button.resource-name-path-expand')).toBeNull();
     expect(host.textContent).toBe(huge);
   });
+
+  it('groups repeated separator runs into one bounded span while preserving exact prefixes', () => {
+    const input = '/foo/' + '/'.repeat(100) + 'bar/x.jpg';
+    const tokens = parseResourceNamePath(input);
+    expect(tokens).not.toBeNull();
+    expect(tokens!.map(t => t.text).join('')).toBe(input);
+
+    const sepTokens = tokens!.filter(t => t.isSep);
+    expect(sepTokens).toHaveLength(3);
+    expect(sepTokens[1].text).toBe('/'.repeat(101));
+
+    const wantBarPrefix = '/foo' + '/'.repeat(101) + 'bar/';
+    const barTok = tokens!.find(t => t.text === 'bar');
+    expect(barTok?.prefix).toBe(wantBarPrefix);
+
+    const el = document.createElement('span');
+    renderResourceNamePath(el, input);
+    const seps = [...el.querySelectorAll('.resource-name-path-sep')];
+    expect(seps).toHaveLength(3);
+    expect(seps[1].classList.contains('resource-name-path-sep--run')).toBe(true);
+    expect(seps[1].textContent).toBe('/'.repeat(101));
+    expect(el.textContent).toBe(input);
+
+    const barLink = [...el.querySelectorAll('a')].find(a => a.textContent === 'bar')!;
+    expect(barLink.getAttribute('href')).toBe(`/resources?NamePrefix=${encodeURIComponent(wantBarPrefix)}`);
+
+    // URL scheme separator must not be treated as a repeated separator run.
+    renderResourceNamePath(el, 'https://example.com/foo/bar.jpg');
+    expect(el.querySelector('.resource-name-path-sep--run')).toBeNull();
+  });
 });
 
 describe('inline-edit:saved synchronization across metadata, copy raw name, and preview', () => {
-  it('updates [data-entity-field="name"], data-raw-name, preview metadata, and open-original label', () => {
+  it('updates [data-entity-field="name"], data-raw-name, app preview metadata, and open-original label', () => {
     document.body.innerHTML = `
       <span data-entity-field="name" data-resource-path-links="true" data-raw-name="old.jpg">old.jpg</span>
       <a data-testid="resource-main-preview" data-resource-name="old.jpg">
-        <img alt="Preview of old.jpg" src="/preview" />
-        <span class="sr-only"> Preview of old.jpg</span>
+        <img data-resource-preview-img alt="Preview of old.jpg" src="/preview" />
+        <span class="sr-only" data-resource-preview-sr-label> Preview of old.jpg</span>
       </a>
       <a data-testid="resource-open-original" aria-label="Open original file for old.jpg">Open original</a>
     `;
     const meta = document.querySelector<HTMLElement>('[data-entity-field="name"]')!;
     const preview = document.querySelector<HTMLElement>('[data-testid="resource-main-preview"]')!;
-    const img = preview.querySelector<HTMLImageElement>('img')!;
-    const srOnly = preview.querySelector<HTMLElement>('.sr-only')!;
+    const img = preview.querySelector<HTMLImageElement>('[data-resource-preview-img]')!;
+    const srOnly = preview.querySelector<HTMLElement>('[data-resource-preview-sr-label]')!;
     const openOriginal = document.querySelector<HTMLElement>('[data-testid="resource-open-original"]')!;
 
     document.dispatchEvent(new CustomEvent('inline-edit:saved', {
@@ -171,5 +201,30 @@ describe('inline-edit:saved synchronization across metadata, copy raw name, and 
     expect(img.alt).toBe('Preview of plain.jpg');
     expect(srOnly.textContent).toBe(' Preview of plain.jpg');
     expect(openOriginal.getAttribute('aria-label')).toBe('Open original file for plain.jpg');
+  });
+
+  it('does not overwrite author-supplied CustomDetailPreview img alt or .sr-only text on rename', () => {
+    document.body.innerHTML = `
+      <a data-testid="resource-main-preview" data-resource-name="old.jpg">
+        <figure>
+          <img alt="Author diagram of turbine" src="/custom.png" />
+          <span class="sr-only">Custom author screen-reader note</span>
+        </figure>
+        <span class="sr-only" data-resource-preview-sr-label> Preview of old.jpg</span>
+      </a>
+    `;
+    const preview = document.querySelector<HTMLElement>('[data-testid="resource-main-preview"]')!;
+    const authorImg = preview.querySelector<HTMLImageElement>('figure img')!;
+    const authorSr = preview.querySelector<HTMLElement>('figure .sr-only')!;
+    const appSr = preview.querySelector<HTMLElement>('[data-resource-preview-sr-label]')!;
+
+    document.dispatchEvent(new CustomEvent('inline-edit:saved', {
+      detail: { field: 'name', value: '/renamed/turbine.png' },
+    }));
+
+    expect(preview.dataset.resourceName).toBe('/renamed/turbine.png');
+    expect(authorImg.alt).toBe('Author diagram of turbine');
+    expect(authorSr.textContent).toBe('Custom author screen-reader note');
+    expect(appSr.textContent).toBe(' Preview of /renamed/turbine.png');
   });
 });

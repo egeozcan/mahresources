@@ -1567,9 +1567,28 @@ func registerRelationRoutes(r *openapi.Registry) {
 		WithRequest(query_models.BasicEntityQuery{}))
 }
 
+func structTypeWithoutFields(t reflect.Type, omit ...string) reflect.Type {
+	omitSet := make(map[string]bool, len(omit))
+	for _, name := range omit {
+		omitSet[name] = true
+	}
+	fields := make([]reflect.StructField, 0, t.NumField())
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		if !f.IsExported() || omitSet[f.Name] {
+			continue
+		}
+		f.Offset = 0
+		f.Index = nil
+		fields = append(fields, f)
+	}
+	return reflect.StructOf(fields)
+}
+
 func registerResourceRoutes(r *openapi.Registry) {
 	resourceType := reflect.TypeOf(models.Resource{})
 	resourceQueryType := reflect.TypeOf(query_models.ResourceSearchQuery{})
+	resourceViewQueryType := structTypeWithoutFields(resourceQueryType, "MaxResults")
 	resourceEditorType := reflect.TypeOf(query_models.ResourceEditor{})
 	resourceCreatorType := reflect.TypeOf(query_models.ResourceFromRemoteCreator{})
 	resourceLocalCreatorType := reflect.TypeOf(query_models.ResourceFromLocalCreator{})
@@ -1694,21 +1713,26 @@ func registerResourceRoutes(r *openapi.Registry) {
 	})
 
 	r.Register(openapi.RouteInfo{
-		Method:       http.MethodGet,
-		Path:         "/v1/resource/view",
-		OperationID:  "viewResource",
-		Summary:      "View a resource's content",
-		Description:  "Redirects (302 Found) to the stored file for the resource selected by `id`. When `id` is omitted, decodes the resource search query parameters (`NamePrefix`, `Name`, `Tags`, `OwnerId`, `SortBy`, etc.) and selects the first matching resource (HTTP 400 if neither `id` nor any search criterion is supplied; HTTP 404 if no resource matches or it is outside the caller's scope). When `v` matches the resource's hash and authentication is off, the redirect response is cached for a day (`private, max-age=86400`).",
-		Tags:         []string{"resources"},
-		QueryType:    resourceQueryType,
-		IDQueryParam: "id",
-		IDRequired:   false,
+		Method:        http.MethodGet,
+		Path:          "/v1/resource/view",
+		OperationID:   "viewResource",
+		Summary:       "View a resource's content",
+		Description:   "Redirects (302 Found) to the stored file for the resource selected by `id`. When `id` is omitted, decodes the resource search query parameters (`NamePrefix`, `Name`, `Tags`, `OwnerId`, `SortBy`, etc.) and selects the first matching resource (HTTP 400 if neither `id` nor any search criterion is supplied, or if a search parameter such as `MRQL`, `SortBy`, or a date filter is invalid; HTTP 404 if no resource matches or it is outside the caller's scope). When `v` matches the resource's hash and authentication is off, the redirect response is cached for a day (`private, max-age=86400`).",
+		Tags:          []string{"resources"},
+		QueryType:     resourceViewQueryType,
+		IDQueryParam:  "id",
+		IDRequired:    false,
+		SuccessStatus: http.StatusFound,
+		SuccessResponseHeaders: map[string]string{
+			"Location": "Redirect URL to the matched resource's stored file.",
+		},
 		ExtraQueryParams: []openapi.QueryParam{
 			{Name: "v", Type: "string", Description: "Expected file hash. When it matches the resource's current hash and authentication is off, the redirect is cached for a day."},
 		},
 		ErrorResponses: map[int]string{
-			http.StatusBadRequest: "Invalid id, invalid query parameters, or neither id nor search criteria were supplied",
-			http.StatusNotFound:   "No matching resource found or outside the caller's group scope",
+			http.StatusBadRequest:          "Invalid id, invalid query parameters, or neither id nor search criteria were supplied",
+			http.StatusNotFound:            "No matching resource found or outside the caller's group scope",
+			http.StatusInternalServerError: "Internal server error",
 		},
 	})
 

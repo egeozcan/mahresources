@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"gorm.io/gorm"
@@ -262,28 +261,197 @@ func (ctx *MahresourcesContext) GetResourceCount(query *query_models.ResourceSea
 	return count, db.Count(&count).Error
 }
 
-// pgNamePrefixProbeLimit is the selectivity cutoff for the bounded PostgreSQL
-// prefix-index probe in GetResources. When a NamePrefix matches at most this
-// many visible rows, GetResources constrains the main ordered query by those
-// candidate IDs so PostgreSQL resolves the selective prefix via
-// idx_resources_name_prefix + resources_pkey instead of scanning
-// idx_resources_created_at backwards across the entire table. Broad prefixes
-// that exceed the cap fall through to the normal query so ORDER BY created_at
-// DESC LIMIT N still stops early.
-const pgNamePrefixProbeLimit = 5000
+const (
+	// pgNamePrefixMinRecentWindow and pgNamePrefixMaxRecentWindow bound the
+	// recent-chronological fast path of PostgreSQL NamePrefix page queries.
+	// Scanning at most this many newest rows in (created_at DESC, id DESC) order
+	// lets broad prefixes like "/" stop after ~O(offset+limit) rows while capping
+	// chronological work for selective or skewed prefixes (even when >5,000 old
+	// rows match) before falling through to the optimization-fenced prefix scan
+	// in the same single SQL statement.
+	pgNamePrefixMinRecentWindow = 2000
+	pgNamePrefixMaxRecentWindow = 10000
+)
 
-func pgBigintArrayLiteral(ids []uint) string {
-	var b strings.Builder
-	b.Grow(len(ids)*8 + 2)
-	b.WriteByte('{')
-	for i, id := range ids {
-		if i > 0 {
-			b.WriteByte(',')
+// isDefaultResourceCreatedAtDescSort reports whether query.SortBy produces the
+// default (created_at DESC, id DESC) ordering served by idx_resources_created_at_id.
+func isDefaultResourceCreatedAtDescSort(sortBy []string) bool {
+	var valid []string
+	for _, raw := range sortBy {
+		s := strings.TrimSpace(raw)
+		if !database_scopes.ValidateSortColumn(s) {
+			continue
 		}
-		b.WriteString(strconv.FormatUint(uint64(id), 10))
+		valid = append(valid, strings.Join(strings.Fields(strings.ToLower(s)), " "))
 	}
-	b.WriteByte('}')
-	return b.String()
+	switch len(valid) {
+	case 0:
+		return true
+	case 1:
+		return valid[0] == "created_at desc"
+	case 2:
+		return valid[0] == "created_at desc" && valid[1] == "id desc"
+	default:
+		return false
+	}
+}
+
+// buildPostgresNamePrefixPageQuery builds a single-statement PostgreSQL query
+// for NamePrefix-filtered resource pages ordered by (created_at DESC, id DESC).
+//
+// Running in one SQL statement guarantees a single MVCC snapshot under
+// READ COMMITTED (and inside caller transactions), while combining:
+//  1. A bounded recent-window fast path (`recent_hits`) that pulls at most
+//     recentWindow newest rows from idx_resources_created_at_id and stops as
+//     soon as offset+limit matching rows are found (fast for broad prefixes
+//     like "/").
+//  2. An optimization-fenced fallback (`OFFSET 0`) gated by
+//     `(SELECT count(*) FROM recent_hits) < need` that hides ORDER BY/LIMIT
+//     from the inner scan so PostgreSQL plans the prefix/filter scan directly
+//     (using idx_resources_name_prefix or combined indexes) even under
+//     force_generic_plan or skewed distributions with >5,000 old matches, and
+//     is never executed when the fast path already filled the page.
+func (ctx *MahresourcesContext) buildPostgresNamePrefixPageQuery(offset, resLimit int, query *query_models.ResourceSearchQuery) (*gorm.DB, error) {
+	if sf := ctx.groupScopeFilter(); sf != nil && sf.err != nil {
+		return nil, sf.err
+	}
+
+	parsedMRQL, err := ctx.prepareMRQLFilter(mrql.EntityResource, query.MRQL)
+	if err != nil {
+		return nil, err
+	}
+	vis := ctx.listVisibility()
+
+	applyFilters := func(db *gorm.DB) (*gorm.DB, error) {
+		// Invoke ResourceQuery eagerly (not via lazy db.Scopes) so validation
+		// errors such as ErrInvalidDateFilter surface before Raw() expands the
+		// subquery into the parent statement.
+		db = database_scopes.ResourceQuery(query, true, ctx.db, vis)(db)
+		if db.Error != nil {
+			return nil, db.Error
+		}
+		if parsedMRQL != nil {
+			var err error
+			db, err = ctx.applyPreparedMRQLFilter(db, parsedMRQL)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if db.Error != nil {
+			return nil, db.Error
+		}
+		return db, nil
+	}
+
+	fallbackSub, err := applyFilters(
+		ctx.db.Session(&gorm.Session{NewDB: true}).
+			Model(&models.Resource{}).
+			Select("resources.*"),
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	effectiveOffset := offset
+	if effectiveOffset < 0 {
+		effectiveOffset = 0
+	}
+
+	useRecentWindow := effectiveOffset <= math.MaxInt-resLimit && effectiveOffset+resLimit <= pgNamePrefixMaxRecentWindow
+	if !useRecentWindow {
+		rawDB := ctx.db.Model(&models.Resource{}).Raw(`
+			SELECT * FROM (
+				? OFFSET 0
+			) AS fenced
+			ORDER BY fenced.created_at DESC, fenced.id DESC
+			LIMIT ? OFFSET ?`,
+			fallbackSub,
+			resLimit,
+			effectiveOffset,
+		)
+		if fallbackSub.Error != nil {
+			return nil, fallbackSub.Error
+		}
+		if rawDB.Error != nil {
+			return nil, rawDB.Error
+		}
+		return rawDB, nil
+	}
+
+	need := effectiveOffset + resLimit
+	recentWindow := need * 4
+	if recentWindow < pgNamePrefixMinRecentWindow {
+		recentWindow = pgNamePrefixMinRecentWindow
+	}
+	if recentWindow > pgNamePrefixMaxRecentWindow {
+		recentWindow = pgNamePrefixMaxRecentWindow
+	}
+
+	recentHitsSub, err := applyFilters(
+		ctx.db.Session(&gorm.Session{NewDB: true}).
+			Model(&models.Resource{}).
+			Table("(SELECT resources.* FROM resources ORDER BY created_at DESC, id DESC LIMIT ?) AS resources", recentWindow).
+			Select("resources.*"),
+	)
+	if err != nil {
+		return nil, err
+	}
+	recentHitsSub = recentHitsSub.
+		Order("resources.created_at DESC, resources.id DESC").
+		Limit(need)
+
+	rawDB := ctx.db.Model(&models.Resource{}).Raw(`
+		WITH recent_hits AS MATERIALIZED (
+			?
+		)
+		SELECT * FROM (
+			SELECT * FROM recent_hits
+			WHERE (SELECT count(*) FROM recent_hits) >= ?
+			ORDER BY created_at DESC, id DESC
+			LIMIT ? OFFSET ?
+		) AS fast_page
+		UNION ALL
+		SELECT * FROM (
+			SELECT * FROM (
+				? OFFSET 0
+			) AS fenced
+			WHERE (SELECT count(*) FROM recent_hits) < ?
+			ORDER BY fenced.created_at DESC, fenced.id DESC
+			LIMIT ? OFFSET ?
+		) AS slow_page
+		ORDER BY created_at DESC, id DESC`,
+		recentHitsSub,
+		need, resLimit, effectiveOffset,
+		fallbackSub,
+		need, resLimit, effectiveOffset,
+	)
+	if recentHitsSub.Error != nil {
+		return nil, recentHitsSub.Error
+	}
+	if fallbackSub.Error != nil {
+		return nil, fallbackSub.Error
+	}
+	if rawDB.Error != nil {
+		return nil, rawDB.Error
+	}
+	return rawDB, nil
+}
+
+func (ctx *MahresourcesContext) buildResourceListQuery(offset, resLimit int, query *query_models.ResourceSearchQuery) (*gorm.DB, error) {
+	if ctx.db.Dialector.Name() == "postgres" &&
+		query.NamePrefix != "" &&
+		!database_scopes.LikeTermIsUnmatchable(query.NamePrefix) &&
+		resLimit > 0 &&
+		isDefaultResourceCreatedAtDescSort(query.SortBy) {
+		return ctx.buildPostgresNamePrefixPageQuery(offset, resLimit, query)
+	}
+
+	db := ctx.db.Scopes(database_scopes.ResourceQuery(query, false, ctx.db, ctx.listVisibility()))
+	db, err := ctx.applyMRQLFilter(db, mrql.EntityResource, query.MRQL)
+	if err != nil {
+		return nil, err
+	}
+	return db.Limit(resLimit).Offset(offset), nil
 }
 
 func (ctx *MahresourcesContext) GetResources(offset, maxResults int, query *query_models.ResourceSearchQuery) ([]models.Resource, error) {
@@ -294,61 +462,12 @@ func (ctx *MahresourcesContext) GetResources(offset, maxResults int, query *quer
 		resLimit = int(query.MaxResults)
 	}
 
-	effectiveQuery := query
-	var narrowedPrefixIDs []uint
-	emptyPrefixMatch := false
-
-	// On PostgreSQL, combining a selective NamePrefix filter with ORDER BY
-	// created_at DESC LIMIT N can trick the planner (under both custom plans
-	// with skewed stats and generic prepared-statement plans) into walking
-	// idx_resources_created_at backwards across millions of rows hoping to hit
-	// LIMIT N early. Run a bounded Pluck on ctx.db (preserving transaction
-	// membership and WithPrincipal subtree scope callbacks):
-	//   - 0 matches: force an unmatchable predicate (still validating MRQL and
-	//     date filters on the main query).
-	//   - <= pgNamePrefixProbeLimit matches: constrain the main query by the
-	//     exact candidate ID set via a single bigint[] parameter (already
-	//     intersected with query.Ids if present, never widening).
-	//   - > pgNamePrefixProbeLimit matches: fall through to the normal query so
-	//     broad prefixes like "/" keep early-stop ORDER BY scans.
-	if ctx.db.Dialector.Name() == "postgres" && query.NamePrefix != "" && !database_scopes.LikeTermIsUnmatchable(query.NamePrefix) {
-		probeDB := database_scopes.ApplyPrefixFilter(
-			ctx.db.Session(&gorm.Session{NewDB: true}).Model(&models.Resource{}),
-			"resources.name",
-			query.NamePrefix,
-		)
-		if len(query.Ids) > 0 {
-			cond, arg := idSetCondition(ctx.db, "resources.id", query.Ids, 1)
-			probeDB = probeDB.Where(cond, arg)
-		}
-		var probedIDs []uint
-		if err := probeDB.Limit(pgNamePrefixProbeLimit+1).Pluck("resources.id", &probedIDs).Error; err != nil {
-			return nil, err
-		}
-		if len(probedIDs) == 0 {
-			emptyPrefixMatch = true
-		} else if len(probedIDs) <= pgNamePrefixProbeLimit {
-			narrowedPrefixIDs = probedIDs
-			qCopy := *query
-			qCopy.Ids = nil
-			effectiveQuery = &qCopy
-		}
-	}
-
-	db := ctx.db.Scopes(database_scopes.ResourceQuery(effectiveQuery, false, ctx.db, ctx.listVisibility()))
-	db, err := ctx.applyMRQLFilter(db, mrql.EntityResource, effectiveQuery.MRQL)
+	db, err := ctx.buildResourceListQuery(offset, resLimit, query)
 	if err != nil {
 		return nil, err
 	}
-	if emptyPrefixMatch {
-		db = db.Where("1 = 0")
-	} else if len(narrowedPrefixIDs) > 0 {
-		db = db.Where("resources.id = ANY(CAST(? AS bigint[]))", pgBigintArrayLiteral(narrowedPrefixIDs))
-	}
 
 	return resources, db.
-		Limit(resLimit).
-		Offset(offset).
 		Preload("Tags").
 		Preload("Owner").
 		Preload("ResourceCategory").

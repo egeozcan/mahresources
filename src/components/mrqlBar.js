@@ -616,6 +616,8 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
         // string predicates are case-insensitive and treat * / ? as wildcards).
         // Track it live so the MRQL editor handoff refuses to broaden the set.
         namePrefix: entity === 'resource' ? (String(namePrefix || '') || readNamePrefixFromLocation()) : '',
+        _initialNamePrefixInputValue: null,
+        _namePrefixEdited: false,
         suggestions: [],
         selectedIndex: -1,
         open: false,
@@ -667,9 +669,16 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
         initFormSync() {
             this.filterForm = document.querySelector(`form[aria-label="Filter ${this.entity}s"]`);
             if (!this.filterForm) return;
+            const namePrefixControl = this.entity === 'resource'
+                ? this.filterForm.querySelector?.('[name="NamePrefix"]')
+                : null;
+            this._initialNamePrefixInputValue = namePrefixControl
+                ? String(namePrefixControl.value ?? '')
+                : null;
+            this._namePrefixEdited = false;
             this.syncNamePrefixFromForm();
-            this._formChangeHandler = () => {
-                this.syncNamePrefixFromForm();
+            this._formChangeHandler = (event) => {
+                this.syncNamePrefixFromForm(event);
                 if (this._applyingMRQL || !this.formCompatible) return;
                 clearTimeout(this._formSyncTimer);
                 this._formSyncTimer = setTimeout(() => this.syncMRQLFromForm(), 0);
@@ -1103,15 +1112,18 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
             const sort = parseMRQLSort(this.entity, queryParts.order);
             if (sort.compatible) for (const value of sort.values) params.append('SortBy', value);
             // NamePrefix is not representable in MRQL, so it composes via AND on
-            // the server. Sync it from the sidebar control when mounted (preserving
-            // or clearing edits), and otherwise keep any existing URL parameter.
+            // the server. <input type="search"> strips CR/LF characters from its
+            // HTML value attribute, so keep the raw server/URL prefix until the
+            // user explicitly edits the sidebar control.
             if (this.entity === 'resource') {
                 const namePrefixControl = this.filterForm?.querySelector?.('[name="NamePrefix"]');
                 if (namePrefixControl) {
                     for (const key of [...params.keys()]) {
                         if (key.toLowerCase() === 'nameprefix') params.delete(key);
                     }
-                    const prefixValue = String(namePrefixControl.value ?? '');
+                    const prefixValue = this._namePrefixEdited
+                        ? String(namePrefixControl.value ?? '')
+                        : (this.namePrefix || readNamePrefixFromLocation());
                     if (prefixValue !== '') params.set('NamePrefix', prefixValue);
                 }
             }
@@ -1127,19 +1139,36 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
 
         activeNamePrefix() {
             if (this.entity !== 'resource') return '';
-            // Read this.namePrefix unconditionally so Alpine tracks reactivity on it.
+            // Read reactive fields unconditionally so Alpine tracks changes.
             const tracked = this.namePrefix;
-            const control = this.filterForm?.querySelector?.('[name="NamePrefix"]');
-            if (control) return String(control.value ?? '');
+            if (this._namePrefixEdited) {
+                const control = this.filterForm?.querySelector?.('[name="NamePrefix"]');
+                return control ? String(control.value ?? '') : tracked;
+            }
             return tracked || readNamePrefixFromLocation();
         },
 
-        syncNamePrefixFromForm() {
+        syncNamePrefixFromForm(event) {
             if (this.entity !== 'resource' || !this.filterForm) return;
             const control = this.filterForm.querySelector?.('[name="NamePrefix"]');
-            if (control) {
-                this.namePrefix = String(control.value ?? '');
+            if (!control) return;
+            const currentValue = String(control.value ?? '');
+            if (!this._namePrefixEdited) {
+                const isUserEditEvent = event?.type === 'input' || event?.type === 'change';
+                const targetsControl = !event?.target || event.target === control || event.target === this.filterForm;
+                if (!isUserEditEvent || !targetsControl) {
+                    if (this._initialNamePrefixInputValue === null) {
+                        this._initialNamePrefixInputValue = currentValue;
+                    }
+                    return;
+                }
+                const baseline = this._initialNamePrefixInputValue !== null
+                    ? this._initialNamePrefixInputValue
+                    : String(this.namePrefix || '').replace(/[\r\n]/g, '');
+                if (currentValue === baseline) return;
+                this._namePrefixEdited = true;
             }
+            this.namePrefix = currentValue;
         },
 
         editorLinkDisabled() {

@@ -552,6 +552,7 @@ html {
     padding: 0.45rem 0.5rem;
     background: rgba(28, 25, 23, 0.88);
     opacity: 0;
+    pointer-events: none;
     transition: opacity var(--transition-normal);
     z-index: 1;
 }
@@ -560,10 +561,12 @@ html {
    on hover alone left that link reachable by keyboard and invisible while
    focused -- the same "focusable but invisible" defect the `.simple .title`
    comment above rejects, and the reason that rule hides its section outright
-   rather than merely un-painting it. */
+   rather than merely un-painting it. pointer-events stay off while hidden so
+   an invisible caption never intercepts touch taps on the thumbnail underneath. */
 .simple .card:hover .card-header,
 .simple .card:focus-within .card-header {
     opacity: 1;
+    pointer-events: auto;
 }
 
 .simple .card-title {
@@ -580,6 +583,11 @@ html {
 
 .simple .card-title a:hover {
     color: #fbbf24;
+}
+
+.simple .card-title a:focus-visible {
+    outline: 2px solid #fbbf24;
+    outline-offset: -2px;
 }
 
 /* Focus indicator for keyboard navigation */
@@ -8431,7 +8439,7 @@ html.no-field-sizing .block-field {
     display: block;
     -webkit-line-clamp: unset;
     -webkit-box-orient: initial;
-    overflow: hidden;
+    overflow: visible;
 }
 
 .resource-name-path--card {
@@ -8445,18 +8453,25 @@ html.no-field-sizing .block-field {
 .resource-name-path-dirs {
     display: flex;
     flex-wrap: nowrap;
-    align-items: baseline;
+    align-items: center;
+    gap: 2px;
     min-width: 0;
     max-width: 100%;
     overflow: hidden;
-    font-size: 0.8em;
+    font-size: 0.8125rem;
     font-weight: 500;
-    line-height: 1.35;
+    line-height: 20px;
 }
 
 .resource-name-path-dirs .resource-name-path-link {
+    display: inline-block;
     flex: 0 1 auto;
-    min-width: 1.5ch;
+    min-width: 24px;
+    min-height: 24px;
+    line-height: 20px;
+    padding: 2px 4px;
+    box-sizing: border-box;
+    text-align: center;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -8467,6 +8482,10 @@ html.no-field-sizing .block-field {
     flex-shrink: 0;
 }
 
+.resource-name-path-dirs .resource-name-path-expand {
+    margin: 0;
+}
+
 .resource-name-path-dirs[data-path-expanded="true"] {
     flex-wrap: wrap;
     overflow: visible;
@@ -8474,27 +8493,51 @@ html.no-field-sizing .block-field {
 }
 
 .resource-name-path-dirs[data-path-expanded="true"] .resource-name-path-link {
-    flex: 0 0 auto;
-    min-width: 0;
+    flex: 0 1 auto;
+    max-width: 100%;
+    min-width: 24px;
     overflow: visible;
     text-overflow: clip;
     white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 .resource-name-path-target {
     display: block;
     min-width: 0;
     max-width: 100%;
+    flex-shrink: 0;
+    line-height: 1.35;
+}
+
+.resource-name-path-leaf-link {
+    display: inline-block;
+    max-width: 100%;
+    min-width: 24px;
+    min-height: 24px;
+    line-height: 20px;
+    padding: 2px 4px;
+    box-sizing: border-box;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    flex-shrink: 0;
-    line-height: 1.35;
+    vertical-align: bottom;
+    text-align: left;
 }
 
 .resource-name-path-sep {
     opacity: 0.55;
     padding-inline: 0.03em;
+}
+
+.resource-name-path-sep--run {
+    display: inline-block;
+    max-width: 3ch;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: bottom;
 }
 
 .resource-name-path-link {
@@ -8520,28 +8563,40 @@ html.no-field-sizing .block-field {
 .resource-name-path-expand {
     display: inline-flex;
     align-items: center;
-    padding: 0 0.25em;
+    justify-content: center;
+    min-width: 24px;
+    min-height: 24px;
+    line-height: 18px;
+    padding: 2px 4px;
     margin: 0 0.06em;
+    box-sizing: border-box;
     border: 1px solid currentColor;
     border-radius: 3px;
     background: transparent;
     color: inherit;
     font: inherit;
-    font-size: 0.85em;
-    line-height: 1.25;
+    font-size: 0.8125rem;
+    text-align: center;
     cursor: pointer;
-    vertical-align: baseline;
+    vertical-align: middle;
 }
 
 .resource-name-path-expand:hover {
     color: var(--nav-hover);
 }
 
-.resource-name-path-link:focus-visible,
-.resource-name-path-leaf-link:focus-visible,
-.resource-name-path-expand:focus-visible {
+.resource-name-path-link:focus-visible {
     outline: 2px solid var(--nav-hover);
     outline-offset: 2px;
+    border-radius: 3px;
+}
+
+.resource-name-path-leaf-link:focus-visible,
+.resource-name-path-dirs .resource-name-path-link:focus-visible,
+.resource-name-path-expand:focus-visible,
+.name-prefix-bar .resource-name-path-link:focus-visible {
+    outline: 2px solid var(--nav-hover);
+    outline-offset: -2px;
     border-radius: 3px;
 }
 
@@ -8610,6 +8665,23 @@ html.no-field-sizing .block-field {
     font-weight: 600;
 }
 
+.name-prefix-bar-value .resource-name-path {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px;
+}
+
+.name-prefix-bar .resource-name-path-link {
+    display: inline-block;
+    min-width: 24px;
+    min-height: 24px;
+    line-height: 20px;
+    padding: 2px 4px;
+    box-sizing: border-box;
+    text-align: center;
+}
+
 .name-prefix-bar-value .resource-name-path-link {
     color: var(--nav-active);
     text-decoration-color: rgba(146, 64, 14, 0.45);
@@ -8623,7 +8695,11 @@ html.no-field-sizing .block-field {
 .name-prefix-bar-clear {
     margin-left: auto;
     flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    min-height: 24px;
     padding: 0.125rem 0.5rem;
+    box-sizing: border-box;
     border-radius: var(--radius-sm);
     border: 1px solid #d6d3d1;
     background-color: #ffffff;
@@ -8664,11 +8740,18 @@ html.no-field-sizing .block-field {
     }
 
     .resource-name-path-link:focus-visible,
-    .resource-name-path-leaf-link:focus-visible,
-    .resource-name-path-expand:focus-visible,
     .name-prefix-bar-clear:focus-visible {
         outline: 2px solid Highlight;
         outline-offset: 2px;
+    }
+
+    .resource-name-path-leaf-link:focus-visible,
+    .resource-name-path-dirs .resource-name-path-link:focus-visible,
+    .resource-name-path-expand:focus-visible,
+    .name-prefix-bar .resource-name-path-link:focus-visible,
+    .simple .card-title a:focus-visible {
+        outline: 2px solid Highlight;
+        outline-offset: -2px;
     }
 
     .name-prefix-bar {

@@ -17,7 +17,7 @@
 
 {% block gallery %}
     {% for entity in resources %}
-        {% include "/partials/resource.tpl" %}
+        {% include "/partials/resource.tpl" with simpleMode=true %}
     {% empty %}
         {% include "/partials/listEmpty.tpl" with label="resources" createUrl="/resource/new" %}
     {% endfor %}

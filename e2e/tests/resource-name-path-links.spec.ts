@@ -10,71 +10,62 @@ test.describe('Clickable path segments on path-like resource names', () => {
   let siblingId: number;
   let otherBranchId: number;
   let plainId: number;
-  let longPathId: number;
+  let longLeafId: number;
+  let veryDeepId: number;
+  let repeatedSepId: number;
+  let shortSegId: number;
   let trailingSlashId: number;
   let singleTrailingId: number;
   let trailingSpaceId: number;
+  let lfNameId: number;
+  let crNameId: number;
+  let crlfNameId: number;
+
+  const repeatedSepDir = '/'.repeat(100);
+  const longLeafName = `${'long-leaf-filename-segment-'.repeat(8)}end.jpg`;
 
   test.beforeAll(async ({ apiClient }) => {
     const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     prefixRoot = `/path-${runId}`;
     const sample = path.join(__dirname, '../test-assets/sample-image.png');
 
-    const deep = await apiClient.createResource({
-      filePath: uniqueAssetFile(sample),
-      name: `${prefixRoot}/bar/fizz/buzz/1.jpg`,
-    });
-    deepId = deep.ID;
-    createdIds.push(deepId);
+    const create = async (name: string) => {
+      const res = await apiClient.createResource({
+        filePath: uniqueAssetFile(sample),
+        name,
+      });
+      createdIds.push(res.ID);
+      return res.ID;
+    };
 
-    const sibling = await apiClient.createResource({
-      filePath: uniqueAssetFile(sample),
-      name: `${prefixRoot}/bar/other/2.jpg`,
-    });
-    siblingId = sibling.ID;
-    createdIds.push(siblingId);
+    deepId = await create(`${prefixRoot}/bar/fizz/buzz/1.jpg`);
+    siblingId = await create(`${prefixRoot}/bar/other/2.jpg`);
+    otherBranchId = await create(`${prefixRoot}/baz/3.jpg`);
+    plainId = await create(`plain-${runId}.jpg`);
 
-    const otherBranch = await apiClient.createResource({
-      filePath: uniqueAssetFile(sample),
-      name: `${prefixRoot}/baz/3.jpg`,
-    });
-    otherBranchId = otherBranch.ID;
-    createdIds.push(otherBranchId);
+    // Long 200-char leaf inside deep folders (tests R2-11 focus geometry + clipping).
+    longLeafId = await create(
+      `${prefixRoot}/long-leaf-dir/sub-one/sub-two/sub-three/sub-four/sub-five/${longLeafName}`,
+    );
 
-    const plain = await apiClient.createResource({
-      filePath: uniqueAssetFile(sample),
-      name: `plain-${runId}.jpg`,
-    });
-    plainId = plain.ID;
-    createdIds.push(plainId);
+    // 75 directories -> exceeds one 64-segment expansion chunk (tests R2-8, R2-19).
+    const seventyFiveDirs = Array.from({ length: 75 }, (_, i) => `seg${i + 1}`).join('/');
+    veryDeepId = await create(`${prefixRoot}/deep75/${seventyFiveDirs}/leaf75.jpg`);
 
-    const longPath = await apiClient.createResource({
-      filePath: uniqueAssetFile(sample),
-      name: `${prefixRoot}/a-very-long-folder-name/an-even-longer-directory-quite-long-yes/mid-one/mid-two/mid-three/then-others/then-a-fifth/the-leaf.jpg`,
-    });
-    longPathId = longPath.ID;
-    createdIds.push(longPathId);
+    // Repeated 100-slash separator run (tests R2-10).
+    repeatedSepId = await create(`${prefixRoot}/repsep${repeatedSepDir}bar/x.jpg`);
 
-    const trailingSlash = await apiClient.createResource({
-      filePath: uniqueAssetFile(sample),
-      name: `${prefixRoot}/trailing-dir/sub-dir/`,
-    });
-    trailingSlashId = trailingSlash.ID;
-    createdIds.push(trailingSlashId);
+    // Short 1-character segments (tests R2-18 >= 24x24px WCAG 2.2 target size).
+    shortSegId = await create(`${prefixRoot}/short/a/b/c/d.jpg`);
 
-    const singleTrailing = await apiClient.createResource({
-      filePath: uniqueAssetFile(sample),
-      name: `/single-trailing-${runId}/`,
-    });
-    singleTrailingId = singleTrailing.ID;
-    createdIds.push(singleTrailingId);
+    trailingSlashId = await create(`${prefixRoot}/trailing-dir/sub-dir/`);
+    singleTrailingId = await create(`/single-trailing-${runId}/`);
 
-    const trailingSpace = await apiClient.createResource({
-      filePath: uniqueAssetFile(sample),
-      name: `${prefixRoot}/space-dir/keep-space.jpg `,
-    });
-    trailingSpaceId = trailingSpace.ID;
-    createdIds.push(trailingSpaceId);
+    // Trailing whitespace and CR/LF/CRLF names (tests R1-1 & R2-7 no-op edits).
+    trailingSpaceId = await create(`${prefixRoot}/ws/keep-space.jpg `);
+    lfNameId = await create(`${prefixRoot}/ws/keep-lf.jpg\n`);
+    crNameId = await create(`${prefixRoot}/ws/keep-cr.jpg\r`);
+    crlfNameId = await create(`${prefixRoot}/ws/keep-crlf.jpg\r\n`);
   });
 
   test.afterAll(async ({ apiClient }) => {
@@ -132,12 +123,9 @@ test.describe('Clickable path segments on path-like resource names', () => {
     expect(parsedParent.searchParams.get('Name')).toBe('other');
     expect(parsedParent.searchParams.has('page')).toBe(false);
 
-    // Navigate directly to <prefixRoot>/ and verify drill-down on a card.
+    // Drill down directly from a resource card, then open the resource via leaf link.
     await page.goto(`/resources?NamePrefix=${encodeURIComponent(`${prefixRoot}/`)}`);
     await page.waitForLoadState('load');
-    await expect(page.locator(`.card-title a[href="/resource?id=${otherBranchId}"]`)).toBeVisible();
-    await expect(page.locator(`.card-title a[href="/resource?id=${plainId}"]`)).toHaveCount(0);
-
     const deepCard = page.locator('article.resource-card', {
       has: page.locator(`a[href="/resource?id=${deepId}"]`),
     });
@@ -147,46 +135,63 @@ test.describe('Clickable path segments on path-like resource names', () => {
     await expect(page.locator(`.card-title a[href="/resource?id=${deepId}"]`)).toBeVisible();
     await expect(page.locator(`.card-title a[href="/resource?id=${siblingId}"]`)).toHaveCount(0);
 
-    // Clicking the leaf filename on the card opens the resource detail page.
     await page.locator(`.card-title a[href="/resource?id=${deepId}"]`).click();
     await page.waitForLoadState('load');
     expect(new URL(page.url()).pathname).toBe('/resource');
     expect(new URL(page.url()).searchParams.get('id')).toBe(String(deepId));
   });
 
-  test('long paths keep direct resource link visible and expandable in thumbnails, details, and contact sheet', async ({ page }) => {
-    const query = `NamePrefix=${encodeURIComponent(`${prefixRoot}/a-very-long-folder-name/`)}`;
+  test('long leaves keep bounded inset focus indicators, pass forced-colors axe, and meet 24x24px hit targets', async ({ page }) => {
+    const query = `NamePrefix=${encodeURIComponent(`${prefixRoot}/long-leaf-dir/`)}`;
 
-    // 1. Thumbnails view (including narrow 390px viewport and forced-colors mode)
+    // 1. Thumbnails at narrow 390px viewport + forced-colors
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`/resources?${query}`);
     await page.waitForLoadState('load');
 
-    const thumbLeaf = page.locator(`.card-title a[href="/resource?id=${longPathId}"]`);
+    const card = page.locator('article.resource-card', {
+      has: page.locator(`a[href="/resource?id=${longLeafId}"]`),
+    });
+    const thumbLeaf = card.locator(`.card-title a[href="/resource?id=${longLeafId}"]`);
     await expect(thumbLeaf).toBeVisible();
-    await expect(thumbLeaf).toHaveText('the-leaf.jpg');
 
-    // Collapsed hidden segments button expands on click and moves focus to first revealed segment.
-    const expandBtn = page.locator('article.resource-card button.resource-name-path-expand').first();
-    await expect(expandBtn).toBeVisible();
-    await expandBtn.click();
-    await expect(page.locator('article.resource-card a.resource-name-path-link', { hasText: 'mid-one' }).first()).toBeVisible();
-
-    // Forced colors emulation passes axe checks with visible focusable links.
-    await page.emulateMedia({ forcedColors: 'active' });
+    // Keyboard focus via Tab onto the leaf link (so :focus-visible matches).
+    await page.keyboard.press('Tab');
     await thumbLeaf.focus();
-    await expect(thumbLeaf).toBeFocused();
+    const leafGeom = await thumbLeaf.evaluate((el) => {
+      const cardRect = el.closest('article.resource-card')!.getBoundingClientRect();
+      const rect = el.getBoundingClientRect();
+      const style = window.getComputedStyle(el);
+      return {
+        rect,
+        cardRect,
+        outlineStyle: style.outlineStyle,
+        outlineWidth: parseFloat(style.outlineWidth),
+        outlineOffset: parseFloat(style.outlineOffset),
+      };
+    });
+    expect(leafGeom.rect.width).toBeLessThanOrEqual(leafGeom.cardRect.width);
+    expect(leafGeom.rect.right).toBeLessThanOrEqual(leafGeom.cardRect.right + 1);
+    expect(leafGeom.rect.height).toBeGreaterThanOrEqual(24);
+    expect(leafGeom.outlineStyle).not.toBe('none');
+    expect(leafGeom.outlineWidth).toBeGreaterThanOrEqual(2);
+    expect(leafGeom.outlineOffset).toBeLessThanOrEqual(0);
+
+    // Forced-colors mode: verify axe compliance on the resource card & prefix bar (at 390px) and full page (at desktop).
+    await page.emulateMedia({ forcedColors: 'active' });
+    await expectNoViolations(page, { include: ['article.resource-card', '[data-testid="name-prefix-bar"]'] });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expectNoViolations(page);
     await page.emulateMedia({ forcedColors: 'none' });
 
-    // 2. Details table view: leaf link must lie inside its table cell bounds (not clipped at x=768px).
-    await page.setViewportSize({ width: 1280, height: 800 });
+    // 2. Details table view (1280px): leaf fits inside its 32ch cell.
     await page.goto(`/resources/details?${query}`);
     await page.waitForLoadState('load');
     const cell = page.locator('td.detail-table-name', {
-      has: page.locator(`a[href="/resource?id=${longPathId}"]`),
+      has: page.locator(`a[href="/resource?id=${longLeafId}"]`),
     });
-    const detailsLeaf = cell.locator(`a[href="/resource?id=${longPathId}"]`);
-    await expect(detailsLeaf).toBeVisible();
+    const detailsLeaf = cell.locator(`a[href="/resource?id=${longLeafId}"]`);
     const cellBox = await cell.boundingBox();
     const leafBox = await detailsLeaf.boundingBox();
     expect(cellBox).not.toBeNull();
@@ -194,13 +199,103 @@ test.describe('Clickable path segments on path-like resource names', () => {
     expect(leafBox!.x).toBeGreaterThanOrEqual(cellBox!.x - 1);
     expect(leafBox!.x + leafBox!.width).toBeLessThanOrEqual(cellBox!.x + cellBox!.width + 2);
 
-    // 3. Contact-sheet (/resources/simple) view: leaf link is visible and clickable when focused/hovered.
-    await page.goto(`/resources/simple?${query}`);
+    // 3. Short 1-character segments meet >= 24x24px WCAG 2.2 hit-target minimum.
+    await page.goto(`/resources?NamePrefix=${encodeURIComponent(`${prefixRoot}/short/`)}`);
     await page.waitForLoadState('load');
-    const simpleLeaf = page.locator(`.card-title a[href="/resource?id=${longPathId}"]`);
-    await simpleLeaf.focus();
-    await expect(simpleLeaf).toBeVisible();
-    await expect(simpleLeaf).toBeFocused();
+    const shortCard = page.locator('article.resource-card', {
+      has: page.locator(`a[href="/resource?id=${shortSegId}"]`),
+    });
+    for (const seg of ['a', 'b', 'c']) {
+      const box = await shortCard.locator('.card-title a.resource-name-path-link', { hasText: new RegExp(`^${seg}$`) }).boundingBox();
+      expect(box, `segment ${seg}`).not.toBeNull();
+      expect(box!.width, `segment ${seg} width`).toBeGreaterThanOrEqual(23.5);
+      expect(box!.height, `segment ${seg} height`).toBeGreaterThanOrEqual(23.5);
+    }
+  });
+
+  test('repeated separators stay bounded and clickable, and multi-chunk expansion moves focus and stays hit-testable', async ({ page }) => {
+    // 1. 100 consecutive slashes: "bar" stays inside card and table bounds and clicks through with exact prefix.
+    await page.setViewportSize({ width: 420, height: 844 });
+    await page.goto(`/resources?NamePrefix=${encodeURIComponent(`${prefixRoot}/repsep/`)}`);
+    await page.waitForLoadState('load');
+
+    const repCard = page.locator('article.resource-card', {
+      has: page.locator(`a[href="/resource?id=${repeatedSepId}"]`),
+    });
+    const repBar = repCard.locator('.card-title a.resource-name-path-link', { hasText: /^bar$/ });
+    const repCardBox = await repCard.boundingBox();
+    const repBarBox = await repBar.boundingBox();
+    expect(repCardBox).not.toBeNull();
+    expect(repBarBox).not.toBeNull();
+    expect(repBarBox!.x + repBarBox!.width).toBeLessThanOrEqual(repCardBox!.x + repCardBox!.width + 2);
+
+    await repBar.click();
+    await page.waitForLoadState('load');
+    expect(new URL(page.url()).searchParams.get('NamePrefix')).toBe(`${prefixRoot}/repsep${repeatedSepDir}bar/`);
+
+    // 2. 75-segment path requires two expansion clicks (>64 chunk); revealed links are focused, contained, and hit-testable.
+    await page.goto(`/resources?NamePrefix=${encodeURIComponent(`${prefixRoot}/deep75/`)}`);
+    await page.waitForLoadState('load');
+
+    const deep75Card = page.locator('article.resource-card', {
+      has: page.locator(`a[href="/resource?id=${veryDeepId}"]`),
+    });
+    const expandBtn1 = deep75Card.locator('button.resource-name-path-expand');
+    await expect(expandBtn1).toBeVisible();
+    await expandBtn1.click();
+
+    // First revealed segment receives focus and sits inside card bounds with real hit-test match.
+    const seg1 = deep75Card.locator('a.resource-name-path-link', { hasText: /^seg1$/ });
+    await expect(seg1).toBeFocused();
+    const hitMatches = await seg1.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return hit === el || el.contains(hit);
+    });
+    expect(hitMatches).toBe(true);
+
+    // Second chunk button remains for the tail segments (>64 revealed), then disappears once fully expanded.
+    const expandBtn2 = deep75Card.locator('button.resource-name-path-expand');
+    await expect(expandBtn2).toBeVisible();
+    await expandBtn2.click();
+    await expect(deep75Card.locator('button.resource-name-path-expand')).toHaveCount(0);
+    await expect(deep75Card.locator('a.resource-name-path-link', { hasText: /^seg70$/ })).toBeVisible();
+  });
+
+  test('contact sheet hides caption from pointer hit-testing and opens resource on click when revealed', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/resources/simple?NamePrefix=${encodeURIComponent(`${prefixRoot}/bar/`)}`);
+    await page.waitForLoadState('load');
+
+    const card = page.locator('article.resource-card', {
+      has: page.locator(`a[href="/resource?id=${deepId}"]`),
+    });
+    const header = card.locator('.card-header');
+
+    // Hidden caption must have pointer-events: none so tapping the bottom of the thumbnail does not hit hidden caption links.
+    const hiddenCheck = await header.evaluate((el) => {
+      const style = window.getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return {
+        opacity: style.opacity,
+        pointerEvents: style.pointerEvents,
+        hitInsideHeader: Boolean(hit && el.contains(hit)),
+      };
+    });
+    expect(hiddenCheck.opacity).toBe('0');
+    expect(hiddenCheck.pointerEvents).toBe('none');
+    expect(hiddenCheck.hitInsideHeader).toBe(false);
+
+    // Contact-sheet tiles keep a single direct resource link (no multi-link directory overlay).
+    await expect(card.locator('.card-title a.resource-name-path-link')).toHaveCount(0);
+    const captionLink = card.locator(`.card-title a[href="/resource?id=${deepId}"]`);
+    await captionLink.focus();
+    await expect(captionLink).toBeVisible();
+    await captionLink.click();
+    await page.waitForLoadState('load');
+    expect(new URL(page.url()).pathname).toBe('/resource');
+    expect(new URL(page.url()).searchParams.get('id')).toBe(String(deepId));
   });
 
   test('trailing-slash names keep directory destinations consistent and expose a direct resource link', async ({ page }) => {
@@ -220,7 +315,6 @@ test.describe('Clickable path segments on path-like resource names', () => {
     expect(new URL(page.url()).pathname).toBe('/resource');
     expect(new URL(page.url()).searchParams.get('id')).toBe(String(trailingSlashId));
 
-    // Single-segment trailing-slash resource also exposes both its directory prefix link and Open link.
     await page.goto(`/resources?NamePrefix=${encodeURIComponent('/single-trailing-')}`);
     await page.waitForLoadState('load');
     const singleCard = page.locator('article.resource-card', {
@@ -234,14 +328,12 @@ test.describe('Clickable path segments on path-like resource names', () => {
     await page.goto(`/resources/timeline?NamePrefix=${encodeURIComponent(`${prefixRoot}/bar/`)}`);
     await page.waitForLoadState('load');
 
-    // Main timeline page shows the active prefix bar linking to /resources/timeline.
     const prefixBar = page.getByTestId('name-prefix-bar');
     await expect(prefixBar).toBeVisible();
     const parentHref = await prefixBar.locator('a.resource-name-path-link').first().getAttribute('href');
     expect(parentHref).toContain('/resources/timeline?');
     expect(parentHref).not.toContain('.body');
 
-    // Directly fetching the .body fragment used by timeline previews must not emit /resources.body links.
     const bodyResp = await page.request.get(`/resources.body?NamePrefix=${encodeURIComponent(`${prefixRoot}/bar/`)}`);
     expect(bodyResp.ok()).toBe(true);
     const bodyHtml = await bodyResp.text();
@@ -249,8 +341,7 @@ test.describe('Clickable path segments on path-like resource names', () => {
     expect(bodyHtml).not.toContain('data-testid="name-prefix-bar"');
   });
 
-  test('inline rename supports plain -> path -> plain -> path, updates copy/preview metadata, and no-ops on unchanged whitespace', async ({ page, apiClient }) => {
-    // 1. Opening and blurring the editor on a name with trailing whitespace must send zero POSTs.
+  test('inline rename no-ops on trailing whitespace and CR/LF/CRLF, supports plain<->path, and updates clipboard copy and lightbox', async ({ page, apiClient }) => {
     let editNamePosts = 0;
     page.on('request', (req) => {
       if (req.method() === 'POST' && req.url().includes('/v1/resource/editName')) {
@@ -258,16 +349,24 @@ test.describe('Clickable path segments on path-like resource names', () => {
       }
     });
 
-    await page.goto(`/resource?id=${trailingSpaceId}`);
-    await page.waitForLoadState('load');
-    const spaceEditor = page.locator('h1 inline-edit').first();
-    await spaceEditor.locator('button.edit-button').click();
-    await spaceEditor.locator('input').press('Tab');
-    await page.waitForTimeout(300);
-    expect(editNamePosts).toBe(0);
-    expect((await apiClient.getResource(trailingSpaceId)).Name).toBe(`${prefixRoot}/space-dir/keep-space.jpg `);
+    // 1. Opening and tabbing out of the editor must send zero POSTs for trailing space, LF, CR, and CRLF.
+    for (const [id, expected] of [
+      [trailingSpaceId, `${prefixRoot}/ws/keep-space.jpg `],
+      [lfNameId, `${prefixRoot}/ws/keep-lf.jpg\n`],
+      [crNameId, `${prefixRoot}/ws/keep-cr.jpg\r`],
+      [crlfNameId, `${prefixRoot}/ws/keep-crlf.jpg\r\n`],
+    ] as const) {
+      await page.goto(`/resource?id=${id}`);
+      await page.waitForLoadState('load');
+      const editor = page.locator('h1 inline-edit').first();
+      await editor.locator('button.edit-button').click();
+      await editor.locator('input').press('Tab');
+      await page.waitForTimeout(200);
+      expect(editNamePosts, `no-op edit for ${JSON.stringify(expected)}`).toBe(0);
+      expect((await apiClient.getResource(id)).Name).toBe(expected);
+    }
 
-    // 2. Plain -> path -> plain -> path without reload, plus preview & copy metadata sync.
+    // 2. Plain -> path -> plain -> path without reload, plus live Copy Name clipboard & lightbox sync.
     const sample = path.join(__dirname, '../test-assets/sample-image.png');
     const renameRun = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const created = await apiClient.createResource({
@@ -276,12 +375,26 @@ test.describe('Clickable path segments on path-like resource names', () => {
     });
     createdIds.push(created.ID);
 
+    // Intercept clipboard writes so Copy Name can be verified deterministically in headless Chromium.
+    await page.addInitScript(() => {
+      (window as any).__copiedText = '';
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: async (text: string) => {
+            (window as any).__copiedText = text;
+          },
+        },
+      });
+    });
+
     await page.goto(`/resource?id=${created.ID}`);
     await page.waitForLoadState('load');
 
     const heading = page.locator('h1#page-title');
     const inlineEdit = heading.locator('inline-edit').first();
     const metaName = page.locator('[aria-label="Resource metadata"] [data-entity-field="name"]');
+    const copyNameBtn = page.locator('[aria-label="Resource metadata"] button[aria-label="Copy Name"]');
     const previewLink = page.getByTestId('resource-main-preview');
     const openOriginal = page.getByTestId('resource-open-original');
 
@@ -301,9 +414,12 @@ test.describe('Clickable path segments on path-like resource names', () => {
     const href1 = `/resources?NamePrefix=${encodeURIComponent(`/rename-a-${renameRun}/dir1/`)}`;
     await expect(heading.locator('a.resource-name-path-link', { hasText: 'dir1' })).toHaveAttribute('href', href1);
     await expect(metaName.locator('a.resource-name-path-link', { hasText: 'dir1' })).toHaveAttribute('href', href1);
-    await expect(metaName).toHaveAttribute('data-raw-name', path1);
     await expect(previewLink).toHaveAttribute('data-resource-name', path1);
     await expect(openOriginal).toHaveAttribute('aria-label', `Open original file for ${path1}`);
+
+    // Actually click Copy Name and assert clipboard holds the renamed path (not the stale server-rendered name).
+    await copyNameBtn.click();
+    expect(await page.evaluate(() => (window as any).__copiedText)).toBe(path1);
 
     // path -> plain
     const plain2 = `plain-mid-${renameRun}.jpg`;
@@ -311,8 +427,8 @@ test.describe('Clickable path segments on path-like resource names', () => {
     await expect(heading.locator('a.resource-name-path-link')).toHaveCount(0);
     await expect(heading).toContainText(plain2);
     await expect(metaName.locator('a.resource-name-path-link')).toHaveCount(0);
-    await expect(metaName).toHaveAttribute('data-raw-name', plain2);
-    await expect(previewLink).toHaveAttribute('data-resource-name', plain2);
+    await copyNameBtn.click();
+    expect(await page.evaluate(() => (window as any).__copiedText)).toBe(plain2);
 
     // plain -> path again
     const path3 = `/rename-b-${renameRun}/dir2/final.jpg`;
@@ -320,7 +436,8 @@ test.describe('Clickable path segments on path-like resource names', () => {
     const href3 = `/resources?NamePrefix=${encodeURIComponent(`/rename-b-${renameRun}/dir2/`)}`;
     await expect(heading.locator('a.resource-name-path-link', { hasText: 'dir2' })).toHaveAttribute('href', href3);
     await expect(metaName.locator('a.resource-name-path-link', { hasText: 'dir2' })).toHaveAttribute('href', href3);
-    await expect(previewLink).toHaveAttribute('data-resource-name', path3);
+    await copyNameBtn.click();
+    expect(await page.evaluate(() => (window as any).__copiedText)).toBe(path3);
 
     // Lightbox opens with the updated name immediately without reloading.
     await previewLink.click();

@@ -46,10 +46,8 @@ func registerExtensions(set *pongo2.TemplateSet) {
 	must(set.RegisterFilter("sectionConfig", sectionConfigFilter))
 	must(set.RegisterFilter("relationPanel", relationPanelFilter))
 	must(set.RegisterFilter("relationListRows", relationListRowsFilter))
-	must(set.RegisterFilter("isResourceNamePath", isResourceNamePathFilter))
 	must(set.RegisterFilter("resourceNamePath", resourceNamePathFilter))
 	must(set.RegisterFilter("resourceNamePathLink", resourceNamePathLinkFilter))
-	must(set.RegisterFilter("activeNamePrefixPath", activeNamePrefixPathFilter))
 	must(set.ReplaceFilter("escapejs", escapeJsFilter))
 
 	must(set.RegisterTag("card_entity", cardEntityTagParser))

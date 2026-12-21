@@ -262,8 +262,69 @@ func TestRenderPathLinearSizeForDeepPaths(t *testing.T) {
 	}
 }
 
+func TestRepeatedSeparatorRunsGroupedAndBounded(t *testing.T) {
+	input := "/foo/" + strings.Repeat("/", 100) + "bar/x.jpg"
+	tokens, ok := ParseResourceNamePath(input)
+	if !ok {
+		t.Fatalf("ParseResourceNamePath(%q) = false, want true", input)
+	}
+
+	var rebuilt strings.Builder
+	sepTokens := 0
+	runTokens := 0
+	for _, tok := range tokens {
+		rebuilt.WriteString(tok.Text)
+		if tok.IsSep {
+			sepTokens++
+			if len(tok.Text) == 101 {
+				runTokens++
+			}
+		}
+	}
+	if rebuilt.String() != input {
+		t.Fatalf("lossless invariant broken: got %d bytes, want %d", len(rebuilt.String()), len(input))
+	}
+	if sepTokens != 3 || runTokens != 1 {
+		t.Fatalf("expected 3 grouped separator tokens (1 run of 101 slashes), got sepTokens=%d runTokens=%d tokens=%+v", sepTokens, runTokens, tokens)
+	}
+
+	// Exact Prefix for "bar" preserves all 101 repeated slashes.
+	wantBarPrefix := "/foo" + strings.Repeat("/", 101) + "bar/"
+	foundBar := false
+	for _, tok := range tokens {
+		if tok.Text == "bar" {
+			foundBar = true
+			if tok.Prefix != wantBarPrefix {
+				t.Fatalf("bar prefix = %q, want %q", tok.Prefix, wantBarPrefix)
+			}
+		}
+	}
+	if !foundBar {
+		t.Fatalf("missing bar segment token")
+	}
+
+	// Rendered HTML emits one bounded separator span with resource-name-path-sep--run
+	// rather than 101 separate spans, and preserves exact NamePrefix href for bar.
+	cardHTML := RenderResourceNamePathLinkHTML(input, 7)
+	if got := strings.Count(cardHTML, `class="resource-name-path-sep`); got != 3 {
+		t.Fatalf("expected 3 separator spans in card HTML, got %d:\n%s", got, cardHTML)
+	}
+	if !strings.Contains(cardHTML, `class="resource-name-path-sep resource-name-path-sep--run"`) {
+		t.Fatalf("expected bounded separator run class in card HTML:\n%s", cardHTML)
+	}
+	if !strings.Contains(cardHTML, `href="/resources?NamePrefix=`+url.QueryEscape(wantBarPrefix)+`"`) {
+		t.Fatalf("missing exact bar NamePrefix href in card HTML:\n%s", cardHTML)
+	}
+
+	// URL schemes (https://) must not be classified as repeated separator runs.
+	urlHTML := RenderResourceNamePathHTML("https://example.com/foo/bar.jpg")
+	if strings.Contains(urlHTML, "resource-name-path-sep--run") {
+		t.Fatalf("URL scheme should not get sep--run class:\n%s", urlHTML)
+	}
+}
+
 func TestResourceNamePathPongo2Filters(t *testing.T) {
-	tpl, err := pongo2.FromString(`{% if name|isResourceNamePath %}YES:{{ name|resourceNamePath }}|CARD:{{ name|resourceNamePathLink:id }}{% endif %}`)
+	tpl, err := pongo2.FromString(`DETAIL:{{ name|resourceNamePath }}|CARD:{{ name|resourceNamePathLink:id }}`)
 	if err != nil {
 		t.Fatalf("parse template: %v", err)
 	}
@@ -271,7 +332,7 @@ func TestResourceNamePathPongo2Filters(t *testing.T) {
 	if err != nil {
 		t.Fatalf("execute template: %v", err)
 	}
-	if !strings.HasPrefix(out, "YES:<span class=\"resource-name-path\">") {
+	if !strings.HasPrefix(out, `DETAIL:<span class="resource-name-path">`) {
 		t.Fatalf("expected unescaped safe HTML from filter, got: %s", out)
 	}
 	if !strings.Contains(out, `href="/resource?id=9"`) {

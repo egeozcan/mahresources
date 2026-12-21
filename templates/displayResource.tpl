@@ -331,9 +331,9 @@
            {% if resource.Owner %}data-owner-name="{{ resource.Owner.Name }}" data-owner-id="{{ resource.Owner.ID }}"{% endif %}>
             {% process_shortcodes resource.ResourceCategory.CustomDetailPreview resource as previewMarkup %}
             {% if previewMarkup|validReplacement:"preview" %}
-            {{ previewMarkup|safe }}<span class="sr-only"> Preview of {{ resource.Name }}</span>
+            {{ previewMarkup|safe }}<span class="sr-only" data-resource-preview-sr-label> Preview of {{ resource.Name }}</span>
             {% else %}
-            <img height="300" src="/v1/resource/preview?id={{ resource.ID }}&height=300&v={{ resource.Hash }}" alt="Preview of {{ resource.Name }}" fetchpriority="high" decoding="async">
+            <img height="300" src="/v1/resource/preview?id={{ resource.ID }}&height=300&v={{ resource.Hash }}" alt="Preview of {{ resource.Name }}" data-resource-preview-img fetchpriority="high" decoding="async">
             {% endif %}
         </a>
         {# py-1 lifts the hit box to 28px, clearing WCAG 2.2's 24px target minimum, #}

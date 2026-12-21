@@ -147,9 +147,27 @@ func GetResourceContentHandler(ctx contracts.ResourceReader) func(writer http.Re
 				return
 			}
 
+			detailsQuery.MaxResults = 0
 			resources, err := ctx.GetResources(0, 1, &detailsQuery)
 
-			if err != nil || len(resources) != 1 {
+			if err != nil {
+				if isMRQLFilterError(err) {
+					http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+					return
+				}
+				if http_utils.IsColumnError(err) {
+					http_utils.HandleError(http_utils.ErrInvalidSortColumn, writer, request, http.StatusBadRequest)
+					return
+				}
+				if http_utils.IsDateFilterError(err) {
+					http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+					return
+				}
+				http_utils.HandleError(err, writer, request, http.StatusInternalServerError)
+				return
+			}
+
+			if len(resources) == 0 {
 				http_utils.HandleError(errors.New("no suitable resource found"), writer, request, http.StatusNotFound)
 				return
 			}

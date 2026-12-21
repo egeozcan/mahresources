@@ -55,6 +55,62 @@ it('does not POST or strip whitespace when opening and exiting without editing a
   expect(editor.getAttribute('data-raw-name')).toBe('  /foo/path/img.jpg ');
 });
 
+it.each([
+  ['LF', '/foo/bar/leaf.jpg\n'],
+  ['CR', '/foo/bar/leaf.jpg\r'],
+  ['CRLF', '/foo/bar/leaf.jpg\r\n'],
+  ['embedded CRLF', '/foo/bar\r\n/leaf.jpg'],
+])('does not POST or mutate stored name containing %s when opened and blurred or submitted untouched', (_label, storedName) => {
+  const fetchSpy = vi.fn();
+  vi.stubGlobal('fetch', fetchSpy);
+
+  const editor = document.createElement('inline-edit') as HTMLElement & { _value: string };
+  editor.setAttribute('name', 'name');
+  editor.setAttribute('post', '/rename');
+  editor.setAttribute('data-raw-name', storedName);
+  editor.setAttribute('data-resource-path-heading', 'true');
+  const display = document.createElement('span');
+  display.setAttribute('slot', 'display');
+  display.textContent = storedName;
+  editor.appendChild(display);
+  document.body.appendChild(editor);
+
+  const root = editor.shadowRoot!;
+  const pencil = root.querySelector('button')!;
+
+  // Ensure the input reflects real-browser single-line <input> CR/LF stripping
+  // even if the test DOM does not strip on assignment.
+  const inputEl = (editor as unknown as { inputElement: HTMLInputElement }).inputElement;
+  const nativeValueDesc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!;
+  Object.defineProperty(inputEl, 'value', {
+    configurable: true,
+    get() {
+      return nativeValueDesc.get!.call(this);
+    },
+    set(v: string) {
+      nativeValueDesc.set!.call(this, String(v).replace(/[\r\n]/g, ''));
+    },
+  });
+
+  // Open and blur untouched.
+  pencil.click();
+  const input = root.querySelector('input')!;
+  expect(input.value).toBe(storedName.replace(/[\r\n]/g, ''));
+  input.dispatchEvent(new Event('blur'));
+  expect(fetchSpy).not.toHaveBeenCalled();
+  expect(editor._value).toBe(storedName);
+  expect(editor.getAttribute('data-raw-name')).toBe(storedName);
+
+  // Open again and press Enter untouched.
+  pencil.click();
+  const inputAgain = root.querySelector('input')!;
+  expect(inputAgain.value).toBe(storedName.replace(/[\r\n]/g, ''));
+  inputAgain.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+  expect(fetchSpy).not.toHaveBeenCalled();
+  expect(editor._value).toBe(storedName);
+  expect(editor.getAttribute('data-raw-name')).toBe(storedName);
+});
+
 it('transitions resource heading across plain -> path -> plain -> path without reload', async () => {
   const fetchSpy = vi.fn().mockImplementation(() => Promise.resolve(new Response('{}')));
   vi.stubGlobal('fetch', fetchSpy);

@@ -20,7 +20,7 @@ func ResourceQuery(query *query_models.ResourceSearchQuery, ignoreSort bool, ori
 		dbQuery := db
 
 		if !ignoreSort {
-			dbQuery = ApplySortColumns(dbQuery, query.SortBy, "", "created_at desc")
+			dbQuery = ApplySortColumns(dbQuery, query.SortBy, "", "created_at desc, id desc")
 		}
 
 		if len(query.Ids) > 0 {

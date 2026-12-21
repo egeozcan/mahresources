@@ -120,6 +120,22 @@
       ]
     },
     {
+      "name": "absolute path with leading space in leaf",
+      "input": "/foo/bar/ 1.jpg",
+      "links": [
+        { "text": "foo", "prefix": "/foo/" },
+        { "text": "bar", "prefix": "/foo/bar/" }
+      ]
+    },
+    {
+      "name": "absolute path with trailing space in directory segment",
+      "input": "/foo /bar/file.jpg",
+      "links": [
+        { "text": "foo ", "prefix": "/foo /" },
+        { "text": "bar", "prefix": "/foo /bar/" }
+      ]
+    },
+    {
       "name": "windows drive path",
       "input": "C:\\Users\\alice\\photos\\1.jpg",
       "links": [

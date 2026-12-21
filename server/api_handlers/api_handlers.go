@@ -156,14 +156,18 @@ func tryFillStructValuesFromRequest(dst any, request *http.Request) error {
 
 // isEmptyResourceSearchQuery returns true when none of the meaningful search
 // fields are populated, which means the caller did not provide any criteria to
-// narrow down the result set.
+// narrow down the result set. Non-predicate modifiers (SortBy, MaxResults, and
+// IncludeSubgroups without OwnerId) do not count as search criteria.
 func isEmptyResourceSearchQuery(q *query_models.ResourceSearchQuery) bool {
-	return q.Name == "" && q.NamePrefix == "" && q.ExactName == "" && q.Description == "" && q.ContentType == "" &&
-		q.OwnerId == 0 && q.ResourceCategoryId == 0 &&
+	return q.Name == "" && q.NamePrefix == "" && q.ExactName == "" && q.Description == "" &&
+		q.ContentType == "" && len(q.ContentTypes) == 0 &&
+		q.OwnerId == 0 && q.ResourceCategoryId == 0 && q.SeriesId == 0 &&
 		len(q.Groups) == 0 && len(q.Tags) == 0 && len(q.Notes) == 0 && len(q.Ids) == 0 &&
 		q.OriginalName == "" && q.OriginalLocation == "" && q.Hash == "" &&
+		!q.ShowWithoutOwner && !q.ShowWithSimilar && !q.ShowDhashZero && !q.Untagged &&
 		q.MinWidth == 0 && q.MinHeight == 0 && q.MaxWidth == 0 && q.MaxHeight == 0 &&
 		len(q.MetaQuery) == 0 &&
 		q.CreatedBefore == "" && q.CreatedAfter == "" &&
-		q.UpdatedBefore == "" && q.UpdatedAfter == ""
+		q.UpdatedBefore == "" && q.UpdatedAfter == "" &&
+		strings.TrimSpace(q.MRQL) == ""
 }

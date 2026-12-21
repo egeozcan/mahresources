@@ -1,0 +1,273 @@
+package api_tests
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"testing"
+	"time"
+
+	"mahresources/models"
+	"mahresources/models/query_models"
+	"mahresources/server/api_handlers"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestResourceViewSearchMultipleMatchesAndMaxResults(t *testing.T) {
+	tc := SetupTestEnv(t)
+
+	rA := &models.Resource{
+		Name:        "/foo/a.jpg",
+		Location:    "2026/a.jpg",
+		ContentType: "image/jpeg",
+		FileSize:    10,
+	}
+	rB := &models.Resource{
+		Name:        "/foo/b.jpg",
+		Location:    "2026/b.jpg",
+		ContentType: "image/jpeg",
+		FileSize:    10,
+	}
+	rC := &models.Resource{
+		Name:        "/foo/c.jpg",
+		Location:    "2026/c.jpg",
+		ContentType: "image/jpeg",
+		FileSize:    10,
+	}
+	require.NoError(t, tc.DB.Create(rA).Error)
+	require.NoError(t, tc.DB.Create(rB).Error)
+	require.NoError(t, tc.DB.Create(rC).Error)
+
+	// Multiple matching resources under NamePrefix -> 302 with Location.
+	rr := tc.MakeRequest(http.MethodGet, "/v1/resource/view?NamePrefix="+url.QueryEscape("/foo/"), nil)
+	require.Equal(t, http.StatusFound, rr.Code, rr.Body.String())
+	assert.Contains(t, []string{"/files/2026/a.jpg", "/files/2026/b.jpg", "/files/2026/c.jpg"}, rr.Header().Get("Location"))
+
+	// Passing MaxResults=3 must NOT return 404 when multiple resources match.
+	rrMax := tc.MakeRequest(http.MethodGet, "/v1/resource/view?NamePrefix="+url.QueryEscape("/foo/")+"&MaxResults=3", nil)
+	require.Equal(t, http.StatusFound, rrMax.Code, rrMax.Body.String())
+	assert.Contains(t, []string{"/files/2026/a.jpg", "/files/2026/b.jpg", "/files/2026/c.jpg"}, rrMax.Header().Get("Location"))
+
+	// SortBy controls which single matching resource is selected, even alongside MaxResults.
+	rrAsc := tc.MakeRequest(http.MethodGet, "/v1/resource/view?NamePrefix="+url.QueryEscape("/foo/")+"&SortBy="+url.QueryEscape("name asc")+"&MaxResults=3", nil)
+	require.Equal(t, http.StatusFound, rrAsc.Code, rrAsc.Body.String())
+	assert.Equal(t, "/files/2026/a.jpg", rrAsc.Header().Get("Location"))
+
+	rrDesc := tc.MakeRequest(http.MethodGet, "/v1/resource/view?NamePrefix="+url.QueryEscape("/foo/")+"&SortBy="+url.QueryEscape("name desc")+"&MaxResults=3", nil)
+	require.Equal(t, http.StatusFound, rrDesc.Code, rrDesc.Body.String())
+	assert.Equal(t, "/files/2026/c.jpg", rrDesc.Header().Get("Location"))
+}
+
+func TestResourceViewSearchAllPredicateFiltersAccepted(t *testing.T) {
+	tc := SetupTestEnv(t)
+
+	ownerGroup := tc.CreateDummyGroup("view-owner-group")
+	relatedGroup := tc.CreateDummyGroup("view-related-group")
+	note := tc.CreateDummyNote("view-linked-note")
+
+	tag := &models.Tag{Name: "view-filter-tag"}
+	require.NoError(t, tc.DB.Create(tag).Error)
+
+	rc := &models.ResourceCategory{Name: "ViewFilterCat"}
+	require.NoError(t, tc.DB.Create(rc).Error)
+
+	series := &models.Series{Name: "View Filter Series", Slug: "view-filter-series"}
+	require.NoError(t, tc.DB.Create(series).Error)
+
+	// Primary resource matching owner/series/category/tags/notes/groups/dimensions/meta/dates.
+	rMain := &models.Resource{
+		Name:               "/alpha/beta/main-target.png",
+		Description:        "unique-view-description",
+		OriginalName:       "orig-main-target.png",
+		OriginalLocation:   "https://example.invalid/orig/main-target.png",
+		Hash:               "deadbeef12345678",
+		Location:           "2026/main-target.png",
+		ContentType:        "image/png",
+		OwnerId:            &ownerGroup.ID,
+		ResourceCategoryId: rc.ID,
+		SeriesID:           &series.ID,
+		Width:              800,
+		Height:             600,
+		FileSize:           42,
+		Meta:               []byte(`{"viewKey":"viewVal"}`),
+	}
+	require.NoError(t, tc.DB.Create(rMain).Error)
+	require.NoError(t, tc.DB.Model(rMain).Association("Tags").Append(tag))
+	require.NoError(t, tc.DB.Model(rMain).Association("Notes").Append(note))
+	require.NoError(t, tc.DB.Model(rMain).Association("Groups").Append(relatedGroup))
+
+	// Ownerless & untagged resource with dhash = 0 and a duplicate-dhash sibling for ShowWithSimilar.
+	rOrphan := &models.Resource{
+		Name:        "/orphan/untagged.webp",
+		Location:    "2026/orphan.webp",
+		ContentType: "image/webp",
+		FileSize:    12,
+	}
+	rSimilar := &models.Resource{
+		Name:        "/orphan/similar.webp",
+		Location:    "2026/similar.webp",
+		ContentType: "image/webp",
+		FileSize:    12,
+	}
+	require.NoError(t, tc.DB.Create(rOrphan).Error)
+	require.NoError(t, tc.DB.Create(rSimilar).Error)
+
+	zero := int64(0)
+	require.NoError(t, tc.DB.Create(&models.ImageHash{
+		ResourceId: &rOrphan.ID,
+		DHash:      "0000000000000000",
+		DHashInt:   &zero,
+	}).Error)
+	require.NoError(t, tc.DB.Create(&models.ImageHash{
+		ResourceId: &rSimilar.ID,
+		DHash:      "0000000000000000",
+		DHashInt:   &zero,
+	}).Error)
+
+	pastDate := time.Now().Add(-24 * time.Hour).UTC().Format("2006-01-02")
+	futureDate := time.Now().Add(24 * time.Hour).UTC().Format("2006-01-02")
+
+	cases := []struct {
+		name     string
+		query    string
+		wantLocs []string
+	}{
+		{"Name", "Name=main-target", []string{"/files/2026/main-target.png"}},
+		{"NamePrefix", "NamePrefix=" + url.QueryEscape("/alpha/beta/"), []string{"/files/2026/main-target.png"}},
+		{"ExactName", "ExactName=" + url.QueryEscape("/ALPHA/BETA/MAIN-TARGET.PNG"), []string{"/files/2026/main-target.png"}},
+		{"Description", "Description=unique-view-description", []string{"/files/2026/main-target.png"}},
+		{"ContentType", "ContentType=" + url.QueryEscape("image/png"), []string{"/files/2026/main-target.png"}},
+		{"ContentTypes", "ContentTypes=" + url.QueryEscape("image/png"), []string{"/files/2026/main-target.png"}},
+		{"OwnerId", fmt.Sprintf("OwnerId=%d", ownerGroup.ID), []string{"/files/2026/main-target.png"}},
+		{"ResourceCategoryId", fmt.Sprintf("ResourceCategoryId=%d", rc.ID), []string{"/files/2026/main-target.png"}},
+		{"SeriesId", fmt.Sprintf("SeriesId=%d", series.ID), []string{"/files/2026/main-target.png"}},
+		{"Groups", fmt.Sprintf("Groups=%d", relatedGroup.ID), []string{"/files/2026/main-target.png"}},
+		{"Tags", fmt.Sprintf("Tags=%d", tag.ID), []string{"/files/2026/main-target.png"}},
+		{"Notes", fmt.Sprintf("Notes=%d", note.ID), []string{"/files/2026/main-target.png"}},
+		{"Ids", fmt.Sprintf("Ids=%d", rMain.ID), []string{"/files/2026/main-target.png"}},
+		{"OriginalName", "OriginalName=orig-main-target.png", []string{"/files/2026/main-target.png"}},
+		{"OriginalLocation", "OriginalLocation=" + url.QueryEscape("example.invalid/orig/main-target"), []string{"/files/2026/main-target.png"}},
+		{"Hash", "Hash=deadbeef12345678", []string{"/files/2026/main-target.png"}},
+		{"ShowWithoutOwner", "ShowWithoutOwner=1", []string{"/files/2026/orphan.webp", "/files/2026/similar.webp"}},
+		{"ShowWithSimilar", "ShowWithSimilar=1", []string{"/files/2026/orphan.webp", "/files/2026/similar.webp"}},
+		{"ShowDhashZero", "ShowDhashZero=1", []string{"/files/2026/orphan.webp", "/files/2026/similar.webp"}},
+		{"Untagged", "Untagged=1", []string{"/files/2026/orphan.webp", "/files/2026/similar.webp"}},
+		{"MinWidth", "MinWidth=700", []string{"/files/2026/main-target.png"}},
+		{"MinHeight", "MinHeight=500", []string{"/files/2026/main-target.png"}},
+		{"MaxWidth", "MaxWidth=900", []string{"/files/2026/main-target.png", "/files/2026/orphan.webp", "/files/2026/similar.webp"}},
+		{"MaxHeight", "MaxHeight=700", []string{"/files/2026/main-target.png", "/files/2026/orphan.webp", "/files/2026/similar.webp"}},
+		{"MetaQuery", "MetaQuery=" + url.QueryEscape("viewKey:EQ:viewVal"), []string{"/files/2026/main-target.png"}},
+		{"CreatedBefore", "CreatedBefore=" + futureDate, []string{"/files/2026/main-target.png", "/files/2026/orphan.webp", "/files/2026/similar.webp"}},
+		{"CreatedAfter", "CreatedAfter=" + pastDate, []string{"/files/2026/main-target.png", "/files/2026/orphan.webp", "/files/2026/similar.webp"}},
+		{"UpdatedBefore", "UpdatedBefore=" + futureDate, []string{"/files/2026/main-target.png", "/files/2026/orphan.webp", "/files/2026/similar.webp"}},
+		{"UpdatedAfter", "UpdatedAfter=" + pastDate, []string{"/files/2026/main-target.png", "/files/2026/orphan.webp", "/files/2026/similar.webp"}},
+		{"MRQL", "MRQL=" + url.QueryEscape(`tags = "view-filter-tag"`), []string{"/files/2026/main-target.png"}},
+	}
+
+	for _, tcCase := range cases {
+		t.Run(tcCase.name, func(t *testing.T) {
+			rr := tc.MakeRequest(http.MethodGet, "/v1/resource/view?"+tcCase.query, nil)
+			require.Equal(t, http.StatusFound, rr.Code, "query %s failed: %s", tcCase.query, rr.Body.String())
+			assert.Contains(t, tcCase.wantLocs, rr.Header().Get("Location"))
+		})
+	}
+}
+
+func TestResourceViewSearchModifierOnlyQueriesRejected(t *testing.T) {
+	tc := SetupTestEnv(t)
+	tc.CreateDummyResource(t, "/exists/file.jpg")
+
+	queries := []string{
+		"",
+		"?SortBy=name",
+		"?MaxResults=5",
+		"?IncludeSubgroups=1",
+		"?SortBy=name&MaxResults=5&IncludeSubgroups=1",
+		"?MRQL=%20%20",
+	}
+
+	for _, q := range queries {
+		t.Run("query="+q, func(t *testing.T) {
+			rr := tc.MakeRequest(http.MethodGet, "/v1/resource/view"+q, nil)
+			assert.Equal(t, http.StatusBadRequest, rr.Code, "expected 400 for %q, got %d (%s)", q, rr.Code, rr.Body.String())
+		})
+	}
+}
+
+func TestResourceViewSearchValidationErrorsAndNotFound(t *testing.T) {
+	tc := SetupTestEnv(t)
+	tc.CreateDummyResource(t, "/foo/item.jpg")
+
+	badRequests := []struct {
+		name  string
+		query string
+	}{
+		{"InvalidCreatedAfter", "NamePrefix=" + url.QueryEscape("/foo/") + "&CreatedAfter=not-a-date"},
+		{"InvalidUpdatedBefore", "NamePrefix=" + url.QueryEscape("/foo/") + "&UpdatedBefore=not-a-date"},
+		{"InvalidMRQL", "MRQL=" + url.QueryEscape("invalid===syntax")},
+		{"InvalidSortColumn", "NamePrefix=" + url.QueryEscape("/foo/") + "&SortBy=nonexistent_column_xyz"},
+	}
+
+	for _, br := range badRequests {
+		t.Run(br.name, func(t *testing.T) {
+			rr := tc.MakeRequest(http.MethodGet, "/v1/resource/view?"+br.query, nil)
+			assert.Equal(t, http.StatusBadRequest, rr.Code, "expected 400 (not 404) for %s, got %d (%s)", br.name, rr.Code, rr.Body.String())
+		})
+	}
+
+	notFoundCases := []struct {
+		name  string
+		query string
+	}{
+		{"NoSuchPrefix", "NamePrefix=" + url.QueryEscape("/no-such-prefix/")},
+		{"NoSuchSeriesId", "SeriesId=999999"},
+		{"NoSuchContentTypes", "ContentTypes=" + url.QueryEscape("application/x-does-not-exist")},
+	}
+
+	for _, nf := range notFoundCases {
+		t.Run(nf.name, func(t *testing.T) {
+			rr := tc.MakeRequest(http.MethodGet, "/v1/resource/view?"+nf.query, nil)
+			assert.Equal(t, http.StatusNotFound, rr.Code, "expected 404 for %s, got %d (%s)", nf.name, rr.Code, rr.Body.String())
+		})
+	}
+}
+
+type stubViewResourceReader struct {
+	lastOffset     int
+	lastMaxResults int
+	lastQuery      *query_models.ResourceSearchQuery
+	resources      []models.Resource
+	err            error
+}
+
+func (s *stubViewResourceReader) GetResource(uint) (*models.Resource, error) {
+	return nil, errors.New("unexpected GetResource call")
+}
+
+func (s *stubViewResourceReader) GetResources(offset, maxResults int, query *query_models.ResourceSearchQuery) ([]models.Resource, error) {
+	s.lastOffset = offset
+	s.lastMaxResults = maxResults
+	qCopy := *query
+	s.lastQuery = &qCopy
+	return s.resources, s.err
+}
+
+func TestResourceViewSearchInternalErrorReturns500AndZeroesMaxResults(t *testing.T) {
+	stub := &stubViewResourceReader{err: errors.New("database connection lost")}
+	handler := api_handlers.GetResourceContentHandler(stub)
+
+	req := httptest.NewRequest(http.MethodGet, "/v1/resource/view?NamePrefix=/foo/&MaxResults=5", nil)
+	req.Header.Set("Accept", "application/json")
+	rr := httptest.NewRecorder()
+	handler(rr, req)
+
+	assert.Equal(t, http.StatusInternalServerError, rr.Code, rr.Body.String())
+	require.NotNil(t, stub.lastQuery)
+	assert.Equal(t, 0, stub.lastOffset)
+	assert.Equal(t, 1, stub.lastMaxResults)
+	assert.Equal(t, uint(0), stub.lastQuery.MaxResults, "MaxResults must be zeroed before calling GetResources")
+}

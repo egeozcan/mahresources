@@ -125,6 +125,16 @@ func assertNamePrefixLookup(t *testing.T, tc *TestContext) {
 	assert.Contains(t, detailsSimpleHTML, `href="/resources/details?NamePrefix=%2Ffoo%2F"`)
 	assert.Contains(t, detailsSimpleHTML, `href="/resources?NamePrefix=%2Ffoo%2Fbar%2Ffizz%2F"`)
 
+	// Contact-sheet (/resources/simple) renders a single direct link in card captions
+	// (no multi-link path breadcrumb inside the 160x160 tile) while keeping the top prefix bar.
+	simpleResp := tc.MakeRequest(http.MethodGet, "/resources/simple?NamePrefix="+url.QueryEscape("/foo/bar/"), nil)
+	require.Equal(t, http.StatusOK, simpleResp.Code)
+	simpleHTML := simpleResp.Body.String()
+	assert.Contains(t, simpleHTML, `data-testid="name-prefix-bar"`)
+	assert.Contains(t, simpleHTML, `href="/resources/simple?NamePrefix=%2Ffoo%2F"`)
+	assert.Contains(t, simpleHTML, `<a href="/resource?id=`+r1ID+`" title="/foo/bar/fizz/buzz/1.jpg">/foo/bar/fizz/buzz/1.jpg</a>`)
+	assert.NotContains(t, simpleHTML, `resource-name-path--card`)
+
 	// Invalid CustomDetailTitle fallback on a resource still renders path links.
 	badCat := models.ResourceCategory{
 		Name:              "InvalidTitleCat",

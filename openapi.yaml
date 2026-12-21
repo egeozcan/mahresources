@@ -14924,7 +14924,7 @@ paths:
                 - versions
     /v1/resource/view:
         get:
-            description: Redirects (302 Found) to the stored file for the resource selected by `id`. When `id` is omitted, decodes the resource search query parameters (`NamePrefix`, `Name`, `Tags`, `OwnerId`, `SortBy`, etc.) and selects the first matching resource (HTTP 400 if neither `id` nor any search criterion is supplied; HTTP 404 if no resource matches or it is outside the caller's scope). When `v` matches the resource's hash and authentication is off, the redirect response is cached for a day (`private, max-age=86400`).
+            description: Redirects (302 Found) to the stored file for the resource selected by `id`. When `id` is omitted, decodes the resource search query parameters (`NamePrefix`, `Name`, `Tags`, `OwnerId`, `SortBy`, etc.) and selects the first matching resource (HTTP 400 if neither `id` nor any search criterion is supplied, or if a search parameter such as `MRQL`, `SortBy`, or a date filter is invalid; HTTP 404 if no resource matches or it is outside the caller's scope). When `v` matches the resource's hash and authentication is off, the redirect response is cached for a day (`private, max-age=86400`).
             operationId: viewResource
             parameters:
                 - in: query
@@ -15033,10 +15033,6 @@ paths:
                     type: array
                   style: form
                 - in: query
-                  name: MaxResults
-                  schema:
-                    type: integer
-                - in: query
                   name: OriginalName
                   schema:
                     type: string
@@ -15098,8 +15094,13 @@ paths:
                   schema:
                     type: string
             responses:
-                "200":
+                "302":
                     description: Successful response
+                    headers:
+                        Location:
+                            description: Redirect URL to the matched resource's stored file.
+                            schema:
+                                type: string
                 "400":
                     description: Invalid id, invalid query parameters, or neither id nor search criteria were supplied
                 "401":
@@ -15108,6 +15109,8 @@ paths:
                     $ref: '#/components/responses/Forbidden'
                 "404":
                     description: No matching resource found or outside the caller's group scope
+                "500":
+                    description: Internal server error
             summary: View a resource's content
             tags:
                 - resources

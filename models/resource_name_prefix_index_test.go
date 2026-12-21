@@ -254,74 +254,200 @@ func TestSQLiteIndexRepairConcurrentConnections(t *testing.T) {
 	}
 }
 
+// An unrelated planned index without an explicit COLLATE clause on a
+// TEXT COLLATE NOCASE column inherits NOCASE when SQLite builds it, so a
+// second ensurePlannedIndexes pass must accept it without dropping and
+// rebuilding on every startup. Meanwhile, idx_resources_name explicitly
+// requests COLLATE BINARY and still rebuilds an inherited NOCASE index.
+func TestSQLiteUncollatedPlannedIndexOnNocaseColumnNotRebuilt(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:sqlite_nocase_uncollated_planned?mode=memory&cache=shared"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if sqlDB, err := db.DB(); err == nil {
+		t.Cleanup(func() { _ = sqlDB.Close() })
+	}
+	for _, stmt := range []string{
+		"CREATE TABLE jobs (id integer primary key, state text COLLATE NOCASE, phase text, accepted_at datetime)",
+		"CREATE TABLE resources (id integer primary key, name text COLLATE NOCASE, owner_id integer, resource_category_id integer, created_at datetime)",
+		"CREATE INDEX idx_resources_name ON resources(name)", // inherits NOCASE
+	} {
+		if err := db.Exec(stmt).Error; err != nil {
+			t.Fatalf("setup %q: %v", stmt, err)
+		}
+	}
+
+	schemaVersion := func() int64 {
+		t.Helper()
+		var v int64
+		if err := db.Raw("PRAGMA schema_version").Scan(&v).Error; err != nil {
+			t.Fatalf("PRAGMA schema_version: %v", err)
+		}
+		return v
+	}
+
+	uncollated := []plannedIndex{
+		{"idx_jobs_state_phase_test", "jobs", "state, phase, accepted_at, id"},
+	}
+	if err := ensurePlannedIndexes(db, "nocase test", 0, uncollated); err != nil {
+		t.Fatalf("pass 1: %v", err)
+	}
+	var xinfo []sqliteIndexKeyInfo
+	if err := db.Raw(`SELECT COALESCE(name, '') AS name, "desc" AS "desc", coll FROM pragma_index_xinfo('idx_jobs_state_phase_test') WHERE key = 1 ORDER BY seqno`).Scan(&xinfo).Error; err != nil {
+		t.Fatalf("inspect xinfo: %v", err)
+	}
+	if len(xinfo) != 4 || !strings.EqualFold(xinfo[0].Coll, "NOCASE") {
+		t.Fatalf("expected inherited NOCASE on state key, got %+v", xinfo)
+	}
+
+	vBefore := schemaVersion()
+	if err := ensurePlannedIndexes(db, "nocase test", 0, uncollated); err != nil {
+		t.Fatalf("pass 2: %v", err)
+	}
+	vAfter := schemaVersion()
+	if vBefore != vAfter {
+		t.Fatalf("pass 2 needlessly modified schema (schema_version %d -> %d) for uncollated planned index on NOCASE column", vBefore, vAfter)
+	}
+
+	// Contrast: idx_resources_name explicitly specifies COLLATE BINARY, so pass 1
+	// rebuilds the inherited NOCASE index to BINARY, and pass 2 leaves it alone.
+	vRes0 := schemaVersion()
+	if err := EnsureResourceListIndexes(db); err != nil {
+		t.Fatalf("EnsureResourceListIndexes pass 1: %v", err)
+	}
+	vRes1 := schemaVersion()
+	if vRes1 == vRes0 {
+		t.Fatal("expected EnsureResourceListIndexes to rebuild inherited NOCASE idx_resources_name")
+	}
+	var resXinfo []sqliteIndexKeyInfo
+	if err := db.Raw(`SELECT COALESCE(name, '') AS name, "desc" AS "desc", coll FROM pragma_index_xinfo('idx_resources_name') WHERE key = 1 ORDER BY seqno`).Scan(&resXinfo).Error; err != nil {
+		t.Fatalf("inspect idx_resources_name xinfo: %v", err)
+	}
+	if len(resXinfo) != 1 || !strings.EqualFold(resXinfo[0].Coll, "BINARY") {
+		t.Fatalf("idx_resources_name xinfo = %+v, want BINARY", resXinfo)
+	}
+	if err := EnsureResourceListIndexes(db); err != nil {
+		t.Fatalf("EnsureResourceListIndexes pass 2: %v", err)
+	}
+	vRes2 := schemaVersion()
+	if vRes2 != vRes1 {
+		t.Fatalf("EnsureResourceListIndexes pass 2 needlessly modified schema (%d -> %d)", vRes1, vRes2)
+	}
+}
+
 func TestPostgresPlannedIndexMatchesCollationSpellings(t *testing.T) {
 	idx := resourceNamePrefixIndexPostgres
+	plainIdx := plannedIndex{"idx_resources_owner_created", "resources", "owner_id, created_at"}
 	cases := []struct {
 		name       string
+		index      plannedIndex
 		def        string
 		collations string
+		keyCols    []string
 		want       bool
 	}{
 		{
 			name:       "explicit COLLATE C spelling",
+			index:      idx,
 			def:        `CREATE INDEX idx_resources_name_prefix ON public.resources USING btree (name COLLATE "C")`,
 			collations: "C",
+			keyCols:    []string{"name"},
 			want:       true,
 		},
 		{
 			name:       "column already COLLATE C (pg_get_indexdef omits COLLATE)",
+			index:      idx,
 			def:        `CREATE INDEX idx_resources_name_prefix ON public.resources USING btree (name)`,
 			collations: "C",
+			keyCols:    []string{"name"},
 			want:       true,
 		},
 		{
+			name:       "wrong quoted mixed-case column Name rejected",
+			index:      idx,
+			def:        `CREATE INDEX idx_resources_name_prefix ON public.resources USING btree ("Name" COLLATE "C")`,
+			collations: "C",
+			keyCols:    []string{"Name"},
+			want:       false,
+		},
+		{
+			name:       "wrong quoted mixed-case column on plain index rejected",
+			index:      plainIdx,
+			def:        `CREATE INDEX idx_resources_owner_created ON public.resources USING btree ("Owner_Id", created_at)`,
+			collations: ",",
+			keyCols:    []string{"Owner_Id", "created_at"},
+			want:       false,
+		},
+		{
+			name:       "expression key (empty attname) rejected",
+			index:      idx,
+			def:        `CREATE INDEX idx_resources_name_prefix ON public.resources USING btree (name COLLATE "C")`,
+			collations: "C",
+			keyCols:    []string{""},
+			want:       false,
+		},
+		{
 			name:       "bare name with default (non-C) collation rejected",
+			index:      idx,
 			def:        `CREATE INDEX idx_resources_name_prefix ON public.resources USING btree (name)`,
 			collations: "default",
+			keyCols:    []string{"name"},
 			want:       false,
 		},
 		{
 			name:       "bare name with nondeterministic ICU collation rejected",
+			index:      idx,
 			def:        `CREATE INDEX idx_resources_name_prefix ON public.resources USING btree (name)`,
 			collations: "nd_ci",
+			keyCols:    []string{"name"},
 			want:       false,
 		},
 		{
 			name:       "legacy text_pattern_ops rejected",
+			index:      idx,
 			def:        `CREATE INDEX idx_resources_name_prefix ON public.resources USING btree (name text_pattern_ops)`,
 			collations: "default",
+			keyCols:    []string{"name"},
 			want:       false,
 		},
 		{
 			name:       "DESC direction rejected",
+			index:      idx,
 			def:        `CREATE INDEX idx_resources_name_prefix ON public.resources USING btree (name COLLATE "C" DESC)`,
 			collations: "C",
+			keyCols:    []string{"name"},
 			want:       false,
 		},
 		{
 			name:       "UNIQUE index rejected",
+			index:      idx,
 			def:        `CREATE UNIQUE INDEX idx_resources_name_prefix ON public.resources USING btree (name COLLATE "C")`,
 			collations: "C",
+			keyCols:    []string{"name"},
 			want:       false,
 		},
 		{
 			name:       "partial index rejected",
+			index:      idx,
 			def:        `CREATE INDEX idx_resources_name_prefix ON public.resources USING btree (name COLLATE "C") WHERE (owner_id IS NOT NULL)`,
 			collations: "C",
+			keyCols:    []string{"name"},
 			want:       false,
 		},
 		{
 			name:       "hash access method rejected",
+			index:      idx,
 			def:        `CREATE INDEX idx_resources_name_prefix ON public.resources USING hash (name COLLATE "C")`,
 			collations: "C",
+			keyCols:    []string{"name"},
 			want:       false,
 		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := postgresPlannedIndexMatches(idx, tc.def, tc.collations); got != tc.want {
-				t.Fatalf("postgresPlannedIndexMatches(%q, %q) = %v, want %v", tc.def, tc.collations, got, tc.want)
+			if got := postgresPlannedIndexMatches(tc.index, tc.def, tc.collations, tc.keyCols); got != tc.want {
+				t.Fatalf("postgresPlannedIndexMatches(%q, %q, %v) = %v, want %v", tc.def, tc.collations, tc.keyCols, got, tc.want)
 			}
 		})
 	}

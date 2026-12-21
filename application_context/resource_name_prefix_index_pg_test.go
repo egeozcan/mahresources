@@ -3,9 +3,15 @@
 package application_context
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,11 +23,12 @@ import (
 	"mahresources/models/query_models"
 )
 
-func inspectPostgresIndexCollation(t *testing.T, db *gorm.DB, indexName string) (def, coll string, relfilenode int64) {
+func inspectPostgresIndexInfo(t *testing.T, db *gorm.DB, indexName string) (def, coll, keyCols string, relfilenode int64) {
 	t.Helper()
 	var row struct {
 		Def         string
 		Coll        string
+		KeyCols     string
 		Relfilenode int64
 	}
 	err := db.Raw(`
@@ -32,6 +39,12 @@ func inspectPostgresIndexCollation(t *testing.T, db *gorm.DB, indexName string) 
 		           LEFT JOIN pg_collation col ON col.oid = k.colloid
 		           WHERE k.ord <= i.indnkeyatts
 		       ), '') AS coll,
+		       COALESCE((
+		           SELECT string_agg(COALESCE(a.attname, ''), ',' ORDER BY k.ord)
+		           FROM unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
+		           LEFT JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
+		           WHERE k.ord <= i.indnkeyatts
+		       ), '') AS key_cols,
 		       c.relfilenode::bigint AS relfilenode
 		FROM pg_class c
 		JOIN pg_index i ON i.indexrelid = c.oid
@@ -39,7 +52,80 @@ func inspectPostgresIndexCollation(t *testing.T, db *gorm.DB, indexName string) 
 	if err != nil {
 		t.Fatalf("inspect %s: %v", indexName, err)
 	}
-	return row.Def, row.Coll, row.Relfilenode
+	return row.Def, row.Coll, row.KeyCols, row.Relfilenode
+}
+
+func formatPostgresLiteral(v any) string {
+	switch x := v.(type) {
+	case string:
+		return "'" + strings.ReplaceAll(x, "'", "''") + "'"
+	case int:
+		return strconv.Itoa(x)
+	case int64:
+		return strconv.FormatInt(x, 10)
+	case uint:
+		return strconv.FormatUint(uint64(x), 10)
+	case uint64:
+		return strconv.FormatUint(x, 10)
+	case bool:
+		if x {
+			return "true"
+		}
+		return "false"
+	case time.Time:
+		return "'" + x.UTC().Format(time.RFC3339Nano) + "'::timestamptz"
+	default:
+		return "'" + strings.ReplaceAll(fmt.Sprint(x), "'", "''") + "'"
+	}
+}
+
+// explainProductionListQuery extracts the exact verbatim SQL and bind arguments
+// built by buildResourceListQuery (never a handwritten SQL copy) and runs
+// EXPLAIN (ANALYZE, BUFFERS) via PREPARE / EXECUTE on conn so both auto and
+// force_generic_plan exercise PostgreSQL's real planner on production SQL.
+func explainProductionListQuery(t *testing.T, conn *gorm.DB, pinnedCtx *MahresourcesContext, stmtName string, offset, limit int, q *query_models.ResourceSearchQuery) string {
+	t.Helper()
+	listDB, err := pinnedCtx.buildResourceListQuery(offset, limit, q)
+	if err != nil {
+		t.Fatalf("buildResourceListQuery: %v", err)
+	}
+	stmt := listDB.Session(&gorm.Session{DryRun: true}).Find(&[]models.Resource{}).Statement
+	if stmt.Error != nil {
+		t.Fatalf("DryRun buildResourceListQuery: %v", stmt.Error)
+	}
+	prodSQL := stmt.SQL.String()
+	prodVars := stmt.Vars
+
+	if err := conn.Exec("PREPARE " + stmtName + " AS " + prodSQL).Error; err != nil {
+		t.Fatalf("PREPARE %s failed: %v\nSQL:\n%s", stmtName, err, prodSQL)
+	}
+	defer conn.Exec("DEALLOCATE " + stmtName)
+
+	formattedArgs := make([]string, len(prodVars))
+	for i, v := range prodVars {
+		formattedArgs[i] = formatPostgresLiteral(v)
+	}
+	execSQL := "EXPLAIN (ANALYZE, BUFFERS) EXECUTE " + stmtName
+	if len(formattedArgs) > 0 {
+		execSQL += "(" + strings.Join(formattedArgs, ", ") + ")"
+	}
+	var planLines []string
+	if err := conn.Raw(execSQL).Scan(&planLines).Error; err != nil {
+		t.Fatalf("EXPLAIN EXECUTE %s failed: %v\nSQL:\n%s\nArgs: %v", stmtName, err, prodSQL, prodVars)
+	}
+	return strings.Join(planLines, "\n")
+}
+
+var pgRowsRemovedRe = regexp.MustCompile(`Rows Removed by (?:Index Re)?Filter:\s*(\d+)`)
+
+func totalRowsRemovedByFilter(plan string) int64 {
+	var total int64
+	for _, m := range pgRowsRemovedRe.FindAllStringSubmatch(plan, -1) {
+		if n, err := strconv.ParseInt(m[1], 10, 64); err == nil {
+			total += n
+		}
+	}
+	return total
 }
 
 func TestNamePrefixIndexAndPlan_Postgres(t *testing.T) {
@@ -49,16 +135,16 @@ func TestNamePrefixIndexAndPlan_Postgres(t *testing.T) {
 	if err := models.EnsureResourceListIndexes(db); err != nil {
 		t.Fatalf("ensure resource list indexes: %v", err)
 	}
-	def, coll, filenode1 := inspectPostgresIndexCollation(t, db, "idx_resources_name_prefix")
-	if !strings.Contains(def, `USING btree (name COLLATE "C")`) || coll != "C" {
-		t.Fatalf("idx_resources_name_prefix def=%q coll=%q, want COLLATE \"C\"", def, coll)
+	def, coll, keyCols, filenode1 := inspectPostgresIndexInfo(t, db, "idx_resources_name_prefix")
+	if !strings.Contains(def, `USING btree (name COLLATE "C")`) || coll != "C" || keyCols != "name" {
+		t.Fatalf("idx_resources_name_prefix def=%q coll=%q keyCols=%q, want name COLLATE \"C\"", def, coll, keyCols)
 	}
 
 	// Idempotent second pass does not rebuild the index.
 	if err := models.EnsureResourceListIndexes(db); err != nil {
 		t.Fatalf("second ensure pass: %v", err)
 	}
-	_, _, filenode2 := inspectPostgresIndexCollation(t, db, "idx_resources_name_prefix")
+	_, _, _, filenode2 := inspectPostgresIndexInfo(t, db, "idx_resources_name_prefix")
 	if filenode1 != filenode2 {
 		t.Fatalf("idempotent pass rebuilt idx_resources_name_prefix (relfilenode %d -> %d)", filenode1, filenode2)
 	}
@@ -78,9 +164,9 @@ func TestNamePrefixIndexAndPlan_Postgres(t *testing.T) {
 		if err := models.EnsureResourceListIndexes(db); err != nil {
 			t.Fatalf("repair pass after %q: %v", wrong, err)
 		}
-		def, coll, _ = inspectPostgresIndexCollation(t, db, "idx_resources_name_prefix")
-		if !strings.Contains(def, `USING btree (name COLLATE "C")`) || coll != "C" {
-			t.Fatalf("repaired idx_resources_name_prefix after %q: def=%q coll=%q", wrong, def, coll)
+		def, coll, keyCols, _ = inspectPostgresIndexInfo(t, db, "idx_resources_name_prefix")
+		if !strings.Contains(def, `USING btree (name COLLATE "C")`) || coll != "C" || keyCols != "name" {
+			t.Fatalf("repaired idx_resources_name_prefix after %q: def=%q coll=%q keyCols=%q", wrong, def, coll, keyCols)
 		}
 	}
 
@@ -144,6 +230,50 @@ func TestNamePrefixIndexAndPlan_Postgres(t *testing.T) {
 	}
 }
 
+// R2-6: When a table has both `name` and `"Name"` columns and
+// idx_resources_name_prefix mistakenly indexes `"Name" COLLATE "C"`,
+// EnsureResourceListIndexes must detect the wrong catalog attname and repair
+// the index onto `name COLLATE "C"`.
+func TestNamePrefixIndex_WrongQuotedColumn_Postgres(t *testing.T) {
+	ctx := newMassEditPGContext(t)
+	db := ctx.db
+
+	for _, stmt := range []string{
+		`ALTER TABLE resources ADD COLUMN "Name" text`,
+		`DROP INDEX IF EXISTS idx_resources_name_prefix`,
+		`CREATE INDEX idx_resources_name_prefix ON resources ("Name" COLLATE "C")`,
+	} {
+		if err := db.Exec(stmt).Error; err != nil {
+			t.Fatalf("setup %q: %v", stmt, err)
+		}
+	}
+
+	_, _, beforeCols, beforeNode := inspectPostgresIndexInfo(t, db, "idx_resources_name_prefix")
+	if beforeCols != "Name" {
+		t.Fatalf("setup expected key column \"Name\", got %q", beforeCols)
+	}
+
+	if err := models.EnsureResourceListIndexes(db); err != nil {
+		t.Fatalf("EnsureResourceListIndexes: %v", err)
+	}
+	def, coll, afterCols, afterNode := inspectPostgresIndexInfo(t, db, "idx_resources_name_prefix")
+	if afterCols != "name" || coll != "C" || !strings.Contains(def, `USING btree (name COLLATE "C")`) {
+		t.Fatalf("wrong quoted column was not repaired: def=%q coll=%q keyCols=%q", def, coll, afterCols)
+	}
+	if afterNode == beforeNode {
+		t.Fatalf("expected index rebuild (relfilenode stayed %d)", afterNode)
+	}
+
+	// Second pass is idempotent once repaired.
+	if err := models.EnsureResourceListIndexes(db); err != nil {
+		t.Fatalf("second EnsureResourceListIndexes: %v", err)
+	}
+	_, _, _, secondNode := inspectPostgresIndexInfo(t, db, "idx_resources_name_prefix")
+	if secondNode != afterNode {
+		t.Fatalf("second pass needlessly rebuilt repaired index (%d -> %d)", afterNode, secondNode)
+	}
+}
+
 // R1-14: When the name column already has COLLATE "C", Postgres omits
 // `COLLATE "C"` from pg_get_indexdef and prints `USING btree (name)`.
 // EnsureResourceListIndexes must recognize it via pg_index.indcollation
@@ -161,19 +291,19 @@ func TestNamePrefixIndex_ColumnDefaultCollateC_Idempotent_Postgres(t *testing.T)
 	if err := models.EnsureResourceListIndexes(db); err != nil {
 		t.Fatalf("first EnsureResourceListIndexes: %v", err)
 	}
-	def, coll, filenode1 := inspectPostgresIndexCollation(t, db, "idx_resources_name_prefix")
-	t.Logf("COLLATE C column index def=%q coll=%q", def, coll)
+	def, coll, keyCols, filenode1 := inspectPostgresIndexInfo(t, db, "idx_resources_name_prefix")
+	t.Logf("COLLATE C column index def=%q coll=%q keyCols=%q", def, coll, keyCols)
 	if !strings.HasSuffix(def, "USING btree (name)") {
 		t.Fatalf("expected pg_get_indexdef to omit redundant COLLATE \"C\" on a COLLATE \"C\" column, got %q", def)
 	}
-	if coll != "C" {
-		t.Fatalf("expected indcollation collname=C, got %q", coll)
+	if coll != "C" || keyCols != "name" {
+		t.Fatalf("expected collname=C keyCols=name, got coll=%q keyCols=%q", coll, keyCols)
 	}
 
 	if err := models.EnsureResourceListIndexes(db); err != nil {
 		t.Fatalf("second EnsureResourceListIndexes: %v", err)
 	}
-	_, _, filenode2 := inspectPostgresIndexCollation(t, db, "idx_resources_name_prefix")
+	_, _, _, filenode2 := inspectPostgresIndexInfo(t, db, "idx_resources_name_prefix")
 	if filenode1 != filenode2 {
 		t.Fatalf("second pass needlessly rebuilt index on COLLATE \"C\" column (%d -> %d)", filenode1, filenode2)
 	}
@@ -200,15 +330,15 @@ func TestNamePrefixIndex_NondeterministicICUCollation_Postgres(t *testing.T) {
 	if err := models.EnsureResourceListIndexes(db); err != nil {
 		t.Fatalf("EnsureResourceListIndexes failed on nondeterministic ICU column: %v", err)
 	}
-	def, coll, filenode1 := inspectPostgresIndexCollation(t, db, "idx_resources_name_prefix")
-	if !strings.Contains(def, `USING btree (name COLLATE "C")`) || coll != "C" {
-		t.Fatalf("idx_resources_name_prefix on ICU column: def=%q coll=%q", def, coll)
+	def, coll, keyCols, filenode1 := inspectPostgresIndexInfo(t, db, "idx_resources_name_prefix")
+	if !strings.Contains(def, `USING btree (name COLLATE "C")`) || coll != "C" || keyCols != "name" {
+		t.Fatalf("idx_resources_name_prefix on ICU column: def=%q coll=%q keyCols=%q", def, coll, keyCols)
 	}
 	// Idempotent second pass.
 	if err := models.EnsureResourceListIndexes(db); err != nil {
 		t.Fatalf("second EnsureResourceListIndexes on ICU column: %v", err)
 	}
-	_, _, filenode2 := inspectPostgresIndexCollation(t, db, "idx_resources_name_prefix")
+	_, _, _, filenode2 := inspectPostgresIndexInfo(t, db, "idx_resources_name_prefix")
 	if filenode1 != filenode2 {
 		t.Fatalf("second pass rebuilt index on ICU column (%d -> %d)", filenode1, filenode2)
 	}
@@ -218,10 +348,10 @@ func TestNamePrefixIndex_NondeterministicICUCollation_Postgres(t *testing.T) {
 		 SELECT '/noise-' || (g % 400) || '/item-' || g || '.jpg', 1, now() - (g || ' seconds')::interval, now(), 'n' || g
 		 FROM generate_series(1, 10000) g`,
 		`INSERT INTO resources (name, resource_category_id, created_at, updated_at, hash)
-		 VALUES ('/foo/bar/exact.jpg', 1, now(), now(), 'e1'),
-		        ('/FOO/bar/upper.jpg', 1, now(), now(), 'e2'),
-		        ('/foo/BAR/mixed.jpg', 1, now(), now(), 'e3'),
-		        ('/foo/bar0/after.jpg', 1, now(), now(), 'e4')`,
+		 VALUES ('/foo/bar/exact.jpg', 1, now() - interval '5 years', now(), 'e1'),
+		        ('/FOO/bar/upper.jpg', 1, now() - interval '5 years', now(), 'e2'),
+		        ('/foo/BAR/mixed.jpg', 1, now() - interval '5 years', now(), 'e3'),
+		        ('/foo/bar0/after.jpg', 1, now() - interval '5 years', now(), 'e4')`,
 		`ANALYZE resources`,
 	} {
 		if err := db.Exec(stmt).Error; err != nil {
@@ -249,29 +379,221 @@ func TestNamePrefixIndex_NondeterministicICUCollation_Postgres(t *testing.T) {
 		t.Fatalf("GetResourceCount on ICU column = %d, want 1", cnt)
 	}
 
-	// Verify EXPLAIN uses idx_resources_name_prefix.
-	probeSQL := db.ToSQL(func(tx *gorm.DB) *gorm.DB {
-		var ids []uint
-		return database_scopes.ApplyPrefixFilter(tx.Model(&models.Resource{}), "resources.name", "/foo/bar/").
-			Limit(pgNamePrefixProbeLimit+1).Pluck("resources.id", &ids)
+	// Explain the exact production list query on the ICU column.
+	err = db.Connection(func(conn *gorm.DB) error {
+		conn = conn.Session(&gorm.Session{})
+		pinned := *ctx
+		pinned.db = conn
+		plan := explainProductionListQuery(t, conn, &pinned, "np_icu_prod", 0, 50, &query_models.ResourceSearchQuery{NamePrefix: "/foo/bar/"})
+		t.Logf("ICU production query EXPLAIN ANALYZE:\n%s", plan)
+		if !strings.Contains(plan, "idx_resources_name_prefix") {
+			t.Fatalf("production prefix query on ICU column did not use idx_resources_name_prefix:\n%s", plan)
+		}
+		return nil
 	})
-	var planLines []string
-	if err := db.Raw("EXPLAIN " + probeSQL).Scan(&planLines).Error; err != nil {
-		t.Fatalf("explain on ICU column: %v", err)
-	}
-	plan := strings.Join(planLines, "\n")
-	if !strings.Contains(plan, "idx_resources_name_prefix") {
-		t.Fatalf("prefix query on ICU column did not use idx_resources_name_prefix:\n%s", plan)
+	if err != nil {
+		t.Fatalf("connection block: %v", err)
 	}
 }
 
-// R1-10: On a 300k-row Postgres 16 table with 25 OLD matching rows and a broad
-// prefix matching 50% of the table, verify that under BOTH default plan cache
-// mode AND force_generic_plan:
-//   - selective /foo/bar/ resolves via idx_resources_name_prefix + PK without
-//     scanning idx_resources_created_at across 300k rows;
-//   - broad "/" still returns its 50 newest rows quickly;
-//   - empty prefix preserves MRQL and date validation errors.
+// R2-3: Pagination with tied created_at timestamps must return every matching
+// resource exactly once across pages with zero duplicates and zero omissions.
+func TestNamePrefixPaginationTiedTimestamps_Postgres(t *testing.T) {
+	ctx := newMassEditPGContext(t)
+	db := ctx.db
+	if err := models.EnsureResourceListIndexes(db); err != nil {
+		t.Fatalf("EnsureResourceListIndexes: %v", err)
+	}
+
+	// Seed 200 matching resources across 3 identical timestamp groups, plus
+	// 500 newer non-matching rows so both fast-path and fallback paths stay tested.
+	stamps := []time.Time{
+		time.Date(2025, 6, 1, 10, 0, 0, 0, time.UTC),
+		time.Date(2025, 6, 2, 10, 0, 0, 0, time.UTC),
+		time.Date(2025, 6, 3, 10, 0, 0, 0, time.UTC),
+	}
+	if err := db.Exec(`INSERT INTO resources (name, resource_category_id, created_at, updated_at, hash)
+		SELECT '/noise/' || g || '.jpg', 1, now() - (g || ' seconds')::interval, now(), 'noise' || g
+		FROM generate_series(1, 500) g`).Error; err != nil {
+		t.Fatalf("seed noise: %v", err)
+	}
+
+	expectedIDs := make(map[uint]bool, 200)
+	for i := 0; i < 200; i++ {
+		r := models.Resource{
+			Name:               fmt.Sprintf("/tied/item-%03d.jpg", i),
+			ResourceCategoryId: 1,
+			CreatedAt:          stamps[i%len(stamps)],
+		}
+		if err := db.Create(&r).Error; err != nil {
+			t.Fatalf("seed tied %d: %v", i, err)
+		}
+		expectedIDs[r.ID] = true
+	}
+
+	seen := make(map[uint]bool, 200)
+	var prevCreatedAt time.Time
+	var prevID uint
+	hasPrev := false
+
+	for page := 0; page < 4; page++ {
+		got, err := ctx.GetResources(page*50, 50, &query_models.ResourceSearchQuery{
+			NamePrefix: "/tied/",
+		})
+		if err != nil {
+			t.Fatalf("page %d: %v", page, err)
+		}
+		if len(got) != 50 {
+			t.Fatalf("page %d returned %d rows, want 50", page, len(got))
+		}
+		for _, r := range got {
+			if seen[r.ID] {
+				t.Fatalf("duplicate resource ID %d on page %d", r.ID, page)
+			}
+			seen[r.ID] = true
+			if hasPrev {
+				if r.CreatedAt.After(prevCreatedAt) || (r.CreatedAt.Equal(prevCreatedAt) && r.ID >= prevID) {
+					t.Fatalf("out-of-order row on page %d: (%v, %d) after (%v, %d)", page, r.CreatedAt, r.ID, prevCreatedAt, prevID)
+				}
+			}
+			prevCreatedAt = r.CreatedAt
+			prevID = r.ID
+			hasPrev = true
+		}
+	}
+	if len(seen) != len(expectedIDs) {
+		t.Fatalf("paged %d distinct IDs across 4 pages of 50, want %d", len(seen), len(expectedIDs))
+	}
+	extra, err := ctx.GetResources(200, 50, &query_models.ResourceSearchQuery{NamePrefix: "/tied/"})
+	if err != nil {
+		t.Fatalf("page 5: %v", err)
+	}
+	if len(extra) != 0 {
+		t.Fatalf("page 5 returned %d rows, want 0", len(extra))
+	}
+}
+
+// R2-1: Single-statement execution prevents inconsistent READ COMMITTED reads
+// across concurrent atomic renames. While a writer repeatedly swaps resource A
+// out of /swap/ and resource B into /swap/ in a single transaction, every
+// concurrent GetResources(/swap/) call must see exactly 1 matching row (never 0
+// and never 2) and must issue only a single SELECT against resources.
+func TestNamePrefixAtomicSwapSingleSnapshot_Postgres(t *testing.T) {
+	ctx := newMassEditPGContext(t)
+	db := ctx.db
+	if err := models.EnsureResourceListIndexes(db); err != nil {
+		t.Fatalf("EnsureResourceListIndexes: %v", err)
+	}
+
+	resA := &models.Resource{Name: "/swap/a.jpg", ResourceCategoryId: 1}
+	resB := &models.Resource{Name: "/other/b.jpg", ResourceCategoryId: 1}
+	if err := db.Create(resA).Error; err != nil {
+		t.Fatalf("create A: %v", err)
+	}
+	if err := db.Create(resB).Error; err != nil {
+		t.Fatalf("create B: %v", err)
+	}
+
+	// First verify structurally that GetResources issues only ONE SQL query
+	// touching the resources table (plus association preloads on other tables).
+	var resourceQueries atomic.Int64
+	const cbName = "test:count_resource_selects"
+	if err := db.Callback().Query().After("gorm:query").Register(cbName, func(tx *gorm.DB) {
+		if tx.DryRun {
+			return
+		}
+		sql := tx.Statement.SQL.String()
+		if strings.Contains(sql, "FROM resources") || strings.Contains(sql, `FROM "resources"`) {
+			resourceQueries.Add(1)
+		}
+	}); err != nil {
+		t.Fatalf("register callback: %v", err)
+	}
+	defer func() { _ = db.Callback().Query().Remove(cbName) }()
+
+	gotOnce, err := ctx.GetResources(0, 50, &query_models.ResourceSearchQuery{NamePrefix: "/swap/"})
+	if err != nil {
+		t.Fatalf("single GetResources: %v", err)
+	}
+	if len(gotOnce) != 1 || gotOnce[0].ID != resA.ID {
+		t.Fatalf("initial GetResources = %+v, want [A=%d]", gotOnce, resA.ID)
+	}
+	if n := resourceQueries.Load(); n != 1 {
+		t.Fatalf("GetResources executed %d queries reading resources, want exactly 1", n)
+	}
+	_ = db.Callback().Query().Remove(cbName)
+
+	// Concurrently swap A and B in single atomic transactions on a separate
+	// connection while readers continuously run GetResources(/swap/).
+	stopCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var writerErr error
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		toggle := false
+		for stopCtx.Err() == nil {
+			var nameA, nameB string
+			if toggle {
+				nameA, nameB = "/swap/a.jpg", "/other/b.jpg"
+			} else {
+				nameA, nameB = "/other/a.jpg", "/swap/b.jpg"
+			}
+			toggle = !toggle
+			err := db.Transaction(func(tx *gorm.DB) error {
+				return tx.Exec(
+					`UPDATE resources SET name = CASE WHEN id = ? THEN ? ELSE ? END WHERE id IN (?, ?)`,
+					resA.ID, nameA, nameB, resA.ID, resB.ID,
+				).Error
+			})
+			if err != nil {
+				writerErr = err
+				cancel()
+				return
+			}
+		}
+	}()
+
+	var sawA, sawB bool
+	for i := 0; i < 300 && stopCtx.Err() == nil; i++ {
+		got, err := ctx.GetResources(0, 50, &query_models.ResourceSearchQuery{NamePrefix: "/swap/"})
+		if err != nil {
+			cancel()
+			wg.Wait()
+			t.Fatalf("concurrent GetResources iter %d: %v", i, err)
+		}
+		if len(got) != 1 {
+			cancel()
+			wg.Wait()
+			t.Fatalf("inconsistent snapshot on iter %d: got %d rows (%+v), want exactly 1", i, len(got), got)
+		}
+		if got[0].ID == resA.ID {
+			sawA = true
+		} else if got[0].ID == resB.ID {
+			sawB = true
+		}
+	}
+	cancel()
+	wg.Wait()
+	if writerErr != nil {
+		t.Fatalf("writer failed: %v", writerErr)
+	}
+	t.Logf("300 concurrent reads during atomic swaps: zero inconsistent snapshots (sawA=%v sawB=%v)", sawA, sawB)
+}
+
+// R2-2 & R2-4: On a 305k-row Postgres 16 table with:
+//   - 150,000 recent '/' rows (broad prefix = ~50% of table)
+//   - 150,000 recent 'z' rows
+//   - 25 OLD '/foo/bar/' rows (10 years ago)
+//   - 5,001 OLD '/old-5001/' rows (9 years ago — crosses the old 5,000 probe cutoff!)
+//   - 15 OLD '/combo/' rows owned by a dedicated owner group
+//
+// Verify that under BOTH plan_cache_mode=auto AND force_generic_plan, EXPLAIN
+// (ANALYZE, BUFFERS) on the EXACT production SQL built by buildResourceListQuery
+// bounds work for selective (25 old), threshold-crossing (5,001 old), broad
+// ('/'), and combined-filter queries without scanning 300k newer rows.
 func TestNamePrefixSelectiveVsBroadPlan_Postgres(t *testing.T) {
 	ctx := newMassEditPGContext(t)
 	db := ctx.db
@@ -280,10 +602,11 @@ func TestNamePrefixSelectiveVsBroadPlan_Postgres(t *testing.T) {
 		t.Fatalf("EnsureResourceListIndexes: %v", err)
 	}
 
-	// Seed 300,000 rows:
-	// - 150,000 recent rows starting with '/' (broad prefix = 50% of table)
-	// - 150,000 recent rows starting with 'z'
-	// - 25 OLD rows under '/foo/bar/' dated 10 years ago (at the tail of created_at DESC)
+	comboOwner := &models.Group{Name: "combo-owner"}
+	if err := db.Create(comboOwner).Error; err != nil {
+		t.Fatalf("create comboOwner: %v", err)
+	}
+
 	for _, stmt := range []string{
 		`INSERT INTO resources (name, resource_category_id, created_at, updated_at, hash)
 		 SELECT '/bucket-' || (g % 1000) || '/dir-' || (g % 30) || '/file-' || g || '.jpg',
@@ -306,12 +629,29 @@ func TestNamePrefixSelectiveVsBroadPlan_Postgres(t *testing.T) {
 		        now(),
 		        'old' || g
 		 FROM generate_series(1, 25) g`,
+		`INSERT INTO resources (name, resource_category_id, created_at, updated_at, hash)
+		 SELECT '/old-5001/item-' || lpad(g::text, 4, '0') || '.jpg',
+		        1,
+		        now() - interval '9 years' + (g || ' seconds')::interval,
+		        now(),
+		        'm' || g
+		 FROM generate_series(1, 5001) g`,
+		fmt.Sprintf(`INSERT INTO resources (name, owner_id, resource_category_id, created_at, updated_at, hash)
+		 SELECT '/combo/item-' || lpad(g::text, 2, '0') || '.jpg',
+		        %d,
+		        1,
+		        now() - interval '8 years' + (g || ' seconds')::interval,
+		        now(),
+		        'c' || g
+		 FROM generate_series(1, 15) g`, comboOwner.ID),
 		`ANALYZE resources`,
 	} {
 		if err := db.Exec(stmt).Error; err != nil {
-			t.Fatalf("seed 300k: %v", err)
+			t.Fatalf("seed 305k: %v", err)
 		}
 	}
+
+	const maxBoundedFilterRemovals = pgNamePrefixMinRecentWindow + 200
 
 	for _, mode := range []string{"auto", "force_generic_plan"} {
 		t.Run("plan_cache_mode="+mode, func(t *testing.T) {
@@ -322,14 +662,13 @@ func TestNamePrefixSelectiveVsBroadPlan_Postgres(t *testing.T) {
 				}
 				defer conn.Exec("RESET plan_cache_mode")
 
-				// Clone ctx with the pinned connection so every statement in
-				// GetResources runs under the selected plan_cache_mode.
 				pinnedCtx := *ctx
 				pinnedCtx.db = conn
 
-				// 1. Selective prefix (25 old rows out of 300,025).
+				// 1. Selective prefix (25 old rows out of 305,041).
+				qSel := &query_models.ResourceSearchQuery{NamePrefix: "/foo/bar/"}
 				startSel := time.Now()
-				gotSel, err := pinnedCtx.GetResources(0, 50, &query_models.ResourceSearchQuery{NamePrefix: "/foo/bar/"})
+				gotSel, err := pinnedCtx.GetResources(0, 50, qSel)
 				selDur := time.Since(startSel)
 				if err != nil {
 					t.Fatalf("selective GetResources: %v", err)
@@ -337,74 +676,50 @@ func TestNamePrefixSelectiveVsBroadPlan_Postgres(t *testing.T) {
 				if len(gotSel) != 25 {
 					t.Fatalf("selective GetResources returned %d rows, want 25", len(gotSel))
 				}
-				// Ordered created_at DESC: old-25 is newest among the 25, old-01 oldest.
 				if gotSel[0].Name != "/foo/bar/old-25.jpg" || gotSel[24].Name != "/foo/bar/old-01.jpg" {
 					t.Fatalf("unexpected sort order: first=%q last=%q", gotSel[0].Name, gotSel[24].Name)
 				}
-
-				// Inspect actual EXPLAIN ANALYZE plans via prepared statements so
-				// force_generic_plan exercises the generic planner path. Never
-				// run DEALLOCATE ALL on a pgx connection (it drops pgx's own
-				// stmtcache_* statements); deallocate only our named statements.
-				if err := conn.Exec(`PREPARE np_probe(text, text, int) AS
-					SELECT resources.id FROM resources
-					WHERE resources.name COLLATE "C" >= $1 AND resources.name COLLATE "C" < $2
-					LIMIT $3`).Error; err != nil {
-					return err
+				selPlan := explainProductionListQuery(t, conn, &pinnedCtx, "np_prod_sel", 0, 50, qSel)
+				selRemoved := totalRowsRemovedByFilter(selPlan)
+				t.Logf("[%s] selective (25 old) GetResources took %v (rows removed=%d)\nEXPLAIN ANALYZE:\n%s", mode, selDur, selRemoved, selPlan)
+				if !strings.Contains(selPlan, "idx_resources_name_prefix") {
+					t.Errorf("[%s] selective production query did not use idx_resources_name_prefix:\n%s", mode, selPlan)
 				}
-				defer conn.Exec(`DEALLOCATE np_probe`)
-				var probePlanLines []string
-				if err := conn.Raw(`EXPLAIN (ANALYZE, BUFFERS) EXECUTE np_probe('/foo/bar/', '/foo/bar0', 5001)`).Scan(&probePlanLines).Error; err != nil {
-					return err
+				if selRemoved > maxBoundedFilterRemovals {
+					t.Errorf("[%s] selective production query removed %d rows by filter (limit %d):\n%s", mode, selRemoved, maxBoundedFilterRemovals, selPlan)
 				}
-				probePlan := strings.Join(probePlanLines, "\n")
-				t.Logf("[%s] selective GetResources took %v\nProbe EXPLAIN ANALYZE:\n%s", mode, selDur, probePlan)
-				if !strings.Contains(probePlan, "idx_resources_name_prefix") {
-					t.Errorf("[%s] probe did not use idx_resources_name_prefix:\n%s", mode, probePlan)
+				if mode == "force_generic_plan" && !strings.Contains(selPlan, "$1") {
+					t.Errorf("[%s] expected generic plan parameters ($1) in EXPLAIN output:\n%s", mode, selPlan)
 				}
 
-				probedIDs := make([]uint, len(gotSel))
-				for i, r := range gotSel {
-					probedIDs[i] = r.ID
+				// 2. Threshold-crossing prefix (5,001 old rows out of 305,041 — R2-2!).
+				q5001 := &query_models.ResourceSearchQuery{NamePrefix: "/old-5001/"}
+				start5001 := time.Now()
+				got5001, err := pinnedCtx.GetResources(0, 50, q5001)
+				dur5001 := time.Since(start5001)
+				if err != nil {
+					t.Fatalf("5001-old GetResources: %v", err)
 				}
-				if err := conn.Exec(`PREPARE np_main(text, text, text) AS
-					SELECT * FROM resources
-					WHERE resources.name COLLATE "C" >= $1 AND resources.name COLLATE "C" < $2
-					  AND resources.id = ANY(CAST($3 AS bigint[]))
-					ORDER BY created_at desc LIMIT 50`).Error; err != nil {
-					return err
+				if len(got5001) != 50 {
+					t.Fatalf("5001-old GetResources returned %d rows, want 50", len(got5001))
 				}
-				defer conn.Exec(`DEALLOCATE np_main`)
-				var mainPlanLines []string
-				if err := conn.Raw(`EXPLAIN (ANALYZE, BUFFERS) EXECUTE np_main('/foo/bar/', '/foo/bar0', '` + pgBigintArrayLiteral(probedIDs) + `')`).Scan(&mainPlanLines).Error; err != nil {
-					return err
+				if got5001[0].Name != "/old-5001/item-5001.jpg" || got5001[49].Name != "/old-5001/item-4952.jpg" {
+					t.Fatalf("5001-old unexpected order: first=%q last=%q", got5001[0].Name, got5001[49].Name)
 				}
-				mainPlan := strings.Join(mainPlanLines, "\n")
-				t.Logf("[%s] Main (narrowed) EXPLAIN ANALYZE:\n%s", mode, mainPlan)
-				if strings.Contains(mainPlan, "idx_resources_created_at") || strings.Contains(mainPlan, "Seq Scan") {
-					t.Errorf("[%s] narrowed main query unexpectedly scanned idx_resources_created_at or Seq Scan:\n%s", mode, mainPlan)
+				plan5001 := explainProductionListQuery(t, conn, &pinnedCtx, "np_prod_5001", 0, 50, q5001)
+				removed5001 := totalRowsRemovedByFilter(plan5001)
+				t.Logf("[%s] threshold-crossing (5,001 old) GetResources took %v (rows removed=%d)\nEXPLAIN ANALYZE:\n%s", mode, dur5001, removed5001, plan5001)
+				if !strings.Contains(plan5001, "idx_resources_name_prefix") {
+					t.Errorf("[%s] 5001-old production query did not use idx_resources_name_prefix:\n%s", mode, plan5001)
 				}
-				if !strings.Contains(mainPlan, "resources_pkey") && !strings.Contains(mainPlan, "idx_resources_name_prefix") {
-					t.Errorf("[%s] narrowed main query used neither resources_pkey nor idx_resources_name_prefix:\n%s", mode, mainPlan)
+				if removed5001 > maxBoundedFilterRemovals {
+					t.Errorf("[%s] 5001-old production query scanned too many non-matching rows (removed=%d, limit=%d):\n%s", mode, removed5001, maxBoundedFilterRemovals, plan5001)
 				}
 
-				// Log the baseline un-narrowed plan on /foo/bar/ for comparison.
-				if err := conn.Exec(`PREPARE np_unbounded(text, text) AS
-					SELECT * FROM resources
-					WHERE resources.name COLLATE "C" >= $1 AND resources.name COLLATE "C" < $2
-					ORDER BY created_at desc LIMIT 50`).Error; err != nil {
-					return err
-				}
-				defer conn.Exec(`DEALLOCATE np_unbounded`)
-				var unboundedLines []string
-				if err := conn.Raw(`EXPLAIN (ANALYZE, BUFFERS) EXECUTE np_unbounded('/foo/bar/', '/foo/bar0')`).Scan(&unboundedLines).Error; err != nil {
-					return err
-				}
-				t.Logf("[%s] Baseline (un-narrowed) EXPLAIN ANALYZE on /foo/bar/:\n%s", mode, strings.Join(unboundedLines, "\n"))
-
-				// 2. Broad prefix ("/" = 150,000 rows = 50% of table).
+				// 3. Broad prefix ("/" = 150,000 recent rows = ~50% of table).
+				qBroad := &query_models.ResourceSearchQuery{NamePrefix: "/"}
 				startBroad := time.Now()
-				gotBroad, err := pinnedCtx.GetResources(0, 50, &query_models.ResourceSearchQuery{NamePrefix: "/"})
+				gotBroad, err := pinnedCtx.GetResources(0, 50, qBroad)
 				broadDur := time.Since(startBroad)
 				if err != nil {
 					t.Fatalf("broad GetResources: %v", err)
@@ -417,20 +732,82 @@ func TestNamePrefixSelectiveVsBroadPlan_Postgres(t *testing.T) {
 						t.Fatalf("broad prefix returned non-matching name %q", r.Name)
 					}
 				}
-				if err := conn.Exec(`PREPARE np_broad_main(text, text) AS
-					SELECT * FROM resources
-					WHERE resources.name COLLATE "C" >= $1 AND resources.name COLLATE "C" < $2
-					ORDER BY created_at desc LIMIT 50`).Error; err != nil {
-					return err
+				broadPlan := explainProductionListQuery(t, conn, &pinnedCtx, "np_prod_broad", 0, 50, qBroad)
+				broadRemoved := totalRowsRemovedByFilter(broadPlan)
+				t.Logf("[%s] broad '/' GetResources took %v (rows removed=%d)\nEXPLAIN ANALYZE:\n%s", mode, broadDur, broadRemoved, broadPlan)
+				if !strings.Contains(broadPlan, "idx_resources_created_at_id") {
+					t.Errorf("[%s] broad '/' fast path did not use idx_resources_created_at_id:\n%s", mode, broadPlan)
 				}
-				defer conn.Exec(`DEALLOCATE np_broad_main`)
-				var broadPlanLines []string
-				if err := conn.Raw(`EXPLAIN (ANALYZE, BUFFERS) EXECUTE np_broad_main('/', '0')`).Scan(&broadPlanLines).Error; err != nil {
-					return err
+				if !strings.Contains(broadPlan, "(never executed)") {
+					t.Errorf("[%s] broad '/' fallback branch was not skipped via One-Time Filter:\n%s", mode, broadPlan)
 				}
-				t.Logf("[%s] broad '/' GetResources took %v\nBroad main EXPLAIN ANALYZE:\n%s", mode, broadDur, strings.Join(broadPlanLines, "\n"))
+				if broadRemoved > 500 {
+					t.Errorf("[%s] broad '/' fast path did not stop early (rows removed=%d):\n%s", mode, broadRemoved, broadPlan)
+				}
 
-				// 3. Empty prefix preserves MRQL and date validation errors.
+				// 4. Combined filters (NamePrefix + OwnerId, and NamePrefix + MRQL).
+				qCombo := &query_models.ResourceSearchQuery{
+					NamePrefix: "/combo/",
+					OwnerId:    comboOwner.ID,
+				}
+				gotCombo, err := pinnedCtx.GetResources(0, 50, qCombo)
+				if err != nil {
+					t.Fatalf("combo GetResources: %v", err)
+				}
+				if len(gotCombo) != 15 || gotCombo[0].Name != "/combo/item-15.jpg" {
+					t.Fatalf("combo GetResources returned %d rows (first=%v), want 15", len(gotCombo), gotCombo)
+				}
+				comboPlan := explainProductionListQuery(t, conn, &pinnedCtx, "np_prod_combo", 0, 50, qCombo)
+				comboRemoved := totalRowsRemovedByFilter(comboPlan)
+				t.Logf("[%s] combo (NamePrefix+OwnerId) rows removed=%d\nEXPLAIN ANALYZE:\n%s", mode, comboRemoved, comboPlan)
+				if comboRemoved > maxBoundedFilterRemovals {
+					t.Errorf("[%s] combo production query removed %d rows (limit %d):\n%s", mode, comboRemoved, maxBoundedFilterRemovals, comboPlan)
+				}
+
+				qMRQL := &query_models.ResourceSearchQuery{
+					NamePrefix: "/old-5001/",
+					MRQL:       `name ~ "item-500"`,
+				}
+				gotMRQL, err := pinnedCtx.GetResources(0, 50, qMRQL)
+				if err != nil {
+					t.Fatalf("NamePrefix+MRQL GetResources: %v", err)
+				}
+				if len(gotMRQL) != 2 || gotMRQL[0].Name != "/old-5001/item-5001.jpg" || gotMRQL[1].Name != "/old-5001/item-5000.jpg" {
+					t.Fatalf("NamePrefix+MRQL returned %+v, want [item-5001, item-5000]", gotMRQL)
+				}
+				mrqlPlan := explainProductionListQuery(t, conn, &pinnedCtx, "np_prod_mrql", 0, 50, qMRQL)
+				t.Logf("[%s] combo (NamePrefix+MRQL) EXPLAIN ANALYZE:\n%s", mode, mrqlPlan)
+				if !strings.Contains(mrqlPlan, "idx_resources_name_prefix") {
+					t.Errorf("[%s] NamePrefix+MRQL did not use idx_resources_name_prefix:\n%s", mode, mrqlPlan)
+				}
+
+				// 5. Deep offset (> pgNamePrefixMaxRecentWindow) skips the recent-window
+				// CTE and runs the fenced prefix query directly.
+				gotDeep, err := pinnedCtx.GetResources(pgNamePrefixMaxRecentWindow+50, 50, q5001)
+				if err != nil {
+					t.Fatalf("deep offset GetResources: %v", err)
+				}
+				if len(gotDeep) != 0 {
+					t.Fatalf("deep offset on 5001 rows returned %d rows, want 0", len(gotDeep))
+				}
+				deepPlan := explainProductionListQuery(t, conn, &pinnedCtx, "np_prod_deep", pgNamePrefixMaxRecentWindow+50, 50, q5001)
+				if !strings.Contains(deepPlan, "idx_resources_name_prefix") {
+					t.Errorf("[%s] deep offset did not use idx_resources_name_prefix:\n%s", mode, deepPlan)
+				}
+
+				// 6. Non-default SortBy preserves requested sort order.
+				gotAsc, err := pinnedCtx.GetResources(0, 5, &query_models.ResourceSearchQuery{
+					NamePrefix: "/foo/bar/",
+					SortBy:     []string{"name asc"},
+				})
+				if err != nil {
+					t.Fatalf("non-default sort GetResources: %v", err)
+				}
+				if len(gotAsc) != 5 || gotAsc[0].Name != "/foo/bar/old-01.jpg" || gotAsc[4].Name != "/foo/bar/old-05.jpg" {
+					t.Fatalf("non-default sort returned unexpected order: %+v", gotAsc)
+				}
+
+				// 7. Empty prefix preserves MRQL and date validation errors.
 				if _, err := pinnedCtx.GetResources(0, 50, &query_models.ResourceSearchQuery{
 					NamePrefix:   "/does/not/exist/",
 					CreatedAfter: "not-a-date",
@@ -453,9 +830,9 @@ func TestNamePrefixSelectiveVsBroadPlan_Postgres(t *testing.T) {
 	}
 }
 
-// R1-10: Verify NamePrefix combined with explicit Ids and WithPrincipal
-// group-subtree scoping intersects Ids (never widens) and never leaks rows
-// outside the caller's subtree.
+// R1-10 & R2-1: Verify NamePrefix combined with explicit Ids, preloads,
+// WithPrincipal group-subtree scoping (including scopeGroupProjectionCallback
+// masking the scope root's hidden parent), and WithTransaction.
 func TestNamePrefixWithIdsAndSubtreeScope_Postgres(t *testing.T) {
 	ctx := newMassEditPGContext(t)
 	db := ctx.db
@@ -463,7 +840,11 @@ func TestNamePrefixWithIdsAndSubtreeScope_Postgres(t *testing.T) {
 		t.Fatalf("EnsureResourceListIndexes: %v", err)
 	}
 
-	allowedRoot := &models.Group{Name: "allowed-root"}
+	hiddenParent := &models.Group{Name: "hidden-parent"}
+	if err := db.Create(hiddenParent).Error; err != nil {
+		t.Fatalf("create hiddenParent: %v", err)
+	}
+	allowedRoot := &models.Group{Name: "allowed-root", OwnerId: &hiddenParent.ID}
 	if err := db.Create(allowedRoot).Error; err != nil {
 		t.Fatalf("create allowedRoot: %v", err)
 	}
@@ -475,17 +856,21 @@ func TestNamePrefixWithIdsAndSubtreeScope_Postgres(t *testing.T) {
 	if err := db.Create(hiddenGroup).Error; err != nil {
 		t.Fatalf("create hiddenGroup: %v", err)
 	}
+	tag := &models.Tag{Name: "pref-tag"}
+	if err := db.Create(tag).Error; err != nil {
+		t.Fatalf("create tag: %v", err)
+	}
 
-	mkRes := func(name string, ownerID uint) *models.Resource {
+	mkRes := func(name string, ownerID uint, tags ...*models.Tag) *models.Resource {
 		t.Helper()
-		r := &models.Resource{Name: name, OwnerId: &ownerID, ResourceCategoryId: 1}
+		r := &models.Resource{Name: name, OwnerId: &ownerID, ResourceCategoryId: 1, Tags: tags}
 		if err := db.Create(r).Error; err != nil {
 			t.Fatalf("create resource %q: %v", name, err)
 		}
 		return r
 	}
 
-	inRootMatch := mkRes("/shared/dir/root-1.jpg", allowedRoot.ID)
+	inRootMatch := mkRes("/shared/dir/root-1.jpg", allowedRoot.ID, tag)
 	inChildMatch := mkRes("/shared/dir/child-2.jpg", allowedChild.ID)
 	inRootOther := mkRes("/other/dir/root-3.jpg", allowedRoot.ID)
 	inHiddenMatch := mkRes("/shared/dir/secret-4.jpg", hiddenGroup.ID)
@@ -496,7 +881,8 @@ func TestNamePrefixWithIdsAndSubtreeScope_Postgres(t *testing.T) {
 		ScopeGroupID: &allowedRoot.ID,
 	})
 
-	// 1. Subtree-scoped NamePrefix returns only resources in allowedRoot + allowedChild.
+	// 1. Subtree-scoped NamePrefix returns only resources in allowedRoot + allowedChild,
+	// preloads Tags/Owner/ResourceCategory, and masks allowedRoot's hidden parent OwnerId.
 	got, err := scoped.GetResources(0, 50, &query_models.ResourceSearchQuery{
 		NamePrefix: "/shared/dir/",
 	})
@@ -506,6 +892,17 @@ func TestNamePrefixWithIdsAndSubtreeScope_Postgres(t *testing.T) {
 	gotIDs := make([]uint, len(got))
 	for i, r := range got {
 		gotIDs[i] = r.ID
+		if r.Owner == nil || r.ResourceCategory == nil {
+			t.Fatalf("resource %d missing preloaded Owner/ResourceCategory: %+v", r.ID, r)
+		}
+		if r.ID == inRootMatch.ID {
+			if len(r.Tags) != 1 || r.Tags[0].ID != tag.ID {
+				t.Fatalf("resource %d missing preloaded tag: %+v", r.ID, r.Tags)
+			}
+			if r.Owner.OwnerId != nil {
+				t.Fatalf("scopeGroupProjectionCallback did not mask scope root's hidden parent OwnerId: got %v", *r.Owner.OwnerId)
+			}
+		}
 	}
 	slices.Sort(gotIDs)
 	wantSubtree := []uint{inRootMatch.ID, inChildMatch.ID}
@@ -551,7 +948,7 @@ func TestNamePrefixWithIdsAndSubtreeScope_Postgres(t *testing.T) {
 	}
 
 	// 5. Transaction membership is preserved: an uncommitted row inserted inside
-	// WithTransaction is visible to GetResources's prefix probe and main query.
+	// WithTransaction is visible to GetResources's single-statement query.
 	errRollback := errors.New("intentional rollback")
 	err = ctx.WithTransaction(func(txCtx *MahresourcesContext) error {
 		txRes := &models.Resource{Name: "/shared/dir/tx-only.jpg", OwnerId: &allowedRoot.ID, ResourceCategoryId: 1}

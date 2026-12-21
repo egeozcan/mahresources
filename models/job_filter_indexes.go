@@ -1,6 +1,7 @@
 package models
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -133,14 +134,14 @@ func (p plannedIndex) parsedKeys() ([]plannedIndexKey, bool) {
 		}
 		col := m[1]
 		if col == "" {
-			col = m[2]
+			col = strings.ToLower(m[2])
 		}
 		coll := m[3]
 		if coll == "" {
 			coll = m[4]
 		}
 		keys = append(keys, plannedIndexKey{
-			column:    strings.ToLower(col),
+			column:    col,
 			collation: coll,
 		})
 	}
@@ -255,11 +256,7 @@ func sqliteIndexKeysMatch(index plannedIndex, actual []sqliteIndexKeyInfo) bool 
 		if got.Desc != 0 {
 			return false
 		}
-		wantColl := want.collation
-		if wantColl == "" {
-			wantColl = "BINARY"
-		}
-		if !strings.EqualFold(got.Coll, wantColl) {
+		if want.collation != "" && !strings.EqualFold(got.Coll, want.collation) {
 			return false
 		}
 	}
@@ -511,7 +508,7 @@ func EnsureResourceTagIndexesOnOwnConnection(dsn string) error {
 	return onOwnConnection(dsn, "resource tag index", EnsureResourceTagIndexes)
 }
 
-func postgresPlannedIndexMatches(index plannedIndex, def, collations string) bool {
+func postgresPlannedIndexMatches(index plannedIndex, def, collations string, keyColumns []string) bool {
 	if strings.HasPrefix(def, "CREATE UNIQUE") {
 		return false
 	}
@@ -528,14 +525,25 @@ func postgresPlannedIndexMatches(index plannedIndex, def, collations string) boo
 		return false
 	}
 	actualKeys := splitTopLevel(m[2])
-	if len(actualKeys) != len(planned) {
+	if len(actualKeys) != len(planned) || len(keyColumns) != len(planned) {
 		return false
 	}
 	actualCollations := strings.Split(collations, ",")
 	for i, want := range planned {
+		// Exact case-sensitive comparison against pg_attribute.attname from
+		// pg_index.indkey, so a quoted mixed-case column like "Name" never
+		// matches lowercase column name (and expression keys with empty
+		// attname are rejected).
+		if keyColumns[i] != want.column {
+			return false
+		}
 		gotKey := strings.TrimSpace(actualKeys[i])
 		if want.collation == "" {
-			if !strings.EqualFold(strings.Trim(gotKey, `"`), want.column) {
+			if strings.HasPrefix(gotKey, `"`) && strings.HasSuffix(gotKey, `"`) {
+				if strings.Trim(gotKey, `"`) != want.column {
+					return false
+				}
+			} else if !strings.EqualFold(gotKey, want.column) {
 				return false
 			}
 			continue
@@ -552,11 +560,11 @@ func postgresPlannedIndexMatches(index plannedIndex, def, collations string) boo
 		if gm == nil {
 			return false
 		}
-		gotCol := gm[1]
-		if gotCol == "" {
-			gotCol = gm[2]
-		}
-		if !strings.EqualFold(gotCol, want.column) {
+		if gm[1] != "" {
+			if gm[1] != want.column {
+				return false
+			}
+		} else if !strings.EqualFold(gm[2], want.column) {
 			return false
 		}
 		gotColl := gm[3]
@@ -580,6 +588,7 @@ func ensurePostgresPlannedIndex(conn *gorm.DB, index plannedIndex) error {
 		Def        string
 		Qualified  string
 		Collations string
+		KeyColumns string
 	}
 	// Looked up in the table's own schema, where CREATE INDEX puts it, which
 	// current_schema() need not be: a search_path can name an existing schema
@@ -598,7 +607,13 @@ func ensurePostgresPlannedIndex(conn *gorm.DB, index plannedIndex) error {
 			FROM unnest(i.indcollation) WITH ORDINALITY AS k(colloid, ord)
 			LEFT JOIN pg_collation col ON col.oid = k.colloid
 			WHERE k.ord <= i.indnkeyatts
-		), '') AS collations
+		), '') AS collations,
+		COALESCE((
+			SELECT json_agg(COALESCE(a.attname, '') ORDER BY k.ord)::text
+			FROM unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
+			LEFT JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
+			WHERE k.ord <= i.indnkeyatts
+		), '[]') AS key_columns
 		FROM pg_class c
 		JOIN pg_namespace n ON n.oid = c.relnamespace
 		JOIN pg_index i ON i.indexrelid = c.oid
@@ -606,9 +621,12 @@ func ensurePostgresPlannedIndex(conn *gorm.DB, index plannedIndex) error {
 		WHERE c.relname = ? AND c.relnamespace = t.relnamespace`, index.table, index.name).Scan(&found).Error; err != nil {
 		return fmt.Errorf("inspect %s: %w", index.name, err)
 	}
-	if len(found) == 1 && found[0].Valid && !found[0].Unique && !found[0].Partial && !found[0].HasInclude && found[0].OnTable &&
-		postgresPlannedIndexMatches(index, found[0].Def, found[0].Collations) {
-		return nil
+	if len(found) == 1 && found[0].Valid && !found[0].Unique && !found[0].Partial && !found[0].HasInclude && found[0].OnTable {
+		var keyCols []string
+		if err := json.Unmarshal([]byte(found[0].KeyColumns), &keyCols); err == nil &&
+			postgresPlannedIndexMatches(index, found[0].Def, found[0].Collations, keyCols) {
+			return nil
+		}
 	}
 	if len(found) == 1 {
 		// Invalid — left behind by a concurrent build that failed, and this
