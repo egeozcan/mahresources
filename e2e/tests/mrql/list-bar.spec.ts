@@ -23,6 +23,8 @@ test.describe('MRQL list-page filter bar', () => {
   let alternateGroupCategoryId: number;
   let vacName: string;
   let workName: string;
+  let vacId: number;
+  let workId: number;
 
   test.beforeAll(async ({ apiClient }) => {
     runId = `${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
@@ -49,6 +51,8 @@ test.describe('MRQL list-page filter bar', () => {
       name: workName,
       ownerId: groupId,
     });
+    vacId = vacRes.ID;
+    workId = workRes.ID;
     // createResource ignores `tags`; associate them explicitly.
     await apiClient.addTagsToResources([vacRes.ID], [vacTag]);
     await apiClient.addTagsToResources([workRes.ID], [workTag]);
@@ -382,6 +386,27 @@ test.describe('MRQL list-page filter bar', () => {
     await page.waitForURL((url) => !url.searchParams.has('Name') && url.searchParams.has('mrql'));
     await expect(page.locator(`a[title="${workName}"]`)).toBeVisible();
     await expect(page.locator(`a[title="${vacName}"]`)).toHaveCount(0);
+  });
+
+  // #256: the AND inside `x BETWEEN lo AND hi` joins the bounds. Split there,
+  // the two shared upper bounds deduplicated into one and the bar's query no
+  // longer parsed.
+  test('BETWEEN URL filters stay whole with sidebar filters', async ({ page }) => {
+    await withoutSuggestions(page);
+    const [lo, hi] = [Math.min(vacId, workId), Math.max(vacId, workId)];
+    const expr = `id BETWEEN ${lo} AND ${hi} AND id NOT BETWEEN ${workId} AND ${workId}`;
+    await page.goto(`/resources?mrql=${encodeURIComponent(expr)}&Name=${encodeURIComponent('bar-')}`);
+    const bar = page.locator('.mrql-bar input[role="combobox"]');
+
+    await expect(page.locator(`a[title="${vacName}"]`)).toBeVisible();
+    await expect(page.locator(`a[title="${workName}"]`)).toHaveCount(0);
+    await expect(bar).toHaveValue(`${expr} AND name ~ "*bar-*"`);
+
+    await bar.press('Enter');
+    await page.waitForURL((url) => !url.searchParams.has('Name') && url.searchParams.has('mrql'));
+    await expect(page.locator('.mrql-bar [role="alert"]')).toBeHidden();
+    await expect(page.locator(`a[title="${vacName}"]`)).toBeVisible();
+    await expect(page.locator(`a[title="${workName}"]`)).toHaveCount(0);
   });
 
   test('display-option and sidebar links preserve the mrql parameter', async ({ page }) => {

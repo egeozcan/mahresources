@@ -389,6 +389,67 @@ describe('MRQL list form synchronization', () => {
         )).toBe('(owner = 1 OR ancestors.id = 1) AND meta.order = "x OR y" AND meta.orbit = 2 AND oracle = 3');
     });
 
+    // #257: the lexer reads AND as a whole word, so it needs no whitespace.
+    test('splits an AND the lexer reads without surrounding whitespace', () => {
+        const values = new FormData();
+        values.set('IncludeSubgroups', '1');
+        expect(expandResourceMRQLFromParams('owner = 5 AND(width > 1)', values))
+            .toBe('(owner = 5 OR ancestors.id = 5) AND (width > 1)');
+        expect(expandResourceMRQLFromParams('name = "x"AND owner = 5', values))
+            .toBe('name = "x" AND (owner = 5 OR ancestors.id = 5)');
+        expect(expandResourceMRQLFromParams('(width > 1)AND(height > 2)AND owner = 5', values))
+            .toBe('(width > 1) AND (height > 2) AND (owner = 5 OR ancestors.id = 5)');
+
+        const groupValues = new FormData();
+        groupValues.set('SearchParentsForName', '1');
+        expect(expandGroupMRQLFromParams('description ~ "*d*"AND name ~ "*a*"', groupValues))
+            .toBe('description ~ "*d*" AND (name ~ "*a*" OR parent.name ~ "*a*")');
+
+        // Controls: "and" inside a word, a dotted path or a string is no
+        // operator, and neither is one after an escaped quote.
+        expect(expandResourceMRQLFromParams(
+            'meta.brand = "x AND owner = 3" AND meta.and = 1 AND android = 2 AND owner = 5', values,
+        )).toBe('meta.brand = "x AND owner = 3" AND meta.and = 1 AND android = 2 AND (owner = 5 OR ancestors.id = 5)');
+        expect(expandResourceMRQLFromParams(String.raw`name = "a\"AND owner = 3" AND owner = 5`, values))
+            .toBe(String.raw`name = "a\"AND owner = 3" AND (owner = 5 OR ancestors.id = 5)`);
+    });
+
+    test('reads clauses joined by an AND without whitespace back into the form (#257)', () => {
+        const plain = mrqlToFormValues('note', 'name ~ "*meeting*"AND noteType = 4');
+        expect(plain.compatible).toBe(true);
+        expect(plain.values.get('Name')).toEqual(['meeting']);
+        expect(plain.values.get('NoteTypeId')).toEqual(['4']);
+
+        expect(toggleQuickTagInMRQL('group', 'description ~ "*p*"AND tags = "vacation"', 'vacation'))
+            .toBe('description ~ "*p*"');
+        expect(toggleQuickTagInMRQL(
+            'group', 'description ~ "*p*"AND(tags = "vacation" OR parent.tags = "vacation")', 'vacation',
+        )).toBe('description ~ "*p*"');
+    });
+
+    // #256: the AND of `x [NOT] BETWEEN lo AND hi` joins the bounds. The
+    // helpers rejoin clauses with ' AND ', so only the lowercase case shows a
+    // split; the rest are controls. The dedupe cases are in the init tests.
+    test('keeps a BETWEEN predicate whole when expanding legacy switches', () => {
+        const values = new FormData();
+        values.set('IncludeSubgroups', '1');
+        expect(expandResourceMRQLFromParams('width BETWEEN 1 AND 5 AND owner = 5', values))
+            .toBe('width BETWEEN 1 AND 5 AND (owner = 5 OR ancestors.id = 5)');
+        expect(expandResourceMRQLFromParams('owner = 5 AND width not between 1 and 5', values))
+            .toBe('(owner = 5 OR ancestors.id = 5) AND width not between 1 and 5');
+        expect(mrqlToFormValues('resource', 'width BETWEEN 1 AND 5').compatible).toBe(false);
+        // Controls: a field named between, or "between" in a string, does not
+        // take the next AND.
+        expect(expandResourceMRQLFromParams('between = 1 AND owner = 5', values))
+            .toBe('between = 1 AND (owner = 5 OR ancestors.id = 5)');
+        expect(expandResourceMRQLFromParams('between IN (1, 2) AND owner = 5', values))
+            .toBe('between IN (1, 2) AND (owner = 5 OR ancestors.id = 5)');
+        expect(expandResourceMRQLFromParams('name = "x between" AND owner = 5', values))
+            .toBe('name = "x between" AND (owner = 5 OR ancestors.id = 5)');
+        expect(expandResourceMRQLFromParams('between BETWEEN 1 AND 5 AND owner = 5', values))
+            .toBe('between BETWEEN 1 AND 5 AND (owner = 5 OR ancestors.id = 5)');
+    });
+
     test('legacy hierarchy switches do not regroup a top-level OR filter', () => {
         const groupValues = new FormData();
         groupValues.set('SearchParentsForName', '1');
@@ -1577,6 +1638,54 @@ describe('MRQL editor handoff and NamePrefix handling', () => {
         const again = mrqlBar({ entity: 'resource', value: '(tags = "a" OR tags = "b") AND name ~ "*x*"' });
         mountResourceFilterForm(again, '', { nameValue: 'x' });
         expect(again.query).toBe('(tags = "a" OR tags = "b") AND name ~ "*x*"');
+    });
+
+    test('init keeps BETWEEN bounds whole when adding sidebar filters (#256)', () => {
+        window.location.pathname = '/resources';
+        window.location.search = '?Name=x';
+        // Split at the inner AND, the two shared upper bounds "5" deduplicated
+        // into one and the query no longer parsed.
+        for (const value of [
+            'width BETWEEN 1 AND 5 AND height BETWEEN 2 AND 5',
+            'width NOT BETWEEN 1 AND 5 AND height not between 2 and 5',
+            'created Between -7d AND NOW() AND updated BETWEEN -30d AND NOW()',
+            'name BETWEEN "a" AND "m" AND meta.code BETWEEN "b"AND"m"',
+            String.raw`name BETWEEN "a\" AND" AND "m" AND meta.code BETWEEN "b" AND "m"`,
+            'meta.n BETWEEN $lo AND $hi AND meta.m BETWEEN 0 AND $hi',
+        ]) {
+            const bar = mrqlBar({ entity: 'resource', value });
+            mountResourceFilterForm(bar, '', { nameValue: 'x' });
+            expect(bar.query).toBe(`${value} AND name ~ "*x*"`);
+        }
+
+        // A whole repeated BETWEEN, or a sidebar duplicate next to one, still
+        // deduplicates.
+        const repeated = mrqlBar({ entity: 'resource', value: 'width BETWEEN 1 AND 5 AND width BETWEEN 1 AND 5' });
+        mountResourceFilterForm(repeated, '', { nameValue: 'x' });
+        expect(repeated.query).toBe('width BETWEEN 1 AND 5 AND name ~ "*x*"');
+        const duplicate = mrqlBar({ entity: 'resource', value: 'width BETWEEN 1 AND 5 AND name ~ "*x*"' });
+        mountResourceFilterForm(duplicate, '', { nameValue: 'x' });
+        expect(duplicate.query).toBe('width BETWEEN 1 AND 5 AND name ~ "*x*"');
+        // Control: a field named between takes no AND of its own.
+        const field = mrqlBar({ entity: 'resource', value: 'between = 5 AND name ~ "*x*"' });
+        mountResourceFilterForm(field, '', { nameValue: 'x' });
+        expect(field.query).toBe('between = 5 AND name ~ "*x*"');
+    });
+
+    test('init deduplicates clauses joined by an AND without whitespace (#257)', () => {
+        window.location.pathname = '/resources';
+        window.location.search = '?Name=x';
+        for (const [value, expected] of [
+            ['name ~ "*x*"AND tags = "a"', 'name ~ "*x*" AND tags = "a"'],
+            ['tags = "a" AND(name ~ "*x*")', 'tags = "a" AND (name ~ "*x*") AND name ~ "*x*"'],
+            ['(tags = "a")AND name ~ "*x*"', '(tags = "a") AND name ~ "*x*"'],
+            // Control: an AND inside an escaped contains value is not split.
+            [String.raw`name ~ "*a\"AND name ~ \"*"`, String.raw`name ~ "*a\"AND name ~ \"*" AND name ~ "*x*"`],
+        ]) {
+            const bar = mrqlBar({ entity: 'resource', value });
+            mountResourceFilterForm(bar, '', { nameValue: 'x' });
+            expect(bar.query).toBe(expected);
+        }
     });
 
     test('init keeps an OR-mixed URL filter whole when adding sidebar filters (#245)', () => {

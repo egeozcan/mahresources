@@ -432,8 +432,20 @@ function splitAnd(query) {
     return splitLogical(query, 'AND');
 }
 
-// The lexer reads OR as a whole word, so it needs no whitespace around it:
-// `a OR(b)` and `"x"OR y` are disjunctions too.
+// The lexer reads keywords as whole words, so AND, OR and BETWEEN need no
+// whitespace around them: `a OR(b)`, `"x"AND y` and `(a)AND(b)` all count.
+// Only call it outside quotes. A keyword glued to a number (`5AND x`) needs
+// the lexer's number rules and is not recognized.
+function isWordAt(query, i, word) {
+    return query.slice(i, i + word.length).toLowerCase() === word &&
+        !/[\w.]/.test(query[i + word.length] || '') &&
+        !/[\w.$]/.test(query[i - 1] || '');
+}
+
+// The one value a BETWEEN bound is: a string, number, relative date,
+// parameter, function call or bare identifier.
+const BETWEEN_BOUND = /^\s*(?:"(?:[^"\\]|\\[\s\S])*"|-?[\w$][\w.]*(?:\(\))?)\s*$/;
+
 function hasTopLevelOr(query) {
     let depth = 0, quoted = false, escaped = false, found = false;
     for (let i = 0; i < query.length; i++) {
@@ -447,15 +459,19 @@ function hasTopLevelOr(query) {
         if (ch === '"') quoted = true;
         else if (ch === '(') depth++;
         else if (ch === ')') depth--;
-        else if (depth === 0 && /^or(?![\w.])/i.test(query.slice(i, i + 3)) &&
-            !/[\w.$]/.test(query[i - 1] || '')) found = true;
+        else if (depth === 0 && isWordAt(query, i, 'or')) found = true;
     }
     return found && depth === 0 && !quoted;
 }
 
+// splitLogical splits query at its top-level AND or OR operators. The AND of
+// `field [NOT] BETWEEN lo AND hi` joins the bounds, so it is no split point.
+// Known limit: a lower bound that is the bare word between (`x BETWEEN
+// between AND 5`) is read as a new BETWEEN and the AND splits.
 function splitLogical(query, operator) {
+    const word = operator.toLowerCase();
     const parts = [];
-    let start = 0, depth = 0, quoted = false, escaped = false;
+    let start = 0, depth = 0, quoted = false, escaped = false, between = -1;
     for (let i = 0; i < query.length; i++) {
         const ch = query[i];
         if (quoted) {
@@ -467,10 +483,14 @@ function splitLogical(query, operator) {
         if (ch === '"') quoted = true;
         else if (ch === '(') depth++;
         else if (ch === ')') depth--;
-        else if (depth === 0 && new RegExp(`^\\s+${operator}\\s+`, 'i').test(query.slice(i))) {
-            const match = query.slice(i).match(new RegExp(`^\\s+${operator}\\s+`, 'i'))[0];
+        else if (depth === 0 && word === 'and' && isWordAt(query, i, 'between')) between = i + 'between'.length;
+        else if (depth === 0 && isWordAt(query, i, word)) {
+            // A field named between is followed by an operator, not one bound.
+            const bound = between >= 0 && BETWEEN_BOUND.test(query.slice(between, i));
+            between = -1;
+            if (bound) continue;
             parts.push(query.slice(start, i).trim());
-            i += match.length - 1;
+            i += word.length - 1;
             start = i + 1;
         }
     }
