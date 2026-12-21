@@ -61,6 +61,38 @@ const SORT_TO_MRQL = {
 };
 const SORT_FROM_MRQL = Object.fromEntries(Object.entries(SORT_TO_MRQL).map(([raw, mrql]) => [mrql, raw]));
 
+const NAME_PREFIX_EDITOR_DISABLED_REASON =
+    'Name prefix filter cannot be represented in the MRQL editor.';
+
+function deleteParamCaseInsensitive(params, targetName) {
+    const lower = targetName.toLowerCase();
+    for (const key of Array.from(params.keys())) {
+        if (key.toLowerCase() === lower) {
+            params.delete(key);
+        }
+    }
+}
+
+function readNamePrefixFromLocation() {
+    if (typeof window === 'undefined' || !window.location?.search) return '';
+    const params = new URLSearchParams(window.location.search);
+    for (const [key, value] of params.entries()) {
+        if (key.toLowerCase() === 'nameprefix' && value !== '') return value;
+    }
+    return '';
+}
+
+function readRawNamePrefixFromElement(el) {
+    const rawJson = el?.dataset?.rawNamePrefixJson;
+    if (typeof rawJson !== 'string' || rawJson === '') return null;
+    try {
+        const parsed = JSON.parse(rawJson);
+        return typeof parsed === 'string' ? parsed : null;
+    } catch (_) {
+        return null;
+    }
+}
+
 function quoteMRQL(value) {
     return `"${String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
@@ -593,13 +625,25 @@ export function mrqlToFormValues(entity, query) {
 // CodeMirror — the list pages are hot and must not pull the editor chunks) with
 // server-driven autocomplete and validation in filter mode, wired as an ARIA
 // combobox. Submitting navigates the surrounding list to ?mrql=<expr>.
-export function mrqlBar({ entity = 'resource', value = '', error = '' } = {}) {
+export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefix = '' } = {}) {
+    const fallbackNamePrefix = entity === 'resource' ? String(namePrefix || '') : '';
+    const initialNamePrefix = entity === 'resource'
+        ? (fallbackNamePrefix || readNamePrefixFromLocation())
+        : '';
     return {
         entity,
         query: value,
         // error holds the current inline validation message, seeded from the
         // server fail-closed banner and replaced by client-side validation.
         error,
+        // Exact-case resource NamePrefix cannot be expressed in MRQL (whose
+        // string predicates are case-insensitive and treat * / ? as wildcards).
+        // Track it live so the MRQL editor handoff refuses to broaden the set.
+        namePrefix: initialNamePrefix,
+        _rawNamePrefix: initialNamePrefix,
+        _initialNamePrefixInputValue: null,
+        _namePrefixEdited: false,
+        _onFormData: null,
         suggestions: [],
         selectedIndex: -1,
         open: false,
@@ -612,12 +656,25 @@ export function mrqlBar({ entity = 'resource', value = '', error = '' } = {}) {
         _formSyncTimer: null,
         _liveRegion: null,
         filterForm: null,
+        _formSyncAttached: false,
+        _formSyncChecked: false,
         formCompatible: true,
         _formQuerySnapshot: '',
         _formMutationObserver: null,
         _applyingMRQL: false,
 
+        syncRawNamePrefixFromElement() {
+            if (this.entity !== 'resource' || this._namePrefixEdited) return;
+            const fromEl = readRawNamePrefixFromElement(this.$el);
+            if (fromEl !== null) {
+                const resolved = fromEl || fallbackNamePrefix || readNamePrefixFromLocation();
+                this._rawNamePrefix = resolved;
+                this.namePrefix = resolved;
+            }
+        },
+
         init() {
+            this.syncRawNamePrefixFromElement();
             this._liveRegion = createLiveRegion();
             this.$nextTick(() => this.initFormSync());
         },
@@ -638,6 +695,10 @@ export function mrqlBar({ entity = 'resource', value = '', error = '' } = {}) {
                 this.filterForm.removeEventListener('click', this._formChangeHandler);
                 this.filterForm.removeEventListener('click', this._quickTagClickHandler);
                 this.filterForm.removeEventListener('submit', this._formSubmitHandler);
+                if (this._onFormData) {
+                    this.filterForm.removeEventListener('formdata', this._onFormData);
+                    this._onFormData = null;
+                }
             }
         },
 
@@ -649,9 +710,23 @@ export function mrqlBar({ entity = 'resource', value = '', error = '' } = {}) {
         },
 
         initFormSync() {
-            this.filterForm = document.querySelector(`form[aria-label="Filter ${this.entity}s"]`);
+            this.syncRawNamePrefixFromElement();
+            this._formSyncChecked = true;
+            this.filterForm = typeof document !== 'undefined'
+                ? document.querySelector(`form[aria-label="Filter ${this.entity}s"]`)
+                : null;
+            this._formSyncAttached = Boolean(this.filterForm);
             if (!this.filterForm) return;
-            this._formChangeHandler = () => {
+            const namePrefixControl = this.entity === 'resource'
+                ? this.filterForm.querySelector?.('[name="NamePrefix"]')
+                : null;
+            this._initialNamePrefixInputValue = namePrefixControl
+                ? String(namePrefixControl.value ?? '')
+                : null;
+            this._namePrefixEdited = false;
+            this.syncNamePrefixFromForm();
+            this._formChangeHandler = (event) => {
+                this.syncNamePrefixFromForm(event);
                 if (this._applyingMRQL || !this.formCompatible) return;
                 clearTimeout(this._formSyncTimer);
                 this._formSyncTimer = setTimeout(() => this.syncMRQLFromForm(), 0);
@@ -661,7 +736,7 @@ export function mrqlBar({ entity = 'resource', value = '', error = '' } = {}) {
             this.filterForm.addEventListener('input', this._formChangeHandler);
             this.filterForm.addEventListener('change', this._formChangeHandler);
             this.filterForm.addEventListener('click', this._formChangeHandler);
-            this._formSubmitHandler = () => {
+            this._formSubmitHandler = (event) => {
                 this.updateHiddenMRQL();
                 // The canonical MRQL already contains these predicates. Keep
                 // list-only controls (notably SortBy) and schema bootstrap
@@ -676,8 +751,91 @@ export function mrqlBar({ entity = 'resource', value = '', error = '' } = {}) {
                 for (const control of this.filterForm.querySelectorAll('[name="MetaQuery"], [name^="MetaQuery."]')) {
                     control.disabled = true;
                 }
+                // HTML GET form serialization normalizes lone LF/CR in FormData
+                // entries to CRLF (per WHATWG HTML) and <input type="search">
+                // strips CR/LF altogether. When an unedited resource NamePrefix
+                // contains CR/LF or differs from the input's sanitized value,
+                // serialize via URLSearchParams so exact raw bytes survive.
+                if (this.entity === 'resource' && !this._namePrefixEdited && !event?.defaultPrevented) {
+                    const control = this.filterForm.querySelector?.('[name="NamePrefix"]');
+                    const rawPrefix = this.activeNamePrefix();
+                    if (control && !control.disabled && rawPrefix !== '' &&
+                        (/[\r\n]/.test(rawPrefix) || String(control.value ?? '') !== rawPrefix)) {
+                        const submitter = event?.submitter || null;
+                        const method = String(
+                            submitter?.getAttribute?.('formmethod') ||
+                            this.filterForm.getAttribute?.('method') ||
+                            'get',
+                        ).toLowerCase();
+                        const target = String(
+                            submitter?.getAttribute?.('formtarget') ||
+                            this.filterForm.getAttribute?.('target') ||
+                            '',
+                        );
+                        if (method === 'get' && (!target || target === '_self')) {
+                            event?.preventDefault?.();
+                            const fd = submitter
+                                ? new FormData(this.filterForm, submitter)
+                                : new FormData(this.filterForm);
+                            const params = new URLSearchParams();
+                            let replacedNamePrefix = false;
+                            let seenCanonicalMrql = false;
+                            for (const [key, val] of fd.entries()) {
+                                if (typeof val !== 'string') continue;
+                                const lowerKey = key.toLowerCase();
+                                if (lowerKey === 'nameprefix') {
+                                    if (!replacedNamePrefix) {
+                                        deleteParamCaseInsensitive(params, 'NamePrefix');
+                                        params.set('NamePrefix', rawPrefix);
+                                        replacedNamePrefix = true;
+                                    }
+                                    continue;
+                                }
+                                if (lowerKey === 'mrql') {
+                                    if (key === 'mrql') {
+                                        deleteParamCaseInsensitive(params, 'mrql');
+                                        if (val !== '') params.set('mrql', val);
+                                        seenCanonicalMrql = true;
+                                    } else if (!seenCanonicalMrql && val !== '') {
+                                        deleteParamCaseInsensitive(params, 'mrql');
+                                        params.set('mrql', val);
+                                    }
+                                    continue;
+                                }
+                                params.append(key, val);
+                            }
+                            if (!replacedNamePrefix) {
+                                deleteParamCaseInsensitive(params, 'NamePrefix');
+                                params.set('NamePrefix', rawPrefix);
+                            }
+                            const rawAction =
+                                submitter?.getAttribute?.('formaction') ||
+                                this.filterForm.getAttribute?.('action') ||
+                                window.location.pathname ||
+                                '/';
+                            const baseHref = window.location.href || `http://localhost${window.location.pathname || '/'}`;
+                            const nextUrl = new URL(rawAction, baseHref);
+                            const qs = params.toString();
+                            window.location.assign(nextUrl.pathname + (qs ? '?' + qs : '') + nextUrl.hash);
+                        }
+                    }
+                }
             };
             this.filterForm.addEventListener('submit', this._formSubmitHandler);
+            if (this.entity === 'resource') {
+                this._onFormData = (event) => {
+                    if (this._namePrefixEdited) return;
+                    const control = this.filterForm?.querySelector?.('[name="NamePrefix"]');
+                    if (!control || control.disabled) return;
+                    const rawPrefix = this.activeNamePrefix();
+                    if (rawPrefix === '') return;
+                    const currentFormValue = event.formData?.get?.('NamePrefix');
+                    if (currentFormValue !== rawPrefix) {
+                        event.formData?.set?.('NamePrefix', rawPrefix);
+                    }
+                };
+                this.filterForm.addEventListener('formdata', this._onFormData);
+            }
             this._formMutationObserver = new MutationObserver(this._formChangeHandler);
             this._formMutationObserver.observe(this.filterForm, { childList: true, subtree: true });
 
@@ -768,6 +926,7 @@ export function mrqlBar({ entity = 'resource', value = '', error = '' } = {}) {
 
         syncMRQLFromForm() {
             if (!this.filterForm || this._applyingMRQL) return;
+            this.syncNamePrefixFromForm();
             const relations = this.relationFormValues();
             if (!relations.compatible || !formMetadataIsRepresentable(this.entity, new FormData(this.filterForm))) {
                 this.formCompatible = false;
@@ -1054,48 +1213,156 @@ export function mrqlBar({ entity = 'resource', value = '', error = '' } = {}) {
             this.suggestions = [];
         },
 
+        hasSidebarFormSync() {
+            if (this._formSyncChecked) return this._formSyncAttached;
+            if (typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+                return Boolean(document.querySelector(`form[aria-label="Filter ${this.entity}s"]`));
+            }
+            const pathname = typeof window !== 'undefined' ? String(window.location?.pathname || '') : '';
+            if (pathname === '/resources/simple') return false;
+            return true;
+        },
+
         // submit navigates the current list to ?mrql=<expr>, preserving every
         // existing sidebar parameter and resetting to page 1. Clearing the input
         // and submitting removes the parameter.
         submit() {
             const params = new URLSearchParams(window.location.search);
-            const queryParts = splitOrderBy(this.query.trim());
+            const trimmed = this.query.trim();
+            const queryParts = splitOrderBy(trimmed);
             const val = queryParts.filter;
-            const translated = mrqlToFormValues(this.entity, this.query.trim());
-            const schemaBootstrap = new Map(
-                (SCHEMA_BOOTSTRAP_FORM_FIELDS[this.entity] || [])
-                    .map((name) => [name, translated.compatible && !translated.nameLookups.has(name)
-                        ? (translated.values.get(name) || []).filter((value) => /^\d+$/.test(value))
-                        : []]),
-            );
-            // MRQL is now the single filter source of truth. Remove sidebar
-            // predicates so the same filter is not applied twice on navigation.
-            for (const name of this.synchronizedFormFields()) params.delete(name);
-            for (const name of [...params.keys()]) {
-                if (name === 'MetaQuery' || name.startsWith('MetaQuery.')) params.delete(name);
-            }
-            params.delete('Untagged');
-            // The server needs these IDs to render the matching schema-driven
-            // controls on the destination page. They mirror MRQL; they are not
-            // an additional source of filter state.
-            for (const [name, values] of schemaBootstrap) {
-                for (const value of values) params.append(name, value);
-            }
+            const translated = mrqlToFormValues(this.entity, trimmed);
             const sort = parseMRQLSort(this.entity, queryParts.order);
-            if (sort.compatible) for (const value of sort.values) params.append('SortBy', value);
+            const hasSidebarForm = this.hasSidebarFormSync();
+
+            if (hasSidebarForm) {
+                const schemaBootstrap = new Map(
+                    (SCHEMA_BOOTSTRAP_FORM_FIELDS[this.entity] || [])
+                        .map((name) => [name, translated.compatible && !translated.nameLookups.has(name)
+                            ? (translated.values.get(name) || []).filter((value) => /^\d+$/.test(value))
+                            : []]),
+                );
+                // MRQL is now the single filter source of truth. Remove sidebar
+                // predicates so the same filter is not applied twice on navigation.
+                for (const name of this.synchronizedFormFields()) params.delete(name);
+                for (const name of [...params.keys()]) {
+                    const lower = name.toLowerCase();
+                    if (lower === 'metaquery' || lower.startsWith('metaquery.')) {
+                        params.delete(name);
+                    }
+                }
+                params.delete('Untagged');
+                // The server needs these IDs to render the matching schema-driven
+                // controls on the destination page. They mirror MRQL; they are not
+                // an additional source of filter state.
+                for (const [name, values] of schemaBootstrap) {
+                    deleteParamCaseInsensitive(params, name);
+                    for (const value of values) params.append(name, value);
+                }
+            } else if (trimmed !== '' && translated.compatible) {
+                // Without an attached sidebar form (e.g. /resources/simple),
+                // existing URL predicates were never imported into MRQL. Keep
+                // untouched filters intact and only replace parameters that the
+                // submitted MRQL expression explicitly specifies.
+                const schemaBootstrapFields = SCHEMA_BOOTSTRAP_FORM_FIELDS[this.entity] || [];
+                for (const [name, values] of translated.values) {
+                    if (!values || values.length === 0 || name === 'SortBy') continue;
+                    deleteParamCaseInsensitive(params, name);
+                    if (schemaBootstrapFields.includes(name) && !translated.nameLookups.has(name)) {
+                        for (const value of values.filter((v) => /^\d+$/.test(v))) {
+                            params.append(name, value);
+                        }
+                    }
+                }
+                if (translated.metadata && translated.metadata.length > 0) {
+                    for (const name of [...params.keys()]) {
+                        const lower = name.toLowerCase();
+                        if (lower === 'metaquery' || lower.startsWith('metaquery.')) {
+                            params.delete(name);
+                        }
+                    }
+                }
+            }
+            // Exact-case SortBy was already removed with synchronizedFormFields()
+            // above when a sidebar form is attached (so clearing an imported
+            // ORDER BY removes SortBy). Only replace case-variant sortBy params
+            // when MRQL specifies an explicit ORDER BY, preserving unrepresented
+            // legacy sortBy on untouched submits.
+            if (sort.compatible && sort.values.length > 0) {
+                deleteParamCaseInsensitive(params, 'SortBy');
+                for (const value of sort.values) params.append('SortBy', value);
+            }
+            // NamePrefix is not representable in MRQL, so it composes via AND on
+            // the server. <input type="search"> strips CR/LF characters from its
+            // HTML value attribute, so keep the raw server/URL prefix until the
+            // user explicitly edits the sidebar control.
+            if (this.entity === 'resource') {
+                const namePrefixControl = this.filterForm?.querySelector?.('[name="NamePrefix"]');
+                const prefixValue = this.activeNamePrefix();
+                if (namePrefixControl || prefixValue !== '') {
+                    deleteParamCaseInsensitive(params, 'NamePrefix');
+                    if (prefixValue !== '') params.set('NamePrefix', prefixValue);
+                }
+            }
+            deleteParamCaseInsensitive(params, 'mrql');
             if (val) {
                 params.set('mrql', val);
-            } else {
-                params.delete('mrql');
             }
-            params.delete('page');
+            deleteParamCaseInsensitive(params, 'page');
             const qs = params.toString();
             window.location.assign(window.location.pathname + (qs ? '?' + qs : ''));
         },
 
+        activeNamePrefix() {
+            if (this.entity !== 'resource') return '';
+            // Read reactive fields unconditionally so Alpine tracks changes.
+            const tracked = this.namePrefix;
+            if (this._namePrefixEdited) {
+                const control = this.filterForm?.querySelector?.('[name="NamePrefix"]');
+                return control ? String(control.value ?? '') : tracked;
+            }
+            const fromEl = readRawNamePrefixFromElement(this.$el);
+            return fromEl || this._rawNamePrefix || tracked || readNamePrefixFromLocation();
+        },
+
+        syncNamePrefixFromForm(event) {
+            if (this.entity !== 'resource' || !this.filterForm) return;
+            const control = this.filterForm.querySelector?.('[name="NamePrefix"]');
+            if (!control) return;
+            const currentValue = String(control.value ?? '');
+            if (!this._namePrefixEdited) {
+                const isUserEditEvent = event?.type === 'input' || event?.type === 'change';
+                const targetsControl = !event?.target || event.target === control || event.target === this.filterForm;
+                if (!isUserEditEvent || !targetsControl) {
+                    if (this._initialNamePrefixInputValue === null) {
+                        this._initialNamePrefixInputValue = currentValue;
+                    }
+                    return;
+                }
+                const baseline = this._initialNamePrefixInputValue !== null
+                    ? this._initialNamePrefixInputValue
+                    : String(this._rawNamePrefix || this.namePrefix || '').replace(/[\r\n]/g, '');
+                if (currentValue === baseline) return;
+                this._namePrefixEdited = true;
+            }
+            this.namePrefix = currentValue;
+        },
+
+        editorLinkDisabled() {
+            return this.activeNamePrefix() !== '';
+        },
+
+        editorLinkDisabledReason() {
+            return this.editorLinkDisabled() ? NAME_PREFIX_EDITOR_DISABLED_REASON : '';
+        },
+
         // editorLink graduates the current filter to the full /mrql editor by
-        // wrapping it with the page's implied entity type.
+        // wrapping it with the page's implied entity type. Returns null when
+        // an active filter cannot be faithfully represented in MRQL (such as
+        // exact-case NamePrefix) so the handoff cannot silently broaden the
+        // result set.
         editorLink() {
+            if (this.editorLinkDisabled()) return null;
             const queryParts = splitOrderBy(this.query.trim());
             const inner = (queryParts.filter
                 ? `type = ${this.entity} AND (${queryParts.filter})`

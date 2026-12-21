@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/flosch/pongo2/v8"
@@ -15,7 +16,22 @@ import (
 	"reflect"
 )
 
-var decoder = schema.NewDecoder()
+// strictSchemaDecoder wraps gorilla/schema.Decoder to reject conflicting
+// duplicate query parameters (including case-fold variant spellings across
+// scalars, slices, and nested paths) before decoding, eliminating Go
+// map-iteration nondeterminism.
+type strictSchemaDecoder struct {
+	*schema.Decoder
+}
+
+func (d *strictSchemaDecoder) Decode(dst any, src map[string][]string) error {
+	if err := query_models.RejectConflictingQueryParams(dst, url.Values(src)); err != nil {
+		return err
+	}
+	return d.Decoder.Decode(dst, src)
+}
+
+var decoder = &strictSchemaDecoder{Decoder: schema.NewDecoder()}
 
 func init() {
 	decoder.IgnoreUnknownKeys(true)
@@ -55,6 +71,10 @@ func addErrContext(err error, ctx pongo2.Context) pongo2.Context {
 		} else {
 			errMsg = "That page doesn't exist, or it has been deleted."
 		}
+	} else if errors.Is(err, query_models.ErrConflictingQueryParam) ||
+		errors.Is(err, query_models.ErrInvalidQueryString) ||
+		errors.Is(err, http_utils.ErrInvalidSortColumn) {
+		statusCode = http.StatusBadRequest
 	} else if strings.Contains(errMsg, "schema: error converting value") ||
 		strings.Contains(errMsg, "schema: invalid path") {
 		statusCode = http.StatusBadRequest

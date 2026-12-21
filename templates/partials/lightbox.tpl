@@ -1846,13 +1846,16 @@
                         <input
                             type="text"
                             id="lightbox-edit-name"
-                            :value="$store.lightbox.displayDetails()?.Name || ''"
-                            @blur="$store.lightbox.updateName($event.target.value)"
+                            x-effect="$store.lightbox.syncNameInput($el)"
+                            @focus="$store.lightbox.beginNameEdit($event.target.value)"
+                            @input="$store.lightbox.markNameDraftDirty()"
+                            @blur="$store.lightbox.updateName($event.target.value); $store.lightbox.syncNameInput($event.target)"
                             {# .stop: blurring hands focus to the body, where the window Enter #}
-                            {# handler would toggle fullscreen. Escape reverts, then blurs, so #}
-                            {# the blur's save sees no change.                                 #}
+                            {# handler would toggle fullscreen. Escape cancels the edit before #}
+                            {# reverting and blurring, so @blur never saves (including when    #}
+                            {# the browser stripped CR/LF from the single-line input value).   #}
                             @keydown.enter.stop.prevent="$event.target.blur()"
-                            @keydown.escape.stop="$event.target.value = $store.lightbox.displayDetails()?.Name || ''; $event.target.blur()"
+                            @keydown.escape.stop="$store.lightbox.cancelNameEdit($event.target)"
                             :aria-describedby="$store.lightbox.writeError('name') ? 'lightbox-edit-name-error' : null"
                             class="w-full px-3 py-2 bg-stone-800 border border-stone-700 rounded-md text-white placeholder-stone-500 focus:outline-hidden focus:ring-2 focus:ring-stone-400 focus:border-transparent"
                             placeholder="Resource name"

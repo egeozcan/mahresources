@@ -1205,16 +1205,16 @@ func NewResourcesCmd(c *client.Client, opts *output.Options, page *int) *cobra.C
 func newResourcesListCmd(c *client.Client, opts *output.Options, page *int) *cobra.Command {
 	help := helptext.Load(resourcesHelpFS, "resources_help/resources_list.md")
 	var (
-		name, description, contentType string
-		tagsStr, groupsStr, notesStr   string
-		createdBefore, createdAfter    string
-		hash, originalName             string
-		sortByStr                      string
-		mrqlFilter                     string
-		ownerID, resourceCategoryID    uint
-		minWidth, minHeight            uint
-		maxWidth, maxHeight            uint
-		includeSubgroups               bool
+		name, namePrefix, description, contentType string
+		tagsStr, groupsStr, notesStr               string
+		createdBefore, createdAfter                string
+		hash, originalName                         string
+		sortByStr                                  string
+		mrqlFilter                                 string
+		ownerID, resourceCategoryID                uint
+		minWidth, minHeight                        uint
+		maxWidth, maxHeight                        uint
+		includeSubgroups                           bool
 	)
 
 	cmd := &cobra.Command{
@@ -1228,6 +1228,9 @@ func newResourcesListCmd(c *client.Client, opts *output.Options, page *int) *cob
 			q.Set("page", strconv.Itoa(*page))
 			if name != "" {
 				q.Set("name", name)
+			}
+			if namePrefix != "" {
+				q.Set("namePrefix", namePrefix)
 			}
 			if description != "" {
 				q.Set("description", description)
@@ -1338,6 +1341,7 @@ func newResourcesListCmd(c *client.Client, opts *output.Options, page *int) *cob
 	}
 
 	cmd.Flags().StringVar(&name, "name", "", "Filter by name")
+	cmd.Flags().StringVar(&namePrefix, "name-prefix", "", "Filter by exact-case name prefix (indexed)")
 	cmd.Flags().StringVar(&description, "description", "", "Filter by description")
 	cmd.Flags().StringVar(&contentType, "content-type", "", "Filter by content type")
 	cmd.Flags().UintVar(&ownerID, "owner-id", 0, "Filter by owner group ID")
@@ -1808,14 +1812,14 @@ func newResourcesMetaKeysCmd(c *client.Client, opts *output.Options) *cobra.Comm
 func newResourcesTimelineCmd(c *client.Client, opts *output.Options) *cobra.Command {
 	help := helptext.Load(resourcesHelpFS, "resources_help/resources_timeline.md")
 	var (
-		tFlags                                   timelineFlags
-		name, description, contentType           string
-		tagsStr, groupsStr, notesStr             string
-		createdBefore, createdAfter              string
-		hash, originalName                       string
-		ownerID, resourceCategoryID              uint
-		minWidth, minHeight, maxWidth, maxHeight uint
-		includeSubgroups                         bool
+		tFlags                                     timelineFlags
+		name, namePrefix, description, contentType string
+		tagsStr, groupsStr, notesStr               string
+		createdBefore, createdAfter                string
+		hash, originalName                         string
+		ownerID, resourceCategoryID                uint
+		minWidth, minHeight, maxWidth, maxHeight   uint
+		includeSubgroups                           bool
 	)
 
 	cmd := &cobra.Command{
@@ -1828,6 +1832,9 @@ func newResourcesTimelineCmd(c *client.Client, opts *output.Options) *cobra.Comm
 			q := url.Values{}
 			if name != "" {
 				q.Set("name", name)
+			}
+			if namePrefix != "" {
+				q.Set("namePrefix", namePrefix)
 			}
 			if description != "" {
 				q.Set("description", description)
@@ -1902,6 +1909,7 @@ func newResourcesTimelineCmd(c *client.Client, opts *output.Options) *cobra.Comm
 
 	addTimelineFlags(cmd, &tFlags)
 	cmd.Flags().StringVar(&name, "name", "", "Filter by name")
+	cmd.Flags().StringVar(&namePrefix, "name-prefix", "", "Filter by exact-case name prefix (indexed)")
 	cmd.Flags().StringVar(&description, "description", "", "Filter by description")
 	cmd.Flags().StringVar(&contentType, "content-type", "", "Filter by content type")
 	cmd.Flags().UintVar(&ownerID, "owner-id", 0, "Filter by owner group ID")

@@ -20,7 +20,7 @@ const owner = entity('OwnerId','Owner','group',false);
  * DTOs; sorting and page size are deliberately owned by the browse service.
  */
 export const entityFilterConfigs: Record<EntityProfileName, readonly PickerFilter[]> = {
- resource: [name,entity('ResourceCategoryId','Resource category','resourceCategory',false),owner,tags,
+ resource: [name,scalar('NamePrefix','Name prefix'),entity('ResourceCategoryId','Resource category','resourceCategory',false),owner,tags,
   scalar('ContentType','Content type','text','basic'),description,
   entity('Groups','Groups','group',true,'advanced'),entity('Notes','Notes','note',true,'advanced'),
   entity('SeriesId','Series','series',false,'advanced'),

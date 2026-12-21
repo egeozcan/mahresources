@@ -222,14 +222,18 @@ func GetRemoveGroupHandler(ctx contracts.GroupDeleter) func(writer http.Response
 		// Enable request-aware logging if the context supports it
 		effectiveCtx := withRequestContext(ctx, request).(contracts.GroupDeleter)
 
-		id := getEntityID(request)
+		id, err := getEntityIDStrict(request)
+		if err != nil {
+			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+			return
+		}
 
 		if id == 0 {
 			http_utils.HandleError(fmt.Errorf("missing or invalid group ID"), writer, request, http.StatusBadRequest)
 			return
 		}
 
-		err := effectiveCtx.DeleteGroup(id)
+		err = effectiveCtx.DeleteGroup(id)
 		if err != nil {
 			http_utils.HandleError(err, writer, request, groupErrorStatusCode(err))
 			return

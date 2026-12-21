@@ -17,6 +17,15 @@ database columns, and an entry the server does not recognise is
 ignored. Pagination via the global `--page` flag (default page
 size 50).
 
+`--name-prefix` restricts results to resources whose name starts with the
+given string (exact case, backed by the name prefix index). Useful for
+browsing path-like resource names such as `--name-prefix /foo/bar/`.
+Indexed prefix-range seeks require UTF-8 encoding on both SQLite and
+PostgreSQL (UTF-16 SQLite databases and non-UTF-8 PostgreSQL encodings
+such as `LATIN1`, `WIN1252`, or `SQL_ASCII` fall back to exact
+non-indexed substring matching; UTF-8 is recommended for large
+libraries).
+
 `--include-subgroups` widens `--owner-id` to the whole group subtree:
 resources owned by the given group or by any of its descendant
 subgroups, recursively. It has no effect without `--owner-id`.
@@ -32,6 +41,9 @@ flags via AND. An invalid expression returns an error. Example:
 
   # List all resources (paged)
   mr resources list
+
+  # Filter by name prefix (path-like names)
+  mr resources list --name-prefix /foo/bar/
 
   # Filter by content type
   mr resources list --content-type image/jpeg

@@ -3,6 +3,13 @@ import { morphAndReinitChangedComponents } from '../../utils/shortcodeElementMor
 import { findListContainer, LIST_CONTAINER_SELECTOR } from '../../utils/listContainer.js';
 import { focusFirstIn, focusOn, focusedElement, restoreFocus } from '../../utils/focus.js';
 import { isViewerType } from './mediaKind.js';
+import {
+  enqueueResourceNameMutation,
+  getCommittedResourceName,
+  nextResourceNameMutationSeq,
+  recordCommittedResourceName,
+  seedCommittedResourceName,
+} from '../../webcomponents/resourceNamePath.js';
 
 /**
  * Edit panel state/methods for the lightbox store.
@@ -53,6 +60,9 @@ export const editPanelState = {
 
   // Track if changes were made that require refreshing the page content
   needsRefreshOnClose: false,
+  // Optional refresh callback registered by views whose preview is not backed by
+  // window.location.pathname + '.body' (e.g., timeline bucket preview).
+  _previewRefresh: null,
 
   // The last failed write per field and image, keyed by the id of the image the write was for.
   // The live region alone is gone the moment it is spoken, and a sighted user saw a typed name
@@ -61,6 +71,14 @@ export const editPanelState = {
   // Drawn by every name, description and tag write as it starts, so a failure records which
   // write it was and an older save that lands later cannot clear it (see _clearWriteError).
   _writeSeq: 0,
+
+  // Track the browser-normalized value captured on #lightbox-edit-name focus and explicit
+  // Escape cancellation so focusing/blurring or escaping a resource whose Name contains
+  // CR/LF/CRLF (which single-line <input type="text"> strips) never persists a stripped name.
+  _nameEditInitialValue: null,
+  _nameEditResourceId: null,
+  _nameEditCancelled: false,
+  _nameDraftDirty: false,
 };
 
 export const editPanelMethods = {
@@ -278,6 +296,10 @@ export const editPanelMethods = {
     const panel = document.querySelector('[data-edit-panel]');
     const hadFocus = !!panel?.contains(document.activeElement);
     this.editPanelOpen = false;
+    this._nameEditInitialValue = null;
+    this._nameEditResourceId = null;
+    this._nameEditCancelled = false;
+    this._nameDraftDirty = false;
     // Two frames: x-show reveals the toggle in a frame of its own, queued after this one, so a
     // single frame tried to focus a still-hidden button and focus fell to <body>. Only when
     // focus was in the panel and is still lost by then: opening the Tags panel closes this one
@@ -370,10 +392,20 @@ export const editPanelMethods = {
       list ?? document.querySelector('main'));
   },
 
+  setPreviewRefresh(fn) {
+    this._previewRefresh = typeof fn === 'function' ? fn : null;
+  },
+
   async _refreshPageContentOnce() {
     if (this._listSelection?.refresh) {
       await this._listSelection.refresh();
       this.updateItemsFromDOM();
+      return;
+    }
+    if (typeof this._previewRefresh === 'function') {
+      await this._previewRefresh();
+      this.updateItemsFromDOM();
+      this.initFromDOM();
       return;
     }
     const listContainer = findListContainer(document);
@@ -484,6 +516,7 @@ export const editPanelMethods = {
     const reqId = ++this._detailsReq;
     this._refreshAfterWriteId = null;
     const generation = this._detailsGeneration(resourceId);
+    const externalNameTickAtStart = this._externalNameById?.get(String(resourceId))?.tick ?? 0;
     // Something trustworthy for this resource is already on screen, so this is a revalidation.
     if (cached) this.detailsRevalidating = true;
     else this.detailsLoading = true;
@@ -505,17 +538,21 @@ export const editPanelMethods = {
 
       const data = await response.json();
       const fetchedDetails = data.resource || data;
+      const latestExternal = this._externalNameById?.get(String(resourceId));
+      const resolvedDetails = (latestExternal && latestExternal.tick > externalNameTickAtStart && fetchedDetails)
+        ? { ...fetchedDetails, Name: latestExternal.name }
+        : fetchedDetails;
 
       // The id check alone is not enough: a write to this same resource can land while the
       // GET is in flight, and this response predates it. Committing it would reinstate the
       // pre-write name/tags and read as the user's edit reverting itself a moment later.
       if (this._mayCommitDetails(resourceId, generation)) {
         if (this.getCurrentItem()?.id === resourceId) {
-          this.resourceDetails = fetchedDetails;
+          this.resourceDetails = resolvedDetails;
         }
-        this.detailsCache.set(resourceId, fetchedDetails);
+        this.detailsCache.set(resourceId, resolvedDetails);
         // The item entry is metadata too — and the one the <img> src is built from.
-        this._syncItemFromDetails(fetchedDetails);
+        this._syncItemFromDetails(resolvedDetails);
         this._cacheVersions?.(resourceId, data.versions);
       } else if (reqId === this._detailsReq && this.quickTagPanelOpen && this.getCurrentItem()?.id === resourceId) {
         // A write crossed this read. Its optimistic snapshot cannot tell a
@@ -644,6 +681,10 @@ export const editPanelMethods = {
   },
 
   async onResourceChange() {
+    this._nameEditInitialValue = null;
+    this._nameEditResourceId = null;
+    this._nameEditCancelled = false;
+    this._nameDraftDirty = false;
     this.resetDisplayedVersion?.();
     // An open tag collection belongs to the image it was opened on. Closed now, not after the
     // details load below, so a digit pressed in that window opens the slot on the new image
@@ -702,7 +743,179 @@ export const editPanelMethods = {
     if (this.versionPanelOpen) this.scrollDisplayedVersion();
   },
 
+  beginNameEdit(inputValue) {
+    this._nameEditInitialValue = String(inputValue ?? '');
+    this._nameEditResourceId = this.getCurrentItem()?.id ?? null;
+    this._nameEditCancelled = false;
+  },
+
+  markNameDraftDirty() {
+    this._nameDraftDirty = true;
+  },
+
+  syncNameInput(el, { previousName } = {}) {
+    const details = this.displayDetails();
+    const next = details?.Name || '';
+    const nextId = details ? String(details.ID) : '';
+    const dirty = this._nameDraftDirty;
+    if (!el) return;
+    const resourceChanged = el.dataset?.boundResourceId !== nextId;
+    const isFocused = typeof document !== 'undefined' && document.activeElement === el;
+    const isFocusedPristine = isFocused && !dirty && (
+      this._nameEditInitialValue !== null
+        ? el.value === this._nameEditInitialValue
+        : (previousName !== undefined && el.value === String(previousName ?? '').replace(/[\r\n]/g, ''))
+    );
+    if (resourceChanged || (!isFocused && !dirty) || isFocusedPristine) {
+      if (el.value !== next) {
+        el.value = next;
+      }
+      if (isFocusedPristine && this._nameEditInitialValue !== null) {
+        this._nameEditInitialValue = el.value;
+      }
+      if (el.dataset) {
+        el.dataset.boundResourceId = nextId;
+      }
+    }
+  },
+
+  installExternalNameSync() {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+    this.destroyExternalNameSync();
+    this._onExternalNameSaved = (event) => this.handleExternalNameSaved(event);
+    window.addEventListener('inline-edit:saved', this._onExternalNameSaved);
+  },
+
+  destroyExternalNameSync() {
+    if (this._onExternalNameSaved && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('inline-edit:saved', this._onExternalNameSaved);
+    }
+    this._onExternalNameSaved = null;
+  },
+
+  _applyCommittedResourceName(resourceId, newName, seq, { previousName, applyToLiveState = true } = {}) {
+    const entityId = resourceId != null && resourceId !== '' ? String(resourceId) : '';
+    if (!entityId) return false;
+
+    // Ignore older/stale events if this store has already committed or applied a newer seq.
+    const lastSeq = this._committedNameSeqById?.get(entityId) ?? 0;
+    if (typeof seq === 'number' && seq <= lastSeq) return false;
+    if (typeof seq === 'number') {
+      this._committedNameSeqById ??= new Map();
+      this._committedNameSeqById.set(entityId, seq);
+    }
+
+    const resolvedPreviousName = typeof previousName === 'string'
+      ? previousName
+      : (this.resourceDetails && String(this.resourceDetails.ID) === entityId ? this.resourceDetails.Name : undefined);
+
+    this._externalNameTick = (this._externalNameTick ?? 0) + 1;
+    this._externalNameById ??= new Map();
+    this._externalNameById.set(entityId, { name: newName, tick: this._externalNameTick });
+
+    if (!applyToLiveState) return true;
+
+    if (Array.isArray(this.items)) {
+      for (const item of this.items) {
+        if (item && String(item.id) === entityId) {
+          item.name = newName;
+        }
+      }
+    }
+    if (Array.isArray(this._itemsBeforeStandalone)) {
+      for (const item of this._itemsBeforeStandalone) {
+        if (item && String(item.id) === entityId) {
+          item.name = newName;
+        }
+      }
+    }
+
+    const numericId = Number(entityId);
+    const hasNumericKey = Number.isFinite(numericId) && String(numericId) === entityId;
+    if (this.detailsCache instanceof Map) {
+      if (hasNumericKey && this.detailsCache.has(numericId)) {
+        const cached = this.detailsCache.get(numericId);
+        if (cached) {
+          cached.Name = newName;
+          if (typeof cached.name === 'string') cached.name = newName;
+        }
+      }
+      if (this.detailsCache.has(entityId)) {
+        const cached = this.detailsCache.get(entityId);
+        if (cached) {
+          cached.Name = newName;
+          if (typeof cached.name === 'string') cached.name = newName;
+        }
+      }
+    }
+
+    if (this.resourceDetails && String(this.resourceDetails.ID) === entityId) {
+      this.resourceDetails.Name = newName;
+      if (typeof this.resourceDetails.name === 'string') {
+        this.resourceDetails.name = newName;
+      }
+    }
+
+    if (String(this.getCurrentItem()?.id) === entityId && typeof document !== 'undefined' && typeof document.getElementById === 'function') {
+      const nameInput = document.getElementById('lightbox-edit-name');
+      if (nameInput) {
+        this.syncNameInput(nameInput, { previousName: resolvedPreviousName });
+      }
+    }
+
+    return true;
+  },
+
+  handleExternalNameSaved(event) {
+    if (!event) return;
+    this._handledExternalNameEvents ??= new WeakSet();
+    if (this._handledExternalNameEvents.has(event)) return;
+    this._handledExternalNameEvents.add(event);
+
+    const detail = event.detail || {};
+    const field = typeof detail.field === 'string' ? detail.field.toLowerCase() : '';
+    const entityType = detail.entityType ? String(detail.entityType).toLowerCase() : '';
+    if (field !== 'name' || entityType !== 'resource' || detail.source === 'lightbox') return;
+    if (typeof detail.value !== 'string') return;
+    const entityId = detail.entityId != null && detail.entityId !== '' ? String(detail.entityId) : '';
+    if (!entityId) return;
+
+    // Never let an external rename overwrite a pending/in-flight lightbox name write.
+    if ((this._pendingNameWrites?.get(entityId) ?? 0) > 0) return;
+
+    this._applyCommittedResourceName(entityId, detail.value, detail.seq, {
+      previousName: detail.previous,
+    });
+  },
+
+  cancelNameEdit(inputEl) {
+    this._nameEditCancelled = true;
+    this._nameEditInitialValue = null;
+    this._nameEditResourceId = null;
+    this._nameDraftDirty = false;
+    if (inputEl) {
+      inputEl.value = this.displayDetails()?.Name || '';
+      if (typeof inputEl.blur === 'function') {
+        inputEl.blur();
+      }
+    }
+  },
+
+  _enqueueNameMutation(resourceId, task) {
+    return enqueueResourceNameMutation(resourceId, task);
+  },
+
   async updateName(newName) {
+    const cancelled = this._nameEditCancelled;
+    const initialValue = this._nameEditInitialValue;
+    const initialResourceId = this._nameEditResourceId;
+    const wasDirty = this._nameDraftDirty;
+    this._nameEditCancelled = false;
+    this._nameEditInitialValue = null;
+    this._nameEditResourceId = null;
+    this._nameDraftDirty = false;
+    if (cancelled) return;
+
     const resourceId = this.getCurrentItem()?.id;
     // Only edit the live details when they authoritatively describe the current resource.
     // During a cache-miss navigation load window resourceDetails still holds the previous
@@ -716,49 +929,122 @@ export const editPanelMethods = {
 
     const oldName = details.Name;
     if (newName === oldName) return;
+    if (wasDirty) {
+      // User explicitly edited the input: compare against the latest authoritative
+      // committed name (normalized for single-line <input>), NOT stale initialValue,
+      // so renaming back to an earlier value A after an intervening external commit B
+      // still submits A.
+      if (String(newName ?? '') === String(oldName ?? '').replace(/[\r\n]/g, '')) {
+        return;
+      }
+    } else if (initialValue !== null && initialResourceId === resourceId && String(newName ?? '') === initialValue) {
+      return;
+    }
 
     const writeGeneration = this._beginDetailsWrite(resourceId);
     const session = this._session;
     const seq = ++this._writeSeq;
+    const mutationSeq = nextResourceNameMutationSeq();
+    const idKey = String(resourceId);
+    this._latestNameSeqById ??= new Map();
+    this._latestNameSeqById.set(resourceId, seq);
+    this._pendingNameWrites ??= new Map();
+    this._pendingNameWrites.set(idKey, (this._pendingNameWrites.get(idKey) ?? 0) + 1);
+    seedCommittedResourceName(resourceId, oldName);
     details.Name = newName;
     if (item) {
       item.name = newName;
     }
 
     try {
-      const formData = new FormData();
-      formData.append('Name', newName);
+      await this._enqueueNameMutation(resourceId, async () => {
+        const previousName = getCommittedResourceName(resourceId, oldName);
+        try {
+          const formData = new FormData();
+          formData.append('Name', newName);
 
-      const response = await fetch(`/v1/resource/editName?id=${resourceId}`, {
-        method: 'POST',
-        body: formData,
-        headers: { 'Accept': 'application/json' }
+          const response = await fetch(`/v1/resource/editName?id=${resourceId}`, {
+            method: 'POST',
+            body: formData,
+            headers: { 'Accept': 'application/json' }
+          });
+
+          if (!response.ok) {
+            throw new Error(`Failed to update name: ${response.status}`);
+          }
+
+          recordCommittedResourceName(resourceId, newName);
+          const isLatestWrite = this._latestNameSeqById?.get(resourceId) === seq;
+          if (isLatestWrite) {
+            details.Name = newName;
+            if (item) {
+              item.name = newName;
+            }
+          }
+          this._settleDetailsCache(resourceId, writeGeneration, { ...details });
+          this._applyCommittedResourceName(resourceId, newName, mutationSeq, {
+            previousName,
+            applyToLiveState: isLatestWrite,
+          });
+          this._refreshOnClose(session);
+          this._clearWriteError('name', resourceId, session, seq);
+          if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+              detail: {
+                entityType: 'resource',
+                entityId: String(resourceId),
+                field: 'name',
+                value: newName,
+                previous: previousName,
+                source: 'lightbox',
+              },
+            }));
+          }
+          this.announce('Name updated');
+        } catch (err) {
+          console.error('Failed to update name:', err);
+          // A rename that started later has already saved. Rolling back would put a name on screen
+          // the server no longer has, and with no panel open nothing would refetch to correct it.
+          if (this._isSuperseded('name', resourceId, seq)) return;
+          const revertName = getCommittedResourceName(resourceId, oldName);
+          if (this._latestNameSeqById?.get(resourceId) === seq) {
+            details.Name = revertName;
+            if (item) {
+              item.name = revertName;
+            }
+            if (Array.isArray(this.items)) {
+              for (const liveItem of this.items) {
+                if (liveItem && String(liveItem.id) === idKey) {
+                  liveItem.name = revertName;
+                }
+              }
+            }
+            if (Array.isArray(this._itemsBeforeStandalone)) {
+              for (const parkedItem of this._itemsBeforeStandalone) {
+                if (parkedItem && String(parkedItem.id) === idKey) {
+                  parkedItem.name = revertName;
+                }
+              }
+            }
+            if (this.resourceDetails && String(this.resourceDetails.ID) === idKey) {
+              this.resourceDetails.Name = revertName;
+              if (typeof this.resourceDetails.name === 'string') {
+                this.resourceDetails.name = revertName;
+              }
+            }
+          }
+          // The cached copy for this resource is now uncertain — drop it so a later view refetches.
+          this.detailsCache.delete(resourceId);
+          const message = `Could not save the name "${newName}". The previous name is back.`;
+          this._setWriteError('name', resourceId, message, session, seq);
+          // The words on screen: after Enter, focus has left the field the message describes.
+          this.announce(message);
+        }
       });
-
-      if (!response.ok) {
-        throw new Error(`Failed to update name: ${response.status}`);
-      }
-
-      this._settleDetailsCache(resourceId, writeGeneration, { ...details });
-      this._refreshOnClose(session);
-      this._clearWriteError('name', resourceId, session, seq);
-      this.announce('Name updated');
-    } catch (err) {
-      console.error('Failed to update name:', err);
-      // A rename that started later has already saved. Rolling back would put a name on screen
-      // the server no longer has, and with no panel open nothing would refetch to correct it.
-      if (this._isSuperseded('name', resourceId, seq)) return;
-      details.Name = oldName;
-      if (item) {
-        item.name = oldName;
-      }
-      // The cached copy for this resource is now uncertain — drop it so a later view refetches.
-      this.detailsCache.delete(resourceId);
-      const message = `Could not save the name "${newName}". The previous name is back.`;
-      this._setWriteError('name', resourceId, message, session, seq);
-      // The words on screen: after Enter, focus has left the field the message describes.
-      this.announce(message);
     } finally {
+      const remaining = (this._pendingNameWrites.get(idKey) ?? 0) - 1;
+      if (remaining > 0) this._pendingNameWrites.set(idKey, remaining);
+      else this._pendingNameWrites.delete(idKey);
       this._endDetailsWrite(resourceId);
     }
   },
@@ -960,3 +1246,14 @@ export const editPanelMethods = {
     return this.displayDetails()?.Tags || [];
   },
 };
+
+function handleGlobalInlineEditSaved(event) {
+  const store = typeof window !== 'undefined' ? window.Alpine?.store?.('lightbox') : null;
+  if (store && typeof store.handleExternalNameSaved === 'function') {
+    store.handleExternalNameSaved(event);
+  }
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('inline-edit:saved', handleGlobalInlineEditSaved);
+}

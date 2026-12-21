@@ -11,7 +11,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strings"
 
 	"mahresources/constants"
 	"mahresources/models/query_models"
@@ -24,51 +23,49 @@ func errorStatusCode(err error) int {
 	return statusCodeForError(err, http.StatusInternalServerError)
 }
 
-// getEntityID extracts an entity ID from a request, checking form body first,
-// then falling back to URL query parameters with both "Id" and "id" casing.
-func getEntityID(request *http.Request) uint {
-	var query query_models.EntityIdQuery
-	_ = tryFillStructValuesFromRequest(&query, request)
-	if query.ID == 0 {
-		query.ID = http_utils.GetUIntQueryParameter(request, "Id", 0)
-	}
-	if query.ID == 0 {
-		query.ID = http_utils.GetUIntQueryParameter(request, "id", 0)
-	}
-	return query.ID
-}
-
-// getEntityIDStrict is getEntityID for deletes: a body that cannot be parsed is an
-// error (the caller answers 400) instead of silently falling back to the URL id, so a
-// malformed request never reaches the delete. The URL id is used only after a
-// successful parse that carried no body id. A JSON body must hold exactly one
-// value or be empty: trailing garbage or a second value is malformed too.
+// getEntityIDStrict extracts an entity ID from a request, rejecting malformed
+// or conflicting inputs instead of silently falling back to the URL id.
+// For GET/HEAD requests, decoding delegates directly to the strict GET decoder.
+// For non-GET requests, a JSON body must hold at most one JSON value (or be
+// empty); the URL query is decoded strictly only after body decoding succeeds
+// with query.ID == 0.
 func getEntityIDStrict(request *http.Request) (uint, error) {
 	var query query_models.EntityIdQuery
-	if strings.HasPrefix(request.Header.Get("Content-type"), constants.JSON) {
-		dec := json.NewDecoder(request.Body)
-		switch err := dec.Decode(&query); {
-		case err == io.EOF:
-			// An empty body carries no id; the URL's is used below.
-		case err != nil:
+	if request.Method == http.MethodGet || request.Method == http.MethodHead {
+		if err := tryFillStructValuesFromRequest(&query, request); err != nil {
 			return 0, err
-		default:
-			var extra json.RawMessage
-			if err := dec.Decode(&extra); err != io.EOF {
-				if err == nil {
-					err = errors.New("request body holds more than one JSON value")
-				}
+		}
+		return query.ID, nil
+	}
+	if baseContentType(request.Header.Get("Content-type")) == constants.JSON {
+		if request.Body != nil && request.Body != http.NoBody {
+			dec := json.NewDecoder(request.Body)
+			switch err := dec.Decode(&query); {
+			case err == io.EOF:
+				// An empty body carries no id; the URL's is used below.
+			case err != nil:
 				return 0, err
+			default:
+				var extra json.RawMessage
+				if err := dec.Decode(&extra); err != io.EOF {
+					if err == nil {
+						err = errors.New("request body holds more than one JSON value")
+					}
+					return 0, err
+				}
 			}
 		}
 	} else if err := tryFillStructValuesFromRequest(&query, request); err != nil {
 		return 0, err
 	}
 	if query.ID == 0 {
-		query.ID = http_utils.GetUIntQueryParameter(request, "Id", 0)
-	}
-	if query.ID == 0 {
-		query.ID = http_utils.GetUIntQueryParameter(request, "id", 0)
+		urlValues, err := query_models.ParseQueryStrict(request.URL.RawQuery)
+		if err != nil {
+			return 0, err
+		}
+		if err := decoder.Decode(&query, urlValues); err != nil {
+			return 0, err
+		}
 	}
 	return query.ID, nil
 }

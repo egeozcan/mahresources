@@ -3,6 +3,7 @@ package api_handlers
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -19,10 +20,10 @@ const (
 )
 
 // parseTimelineParams extracts the timeline-specific query parameters from
-// the request: granularity (default "monthly"), anchor (default today),
-// and columns (default 15, max 60).
-func parseTimelineParams(request *http.Request) (string, time.Time, int) {
-	granularity := request.URL.Query().Get("granularity")
+// already-validated query values: granularity (default "monthly"), anchor
+// (default today), and columns (default 15, max 60).
+func parseTimelineParams(values url.Values) (string, time.Time, int) {
+	granularity := values.Get("granularity")
 	switch granularity {
 	case "yearly", "monthly", "weekly":
 		// valid
@@ -31,20 +32,44 @@ func parseTimelineParams(request *http.Request) (string, time.Time, int) {
 	}
 
 	anchor := time.Now().UTC()
-	if anchorStr := request.URL.Query().Get("anchor"); anchorStr != "" {
+	if anchorStr := values.Get("anchor"); anchorStr != "" {
 		if parsed, err := time.Parse("2006-01-02", anchorStr); err == nil {
 			anchor = parsed
 		}
 	}
 
 	columns := defaultTimelineColumns
-	if colVal := request.URL.Query().Get("columns"); colVal != "" {
+	if colVal := values.Get("columns"); colVal != "" {
 		if c, err := strconv.Atoi(colVal); err == nil && c > 0 && c <= maxTimelineColumns {
 			columns = c
 		}
 	}
 
 	return granularity, anchor, columns
+}
+
+// decodeTimelineQuery parses the raw URL query string strictly, decodes it
+// into query (rejecting conflicting parameter spellings/values), and
+// optionally populates MetaQuery. On error it writes a 400 JSON response and
+// returns ok=false.
+func decodeTimelineQuery(writer http.ResponseWriter, request *http.Request, query any, fillMeta bool) (url.Values, bool) {
+	values, err := query_models.ParseQueryStrict(request.URL.RawQuery)
+	if err != nil {
+		writer.Header().Set("Content-Type", constants.JSON)
+		writer.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(writer).Encode(map[string]string{"error": err.Error()})
+		return nil, false
+	}
+	if err := decoder.Decode(query, values); err != nil {
+		writer.Header().Set("Content-Type", constants.JSON)
+		writer.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(writer).Encode(map[string]string{"error": err.Error()})
+		return nil, false
+	}
+	if fillMeta {
+		query_models.FillMetaQueryFromValues(values, query)
+	}
+	return values, true
 }
 
 // bucketContainsToday reports whether the given bucket boundary contains
@@ -86,15 +111,12 @@ func timelineErrorStatus(err error) int {
 func GetResourceTimelineHandler(ctx TimelineContext) func(writer http.ResponseWriter, request *http.Request) {
 	return func(writer http.ResponseWriter, request *http.Request) {
 		var query query_models.ResourceSearchQuery
-		if err := decoder.Decode(&query, request.URL.Query()); err != nil {
-			writer.Header().Set("Content-Type", constants.JSON)
-			writer.WriteHeader(http.StatusBadRequest)
-			_ = json.NewEncoder(writer).Encode(map[string]string{"error": err.Error()})
+		values, ok := decodeTimelineQuery(writer, request, &query, true)
+		if !ok {
 			return
 		}
-		query_models.FillMetaQueryFromRequest(request, &query)
 
-		granularity, anchor, columns := parseTimelineParams(request)
+		granularity, anchor, columns := parseTimelineParams(values)
 		boundaries := application_context.GenerateBucketBoundaries(granularity, anchor, columns)
 
 		buckets, err := ctx.GetResourceTimelineCounts(&query, boundaries)
@@ -118,15 +140,12 @@ func GetResourceTimelineHandler(ctx TimelineContext) func(writer http.ResponseWr
 func GetNoteTimelineHandler(ctx TimelineContext) func(writer http.ResponseWriter, request *http.Request) {
 	return func(writer http.ResponseWriter, request *http.Request) {
 		var query query_models.NoteQuery
-		if err := decoder.Decode(&query, request.URL.Query()); err != nil {
-			writer.Header().Set("Content-Type", constants.JSON)
-			writer.WriteHeader(http.StatusBadRequest)
-			_ = json.NewEncoder(writer).Encode(map[string]string{"error": err.Error()})
+		values, ok := decodeTimelineQuery(writer, request, &query, true)
+		if !ok {
 			return
 		}
-		query_models.FillMetaQueryFromRequest(request, &query)
 
-		granularity, anchor, columns := parseTimelineParams(request)
+		granularity, anchor, columns := parseTimelineParams(values)
 		boundaries := application_context.GenerateBucketBoundaries(granularity, anchor, columns)
 
 		buckets, err := ctx.GetNoteTimelineCounts(&query, boundaries)
@@ -150,15 +169,12 @@ func GetNoteTimelineHandler(ctx TimelineContext) func(writer http.ResponseWriter
 func GetGroupTimelineHandler(ctx TimelineContext) func(writer http.ResponseWriter, request *http.Request) {
 	return func(writer http.ResponseWriter, request *http.Request) {
 		var query query_models.GroupQuery
-		if err := decoder.Decode(&query, request.URL.Query()); err != nil {
-			writer.Header().Set("Content-Type", constants.JSON)
-			writer.WriteHeader(http.StatusBadRequest)
-			_ = json.NewEncoder(writer).Encode(map[string]string{"error": err.Error()})
+		values, ok := decodeTimelineQuery(writer, request, &query, true)
+		if !ok {
 			return
 		}
-		query_models.FillMetaQueryFromRequest(request, &query)
 
-		granularity, anchor, columns := parseTimelineParams(request)
+		granularity, anchor, columns := parseTimelineParams(values)
 		boundaries := application_context.GenerateBucketBoundaries(granularity, anchor, columns)
 
 		buckets, err := ctx.GetGroupTimelineCounts(&query, boundaries)
@@ -182,14 +198,12 @@ func GetGroupTimelineHandler(ctx TimelineContext) func(writer http.ResponseWrite
 func GetTagTimelineHandler(ctx TimelineContext) func(writer http.ResponseWriter, request *http.Request) {
 	return func(writer http.ResponseWriter, request *http.Request) {
 		var query query_models.TagQuery
-		if err := decoder.Decode(&query, request.URL.Query()); err != nil {
-			writer.Header().Set("Content-Type", constants.JSON)
-			writer.WriteHeader(http.StatusBadRequest)
-			_ = json.NewEncoder(writer).Encode(map[string]string{"error": err.Error()})
+		values, ok := decodeTimelineQuery(writer, request, &query, false)
+		if !ok {
 			return
 		}
 
-		granularity, anchor, columns := parseTimelineParams(request)
+		granularity, anchor, columns := parseTimelineParams(values)
 		boundaries := application_context.GenerateBucketBoundaries(granularity, anchor, columns)
 
 		buckets, err := ctx.GetTagTimelineCounts(&query, boundaries)
@@ -213,14 +227,12 @@ func GetTagTimelineHandler(ctx TimelineContext) func(writer http.ResponseWriter,
 func GetCategoryTimelineHandler(ctx TimelineContext) func(writer http.ResponseWriter, request *http.Request) {
 	return func(writer http.ResponseWriter, request *http.Request) {
 		var query query_models.CategoryQuery
-		if err := decoder.Decode(&query, request.URL.Query()); err != nil {
-			writer.Header().Set("Content-Type", constants.JSON)
-			writer.WriteHeader(http.StatusBadRequest)
-			_ = json.NewEncoder(writer).Encode(map[string]string{"error": err.Error()})
+		values, ok := decodeTimelineQuery(writer, request, &query, false)
+		if !ok {
 			return
 		}
 
-		granularity, anchor, columns := parseTimelineParams(request)
+		granularity, anchor, columns := parseTimelineParams(values)
 		boundaries := application_context.GenerateBucketBoundaries(granularity, anchor, columns)
 
 		buckets, err := ctx.GetCategoryTimelineCounts(&query, boundaries)
@@ -244,14 +256,12 @@ func GetCategoryTimelineHandler(ctx TimelineContext) func(writer http.ResponseWr
 func GetQueryTimelineHandler(ctx TimelineContext) func(writer http.ResponseWriter, request *http.Request) {
 	return func(writer http.ResponseWriter, request *http.Request) {
 		var query query_models.QueryQuery
-		if err := decoder.Decode(&query, request.URL.Query()); err != nil {
-			writer.Header().Set("Content-Type", constants.JSON)
-			writer.WriteHeader(http.StatusBadRequest)
-			_ = json.NewEncoder(writer).Encode(map[string]string{"error": err.Error()})
+		values, ok := decodeTimelineQuery(writer, request, &query, false)
+		if !ok {
 			return
 		}
 
-		granularity, anchor, columns := parseTimelineParams(request)
+		granularity, anchor, columns := parseTimelineParams(values)
 		boundaries := application_context.GenerateBucketBoundaries(granularity, anchor, columns)
 
 		buckets, err := ctx.GetQueryTimelineCounts(&query, boundaries)

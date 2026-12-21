@@ -349,6 +349,166 @@ test.describe('Resources list', () => {
   });
 });
 
+test.describe('Resources list and timeline --name-prefix', () => {
+  interface TimelineBucket {
+    label: string;
+    start: string;
+    end: string;
+    created: number;
+    updated: number;
+  }
+
+  interface TimelineResponse {
+    buckets: TimelineBucket[];
+    hasMore: { left: boolean; right: boolean };
+  }
+
+  const runTag = `np-${Date.now()}-${Math.floor(Math.random() * 1_000_000)}`;
+  let tmpDir: string;
+  const createdIds: number[] = [];
+  const idByKey: Record<string, number> = {};
+
+  function uploadUnique(cli: ReturnType<typeof createCliRunner>, key: string, name: string): number {
+    const filePath = path.join(tmpDir, `${key}.txt`);
+    // Unique bytes per file defeat content-hash deduplication so every seeded
+    // resource gets its own row and ID.
+    fs.writeFileSync(filePath, `name-prefix-e2e:${runTag}:${key}:${name}\n`, 'utf8');
+    const result = cli.runJson<Resource | Resource[]>('resource', 'upload', filePath, '--name', name);
+    const res = Array.isArray(result) ? result[0] : result;
+    expect(res.ID).toBeGreaterThan(0);
+    createdIds.push(res.ID);
+    idByKey[key] = res.ID;
+    return res.ID;
+  }
+
+  function sortedIds(resources: Resource[]): number[] {
+    return resources.map(r => r.ID).sort((a, b) => a - b);
+  }
+
+  function timelineCreatedTotal(resp: TimelineResponse): number {
+    return resp.buckets.reduce((sum, b) => sum + b.created, 0);
+  }
+
+  test.beforeAll(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cli-name-prefix-'));
+    const cli = createCliRunner();
+
+    // Standard path prefix + sibling + case-mismatch
+    uploadUnique(cli, 'matchA', `/${runTag}/foo/bar/a.txt`);
+    uploadUnique(cli, 'matchB', `/${runTag}/foo/bar/sub/b.txt`);
+    uploadUnique(cli, 'sibling', `/${runTag}/foo/bar0/c.txt`);
+    uploadUnique(cli, 'upperCase', `/${runTag}/FOO/bar/d.txt`);
+
+    // Literal SQL wildcards (% and _)
+    uploadUnique(cli, 'wildcardHit', `/${runTag}/100%_a/hit.txt`);
+    uploadUnique(cli, 'wildcardMiss', `/${runTag}/1000Xa/miss.txt`);
+
+    // Unicode
+    uploadUnique(cli, 'unicodeHit', `/${runTag}/café/東京/item.txt`);
+    uploadUnique(cli, 'unicodeMiss', `/${runTag}/cafe/東京/other.txt`);
+
+    // Windows-style backslashes
+    uploadUnique(cli, 'backslashHit', `C:\\Users\\${runTag}\\docs\\report.txt`);
+    uploadUnique(cli, 'backslashMiss', `C:\\Users\\${runTag}\\docs2\\other.txt`);
+  });
+
+  test.afterAll(() => {
+    const cli = createCliRunner();
+    for (const id of createdIds) {
+      cli.run('resource', 'delete', String(id));
+    }
+    if (tmpDir) {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('resources list --name-prefix returns exact matching IDs across case, wildcards, Unicode, and backslashes', async ({ cli }) => {
+    const cases: Array<{ label: string; prefix: string; expectedIds: number[] }> = [
+      {
+        label: 'exact-case directory prefix',
+        prefix: `/${runTag}/foo/bar/`,
+        expectedIds: [idByKey.matchA, idByKey.matchB].sort((a, b) => a - b),
+      },
+      {
+        label: 'uppercase prefix matches only uppercase resource',
+        prefix: `/${runTag}/FOO/bar/`,
+        expectedIds: [idByKey.upperCase],
+      },
+      {
+        label: 'literal % and _ wildcards',
+        prefix: `/${runTag}/100%_a/`,
+        expectedIds: [idByKey.wildcardHit],
+      },
+      {
+        label: 'Unicode prefix',
+        prefix: `/${runTag}/café/東京/`,
+        expectedIds: [idByKey.unicodeHit],
+      },
+      {
+        label: 'Windows backslash prefix',
+        prefix: `C:\\Users\\${runTag}\\docs\\`,
+        expectedIds: [idByKey.backslashHit],
+      },
+      {
+        label: 'non-matching prefix',
+        prefix: `/${runTag}/does-not-exist/`,
+        expectedIds: [],
+      },
+    ];
+
+    for (const tc of cases) {
+      const resources = cli.runJson<Resource[]>('resources', 'list', '--name-prefix', tc.prefix);
+      expect(sortedIds(resources), tc.label).toEqual(tc.expectedIds);
+    }
+  });
+
+  test('resources timeline --name-prefix returns exact bucket totals across case, wildcards, Unicode, and backslashes', async ({ cli }) => {
+    const cases: Array<{ label: string; prefix: string; expectedTotal: number }> = [
+      {
+        label: 'exact-case directory prefix',
+        prefix: `/${runTag}/foo/bar/`,
+        expectedTotal: 2,
+      },
+      {
+        label: 'uppercase prefix matches only uppercase resource',
+        prefix: `/${runTag}/FOO/bar/`,
+        expectedTotal: 1,
+      },
+      {
+        label: 'literal % and _ wildcards',
+        prefix: `/${runTag}/100%_a/`,
+        expectedTotal: 1,
+      },
+      {
+        label: 'Unicode prefix',
+        prefix: `/${runTag}/café/東京/`,
+        expectedTotal: 1,
+      },
+      {
+        label: 'Windows backslash prefix',
+        prefix: `C:\\Users\\${runTag}\\docs\\`,
+        expectedTotal: 1,
+      },
+      {
+        label: 'non-matching prefix',
+        prefix: `/${runTag}/does-not-exist/`,
+        expectedTotal: 0,
+      },
+    ];
+
+    for (const tc of cases) {
+      const resp = cli.runJson<TimelineResponse>(
+        'resources', 'timeline',
+        '--name-prefix', tc.prefix,
+        '--granularity', 'weekly',
+        '--columns', '4',
+      );
+      expect(resp.buckets, tc.label).toHaveLength(4);
+      expect(timelineCreatedTotal(resp), tc.label).toBe(tc.expectedTotal);
+    }
+  });
+});
+
 test.describe('Resources add-tags, remove-tags, and replace-tags', () => {
   const suffix = Date.now();
   let resourceId: number;

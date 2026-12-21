@@ -37,12 +37,12 @@
                     <dt class="text-xs text-stone-500 font-mono">Name</dt>
                     {# data-entity-field lets an inline rename in the h1 update this #}
                     {# copy of the same field without a reload (finding 151). #}
-                    <dd class="text-sm mt-0.5 wrap-anywhere"><span data-entity-field="name">{{ resource.Name }}</span>
+                    <dd class="text-sm mt-0.5 wrap-anywhere"><span data-entity-field="name" data-resource-path-links="true" data-raw-name="{{ resource.Name }}" data-raw-name-json="{{ resource.Name|json }}">{{ resource.Name|resourceNamePath }}</span>
                     <button
                         type="button"
                         class="absolute top-2 right-2 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity text-stone-400 hover:text-stone-600 p-0.5"
                         aria-label="Copy Name"
-                        @click="updateClipboard('{{ resource.Name|escapejs }}'); $el.textContent = '✓'; setTimeout(() => $el.textContent = '⧉', 1000)"
+                        @click="const el = $el.closest('dd').querySelector('[data-entity-field=name]'); updateClipboard(el?.dataset.rawNameJson ? JSON.parse(el.dataset.rawNameJson) : '{{ resource.Name|escapejs }}'); $el.textContent = '✓'; setTimeout(() => $el.textContent = '⧉', 1000)"
                     >⧉</button></dd>
                 </div>
                 {% endif %}
@@ -331,9 +331,9 @@
            {% if resource.Owner %}data-owner-name="{{ resource.Owner.Name }}" data-owner-id="{{ resource.Owner.ID }}"{% endif %}>
             {% process_shortcodes resource.ResourceCategory.CustomDetailPreview resource as previewMarkup %}
             {% if previewMarkup|validReplacement:"preview" %}
-            {{ previewMarkup|safe }}<span class="sr-only"> Preview of {{ resource.Name }}</span>
+            {{ previewMarkup|safe }}<span class="sr-only" data-resource-preview-sr-label> Preview of {{ resource.Name }}</span>
             {% else %}
-            <img height="300" src="/v1/resource/preview?id={{ resource.ID }}&height=300&v={{ resource.Hash }}" alt="Preview of {{ resource.Name }}" fetchpriority="high" decoding="async">
+            <img height="300" src="/v1/resource/preview?id={{ resource.ID }}&height=300&v={{ resource.Hash }}" alt="Preview of {{ resource.Name }}" data-resource-preview-img fetchpriority="high" decoding="async">
             {% endif %}
         </a>
         {# py-1 lifts the hit box to 28px, clearing WCAG 2.2's 24px target minimum, #}

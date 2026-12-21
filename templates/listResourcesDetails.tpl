@@ -9,7 +9,8 @@
 
 {% block body %}
     {% include "/partials/customListHeader.tpl" %}
-    {% include "/partials/mrqlBar.tpl" with entity="resource" %}
+    {% if !isBodyFragment %}{% include "/partials/mrqlBar.tpl" with entity="resource" %}{% endif %}
+    {% include "/partials/namePrefixBar.tpl" %}
     {# data-list-container is the JS hook the bulk-operation refresh morphs into. #}
     {# It is an attribute and not the .list-container class, which carries a CSS #}
     {# grid this table must not inherit (finding 9). #}
@@ -49,7 +50,7 @@
                         {# scroller and pushed Preview/Size/Created/Updated out of view.     #}
                         {# title= keeps the whole name available now that it is truncated.   #}
                         <td class="detail-table-name">
-                            <a href="/resource?id={{ entity.ID }}" title="{{ entity.Name }}">{{ entity.Name }}</a>
+                            {{ entity.Name|resourceNamePathLink:entity.ID }}
                         </td>
                         <td class="detail-table-preview">
                             <a href="/v1/resource/view?id={{ entity.ID }}&v={{ entity.Hash }}#{{ entity.ContentType }}"

@@ -15,10 +15,17 @@ count in the range.
 The chart is anchored at the `--anchor` date (default: today) and shows
 `--columns` buckets backward from the anchor (default 15, max 60; a
 value outside that range falls back to 15). The resource-list filter
-flags (`--name`, `--tags`, `--groups`, etc.) apply the same way to the
-timeline aggregation, though `--mrql` and `--sort-by` are not available
-here. Pass the global `--json` flag to get the raw bucket data for
-scripting.
+flags (`--name`, `--name-prefix`, `--tags`, `--groups`, etc.) apply the
+same way to the timeline aggregation, though `--mrql` and `--sort-by`
+are not available here. `--name-prefix` restricts aggregation to
+resources whose name starts with the given string using an exact-case,
+literal prefix match (SQL wildcards `%` and `_` match literally, backed
+by the name prefix index). Indexed prefix-range seeks require UTF-8
+encoding on both SQLite and PostgreSQL (UTF-16 SQLite databases and
+non-UTF-8 PostgreSQL encodings such as `LATIN1`, `WIN1252`, or
+`SQL_ASCII` fall back to exact non-indexed substring matching; UTF-8 is
+recommended for large libraries). Pass the global `--json` flag to get
+the raw bucket data for scripting.
 
 ## Usage
 
@@ -46,6 +53,12 @@ mr resources timeline --granularity weekly --columns 12
 mr resources timeline --granularity yearly --tags 5 --json
 ```
 
+**Filter timeline by exact-case name prefix (path-like names)**
+
+```bash
+mr resources timeline --name-prefix /foo/bar/
+```
+
 
 ## Flags
 
@@ -55,6 +68,7 @@ mr resources timeline --granularity yearly --tags 5 --json
 | `--anchor` | string | `` | Anchor date (YYYY-MM-DD); defaults to today |
 | `--columns` | int | `15` | Number of timeline buckets (max 60) |
 | `--name` | string | `` | Filter by name |
+| `--name-prefix` | string | `` | Filter by exact-case name prefix (indexed) |
 | `--description` | string | `` | Filter by description |
 | `--content-type` | string | `` | Filter by content type |
 | `--owner-id` | uint | `0` | Filter by owner group ID |

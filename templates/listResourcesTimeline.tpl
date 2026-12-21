@@ -6,7 +6,8 @@
 
 {% block body %}
     {% include "/partials/customListHeader.tpl" %}
-    {% include "/partials/mrqlBar.tpl" with entity="resource" %}
+    {% if !isBodyFragment %}{% include "/partials/mrqlBar.tpl" with entity="resource" %}{% endif %}
+    {% include "/partials/namePrefixBar.tpl" %}
     {% include "/partials/timeline.tpl" with entityApiUrl="/v1/resources" entityType="resources" entityDefaultView="/resources" %}
     {% include "/partials/customListFooter.tpl" %}
 {% endblock %}

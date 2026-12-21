@@ -948,14 +948,18 @@ func GetUpdateSavedMRQLQueryHandler(ctx MRQLAPIContext) func(http.ResponseWriter
 // GetDeleteSavedMRQLQueryHandler handles POST /v1/mrql/saved/delete?id=N — delete a saved MRQL query.
 func GetDeleteSavedMRQLQueryHandler(ctx MRQLAPIContext) func(http.ResponseWriter, *http.Request) {
 	return func(writer http.ResponseWriter, request *http.Request) {
-		id := getEntityID(request)
+		id, err := getEntityIDStrict(request)
+		if err != nil {
+			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+			return
+		}
 
 		if id == 0 {
 			http_utils.HandleError(errors.New("saved MRQL query id is required"), writer, request, http.StatusBadRequest)
 			return
 		}
 
-		err := ctx.DeleteSavedMRQLQuery(id)
+		err = ctx.DeleteSavedMRQLQuery(id)
 		if err != nil {
 			http_utils.HandleError(err, writer, request, statusCodeForError(err, http.StatusBadRequest))
 			return

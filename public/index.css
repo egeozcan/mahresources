@@ -542,16 +542,17 @@ html {
     display: none;
 }
 
-/* Title overlay: gradient caption at bottom, visible on hover */
+/* Title overlay: solid dark scrim at bottom, visible on hover/focus with >=4.5:1 contrast over white thumbnails */
 .simple .card-header {
     position: absolute;
     bottom: 0;
     left: 0;
     right: 0;
     margin: 0;
-    padding: 2rem 0.5rem 0.5rem;
-    background: linear-gradient(to top, rgba(0, 0, 0, 0.7), transparent);
+    padding: 0.45rem 0.5rem;
+    background: rgba(28, 25, 23, 0.88);
     opacity: 0;
+    pointer-events: none;
     transition: opacity var(--transition-normal);
     z-index: 1;
 }
@@ -560,10 +561,12 @@ html {
    on hover alone left that link reachable by keyboard and invisible while
    focused -- the same "focusable but invisible" defect the `.simple .title`
    comment above rejects, and the reason that rule hides its section outright
-   rather than merely un-painting it. */
+   rather than merely un-painting it. pointer-events stay off while hidden so
+   an invisible caption never intercepts touch taps on the thumbnail underneath. */
 .simple .card:hover .card-header,
 .simple .card:focus-within .card-header {
     opacity: 1;
+    pointer-events: auto;
 }
 
 .simple .card-title {
@@ -580,6 +583,11 @@ html {
 
 .simple .card-title a:hover {
     color: #fbbf24;
+}
+
+.simple .card-title a:focus-visible {
+    outline: 2px solid #fbbf24;
+    outline-offset: -2px;
 }
 
 /* Focus indicator for keyboard navigation */
@@ -8416,5 +8424,568 @@ html.no-field-sizing .block-field {
 
     .block-picker-option.is-active {
         outline-color: Highlight;
+    }
+}
+
+/* ========================================
+   Clickable path segments in resource names
+   ======================================== */
+
+.resource-name-path {
+    overflow-wrap: anywhere;
+}
+
+.card-title:has(.resource-name-path--card) {
+    display: block;
+    -webkit-line-clamp: unset;
+    -webkit-box-orient: initial;
+    overflow: visible;
+}
+
+.resource-name-path--card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.resource-name-path-dirs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+    max-width: 100%;
+    overflow: visible;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 20px;
+}
+
+.resource-name-path-dirs .resource-name-path-link {
+    display: inline-block;
+    flex: 0 1 auto;
+    min-width: 24px;
+    min-height: 24px;
+    max-width: 100%;
+    line-height: 20px;
+    padding: 2px 4px;
+    box-sizing: border-box;
+    text-align: center;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.resource-name-path-dirs .resource-name-path-sep {
+    flex: 0 1 auto;
+    display: inline-block;
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: bottom;
+}
+
+.resource-name-path-dirs .resource-name-path-sep--run {
+    max-width: 3ch;
+}
+
+.resource-name-path-dirs .resource-name-path-expand {
+    flex-shrink: 0;
+    max-width: 100%;
+    margin: 0;
+}
+
+.resource-name-path-dirs[data-path-expanded="true"] {
+    flex-wrap: wrap;
+    overflow: visible;
+    overflow-wrap: anywhere;
+}
+
+.resource-name-path-dirs[data-path-expanded="true"] .resource-name-path-link {
+    flex: 0 1 auto;
+    max-width: 100%;
+    min-width: 24px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.resource-name-path-target {
+    display: block;
+    min-width: 0;
+    max-width: 100%;
+    flex-shrink: 0;
+    line-height: 1.35;
+}
+
+.resource-name-path-leaf-link {
+    display: inline-block;
+    max-width: 100%;
+    min-width: 24px;
+    min-height: 24px;
+    line-height: 20px;
+    padding: 2px 4px;
+    box-sizing: border-box;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: bottom;
+    text-align: left;
+}
+
+.resource-name-path-sep {
+    color: #57534e;
+    padding-inline: 0.03em;
+}
+
+.resource-name-path-sep--run {
+    display: inline-block;
+    max-width: 3ch;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: bottom;
+}
+
+.resource-name-path-link {
+    color: inherit;
+    text-decoration: underline;
+    text-decoration-color: rgba(120, 113, 108, 0.45);
+    text-underline-offset: 0.14em;
+    border-radius: 3px;
+    transition: color var(--transition-fast), text-decoration-color var(--transition-fast);
+}
+
+.resource-name-path-link:hover {
+    color: var(--nav-hover);
+    text-decoration-color: currentColor;
+}
+
+.resource-name-path-open-link {
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 0.14em;
+}
+
+.resource-name-path-blank-seg {
+    font-style: italic;
+}
+
+.resource-name-path-expand {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    min-height: 24px;
+    max-width: 100%;
+    line-height: 18px;
+    padding: 2px 6px;
+    margin: 0 0.06em;
+    box-sizing: border-box;
+    border: 1px solid currentColor;
+    border-radius: 3px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 0.8125rem;
+    text-align: center;
+    white-space: nowrap;
+    cursor: pointer;
+    vertical-align: middle;
+}
+
+.resource-name-path-expand:hover {
+    color: var(--nav-hover);
+}
+
+.resource-name-path-link:focus-visible {
+    outline: 2px solid var(--nav-hover);
+    outline-offset: 2px;
+    border-radius: 3px;
+}
+
+.resource-name-path-leaf-link:focus-visible,
+.resource-name-path-dirs .resource-name-path-link:focus-visible,
+.resource-name-path-expand:focus-visible,
+.name-prefix-bar .resource-name-path-link:focus-visible {
+    outline: 2px solid var(--nav-hover);
+    outline-offset: -2px;
+    border-radius: 3px;
+}
+
+.card-title .resource-name-path-link,
+.detail-table .detail-table-name .resource-name-path-link {
+    color: #57534e;
+    text-decoration: underline;
+    text-decoration-color: rgba(87, 83, 78, 0.45);
+    text-underline-offset: 0.14em;
+}
+
+.card-title .resource-name-path-link:hover,
+.detail-table .detail-table-name .resource-name-path-link:hover {
+    color: var(--nav-hover);
+    text-decoration-color: currentColor;
+}
+
+.simple .card-title .resource-name-path-link {
+    color: #ffffff;
+    text-decoration: underline;
+    text-decoration-color: rgba(255, 255, 255, 0.65);
+    text-underline-offset: 0.14em;
+}
+
+.simple .card-title .resource-name-path-link:hover {
+    color: #fbbf24;
+    text-decoration-color: currentColor;
+}
+
+.simple .card-title .resource-name-path-sep {
+    color: #d6d3d1;
+}
+
+.simple .card-title .resource-name-path-leaf-link {
+    color: #ffffff;
+}
+
+.simple .card-title .resource-name-path-leaf-link:hover {
+    color: #fbbf24;
+}
+
+.simple .resource-name-path-simple-trigger {
+    position: absolute;
+    top: 0.35rem;
+    right: 0.35rem;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    min-height: 24px;
+    padding: 2px 7px;
+    box-sizing: border-box;
+    border: 1px solid rgba(255, 255, 255, 0.55);
+    border-radius: 4px;
+    background: rgba(28, 25, 23, 0.88);
+    color: #ffffff;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1.25;
+    cursor: pointer;
+    opacity: 1;
+    pointer-events: auto;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .simple .resource-name-path-simple-trigger {
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity var(--transition-normal);
+    }
+
+    .simple .card:hover .resource-name-path-simple-trigger,
+    .simple .card:focus-within .resource-name-path-simple-trigger {
+        opacity: 1;
+        pointer-events: auto;
+    }
+
+    .simple .card.path-trigger-dismissed .resource-name-path-simple-trigger:not(:focus),
+    .simple .card.path-trigger-dismissed .card-header:not(:focus-within) {
+        opacity: 0;
+        pointer-events: none;
+    }
+}
+
+.simple .card.path-trigger-dismissed .card-header:not(:focus-within) {
+    opacity: 0;
+    pointer-events: none;
+}
+
+.simple .resource-name-path-simple-trigger:hover {
+    background: rgba(28, 25, 23, 0.96);
+    border-color: #fbbf24;
+    color: #fbbf24;
+}
+
+.simple .resource-name-path-simple-trigger:focus-visible {
+    outline: 2px solid #fbbf24;
+    outline-offset: -2px;
+}
+
+.resource-name-path-popover {
+    margin: auto;
+    padding: 0;
+    width: min(92vw, 32rem);
+    max-width: min(92vw, 32rem);
+    max-height: min(70vh, 24rem);
+    overflow: auto;
+    border: 1px solid #d6d3d1;
+    border-radius: var(--radius-md, 0.5rem);
+    background: var(--bg-surface, #ffffff);
+    color: var(--text-primary, #1c1917);
+    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.25);
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.875rem;
+    line-height: 1.4;
+    text-align: left;
+    white-space: normal;
+}
+
+.resource-name-path-popover:popover-open {
+    display: flex;
+    flex-direction: column;
+    pointer-events: auto;
+    opacity: 1;
+}
+
+.resource-name-path-popover::backdrop {
+    background: rgba(28, 25, 23, 0.35);
+}
+
+.resource-name-path-popover-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    border-bottom: 1px solid #e7e5e4;
+    background: #fafaf9;
+}
+
+.resource-name-path-popover-title {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: #57534e;
+}
+
+.resource-name-path-popover-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    min-height: 24px;
+    padding: 2px 8px;
+    box-sizing: border-box;
+    border: 1px solid #d6d3d1;
+    border-radius: var(--radius-sm, 0.25rem);
+    background: #ffffff;
+    color: #44403c;
+    font: inherit;
+    font-size: 0.75rem;
+    cursor: pointer;
+}
+
+.resource-name-path-popover-close:hover {
+    background: #f5f5f4;
+    color: #1c1917;
+}
+
+.resource-name-path-popover-close:focus-visible {
+    outline: 2px solid var(--nav-hover);
+    outline-offset: -2px;
+}
+
+.resource-name-path-popover-body {
+    padding: 0.75rem;
+    min-width: 0;
+}
+
+.resource-name-path-popover-body .resource-name-path-link {
+    color: #57534e;
+    text-decoration: underline;
+    text-decoration-color: rgba(87, 83, 78, 0.45);
+    text-underline-offset: 0.14em;
+}
+
+.resource-name-path-popover-body .resource-name-path-link:hover {
+    color: var(--nav-hover);
+    text-decoration-color: currentColor;
+}
+
+.resource-name-path-popover-body .resource-name-path-leaf-link {
+    color: #1c1917;
+    text-decoration: underline;
+    text-underline-offset: 0.14em;
+}
+
+.resource-name-path-popover-body .resource-name-path-leaf-link:hover {
+    color: var(--nav-hover);
+}
+
+.name-prefix-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem 0.625rem;
+    margin-bottom: 0.75rem;
+    padding: 0.5rem 0.75rem;
+    background-color: #fffbeb;
+    border: 1px solid #fde68a;
+    border-radius: var(--radius-md);
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.8125rem;
+    color: #292524;
+}
+
+.name-prefix-bar-label {
+    color: #57534e;
+    font-weight: 500;
+    flex-shrink: 0;
+}
+
+.name-prefix-bar-value {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-weight: 600;
+}
+
+.name-prefix-bar-value .resource-name-path {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px;
+}
+
+.name-prefix-bar .resource-name-path-link {
+    display: inline-block;
+    min-width: 24px;
+    min-height: 24px;
+    line-height: 20px;
+    padding: 2px 4px;
+    box-sizing: border-box;
+    text-align: center;
+}
+
+.name-prefix-bar-value .resource-name-path-link {
+    color: var(--nav-active);
+    text-decoration-color: rgba(146, 64, 14, 0.45);
+}
+
+.name-prefix-bar-value .resource-name-path-link:hover {
+    color: var(--nav-hover);
+    text-decoration-color: currentColor;
+}
+
+.name-prefix-bar-clear {
+    margin-left: auto;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    min-height: 24px;
+    padding: 0.125rem 0.5rem;
+    box-sizing: border-box;
+    border-radius: var(--radius-sm);
+    border: 1px solid #d6d3d1;
+    background-color: #ffffff;
+    color: #44403c;
+    font-size: 0.75rem;
+    text-decoration: none;
+}
+
+.name-prefix-bar-clear:hover {
+    background-color: #f5f5f4;
+    color: #1c1917;
+}
+
+.name-prefix-bar-clear:focus-visible {
+    outline: 2px solid var(--nav-hover);
+    outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+    .resource-name-path-link,
+    .card-title .resource-name-path-link,
+    .detail-table .detail-table-name .resource-name-path-link,
+    .simple .card-title .resource-name-path-link,
+    .name-prefix-bar-value .resource-name-path-link {
+        color: LinkText;
+        text-decoration: underline;
+        text-decoration-color: LinkText;
+    }
+
+    .resource-name-path-leaf-link {
+        color: LinkText;
+    }
+
+    .resource-name-path-sep,
+    .simple .card-title .resource-name-path-sep {
+        color: CanvasText;
+    }
+
+    .resource-name-path-expand {
+        background-color: ButtonFace;
+        color: ButtonText;
+        border-color: ButtonText;
+    }
+
+    .resource-name-path-link:focus-visible,
+    .name-prefix-bar-clear:focus-visible {
+        outline: 2px solid Highlight;
+        outline-offset: 2px;
+    }
+
+    .resource-name-path-leaf-link:focus-visible,
+    .resource-name-path-dirs .resource-name-path-link:focus-visible,
+    .resource-name-path-expand:focus-visible,
+    .name-prefix-bar .resource-name-path-link:focus-visible,
+    .simple .card-title a:focus-visible {
+        outline: 2px solid Highlight;
+        outline-offset: -2px;
+    }
+
+    .name-prefix-bar {
+        background-color: Canvas;
+        color: CanvasText;
+        border-color: CanvasText;
+    }
+
+    .name-prefix-bar-label {
+        color: CanvasText;
+    }
+
+    .name-prefix-bar-clear {
+        background-color: ButtonFace;
+        color: LinkText;
+        border-color: CanvasText;
+    }
+
+    .simple .resource-name-path-simple-trigger,
+    .resource-name-path-popover-close {
+        background-color: ButtonFace;
+        color: ButtonText;
+        border-color: ButtonText;
+    }
+
+    .resource-name-path-popover {
+        background-color: Canvas;
+        color: CanvasText;
+        border-color: CanvasText;
+    }
+
+    .resource-name-path-popover-header {
+        background-color: Canvas;
+        border-color: CanvasText;
+    }
+
+    .resource-name-path-popover-title {
+        color: CanvasText;
+    }
+
+    .resource-name-path-popover-body .resource-name-path-link,
+    .resource-name-path-popover-body .resource-name-path-leaf-link {
+        color: LinkText;
+        text-decoration: underline;
+        text-decoration-color: LinkText;
+    }
+
+    .simple .resource-name-path-simple-trigger:focus-visible,
+    .resource-name-path-popover-close:focus-visible {
+        outline: 2px solid Highlight;
+        outline-offset: -2px;
     }
 }

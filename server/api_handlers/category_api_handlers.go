@@ -83,14 +83,18 @@ func GetRemoveCategoryHandler(ctx contracts.CategoryDeleter) func(writer http.Re
 		// Enable request-aware logging if the context supports it
 		effectiveCtx := withRequestContext(ctx, request).(contracts.CategoryDeleter)
 
-		id := getEntityID(request)
+		id, err := getEntityIDStrict(request)
+		if err != nil {
+			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+			return
+		}
 
 		if id == 0 {
 			http_utils.HandleError(errors.New("category id is needed"), writer, request, http.StatusBadRequest)
 			return
 		}
 
-		err := effectiveCtx.DeleteCategory(id)
+		err = effectiveCtx.DeleteCategory(id)
 		if err != nil {
 			http_utils.HandleError(err, writer, request, errorStatusCode(err))
 			return
@@ -110,14 +114,18 @@ func GetRemoveResourceCategoryHandler(ctx contracts.ResourceCategoryDeleter) fun
 		// Enable request-aware logging if the context supports it
 		effectiveCtx := withRequestContext(ctx, request).(contracts.ResourceCategoryDeleter)
 
-		id := getEntityID(request)
+		id, err := getEntityIDStrict(request)
+		if err != nil {
+			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+			return
+		}
 
 		if id == 0 {
 			http_utils.HandleError(errors.New("resource category id is needed"), writer, request, http.StatusBadRequest)
 			return
 		}
 
-		err := effectiveCtx.DeleteResourceCategory(id)
+		err = effectiveCtx.DeleteResourceCategory(id)
 		if err != nil {
 			http_utils.HandleError(err, writer, request, errorStatusCode(err))
 			return

@@ -134,15 +134,18 @@ func (ctx *MahresourcesContext) GetResourceTimelineCounts(
 ) ([]models.TimelineBucket, error) {
 	buckets := fillBuckets(boundaries)
 
-	// Parse once, then compose the predicate directly into each bucket query.
+	// Parse MRQL and prepare any large ID filter once, then reuse both across
+	// every bucket's created and updated count queries.
 	mrqlFilter, err := ctx.prepareMRQLFilter(mrql.EntityResource, query.MRQL)
 	if err != nil {
 		return nil, err
 	}
+	preparedIDs := database_scopes.PrepareResourceIDFilter(query.Ids)
+	vis := ctx.listVisibility()
 
 	for i, b := range boundaries {
 		var createdCount int64
-		created := ctx.db.Scopes(database_scopes.ResourceQuery(query, true, ctx.db, ctx.listVisibility())).
+		created := ctx.db.Scopes(database_scopes.ResourceQueryWithIDFilter(query, true, ctx.db, vis, preparedIDs)).
 			Model(&models.Resource{}).
 			Scopes(database_scopes.InstantRange("resources.created_at", b.Start, b.End))
 		if mrqlFilter != nil {
@@ -157,7 +160,7 @@ func (ctx *MahresourcesContext) GetResourceTimelineCounts(
 		buckets[i].Created = createdCount
 
 		var updatedCount int64
-		updated := ctx.db.Scopes(database_scopes.ResourceQuery(query, true, ctx.db, ctx.listVisibility())).
+		updated := ctx.db.Scopes(database_scopes.ResourceQueryWithIDFilter(query, true, ctx.db, vis, preparedIDs)).
 			Model(&models.Resource{}).
 			Scopes(database_scopes.InstantRange("resources.updated_at", b.Start, b.End)).
 			Scopes(database_scopes.InstantAfter("resources.updated_at", "resources.created_at"))

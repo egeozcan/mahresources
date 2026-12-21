@@ -391,8 +391,6 @@ components:
                 - currentPassword
                 - newPassword
             type: object
-        ColumnMetaPartial:
-            type: object
         Counts:
             properties:
                 blobs:
@@ -763,8 +761,10 @@ components:
                 MRQL:
                     type: string
                 MetaQuery:
+                    description: 'Meta filters, each a string in key:OP:value format (repeated query parameter, e.g. MetaQuery=color:EQ:red). Supported operators: EQ, LI (like, default when written as key:value), NE, NL (not like), GT, GE, LT, LE.'
                     items:
-                        $ref: '#/components/schemas/ColumnMetaPartial'
+                        pattern: '^[^:]+:'
+                        type: string
                     type: array
                 Name:
                     type: string
@@ -2008,8 +2008,10 @@ components:
                 MRQL:
                     type: string
                 MetaQuery:
+                    description: 'Meta filters, each a string in key:OP:value format (repeated query parameter, e.g. MetaQuery=color:EQ:red). Supported operators: EQ, LI (like, default when written as key:value), NE, NL (not like), GT, GE, LT, LE.'
                     items:
-                        $ref: '#/components/schemas/ColumnMetaPartial'
+                        pattern: '^[^:]+:'
+                        type: string
                     type: array
                 Name:
                     type: string
@@ -3008,14 +3010,19 @@ components:
                 MaxWidth:
                     type: integer
                 MetaQuery:
+                    description: 'Meta filters, each a string in key:OP:value format (repeated query parameter, e.g. MetaQuery=color:EQ:red). Supported operators: EQ, LI (like, default when written as key:value), NE, NL (not like), GT, GE, LT, LE.'
                     items:
-                        $ref: '#/components/schemas/ColumnMetaPartial'
+                        pattern: '^[^:]+:'
+                        type: string
                     type: array
                 MinHeight:
                     type: integer
                 MinWidth:
                     type: integer
                 Name:
+                    type: string
+                NamePrefix:
+                    description: Filter to resources whose name starts with this exact-case prefix (byte/codepoint order, backed by the name prefix index). SQL wildcards (% and _) are matched literally. Indexed prefix-range seeks require UTF-8 encoding on both SQLite and PostgreSQL (UTF-16 SQLite databases and non-UTF-8 PostgreSQL encodings such as LATIN1, WIN1252, or SQL_ASCII fall back to exact non-indexed substring matching; UTF-8 is recommended for large libraries).
                     type: string
                 Notes:
                     items:
@@ -7177,12 +7184,14 @@ paths:
                   name: RelationSide
                   schema:
                     type: integer
-                - explode: true
+                - description: 'Meta filters, each a string in key:OP:value format (repeated query parameter, e.g. MetaQuery=color:EQ:red). Supported operators: EQ, LI (like, default when written as key:value), NE, NL (not like), GT, GE, LT, LE.'
+                  explode: true
                   in: query
                   name: MetaQuery
                   schema:
                     items:
-                        $ref: '#/components/schemas/ColumnMetaPartial'
+                        pattern: '^[^:]+:'
+                        type: string
                     type: array
                   style: form
                 - explode: true
@@ -7559,12 +7568,14 @@ paths:
                   name: RelationSide
                   schema:
                     type: integer
-                - explode: true
+                - description: 'Meta filters, each a string in key:OP:value format (repeated query parameter, e.g. MetaQuery=color:EQ:red). Supported operators: EQ, LI (like, default when written as key:value), NE, NL (not like), GT, GE, LT, LE.'
+                  explode: true
                   in: query
                   name: MetaQuery
                   schema:
                     items:
-                        $ref: '#/components/schemas/ColumnMetaPartial'
+                        pattern: '^[^:]+:'
+                        type: string
                     type: array
                   style: form
                 - explode: true
@@ -12097,12 +12108,14 @@ paths:
                         type: integer
                     type: array
                   style: form
-                - explode: true
+                - description: 'Meta filters, each a string in key:OP:value format (repeated query parameter, e.g. MetaQuery=color:EQ:red). Supported operators: EQ, LI (like, default when written as key:value), NE, NL (not like), GT, GE, LT, LE.'
+                  explode: true
                   in: query
                   name: MetaQuery
                   schema:
                     items:
-                        $ref: '#/components/schemas/ColumnMetaPartial'
+                        pattern: '^[^:]+:'
+                        type: string
                     type: array
                   style: form
                 - in: query
@@ -12384,12 +12397,14 @@ paths:
                         type: integer
                     type: array
                   style: form
-                - explode: true
+                - description: 'Meta filters, each a string in key:OP:value format (repeated query parameter, e.g. MetaQuery=color:EQ:red). Supported operators: EQ, LI (like, default when written as key:value), NE, NL (not like), GT, GE, LT, LE.'
+                  explode: true
                   in: query
                   name: MetaQuery
                   schema:
                     items:
-                        $ref: '#/components/schemas/ColumnMetaPartial'
+                        pattern: '^[^:]+:'
+                        type: string
                     type: array
                   style: form
                 - in: query
@@ -14921,19 +14936,195 @@ paths:
                 - versions
     /v1/resource/view:
         get:
+            description: Redirects (302 Found) to the stored file for the resource selected by `id`. When `id` is omitted, decodes the resource search query parameters (`NamePrefix`, `Name`, `Tags`, `OwnerId`, `SortBy`, etc.) and selects the first matching resource (HTTP 400 if neither `id` nor any search criterion is supplied, or if a search parameter such as `MRQL`, `SortBy`, or a date filter is invalid; HTTP 404 if no resource matches or it is outside the caller's scope). When `v` matches the resource's hash and authentication is off, the redirect response is cached for a day (`private, max-age=86400`).
             operationId: viewResource
             parameters:
+                - in: query
+                  name: Name
+                  schema:
+                    type: string
+                - description: Filter to resources whose name starts with this exact-case prefix (byte/codepoint order, backed by the name prefix index). SQL wildcards (% and _) are matched literally. Indexed prefix-range seeks require UTF-8 encoding on both SQLite and PostgreSQL (UTF-16 SQLite databases and non-UTF-8 PostgreSQL encodings such as LATIN1, WIN1252, or SQL_ASCII fall back to exact non-indexed substring matching; UTF-8 is recommended for large libraries).
+                  in: query
+                  name: NamePrefix
+                  schema:
+                    type: string
+                - in: query
+                  name: ExactName
+                  schema:
+                    type: string
+                - in: query
+                  name: Description
+                  schema:
+                    type: string
+                - in: query
+                  name: ContentType
+                  schema:
+                    type: string
+                - explode: true
+                  in: query
+                  name: ContentTypes
+                  schema:
+                    items:
+                        type: string
+                    type: array
+                  style: form
+                - in: query
+                  name: OwnerId
+                  schema:
+                    type: integer
+                - in: query
+                  name: ResourceCategoryId
+                  schema:
+                    type: integer
+                - in: query
+                  name: SeriesId
+                  schema:
+                    type: integer
+                - explode: true
+                  in: query
+                  name: Groups
+                  schema:
+                    items:
+                        type: integer
+                    type: array
+                  style: form
+                - explode: true
+                  in: query
+                  name: Tags
+                  schema:
+                    items:
+                        type: integer
+                    type: array
+                  style: form
+                - explode: true
+                  in: query
+                  name: Notes
+                  schema:
+                    items:
+                        type: integer
+                    type: array
+                  style: form
+                - explode: true
+                  in: query
+                  name: Ids
+                  schema:
+                    items:
+                        type: integer
+                    type: array
+                  style: form
+                - in: query
+                  name: CreatedBefore
+                  schema:
+                    type: string
+                - in: query
+                  name: CreatedAfter
+                  schema:
+                    type: string
+                - in: query
+                  name: UpdatedBefore
+                  schema:
+                    type: string
+                - in: query
+                  name: UpdatedAfter
+                  schema:
+                    type: string
+                - description: 'Meta filters, each a string in key:OP:value format (repeated query parameter, e.g. MetaQuery=color:EQ:red). Supported operators: EQ, LI (like, default when written as key:value), NE, NL (not like), GT, GE, LT, LE.'
+                  explode: true
+                  in: query
+                  name: MetaQuery
+                  schema:
+                    items:
+                        pattern: '^[^:]+:'
+                        type: string
+                    type: array
+                  style: form
+                - explode: true
+                  in: query
+                  name: SortBy
+                  schema:
+                    items:
+                        type: string
+                    type: array
+                  style: form
+                - in: query
+                  name: OriginalName
+                  schema:
+                    type: string
+                - in: query
+                  name: OriginalLocation
+                  schema:
+                    type: string
+                - in: query
+                  name: Hash
+                  schema:
+                    type: string
+                - in: query
+                  name: ShowWithoutOwner
+                  schema:
+                    type: boolean
+                - in: query
+                  name: ShowWithSimilar
+                  schema:
+                    type: boolean
+                - in: query
+                  name: MinWidth
+                  schema:
+                    type: integer
+                - in: query
+                  name: MinHeight
+                  schema:
+                    type: integer
+                - in: query
+                  name: MaxWidth
+                  schema:
+                    type: integer
+                - in: query
+                  name: MaxHeight
+                  schema:
+                    type: integer
+                - in: query
+                  name: ShowDhashZero
+                  schema:
+                    type: boolean
+                - in: query
+                  name: Untagged
+                  schema:
+                    type: boolean
+                - in: query
+                  name: IncludeSubgroups
+                  schema:
+                    type: boolean
+                - in: query
+                  name: MRQL
+                  schema:
+                    type: string
                 - in: query
                   name: id
                   schema:
                     type: integer
+                - description: Expected file hash. When it matches the resource's current hash and authentication is off, the redirect is cached for a day.
+                  in: query
+                  name: v
+                  schema:
+                    type: string
             responses:
-                "200":
+                "302":
                     description: Successful response
+                    headers:
+                        Location:
+                            description: Redirect URL to the matched resource's stored file.
+                            schema:
+                                type: string
+                "400":
+                    description: Invalid id, invalid query parameters, or neither id nor search criteria were supplied
                 "401":
                     $ref: '#/components/responses/Unauthorized'
                 "403":
                     $ref: '#/components/responses/Forbidden'
+                "404":
+                    description: No matching resource found or outside the caller's group scope
+                "500":
+                    description: Internal server error
             summary: View a resource's content
             tags:
                 - resources
@@ -15713,6 +15904,11 @@ paths:
                   name: Name
                   schema:
                     type: string
+                - description: Filter to resources whose name starts with this exact-case prefix (byte/codepoint order, backed by the name prefix index). SQL wildcards (% and _) are matched literally. Indexed prefix-range seeks require UTF-8 encoding on both SQLite and PostgreSQL (UTF-16 SQLite databases and non-UTF-8 PostgreSQL encodings such as LATIN1, WIN1252, or SQL_ASCII fall back to exact non-indexed substring matching; UTF-8 is recommended for large libraries).
+                  in: query
+                  name: NamePrefix
+                  schema:
+                    type: string
                 - in: query
                   name: ExactName
                   schema:
@@ -15793,12 +15989,14 @@ paths:
                   name: UpdatedAfter
                   schema:
                     type: string
-                - explode: true
+                - description: 'Meta filters, each a string in key:OP:value format (repeated query parameter, e.g. MetaQuery=color:EQ:red). Supported operators: EQ, LI (like, default when written as key:value), NE, NL (not like), GT, GE, LT, LE.'
+                  explode: true
                   in: query
                   name: MetaQuery
                   schema:
                     items:
-                        $ref: '#/components/schemas/ColumnMetaPartial'
+                        pattern: '^[^:]+:'
+                        type: string
                     type: array
                   style: form
                 - explode: true
@@ -16207,6 +16405,11 @@ paths:
                   name: Name
                   schema:
                     type: string
+                - description: Filter to resources whose name starts with this exact-case prefix (byte/codepoint order, backed by the name prefix index). SQL wildcards (% and _) are matched literally. Indexed prefix-range seeks require UTF-8 encoding on both SQLite and PostgreSQL (UTF-16 SQLite databases and non-UTF-8 PostgreSQL encodings such as LATIN1, WIN1252, or SQL_ASCII fall back to exact non-indexed substring matching; UTF-8 is recommended for large libraries).
+                  in: query
+                  name: NamePrefix
+                  schema:
+                    type: string
                 - in: query
                   name: ExactName
                   schema:
@@ -16287,12 +16490,14 @@ paths:
                   name: UpdatedAfter
                   schema:
                     type: string
-                - explode: true
+                - description: 'Meta filters, each a string in key:OP:value format (repeated query parameter, e.g. MetaQuery=color:EQ:red). Supported operators: EQ, LI (like, default when written as key:value), NE, NL (not like), GT, GE, LT, LE.'
+                  explode: true
                   in: query
                   name: MetaQuery
                   schema:
                     items:
-                        $ref: '#/components/schemas/ColumnMetaPartial'
+                        pattern: '^[^:]+:'
+                        type: string
                     type: array
                   style: form
                 - explode: true

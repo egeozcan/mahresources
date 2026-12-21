@@ -45,7 +45,9 @@
                 {% elif mainEntityType == "resource" %}{% set titleSource = mainEntity.ResourceCategory.CustomDetailTitle %}{% endif %}
                 {% if titleSource|wordcount %}
                 {% process_shortcodes titleSource mainEntity as customTitle %}
-                <span class="wrap-anywhere w-full"><inline-edit post="/v1/{{ mainEntityType }}/editName?id={{ mainEntity.ID }}" name="name" data-raw-name="{{ mainEntity.Name }}"><span slot="display">{% if customTitle|validReplacement:"title" %}{{ customTitle|safe }}{% else %}{{ mainEntity.Name|default:pageTitle }}{% endif %}</span></inline-edit></span>
+                <span class="wrap-anywhere w-full"><inline-edit post="/v1/{{ mainEntityType }}/editName?id={{ mainEntity.ID }}" name="name" data-raw-name="{{ mainEntity.Name }}" data-raw-name-json="{{ mainEntity.Name|json }}"><span slot="display">{% if customTitle|validReplacement:"title" %}{{ customTitle|safe }}{% elif mainEntityType == "resource" && mainEntity.Name %}{{ mainEntity.Name|resourceNamePath }}{% else %}{{ mainEntity.Name|default:pageTitle }}{% endif %}</span></inline-edit></span>
+                {% elif mainEntityType == "resource" %}
+                <span class="wrap-anywhere w-full"><inline-edit post="/v1/{{ mainEntityType }}/editName?id={{ mainEntity.ID }}" name="name" data-raw-name="{{ mainEntity.Name }}" data-raw-name-json="{{ mainEntity.Name|json }}" data-resource-path-heading="true"{% if !mainEntity.Name %} value-is-placeholder{% endif %}><span slot="display">{% if mainEntity.Name %}{{ mainEntity.Name|resourceNamePath }}{% else %}{{ pageTitle }}{% endif %}</span></inline-edit></span>
                 {% else %}
                 <span class="break-words w-full"><inline-edit post="/v1/{{ mainEntityType }}/editName?id={{ mainEntity.ID }}" name="name"{% if mainEntity.Name %}{% else %} value-is-placeholder{% endif %}>{% if mainEntity.Name %}{{ mainEntity.Name }}{% else %}{{ pageTitle }}{% endif %}</inline-edit></span>
                 {% endif %}

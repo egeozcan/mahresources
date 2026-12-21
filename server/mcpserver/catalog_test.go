@@ -1,9 +1,13 @@
 package mcpserver_test
 
 import (
+	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/getkin/kin-openapi/openapi3"
 
 	"mahresources/server"
 	"mahresources/server/mcpserver"
@@ -153,6 +157,123 @@ func TestPaginatedListExposesPage(t *testing.T) {
 	}
 }
 
+func TestResourceNamePrefixExposedInMCPToolSchemas(t *testing.T) {
+	c := buildCatalog(t)
+	for _, opID := range []string{"listResources", "getResourceTimeline", "viewResource"} {
+		op, ok := c.Get(opID)
+		if !ok {
+			t.Fatalf("%s missing from MCP catalog", opID)
+		}
+		props, _ := op.InputSchema["properties"].(map[string]any)
+		np, ok := props["NamePrefix"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s input schema lacks NamePrefix: %v", opID, props)
+		}
+		if np["type"] != "string" {
+			t.Errorf("%s NamePrefix type = %v, want string", opID, np["type"])
+		}
+		desc, _ := np["description"].(string)
+		if !containsFold(desc, "exact-case") || !strings.Contains(desc, "%") || !strings.Contains(desc, "_") {
+			t.Errorf("%s NamePrefix description = %q, want exact-case and literal %%/_ wildcard semantics", opID, desc)
+		}
+		for _, token := range []string{"UTF-8", "SQLite", "PostgreSQL"} {
+			if !strings.Contains(desc, token) {
+				t.Errorf("%s NamePrefix description = %q, missing %q", opID, desc, token)
+			}
+		}
+	}
+
+	viewOp, _ := c.Get("viewResource")
+	viewProps, _ := viewOp.InputSchema["properties"].(map[string]any)
+	if _, ok := viewProps["id"]; !ok {
+		t.Fatalf("viewResource input schema lacks id: %v", viewProps)
+	}
+	if requires(viewOp.InputSchema, "id") {
+		t.Errorf("viewResource must keep id optional when search criteria are used")
+	}
+	if _, ok := viewProps["MaxResults"]; ok {
+		t.Errorf("viewResource must not advertise MaxResults: %v", viewProps["MaxResults"])
+	}
+	for _, field := range []string{"SortBy", "SeriesId", "ContentTypes", "Untagged", "ShowWithoutOwner", "ShowWithSimilar", "ShowDhashZero", "MRQL"} {
+		if _, ok := viewProps[field]; !ok {
+			t.Errorf("viewResource input schema lacks %s", field)
+		}
+	}
+	if !containsFold(viewOp.Description, "first matching resource") {
+		t.Errorf("viewResource description = %q, want explanation of first matching resource selection", viewOp.Description)
+	}
+
+	// listResources keeps MaxResults even though viewResource excludes it.
+	listOp, _ := c.Get("listResources")
+	listProps, _ := listOp.InputSchema["properties"].(map[string]any)
+	if _, ok := listProps["MaxResults"]; !ok {
+		t.Errorf("listResources input schema should still advertise MaxResults")
+	}
+}
+
+func TestViewResourceOpenAPIRedirectAndQueryContract(t *testing.T) {
+	checkSpec := func(t *testing.T, label string, spec *openapi3.T) {
+		t.Helper()
+		item := spec.Paths.Find("/v1/resource/view")
+		if item == nil || item.Get == nil {
+			t.Fatalf("%s: GET /v1/resource/view missing from OpenAPI spec", label)
+		}
+		op := item.Get
+
+		var sawNamePrefix bool
+		for _, pRef := range op.Parameters {
+			if pRef == nil || pRef.Value == nil {
+				continue
+			}
+			p := pRef.Value
+			if p.In == "query" && p.Name == "MaxResults" {
+				t.Errorf("%s: /v1/resource/view must not advertise MaxResults query param", label)
+			}
+			if p.In == "query" && p.Name == "NamePrefix" {
+				sawNamePrefix = true
+				if !containsFold(p.Description, "exact-case") || !strings.Contains(p.Description, "%") || !strings.Contains(p.Description, "_") {
+					t.Errorf("%s: NamePrefix description = %q, want exact-case and literal %%/_ wildcard semantics", label, p.Description)
+				}
+				for _, token := range []string{"UTF-8", "SQLite", "PostgreSQL"} {
+					if !strings.Contains(p.Description, token) {
+						t.Errorf("%s: NamePrefix description = %q, missing %q", label, p.Description, token)
+					}
+				}
+			}
+		}
+		if !sawNamePrefix {
+			t.Errorf("%s: /v1/resource/view missing NamePrefix query param", label)
+		}
+
+		if op.Responses.Value("200") != nil {
+			t.Errorf("%s: /v1/resource/view should document 302 redirect, not 200", label)
+		}
+		resp302 := op.Responses.Value("302")
+		if resp302 == nil || resp302.Value == nil {
+			t.Fatalf("%s: /v1/resource/view missing 302 response", label)
+		}
+		locHeader := resp302.Value.Headers["Location"]
+		if locHeader == nil || locHeader.Value == nil {
+			t.Fatalf("%s: /v1/resource/view 302 response missing Location header", label)
+		}
+		if strings.TrimSpace(locHeader.Value.Description) == "" {
+			t.Errorf("%s: /v1/resource/view 302 Location header has empty description", label)
+		}
+	}
+
+	registry := openapi.NewRegistry()
+	server.RegisterAPIRoutesWithOpenAPI(registry)
+	checkSpec(t, "generated spec", registry.GenerateSpec())
+
+	loader := openapi3.NewLoader()
+	committedPath := filepath.Join("..", "..", "openapi.yaml")
+	committedSpec, err := loader.LoadFromFile(committedPath)
+	if err != nil {
+		t.Fatalf("load %s: %v", committedPath, err)
+	}
+	checkSpec(t, "committed openapi.yaml", committedSpec)
+}
+
 func requires(schema map[string]any, name string) bool {
 	req, _ := schema["required"].([]any)
 	for _, r := range req {
@@ -232,6 +353,48 @@ func TestPutNoteAppGrantsIsDestructiveOnlyWhenItStripsOrDrops(t *testing.T) {
 	} {
 		if got := mcpserver.EffectiveSafety(op, tc.args); got != tc.want {
 			t.Errorf("%v: class %v, want %v", tc.args, got, tc.want)
+		}
+	}
+}
+
+func TestMCP_MetaQueryPatternAllowsMultilineValues(t *testing.T) {
+	c := buildCatalog(t)
+	for _, opID := range []string{"listResources", "viewResource"} {
+		op, ok := c.Get(opID)
+		if !ok {
+			t.Fatalf("%s missing from MCP catalog", opID)
+		}
+		props, _ := op.InputSchema["properties"].(map[string]any)
+		mq, ok := props["MetaQuery"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s input schema lacks MetaQuery: %v", opID, props)
+		}
+		items, ok := mq["items"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s MetaQuery lacks items schema: %v", opID, mq)
+		}
+		pattern, _ := items["pattern"].(string)
+		if pattern != "^[^:]+:" {
+			t.Fatalf("%s MetaQuery items pattern = %q, want %q", opID, pattern, "^[^:]+:")
+		}
+		re := regexp.MustCompile(pattern)
+		for _, valid := range []string{
+			"title:EQ:one\ntwo",
+			"color:red",
+			"title:",
+		} {
+			if !re.MatchString(valid) {
+				t.Errorf("%s pattern %q failed to match valid MetaQuery %q", opID, pattern, valid)
+			}
+		}
+		for _, invalid := range []string{
+			"",
+			"no_colon",
+			":missing_key",
+		} {
+			if re.MatchString(invalid) {
+				t.Errorf("%s pattern %q unexpectedly matched invalid MetaQuery %q", opID, pattern, invalid)
+			}
 		}
 	}
 }

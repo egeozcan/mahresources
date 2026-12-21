@@ -581,7 +581,7 @@ created with a reverse name accounts for two rows.
 | Function | Filter Fields | Result Fields |
 |----------|--------------|---------------|
 | `mah.db.query_notes(filter)` | `name`, `owner_id`, `note_type_id`, `tags`, `groups`, `mrql`, `include_blocks`, `sort_by`, `limit`, `offset` | `id`, `name`, `description`, `meta`, `owner_id`, `note_type_id`, `start_date`, `end_date`, `tags`, `created_at`, `updated_at`; `blocks` when requested (loaded in a batch) |
-| `mah.db.query_resources(filter)` | `name`, `content_type`, `owner_id`, `resource_category_id`, `tags`, `groups`, `sort_by`, `limit`, `offset` | `id`, `name`, `description`, `content_type`, `original_filename`, `hash`, `meta`, `owner_id`, `created_at`, `updated_at` |
+| `mah.db.query_resources(filter)` | `name`, `name_prefix`, `content_type`, `owner_id`, `resource_category_id`, `tags`, `groups`, `sort_by`, `limit`, `offset` | `id`, `name`, `description`, `content_type`, `original_filename`, `hash`, `meta`, `owner_id`, `created_at`, `updated_at` |
 | `mah.db.query_groups(filter)` | `name`, `owner_id`, `category_id`, `tags`, `mrql`, `sort_by`, `limit`, `offset` | `id`, `name`, `description`, `meta`, `owner_id`, `category_id`, `created_at`, `updated_at` |
 
 **Limits**: Default 20, maximum 100. **Offset**: Default 0, maximum 10,000.
@@ -589,6 +589,8 @@ created with a reverse name accounts for two rows.
 Filter field types: `tags` and `groups` accept arrays of numeric IDs. `sort_by` accepts an array of sort strings (e.g., `{"created_at desc", "name"}`).
 
 `name` and `content_type` are substring matches, and `%` and `_` are escaped before the query runs, so a SQL wildcard written into one matches as a literal character: `content_type = "image/%"` finds nothing, while `content_type = "image/"` finds every image.
+
+`name_prefix` (supported by `query_resources` and `count_resources`) restricts results to resources whose `name` starts with the given string using an exact-case prefix match backed by the name prefix index. SQL wildcards (`%` and `_`) are matched as literal characters rather than wildcards: `name_prefix = "/foo/100%_a/"` matches `"/foo/100%_a/file.jpg"` and excludes `"/foo/1000Xa/file.jpg"` as well as `"/FOO/100%_a/file.jpg"`. Indexed prefix-range seeks require UTF-8 encoding on both SQLite and PostgreSQL (UTF-16 SQLite databases and non-UTF-8 PostgreSQL encodings such as `LATIN1`, `WIN1252`, or `SQL_ASCII` fall back to exact non-indexed substring matching; UTF-8 is recommended for large libraries).
 
 `limit` takes effect only when it is positive. `limit = 0` selects the default of 20 rather than lifting the cap, and there is no way to ask for an unbounded result: use the count functions when you need a total.
 
@@ -619,6 +621,7 @@ Return the total number of matching entities as a number, or `nil, error_string`
 
 ```lua
 local total = mah.db.count_resources({ owner_id = 5, content_type = "image/" })
+local in_dir = mah.db.count_resources({ name_prefix = "/photos/2026/" })
 local tagged = mah.db.count_notes({ tags = {1} })
 ```
 
