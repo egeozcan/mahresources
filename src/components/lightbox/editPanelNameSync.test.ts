@@ -151,4 +151,89 @@ describe('editPanel updateName synchronization', () => {
       window.removeEventListener('inline-edit:saved', onSaved);
     }
   });
+
+  it.each([
+    ['CR', '/photos/line1\rline2.jpg'],
+    ['LF', '/photos/line1\nline2.jpg'],
+    ['CRLF', '/photos/line1\r\nline2.jpg'],
+  ])('does not persist stripped name on untouched focus+blur or Escape for %s name, and saves real edits', async (_label, storedName) => {
+    const fetchSpy = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const { store, details } = makeStore(19, storedName);
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.id = 'lightbox-edit-name';
+
+    // Mirror real-browser single-line <input type="text"> stripping of CR/LF.
+    const nativeValueDesc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!;
+    Object.defineProperty(input, 'value', {
+      configurable: true,
+      get() {
+        return nativeValueDesc.get!.call(this);
+      },
+      set(v: string) {
+        nativeValueDesc.set!.call(this, String(v).replace(/[\r\n]/g, ''));
+      },
+    });
+
+    input.value = store.displayDetails()?.Name || '';
+    const stripped = storedName.replace(/[\r\n]/g, '');
+    expect(input.value).toBe(stripped);
+
+    // Wire handlers matching templates/partials/lightbox.tpl.
+    input.addEventListener('focus', () => store.beginNameEdit(input.value));
+    input.addEventListener('blur', () => { void store.updateName(input.value); });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        store.cancelNameEdit(input);
+      }
+    });
+    document.body.appendChild(input);
+
+    const received: CustomEvent[] = [];
+    const onSaved = (ev: Event) => { received.push(ev as CustomEvent); };
+    window.addEventListener('inline-edit:saved', onSaved);
+
+    try {
+      // 1. Focus + blur without editing -> ZERO fetch calls.
+      input.focus();
+      input.blur();
+      await Promise.resolve();
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(received).toHaveLength(0);
+      expect(details.Name).toBe(storedName);
+
+      // 2. Focus + type + Escape -> ZERO fetch calls, input restored, stored name untouched.
+      input.focus();
+      input.value = '/photos/typed-draft.jpg';
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await Promise.resolve();
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(received).toHaveLength(0);
+      expect(input.value).toBe(stripped);
+      expect(details.Name).toBe(storedName);
+
+      // 3. Focus + edit to a new name + blur -> POSTs /v1/resource/editName and dispatches inline-edit:saved.
+      input.focus();
+      input.value = '/photos/renamed.jpg';
+      input.blur();
+      await vi.waitFor(() => expect(received).toHaveLength(1));
+
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(fetchSpy).toHaveBeenCalledWith('/v1/resource/editName?id=19', expect.objectContaining({ method: 'POST' }));
+      expect(details.Name).toBe('/photos/renamed.jpg');
+      expect(received[0].detail).toEqual({
+        entityType: 'resource',
+        entityId: '19',
+        field: 'name',
+        value: '/photos/renamed.jpg',
+        previous: storedName,
+        source: 'lightbox',
+      });
+    } finally {
+      window.removeEventListener('inline-edit:saved', onSaved);
+    }
+  });
 });

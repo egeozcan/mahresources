@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode"
@@ -15,12 +16,36 @@ import (
 )
 
 // ErrConflictingQueryParam is returned when a request supplies conflicting
-// values for the same query parameter (including case-variant or Unicode
-// case-fold spellings like NamePrefix=/foo/&namePrefix=/bar/, Tags=1&tags=2,
-// SeriesId=1&ſeriesId=2, or MetaQuery.0.Key=a&metaquery.0.key=b that
-// gorilla/schema would otherwise decode nondeterministically due to Go map
+// values for the same query parameter (including case-variant, Unicode
+// case-fold, or numeric index-segment spellings like
+// NamePrefix=/foo/&namePrefix=/bar/, Tags=1&tags=2, SeriesId=1&ſeriesId=2,
+// MetaQuery.0.Key=a&metaquery.0.key=b, or MetaQuery.0.Key=a&MetaQuery.00.Key=b
+// that gorilla/schema would otherwise decode nondeterministically due to Go map
 // iteration order).
 var ErrConflictingQueryParam = errors.New("conflicting duplicate query parameter")
+
+// canonicalPathKey canonicalizes a dotted query parameter key so that any two
+// keys gorilla/schema resolves to the same struct field or slice element map to
+// the same string. Segment 0 (the top-level field name) is folded with
+// CanonicalFoldKey; subsequent segments are parsed as decimal integers when
+// possible (matching gorilla/schema's strconv.ParseInt(seg, 10, 0) slice-index
+// parsing, so "0", "00", "+0", and "-0" all canonicalize to "0", and "01"
+// canonicalizes to "1") and otherwise folded with CanonicalFoldKey.
+func canonicalPathKey(s string) string {
+	if !strings.Contains(s, ".") {
+		return CanonicalFoldKey(s)
+	}
+	parts := strings.Split(s, ".")
+	parts[0] = CanonicalFoldKey(parts[0])
+	for i := 1; i < len(parts); i++ {
+		if n, err := strconv.ParseInt(parts[i], 10, 0); err == nil {
+			parts[i] = strconv.FormatInt(n, 10)
+		} else {
+			parts[i] = CanonicalFoldKey(parts[i])
+		}
+	}
+	return strings.Join(parts, ".")
+}
 
 // CanonicalFoldKey maps s to a canonical string such that
 // CanonicalFoldKey(a) == CanonicalFoldKey(b) if and only if
@@ -134,21 +159,22 @@ func collectScalarFields(t reflect.Type, out map[string]scalarFieldInfo, seen ma
 // values for the same query parameter.
 //
 // gorilla/schema matches keys using Unicode simple case-folding
-// (strings.EqualFold) while iterating Go's url.Values map in random order, so
-// differently-spelled colliding keys (including scalars like
-// NamePrefix=/foo/&namePrefix=/bar/, Unicode fold equivalents like
-// SeriesId=1&ſeriesId=2, slices like Tags=1&tags=2 or SortBy=a&sortby=b, and
-// nested/indexed paths like MetaQuery.0.Key=a&metaquery.0.key=b) would
-// otherwise decode nondeterministically across calls.
+// (strings.EqualFold) and parses dotted slice indices with strconv.ParseInt
+// while iterating Go's url.Values map in random order, so differently-spelled
+// colliding keys (including scalars like NamePrefix=/foo/&namePrefix=/bar/,
+// Unicode fold equivalents like SeriesId=1&ſeriesId=2, slices like
+// Tags=1&tags=2 or SortBy=a&sortby=b, and nested/indexed paths like
+// MetaQuery.0.Key=a&metaquery.0.key=b or MetaQuery.0.Key=a&MetaQuery.00.Key=b)
+// would otherwise decode nondeterministically across calls.
 //
 // Rules:
 //  1. Across ALL keys in values (scalars, slices, nested/indexed paths), if
-//     two or more distinct keys share the same CanonicalFoldKey and do not
+//     two or more distinct keys share the same canonicalPathKey and do not
 //     carry identical value slices, the request is rejected. Identical value
 //     slices under colliding spellings (e.g., NamePrefix=/foo/&namePrefix=/foo/,
-//     Tags=1&tags=1) are deterministic and allowed, and repeated values under
-//     ONE spelling (e.g., Tags=1&Tags=2, SortBy=created_at desc&SortBy=id desc)
-//     work normally.
+//     Tags=1&tags=1, MetaQuery.0.Key=a&MetaQuery.00.Key=a) are deterministic
+//     and allowed, and repeated values under ONE spelling (e.g., Tags=1&Tags=2,
+//     SortBy=created_at desc&SortBy=id desc) work normally.
 //  2. For any non-boolean scalar field on dst's struct type (matched via
 //     CanonicalFoldKey), repeated conflicting values under the same key (e.g.,
 //     NamePrefix=/foo/&NamePrefix=/bar/) are rejected. Same-key repeated values
@@ -160,10 +186,11 @@ func RejectConflictingQueryParams(dst any, values url.Values) error {
 	}
 
 	// Pass 1: Reject distinct colliding parameter spellings (under Unicode
-	// simple case-folding) whose value slices differ.
+	// simple case-folding and gorilla/schema numeric index parsing) whose value
+	// slices differ.
 	foldedKeys := make(map[string][]string, len(values))
 	for k := range values {
-		fold := CanonicalFoldKey(k)
+		fold := canonicalPathKey(k)
 		foldedKeys[fold] = append(foldedKeys[fold], k)
 	}
 

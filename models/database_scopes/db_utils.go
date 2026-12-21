@@ -207,9 +207,10 @@ func underlyingSQLDB(db *gorm.DB) *sql.DB {
 //
 // On UTF-16LE / UTF-16BE SQLite databases, COLLATE BINARY compares UTF-16
 // bytes, so UTF-8 range bounds produce false positives and missed matches.
-// Returns true when db is a SQLite handle without an inspectable connection
-// (for example, a synthetic DryRun session) because standard SQLite defaults to
-// UTF-8.
+// Returns true only for an explicit DryRun SQLite session when no live
+// connection is available to probe; on a live connection, any PRAGMA encoding
+// failure fails closed (returns false without caching) so queries fall back to
+// the encoding-independent substr(...) COLLATE BINARY = ? predicate.
 func SQLiteSupportsBinaryUTF8Prefix(db *gorm.DB) bool {
 	if db == nil || db.Config == nil || db.Config.Dialector == nil || db.Config.Dialector.Name() != "sqlite" {
 		return false
@@ -231,7 +232,7 @@ func SQLiteSupportsBinaryUTF8Prefix(db *gorm.DB) bool {
 		pool = sqlDB
 	}
 	if pool == nil {
-		return true
+		return db.DryRun
 	}
 	ctx := context.Background()
 	if db.Statement != nil && db.Statement.Context != nil {
@@ -239,7 +240,7 @@ func SQLiteSupportsBinaryUTF8Prefix(db *gorm.DB) bool {
 	}
 	var enc string
 	if err := pool.QueryRowContext(ctx, "PRAGMA encoding").Scan(&enc); err != nil {
-		return true
+		return db.DryRun
 	}
 	isUTF8 := strings.EqualFold(strings.TrimSpace(enc), "UTF-8")
 	if sqlDB != nil {

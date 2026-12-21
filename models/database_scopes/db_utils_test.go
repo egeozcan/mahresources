@@ -1,6 +1,7 @@
 package database_scopes
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -408,4 +409,83 @@ func TestApplyPrefixFilter_SQLiteUTF16Databases(t *testing.T) {
 	if !SQLiteSupportsBinaryUTF8Prefix(utf8DB) {
 		t.Fatal("standard UTF-8 SQLite database reported SQLiteSupportsBinaryUTF8Prefix = false, want true")
 	}
+}
+
+// R6-5: When PRAGMA encoding fails on a live SQLite connection (closed DB or
+// transient error such as a canceled context), SQLiteSupportsBinaryUTF8Prefix
+// must fail closed (return false) without poisoning sqliteUTF8Cache, while
+// explicit DryRun SQL inspection sessions without a live connection still
+// return true.
+func TestSQLiteSupportsBinaryUTF8Prefix_FailsClosedOnProbeError(t *testing.T) {
+	t.Run("closed_db_fails_closed_without_caching", func(t *testing.T) {
+		dsn := fmt.Sprintf("file:utf8_probe_closed_%d?mode=memory&cache=private", time.Now().UnixNano())
+		db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+		if err != nil {
+			t.Fatalf("open sqlite: %v", err)
+		}
+		sqlDB, err := db.DB()
+		if err != nil {
+			t.Fatalf("db.DB: %v", err)
+		}
+		if err := sqlDB.Close(); err != nil {
+			t.Fatalf("close sqlDB: %v", err)
+		}
+		if SQLiteSupportsBinaryUTF8Prefix(db) {
+			t.Fatal("SQLiteSupportsBinaryUTF8Prefix on closed DB = true, want false (fail closed)")
+		}
+		if _, cached := sqliteUTF8Cache.Load(sqlDB); cached {
+			t.Fatal("PRAGMA encoding failure on closed DB was cached; expected cache to stay empty")
+		}
+	})
+
+	t.Run("canceled_context_fails_closed_without_poisoning_cache", func(t *testing.T) {
+		dsn := fmt.Sprintf("file:utf8_probe_canceled_%d?mode=memory&cache=private", time.Now().UnixNano())
+		db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+		if err != nil {
+			t.Fatalf("open sqlite: %v", err)
+		}
+		sqlDB, err := db.DB()
+		if err != nil {
+			t.Fatalf("db.DB: %v", err)
+		}
+		t.Cleanup(func() { _ = sqlDB.Close() })
+
+		canceledCtx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		if SQLiteSupportsBinaryUTF8Prefix(db.WithContext(canceledCtx)) {
+			t.Fatal("SQLiteSupportsBinaryUTF8Prefix with canceled context = true, want false (fail closed)")
+		}
+		if _, cached := sqliteUTF8Cache.Load(sqlDB); cached {
+			t.Fatal("transient PRAGMA encoding failure poisoned sqliteUTF8Cache")
+		}
+
+		// Subsequent call with a healthy context succeeds and caches true.
+		if !SQLiteSupportsBinaryUTF8Prefix(db) {
+			t.Fatal("SQLiteSupportsBinaryUTF8Prefix with healthy context = false, want true")
+		}
+		v, cached := sqliteUTF8Cache.Load(sqlDB)
+		if !cached || v != true {
+			t.Fatalf("sqliteUTF8Cache after healthy probe = (%v, %v), want (true, true)", v, cached)
+		}
+	})
+
+	t.Run("explicit_dry_run_returns_true", func(t *testing.T) {
+		dsn := fmt.Sprintf("file:utf8_probe_dryrun_%d?mode=memory&cache=private", time.Now().UnixNano())
+		db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+		if err != nil {
+			t.Fatalf("open sqlite: %v", err)
+		}
+		sqlDB, err := db.DB()
+		if err != nil {
+			t.Fatalf("db.DB: %v", err)
+		}
+		if err := sqlDB.Close(); err != nil {
+			t.Fatalf("close sqlDB: %v", err)
+		}
+		dryDB := db.Session(&gorm.Session{DryRun: true})
+		if !SQLiteSupportsBinaryUTF8Prefix(dryDB) {
+			t.Fatal("SQLiteSupportsBinaryUTF8Prefix on explicit DryRun session = false, want true")
+		}
+	})
 }

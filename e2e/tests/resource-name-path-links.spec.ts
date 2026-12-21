@@ -744,6 +744,28 @@ test.describe('Clickable path segments on path-like resource names', () => {
     await previewLink.click();
     await expect(page.locator('[role="dialog"]').first()).toHaveAttribute('aria-label', path3);
 
+    // R6-10: Pressing Escape in the lightbox name editor on a CRLF resource must NOT persist a stripped name.
+    await page.goto(`/resource?id=${crlfNameId}`);
+    await page.waitForLoadState('load');
+    const crlfExpected = `${prefixRoot}/ws/keep-crlf.jpg\r\n`;
+    const postsBeforeLightboxEscape = editNamePosts;
+    await page.getByTestId('resource-main-preview').click();
+    await expect(page.locator('[role="dialog"]').first()).toBeVisible();
+    await page.keyboard.press('e');
+    const lbCrlfInput = page.locator('#lightbox-edit-name');
+    await expect(lbCrlfInput).toBeVisible();
+    await lbCrlfInput.focus();
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+    expect(editNamePosts).toBe(postsBeforeLightboxEscape);
+    expect((await apiClient.getResource(crlfNameId)).Name).toBe(crlfExpected);
+
+    // Return to `created` to test reverse lightbox -> detail live sync (R4-4).
+    await page.goto(`/resource?id=${created.ID}`);
+    await page.waitForLoadState('load');
+    await previewLink.click();
+    await expect(page.locator('[role="dialog"]').first()).toHaveAttribute('aria-label', path3);
+
     // R4-4: Reverse direction — rename inside lightbox edit panel, close lightbox, and verify detail heading,
     // metadata path links, and Copy Name all reflect the new path without reloading.
     await page.keyboard.press('e');

@@ -8538,7 +8538,7 @@ html.no-field-sizing .block-field {
 }
 
 .resource-name-path-sep {
-    opacity: 0.55;
+    color: #57534e;
     padding-inline: 0.03em;
 }
 
@@ -8645,7 +8645,7 @@ html.no-field-sizing .block-field {
 }
 
 .simple .card-title .resource-name-path-sep {
-    opacity: 0.75;
+    color: #d6d3d1;
 }
 
 .simple .card-title .resource-name-path-leaf-link {
@@ -8899,6 +8899,11 @@ html.no-field-sizing .block-field {
 
     .resource-name-path-leaf-link {
         color: LinkText;
+    }
+
+    .resource-name-path-sep,
+    .simple .card-title .resource-name-path-sep {
+        color: CanvasText;
     }
 
     .resource-name-path-expand {

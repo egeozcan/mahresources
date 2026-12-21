@@ -1110,10 +1110,10 @@ describe('MRQL editor handoff and NamePrefix handling', () => {
         expect(urlStr).toBe('/resources?NamePrefix=%2Ffoo%2F');
     });
 
-    test('submit removes case-variant synchronized fields, PAGE, Untagged, and MetaQuery parameters', () => {
+    test('submit removes exact-case synchronized fields and case-variant MRQL, NamePrefix, and PAGE parameters', () => {
         const assign = vi.fn();
         window.location.pathname = '/resources';
-        window.location.search = '?name=old&NamePrefix=%2Ffoo%2F&PAGE=2&untagged=1&metaquery.0=k%3AEQ%3A%22v%22&METAQUERY=x%3AEQ%3A1&MrQl=stale';
+        window.location.search = '?Name=old&nameprefix=%2Ffoo%2F&PAGE=2&Untagged=1&MetaQuery.0=k%3AEQ%3A%22v%22&MetaQuery=x%3AEQ%3A1&MrQl=stale';
         window.location.assign = assign;
 
         const bar = mrqlBar({ entity: 'resource', value: 'width >= 800', namePrefix: '/foo/' });
@@ -1124,6 +1124,24 @@ describe('MRQL editor handoff and NamePrefix handling', () => {
         expect([...target.searchParams.keys()]).toEqual(['NamePrefix', 'mrql']);
         expect(target.searchParams.get('NamePrefix')).toBe('/foo/');
         expect(target.searchParams.get('mrql')).toBe('width >= 800');
+    });
+
+    test('submit preserves unrecognized uppercase filter params like NAME alongside NamePrefix', () => {
+        const assign = vi.fn();
+        window.location.pathname = '/resources';
+        window.location.search = '?NamePrefix=%2Ffoo%2F&NAME=a.jpg&PAGE=4&MRQL=old';
+        window.location.assign = assign;
+
+        const bar = mrqlBar({ entity: 'resource', value: '', namePrefix: '/foo/' });
+        bar.submit();
+
+        expect(assign).toHaveBeenCalledOnce();
+        const target = new URL(assign.mock.calls[0][0], 'http://localhost');
+        expect(target.searchParams.get('NAME')).toBe('a.jpg');
+        expect(target.searchParams.get('NamePrefix')).toBe('/foo/');
+        expect(target.searchParams.has('PAGE')).toBe(false);
+        expect(target.searchParams.has('MRQL')).toBe(false);
+        expect(target.searchParams.has('mrql')).toBe(false);
     });
 
     test('sidebar GET form submit deduplicates case-variant NamePrefix and MRQL keys when preserving raw NamePrefix', () => {

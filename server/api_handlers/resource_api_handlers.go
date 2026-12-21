@@ -48,11 +48,6 @@ func GetResourcesHandler(ctx contracts.ResourceReader) func(writer http.Response
 			return
 		}
 
-		if err := validateResourceSortBy(query.SortBy); err != nil {
-			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
-			return
-		}
-
 		perPage := int64(constants.MaxResultsPerPage)
 		if query.MaxResults > 0 {
 			perPage = int64(query.MaxResults)

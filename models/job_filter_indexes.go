@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"regexp"
 	"strings"
 	"time"
 
 	"mahresources/constants"
 
+	sqlite3 "github.com/mattn/go-sqlite3"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -260,6 +262,29 @@ type sqliteIndexKeyInfo struct {
 	Coll string
 }
 
+// asciiEqualFold reports whether a and b are equal under SQLite's ASCII-only
+// case folding ('A'..'Z' <-> 'a'..'z'). Unlike strings.EqualFold, it does not
+// fold non-ASCII Unicode characters such as U+017F ('ſ') to 's', which SQLite
+// treats as distinct identifiers.
+func asciiEqualFold(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		ca, cb := a[i], b[i]
+		if ca >= 'A' && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if cb >= 'A' && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			return false
+		}
+	}
+	return true
+}
+
 func sqliteIndexKeysMatch(index plannedIndex, actual []sqliteIndexKeyInfo) bool {
 	planned, ok := index.parsedKeys()
 	if !ok || len(actual) != len(planned) {
@@ -267,82 +292,166 @@ func sqliteIndexKeysMatch(index plannedIndex, actual []sqliteIndexKeyInfo) bool 
 	}
 	for i, want := range planned {
 		got := actual[i]
-		if !strings.EqualFold(got.Name, want.column) {
+		if !asciiEqualFold(got.Name, want.column) {
 			return false
 		}
 		if got.Desc != 0 {
 			return false
 		}
-		if want.collation != "" && !strings.EqualFold(got.Coll, want.collation) {
+		if want.collation != "" && !asciiEqualFold(got.Coll, want.collation) {
 			return false
 		}
 	}
 	return true
 }
 
-// ensureSQLitePlannedIndex inspects and, if needed, rebuilds one SQLite index
-// inside a writer transaction so a failed CREATE rolls back the DROP and
-// concurrent connections serialize cleanly.
+type sqliteIndexStatus int
+
+const (
+	sqliteIndexHealthy sqliteIndexStatus = iota
+	sqliteIndexMissing
+	sqliteIndexNeedsRepair
+)
+
+var (
+	sqliteIndexRepairMaxWait    = 30 * time.Second
+	sqliteIndexRepairMinBackoff = 50 * time.Millisecond
+	sqliteIndexRepairMaxBackoff = 500 * time.Millisecond
+)
+
+func isSQLiteBusyError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var sqliteErr sqlite3.Error
+	if errors.As(err, &sqliteErr) {
+		if sqliteErr.Code == sqlite3.ErrBusy || sqliteErr.Code == sqlite3.ErrLocked {
+			return true
+		}
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "database is locked") ||
+		strings.Contains(msg, "database table is locked") ||
+		strings.Contains(msg, "sqlite_busy") ||
+		strings.Contains(msg, "sqlite_locked")
+}
+
+// inspectSQLitePlannedIndex checks whether index already exists with the
+// planned shape on index.table. It returns a conflict error if an index with
+// the same name belongs to another table or enforces uniqueness (UNIQUE / PK).
+func inspectSQLitePlannedIndex(tx *gorm.DB, index plannedIndex) (sqliteIndexStatus, error) {
+	var table []string
+	if err := tx.Raw("SELECT tbl_name FROM sqlite_master WHERE type = 'index' AND name = ? COLLATE NOCASE", index.name).Scan(&table).Error; err != nil {
+		return sqliteIndexMissing, fmt.Errorf("inspect %s: %w", index.name, err)
+	}
+	if len(table) == 0 {
+		return sqliteIndexMissing, nil
+	}
+	if !asciiEqualFold(table[0], index.table) {
+		return sqliteIndexNeedsRepair, fmt.Errorf("index %s already exists on table %s (expected %s); refusing to drop", index.name, table[0], index.table)
+	}
+	var listInfo []struct {
+		Unique  int    `gorm:"column:unique"`
+		Partial int    `gorm:"column:partial"`
+		Origin  string `gorm:"column:origin"`
+	}
+	if err := tx.Raw(`SELECT "unique" AS "unique", partial, origin FROM pragma_index_list(?) WHERE name = ? COLLATE NOCASE`, table[0], index.name).Scan(&listInfo).Error; err != nil {
+		return sqliteIndexNeedsRepair, fmt.Errorf("inspect %s: %w", index.name, err)
+	}
+	if len(listInfo) != 1 {
+		return sqliteIndexNeedsRepair, fmt.Errorf("inspect %s: expected 1 pragma_index_list row on %s, got %d", index.name, table[0], len(listInfo))
+	}
+	if listInfo[0].Unique != 0 || listInfo[0].Origin == "u" || listInfo[0].Origin == "pk" {
+		return sqliteIndexNeedsRepair, fmt.Errorf("index %s on %s is unique; refusing to replace with non-unique index", index.name, index.table)
+	}
+	isPlain := listInfo[0].Partial == 0
+	if index.isExpression() {
+		var sqls []string
+		if err := tx.Raw("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ? COLLATE NOCASE", index.name).Scan(&sqls).Error; err != nil {
+			return sqliteIndexNeedsRepair, fmt.Errorf("inspect %s: %w", index.name, err)
+		}
+		if isPlain && len(sqls) == 1 && index.definitionMatches(sqls[0]) {
+			return sqliteIndexHealthy, nil
+		}
+	} else {
+		// Inspect key columns, sort direction, and collations via
+		// pragma_index_xinfo (key = 1 excludes the implicit rowid column).
+		var xinfo []sqliteIndexKeyInfo
+		if err := tx.Raw(`SELECT COALESCE(name, '') AS name, "desc" AS "desc", coll FROM pragma_index_xinfo(?) WHERE key = 1 ORDER BY seqno`, index.name).Scan(&xinfo).Error; err != nil {
+			return sqliteIndexNeedsRepair, fmt.Errorf("inspect %s: %w", index.name, err)
+		}
+		if isPlain && sqliteIndexKeysMatch(index, xinfo) {
+			return sqliteIndexHealthy, nil
+		}
+	}
+	return sqliteIndexNeedsRepair, nil
+}
+
+// ensureSQLitePlannedIndex inspects and, if needed, rebuilds one SQLite index.
 //
-// It refuses to drop an existing index that belongs to a different table or
-// enforces uniqueness (UNIQUE / PRIMARY KEY), returning a clear conflict error
-// instead of destroying an operator-managed constraint or unrelated index.
+// It first inspects inside a read-only transaction so healthy indexes (and
+// permanent conflicts) never acquire the writer lock at startup. Only when
+// creation or repair is needed does it open a writer transaction (with bounded
+// retry/backoff on transient SQLite busy/lock contention) and re-inspect before
+// dropping/creating so a failed CREATE rolls back the DROP and concurrent
+// connections serialize cleanly.
 func ensureSQLitePlannedIndex(db *gorm.DB, index plannedIndex) error {
-	return db.Transaction(func(tx *gorm.DB) error {
-		var table []string
-		if err := tx.Raw("SELECT tbl_name FROM sqlite_master WHERE type = 'index' AND name = ? COLLATE NOCASE", index.name).Scan(&table).Error; err != nil {
-			return fmt.Errorf("inspect %s: %w", index.name, err)
-		}
-		if len(table) > 0 {
-			if !strings.EqualFold(table[0], index.table) {
-				return fmt.Errorf("index %s already exists on table %s (expected %s); refusing to drop", index.name, table[0], index.table)
-			}
-			var listInfo []struct {
-				Unique  int    `gorm:"column:unique"`
-				Partial int    `gorm:"column:partial"`
-				Origin  string `gorm:"column:origin"`
-			}
-			if err := tx.Raw(`SELECT "unique" AS "unique", partial, origin FROM pragma_index_list(?) WHERE name = ? COLLATE NOCASE`, table[0], index.name).Scan(&listInfo).Error; err != nil {
-				return fmt.Errorf("inspect %s: %w", index.name, err)
-			}
-			if len(listInfo) != 1 {
-				return fmt.Errorf("inspect %s: expected 1 pragma_index_list row on %s, got %d", index.name, table[0], len(listInfo))
-			}
-			if listInfo[0].Unique != 0 || listInfo[0].Origin == "u" || listInfo[0].Origin == "pk" {
-				return fmt.Errorf("index %s on %s is unique; refusing to replace with non-unique index", index.name, index.table)
-			}
-			isPlain := listInfo[0].Partial == 0
-			if index.isExpression() {
-				var sqls []string
-				if err := tx.Raw("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ? COLLATE NOCASE", index.name).Scan(&sqls).Error; err != nil {
-					return fmt.Errorf("inspect %s: %w", index.name, err)
-				}
-				if isPlain && len(sqls) == 1 && index.definitionMatches(sqls[0]) {
-					return nil
-				}
-			} else {
-				// Inspect key columns, sort direction, and collations via
-				// pragma_index_xinfo (key = 1 excludes the implicit rowid column).
-				var xinfo []sqliteIndexKeyInfo
-				if err := tx.Raw(`SELECT COALESCE(name, '') AS name, "desc" AS "desc", coll FROM pragma_index_xinfo(?) WHERE key = 1 ORDER BY seqno`, index.name).Scan(&xinfo).Error; err != nil {
-					return fmt.Errorf("inspect %s: %w", index.name, err)
-				}
-				if isPlain && sqliteIndexKeysMatch(index, xinfo) {
-					return nil
-				}
-			}
-			// Existing non-unique index on index.table with mismatched columns,
-			// collation, sort direction, or partial WHERE: drop and rebuild.
-			if err := tx.Exec("DROP INDEX IF EXISTS " + index.name).Error; err != nil {
-				return fmt.Errorf("drop %s: %w", index.name, err)
-			}
-		}
-		statement := fmt.Sprintf("CREATE INDEX %s ON %s (%s)", index.name, index.table, index.columns)
-		if err := tx.Exec(statement).Error; err != nil {
-			return fmt.Errorf("create %s: %w", index.name, err)
-		}
+	var status sqliteIndexStatus
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		var err error
+		status, err = inspectSQLitePlannedIndex(tx, index)
+		return err
+	}, ReadOnlyTxOptions(db)...); err != nil {
+		return err
+	}
+	if status == sqliteIndexHealthy {
 		return nil
-	})
+	}
+
+	deadline := time.Now().Add(sqliteIndexRepairMaxWait)
+	backoff := sqliteIndexRepairMinBackoff
+	for {
+		err := db.Transaction(func(tx *gorm.DB) error {
+			// Re-inspect inside the writer transaction: a concurrent startup
+			// may have already created or repaired the index while we waited.
+			curStatus, err := inspectSQLitePlannedIndex(tx, index)
+			if err != nil {
+				return err
+			}
+			if curStatus == sqliteIndexHealthy {
+				return nil
+			}
+			if curStatus == sqliteIndexNeedsRepair {
+				if err := tx.Exec("DROP INDEX IF EXISTS " + index.name).Error; err != nil {
+					return fmt.Errorf("drop %s: %w", index.name, err)
+				}
+			}
+			statement := fmt.Sprintf("CREATE INDEX %s ON %s (%s)", index.name, index.table, index.columns)
+			if err := tx.Exec(statement).Error; err != nil {
+				return fmt.Errorf("create %s: %w", index.name, err)
+			}
+			return nil
+		})
+		if err == nil || !isSQLiteBusyError(err) {
+			return err
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return err
+		}
+		sleep := backoff
+		if jitterRange := backoff / 4; jitterRange > 0 {
+			sleep += time.Duration(rand.Int64N(int64(jitterRange)))
+		}
+		if sleep > remaining {
+			sleep = remaining
+		}
+		time.Sleep(sleep)
+		backoff *= 2
+		if backoff > sqliteIndexRepairMaxBackoff {
+			backoff = sqliteIndexRepairMaxBackoff
+		}
+	}
 }
 
 // pollAdvisoryLock takes a session advisory lock by polling pg_try_advisory_lock
@@ -762,6 +871,7 @@ func postgresEquivalentIndexExists(conn *gorm.DB, index plannedIndex) (bool, err
 
 func ensurePostgresPlannedIndex(conn *gorm.DB, index plannedIndex) error {
 	var found []struct {
+		RelKind    string
 		Valid      bool
 		Unique     bool
 		Partial    bool
@@ -778,13 +888,17 @@ func ensurePostgresPlannedIndex(conn *gorm.DB, index plannedIndex) error {
 	// ahead of the one holding the tables. For the same reason a repair drops
 	// it by its schema-qualified name: unqualified, the DROP would resolve
 	// through search_path to a same-named index in another schema.
-	if err := conn.Raw(`SELECT i.indisvalid AS valid,
-		i.indisunique AS unique,
+	// LEFT JOIN pg_index so a non-index relation (table, sequence, view, etc.)
+	// occupying the same name in the schema is surfaced as a conflict instead
+	// of letting CREATE INDEX CONCURRENTLY IF NOT EXISTS silently skip it.
+	if err := conn.Raw(`SELECT c.relkind::text AS rel_kind,
+		COALESCE(i.indisvalid, false) AS valid,
+		COALESCE(i.indisunique, false) AS unique,
 		(i.indpred IS NOT NULL) AS partial,
-		(i.indnatts <> i.indnkeyatts) AS has_include,
-		(i.indrelid = t.oid) AS on_table,
+		COALESCE(i.indnatts <> i.indnkeyatts, false) AS has_include,
+		COALESCE(i.indrelid = t.oid, false) AS on_table,
 		COALESCE(rel.relname, '') AS table_name,
-		pg_get_indexdef(i.indexrelid) AS def,
+		COALESCE(pg_get_indexdef(i.indexrelid), '') AS def,
 		format('%I.%I', n.nspname, c.relname) AS qualified,
 		COALESCE((
 			SELECT json_agg(CASE WHEN col.oid IS NULL THEN '' ELSE cn.nspname || '.' || col.collname END ORDER BY k.ord)::text
@@ -801,13 +915,16 @@ func ensurePostgresPlannedIndex(conn *gorm.DB, index plannedIndex) error {
 		), '[]') AS key_columns
 		FROM pg_class c
 		JOIN pg_namespace n ON n.oid = c.relnamespace
-		JOIN pg_index i ON i.indexrelid = c.oid
-		JOIN pg_class rel ON rel.oid = i.indrelid
+		LEFT JOIN pg_index i ON i.indexrelid = c.oid
+		LEFT JOIN pg_class rel ON rel.oid = i.indrelid
 		JOIN pg_class t ON t.oid = ?::regclass
 		WHERE c.relname = ? AND c.relnamespace = t.relnamespace`, index.table, index.name).Scan(&found).Error; err != nil {
 		return fmt.Errorf("inspect %s: %w", index.name, err)
 	}
 	if len(found) == 1 {
+		if found[0].RelKind != "i" && found[0].RelKind != "I" {
+			return fmt.Errorf("relation %s already exists in schema as relkind %q; refusing to skip index %s", found[0].Qualified, found[0].RelKind, index.name)
+		}
 		if !found[0].OnTable {
 			return fmt.Errorf("index %s already exists on table %s (expected %s); refusing to drop", index.name, found[0].TableName, index.table)
 		}

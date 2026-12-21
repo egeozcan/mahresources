@@ -240,6 +240,23 @@
       ]
     },
     {
+      "name": "unicode braille pattern blank directory segment",
+      "input": "/foo/\u2800/file.jpg",
+      "links": [
+        { "text": "foo", "prefix": "/foo/" },
+        { "text": "\u2800", "prefix": "/foo/\u2800/" }
+      ]
+    },
+    {
+      "name": "unicode braille pattern blank directory and leaf",
+      "input": "/foo/\u2800/bar/\u2800",
+      "links": [
+        { "text": "foo", "prefix": "/foo/" },
+        { "text": "\u2800", "prefix": "/foo/\u2800/" },
+        { "text": "bar", "prefix": "/foo/\u2800/bar/" }
+      ]
+    },
+    {
       "name": "emoji directory segment with variation selector stays visible",
       "input": "/emoji/\u2764\ufe0f/pic.jpg",
       "links": [

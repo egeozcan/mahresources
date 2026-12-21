@@ -1,10 +1,12 @@
 package models
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -828,5 +830,191 @@ func TestPostgresEquivalentIndexMatches(t *testing.T) {
 				t.Fatalf("postgresEquivalentIndexMatches = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// R6-1: On SQLite, healthy indexes must be verified via a read-only transaction
+// without ever acquiring the writer lock, while missing/malformed indexes must
+// retry transient SQLite busy/lock contention with bounded backoff.
+func TestSQLiteHealthyIndexesSkipWriterLockAndRepairRetriesContention(t *testing.T) {
+	registerSQLiteDriver()
+
+	openBusyConn := func(dbPath string) *gorm.DB {
+		t.Helper()
+		db, err := gorm.Open(sqlite.Dialector{
+			DriverName: SQLiteDriverName,
+			DSN:        dbPath,
+		}, &gorm.Config{Logger: logger.Discard})
+		if err != nil {
+			t.Fatalf("open sqlite: %v", err)
+		}
+		sqlDB, err := db.DB()
+		if err != nil {
+			t.Fatalf("db.DB: %v", err)
+		}
+		sqlDB.SetMaxOpenConns(1)
+		t.Cleanup(func() { _ = sqlDB.Close() })
+		if err := db.Exec("PRAGMA busy_timeout = 100").Error; err != nil {
+			t.Fatalf("set busy_timeout: %v", err)
+		}
+		return db
+	}
+
+	t.Run("healthy_indexes_succeed_while_writer_lock_held", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "healthy_lock_test.db")
+		conn1 := openBusyConn(dbPath)
+		conn2 := openBusyConn(dbPath)
+
+		if err := conn1.Exec("CREATE TABLE resources (id integer primary key, name text, owner_id integer, resource_category_id integer, created_at datetime)").Error; err != nil {
+			t.Fatalf("create table: %v", err)
+		}
+		if err := EnsureResourceListIndexes(conn1); err != nil {
+			t.Fatalf("initial EnsureResourceListIndexes: %v", err)
+		}
+
+		// Hold a BEGIN IMMEDIATE writer lock on conn2 for the entire duration
+		// of EnsureResourceListIndexes on conn1 (far longer than conn1's 100ms
+		// busy_timeout). If conn1 attempted a writer transaction, it would block
+		// for 100ms and fail with "database is locked".
+		sqlDB2, err := conn2.DB()
+		if err != nil {
+			t.Fatalf("conn2.DB: %v", err)
+		}
+		tx2, err := sqlDB2.BeginTx(context.Background(), nil)
+		if err != nil {
+			t.Fatalf("conn2 BEGIN IMMEDIATE: %v", err)
+		}
+		released := false
+		defer func() {
+			if !released {
+				_ = tx2.Rollback()
+			}
+		}()
+
+		start := time.Now()
+		if err := EnsureResourceListIndexes(conn1); err != nil {
+			t.Fatalf("EnsureResourceListIndexes failed on healthy indexes while writer lock held: %v", err)
+		}
+		elapsed := time.Since(start)
+		if elapsed >= 400*time.Millisecond {
+			t.Fatalf("EnsureResourceListIndexes on healthy indexes took %v, expected immediate read-only return", elapsed)
+		}
+
+		// Confirm conn2 still held the writer lock by verifying a write
+		// transaction on conn1 actually hits SQLITE_BUSY right now.
+		writeErr := conn1.Transaction(func(tx *gorm.DB) error {
+			return nil
+		})
+		if !isSQLiteBusyError(writeErr) {
+			t.Fatalf("expected writer tx on conn1 while conn2 holds lock to fail with busy error, got %v", writeErr)
+		}
+
+		if err := tx2.Rollback(); err != nil {
+			t.Fatalf("rollback tx2: %v", err)
+		}
+		released = true
+	})
+
+	t.Run("repair_retries_transient_writer_lock_contention", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "repair_lock_retry_test.db")
+		conn1 := openBusyConn(dbPath)
+		conn2 := openBusyConn(dbPath)
+
+		if err := conn1.Exec("CREATE TABLE resources (id integer primary key, name text, owner_id integer, resource_category_id integer, created_at datetime)").Error; err != nil {
+			t.Fatalf("create table: %v", err)
+		}
+		if err := EnsureResourceListIndexes(conn1); err != nil {
+			t.Fatalf("initial EnsureResourceListIndexes: %v", err)
+		}
+		if err := conn1.Exec("DROP INDEX idx_resources_name_prefix").Error; err != nil {
+			t.Fatalf("drop index: %v", err)
+		}
+
+		sqlDB2, err := conn2.DB()
+		if err != nil {
+			t.Fatalf("conn2.DB: %v", err)
+		}
+		tx2, err := sqlDB2.BeginTx(context.Background(), nil)
+		if err != nil {
+			t.Fatalf("conn2 BEGIN IMMEDIATE: %v", err)
+		}
+
+		// Release conn2's writer lock after 300ms (3x conn1's 100ms
+		// busy_timeout), forcing at least one SQLITE_BUSY retry.
+		releaseDone := make(chan error, 1)
+		go func() {
+			time.Sleep(300 * time.Millisecond)
+			releaseDone <- tx2.Rollback()
+		}()
+
+		if err := EnsureResourceListIndexes(conn1); err != nil {
+			<-releaseDone
+			t.Fatalf("EnsureResourceListIndexes failed to recover from transient 300ms writer lock: %v", err)
+		}
+		if err := <-releaseDone; err != nil {
+			t.Fatalf("tx2 rollback: %v", err)
+		}
+
+		var xinfo []sqliteIndexKeyInfo
+		if err := conn1.Raw(`SELECT COALESCE(name, '') AS name, "desc" AS "desc", coll FROM pragma_index_xinfo('idx_resources_name_prefix') WHERE key = 1 ORDER BY seqno`).Scan(&xinfo).Error; err != nil {
+			t.Fatalf("inspect repaired index: %v", err)
+		}
+		if len(xinfo) != 3 || !asciiEqualFold(xinfo[0].Name, "name") || !asciiEqualFold(xinfo[0].Coll, "BINARY") {
+			t.Fatalf("repaired idx_resources_name_prefix xinfo = %+v, want [name(BINARY), created_at, id]", xinfo)
+		}
+	})
+}
+
+// R6-2: SQLite identifier matching folds only ASCII ('A'..'Z' <-> 'a'..'z'),
+// never Unicode equivalents such as U+017F ('ſ'). An index named
+// idx_resources_name_prefix on distinct table "reſources" must be refused as a
+// conflict and left intact rather than dropped as if it belonged to resources.
+func TestSQLiteIdentifierASCIIEqualFoldRefusesUnicodeLongS(t *testing.T) {
+	const longSTable = "re\u017fources" // "reſources"
+	if !strings.EqualFold("resources", longSTable) {
+		t.Fatal("sanity check: strings.EqualFold unexpectedly stopped folding U+017F")
+	}
+	if asciiEqualFold("resources", longSTable) {
+		t.Fatal("asciiEqualFold must NOT fold U+017F to 's'")
+	}
+	if !asciiEqualFold("resources", "RESOURCES") {
+		t.Fatal("asciiEqualFold must fold ASCII letters")
+	}
+
+	db, err := gorm.Open(sqlite.Open("file:sqlite_ascii_fold_long_s?mode=memory&cache=private"), &gorm.Config{
+		Logger: logger.Discard,
+	})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if sqlDB, err := db.DB(); err == nil {
+		t.Cleanup(func() { _ = sqlDB.Close() })
+	}
+
+	const longSIndexDDL = `CREATE INDEX idx_resources_name_prefix ON "re` + "\u017f" + `ources"(name)`
+	for _, stmt := range []string{
+		"CREATE TABLE resources (id integer primary key, name text, owner_id integer, resource_category_id integer, created_at datetime)",
+		`CREATE TABLE "` + longSTable + `" (id integer primary key, name text)`,
+		longSIndexDDL,
+	} {
+		if err := db.Exec(stmt).Error; err != nil {
+			t.Fatalf("setup %q: %v", stmt, err)
+		}
+	}
+
+	err = EnsureResourceListIndexes(db)
+	if err == nil || !strings.Contains(err.Error(), longSTable) {
+		t.Fatalf("EnsureResourceListIndexes err = %v, want conflict error naming %q", err, longSTable)
+	}
+
+	var row struct {
+		TblName string `gorm:"column:tbl_name"`
+		SQL     string `gorm:"column:sql"`
+	}
+	if err := db.Raw("SELECT tbl_name, sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_resources_name_prefix'").Scan(&row).Error; err != nil {
+		t.Fatalf("inspect sqlite_master: %v", err)
+	}
+	if row.TblName != longSTable || row.SQL != longSIndexDDL {
+		t.Fatalf("distinct table %q index was dropped or modified: got %+v, want tbl=%q sql=%q", longSTable, row, longSTable, longSIndexDDL)
 	}
 }

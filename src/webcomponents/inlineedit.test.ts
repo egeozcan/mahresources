@@ -592,3 +592,47 @@ it('updates document.title when renaming a whitespace-bearing old name whose HTM
   expect(editor.dataset.rawName).toBe('  next   name.png  ');
   expect(JSON.parse(editor.dataset.rawNameJson!)).toBe('  next   name.png  ');
 });
+
+it('preserves focus across server-rendered + space encoding and JS %20 encoding on directory path links', async () => {
+  let finish!: (response: Response) => void;
+  const fetchSpy = vi.fn().mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
+  vi.stubGlobal('fetch', fetchSpy);
+
+  // Server-rendered href uses Go url.QueryEscape (+ for spaces).
+  document.body.innerHTML = `
+    <h1 id="page-title">
+      <inline-edit name="name" post="/v1/resource/editName?id=21" data-raw-name="/foo bar/old.jpg" data-raw-name-json="&quot;/foo bar/old.jpg&quot;" data-resource-path-heading="true">
+        <span slot="display">
+          <span class="resource-name-path">
+            <span class="resource-name-path-sep">/</span><a class="resource-name-path-link" href="/resources?NamePrefix=%2Ffoo+bar%2F">foo bar</a><span class="resource-name-path-sep">/</span><span class="resource-name-path-leaf">old.jpg</span>
+          </span>
+        </span>
+      </inline-edit>
+    </h1>
+  `;
+
+  const editor = document.querySelector('inline-edit')!;
+  const root = editor.shadowRoot!;
+  const pencil = root.querySelector('button')!;
+  const display = editor.querySelector('[slot="display"]')!;
+
+  pencil.click();
+  const input = root.querySelector('input')!;
+  input.value = '/foo bar/new.jpg';
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+
+  const oldLink = display.querySelector<HTMLAnchorElement>('a[href="/resources?NamePrefix=%2Ffoo+bar%2F"]')!;
+  oldLink.focus();
+  expect(document.activeElement).toBe(oldLink);
+
+  finish(new Response('{}'));
+  await vi.waitFor(() => expect(pencil.hasAttribute('aria-disabled')).toBe(false));
+
+  // JS renderer emits encodeURIComponent (%20 for spaces), yet focus matches by decoded NamePrefix.
+  const newLink = display.querySelector<HTMLAnchorElement>('a[href="/resources?NamePrefix=%2Ffoo%20bar%2F"]')!;
+  expect(newLink).not.toBeNull();
+  expect(newLink).not.toBe(oldLink);
+  expect(oldLink.isConnected).toBe(false);
+  expect(newLink.isConnected).toBe(true);
+  expect(document.activeElement).toBe(newLink);
+});

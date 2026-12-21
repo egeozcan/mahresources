@@ -363,7 +363,8 @@ func isDefaultResourceCreatedAtDescSort(sortBy []string) bool {
 // parameter ceiling (for example, large Ids lists combined with scope binds),
 // it falls back to the single fenced query so the request still succeeds.
 func (ctx *MahresourcesContext) buildPostgresNamePrefixPageQuery(offset, resLimit int, query *query_models.ResourceSearchQuery) (*gorm.DB, error) {
-	if sf := ctx.groupScopeFilter(); sf != nil && sf.err != nil {
+	sf := ctx.groupScopeFilter()
+	if sf != nil && sf.err != nil {
 		return nil, sf.err
 	}
 
@@ -373,11 +374,11 @@ func (ctx *MahresourcesContext) buildPostgresNamePrefixPageQuery(offset, resLimi
 	}
 	vis := ctx.listVisibility()
 
-	applyFilters := func(db *gorm.DB) (*gorm.DB, error) {
+	applyFilters := func(db *gorm.DB, q *query_models.ResourceSearchQuery) (*gorm.DB, error) {
 		// Invoke ResourceQuery eagerly (not via lazy db.Scopes) so validation
 		// errors such as ErrInvalidDateFilter surface before Raw() expands the
 		// subquery into the parent statement.
-		db = database_scopes.ResourceQuery(query, true, ctx.db, vis)(db)
+		db = database_scopes.ResourceQuery(q, true, ctx.db, vis)(db)
 		if db.Error != nil {
 			return nil, db.Error
 		}
@@ -398,6 +399,7 @@ func (ctx *MahresourcesContext) buildPostgresNamePrefixPageQuery(offset, resLimi
 		ctx.db.Session(&gorm.Session{NewDB: true}).
 			Model(&models.Resource{}).
 			Select("resources.id, resources.created_at"),
+		query,
 	)
 	if err != nil {
 		return nil, err
@@ -409,6 +411,12 @@ func (ctx *MahresourcesContext) buildPostgresNamePrefixPageQuery(offset, resLimi
 	}
 
 	useRecentWindow := effectiveOffset <= math.MaxInt-resLimit && effectiveOffset+resLimit <= namePrefixMaxRecentWindow
+	directOwnerFilter := query.OwnerId != 0 && !query.IncludeSubgroups
+	if sf != nil && (len(sf.allowed) == 0 || (directOwnerFilter && !sf.containsGroup(query.OwnerId))) {
+		// Deny-all scoped principal or requested owner outside the principal's
+		// subtree: skip recent_window and let fallbackSub short-circuit.
+		useRecentWindow = false
+	}
 	if useRecentWindow {
 		exceeds, err := exceedsNamePrefixDualBranchBindBudget(ctx.db, fallbackSub)
 		if err != nil {
@@ -447,11 +455,40 @@ func (ctx *MahresourcesContext) buildPostgresNamePrefixPageQuery(offset, resLimi
 	need := effectiveOffset + resLimit
 	recentWindow := namePrefixRecentWindow(need)
 
+	// Push a single-owner restriction into the chronological recent_window
+	// subquery so PostgreSQL can seek idx_resources_owner_created for a
+	// historical owner instead of scanning newer rows from other owners. When
+	// directOwnerFilter already enforces owner_id inside the inner subquery,
+	// omit the duplicate outer owner_id predicate so PostgreSQL does not square
+	// owner_id selectivity across the LIMIT boundary; full applyFilters
+	// (including scopeReadCallback and MRQL) still runs on the outer
+	// recentHitsSub so zero out-of-subtree rows can ever leak.
+	recentBase := ctx.db.Session(&gorm.Session{NewDB: true}).
+		Model(&models.Resource{})
+	recentQuery := query
+	switch {
+	case directOwnerFilter:
+		recentBase = recentBase.Table(
+			"(SELECT resources.* FROM resources WHERE owner_id = ? ORDER BY created_at DESC, id DESC LIMIT ?) AS resources",
+			query.OwnerId, recentWindow,
+		)
+		qCopy := *query
+		qCopy.OwnerId = 0
+		recentQuery = &qCopy
+	case query.OwnerId == 0 && sf != nil && len(sf.allowed) == 1:
+		recentBase = recentBase.Table(
+			"(SELECT resources.* FROM resources WHERE owner_id = ? ORDER BY created_at DESC, id DESC LIMIT ?) AS resources",
+			sf.allowed[0], recentWindow,
+		)
+	default:
+		recentBase = recentBase.Table(
+			"(SELECT resources.* FROM resources ORDER BY created_at DESC, id DESC LIMIT ?) AS resources",
+			recentWindow,
+		)
+	}
 	recentHitsSub, err := applyFilters(
-		ctx.db.Session(&gorm.Session{NewDB: true}).
-			Model(&models.Resource{}).
-			Table("(SELECT resources.* FROM resources ORDER BY created_at DESC, id DESC LIMIT ?) AS resources", recentWindow).
-			Select("resources.id, resources.created_at"),
+		recentBase.Select("resources.id, resources.created_at"),
+		recentQuery,
 	)
 	if err != nil {
 		return nil, err

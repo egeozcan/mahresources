@@ -448,12 +448,15 @@ func TestBlankPathDisplayLabelParityAndInvisibleSegments(t *testing.T) {
 		{"\u00AD", "(invisible)"},
 		{"\uFE0F", "(invisible)"},
 		{"\u034F", "(invisible)"},
+		{"\u2800", "(invisible)"},
 		{" \uFEFF ", "(invisible)"},
 		{" \uFE0F ", "(invisible)"},
+		{" \u2800 ", "(invisible)"},
 		{"\u200B\uFE0F", "(invisible)"},
 		{"\x01", "(invisible)"},
 		{"a\uFEFF", ""},
 		{"a\uFE0F", ""},
+		{"a\u2800", ""},
 		{"\u2764\uFE0F", ""},
 		{"file.jpg", ""},
 	}
@@ -530,6 +533,10 @@ func TestBlankPathDisplayLabelParityAndInvisibleSegments(t *testing.T) {
 			prefix: "\uFE0F",
 			want:   `<span class="resource-name-path-current resource-name-path-blank-seg" title="(invisible) — 1 invisible character">(invisible)<span class="sr-only"> — 1 invisible character</span></span>`,
 		},
+		{
+			prefix: "\u2800",
+			want:   `<span class="resource-name-path-current resource-name-path-blank-seg" title="(invisible) — 1 invisible character">(invisible)<span class="sr-only"> — 1 invisible character</span></span>`,
+		},
 	} {
 		if got := RenderActiveNamePrefixHTML(tc.prefix, "/resources"); got != tc.want {
 			t.Errorf("RenderActiveNamePrefixHTML(%q) =\n  %s\nwant:\n  %s", tc.prefix, got, tc.want)
@@ -567,6 +574,41 @@ func TestBlankPathDisplayLabelParityAndInvisibleSegments(t *testing.T) {
 	} {
 		if !strings.Contains(cardCGJ, want) {
 			t.Fatalf("card CGJ/VS16 path HTML missing %q:\n%s", want, cardCGJ)
+		}
+	}
+
+	// Braille Pattern Blank (U+2800) directory segment renders visible (invisible) label with exact prefix.
+	braillePath := "/foo/\u2800/file.jpg"
+	detailBraille := RenderResourceNamePathHTML(braillePath)
+	for _, want := range []string{
+		`href="/resources?NamePrefix=%2Ffoo%2F%E2%A0%80%2F" class="resource-name-path-link resource-name-path-blank-seg" aria-label="(invisible) — resources starting with /foo/` + "\u2800" + `/">(invisible)</a>`,
+		`<span class="resource-name-path-leaf">file.jpg</span>`,
+	} {
+		if !strings.Contains(detailBraille, want) {
+			t.Fatalf("detail braille blank path HTML missing %q:\n%s", want, detailBraille)
+		}
+	}
+
+	// Braille Pattern Blank directory & leaf both render (invisible), and card/table
+	// mode renders visible Open link for the invisible leaf.
+	brailleBothPath := "/foo/\u2800/bar/\u2800"
+	detailBrailleBoth := RenderResourceNamePathHTML(brailleBothPath)
+	for _, want := range []string{
+		`href="/resources?NamePrefix=%2Ffoo%2F%E2%A0%80%2F" class="resource-name-path-link resource-name-path-blank-seg" aria-label="(invisible) — resources starting with /foo/` + "\u2800" + `/">(invisible)</a>`,
+		`href="/resources?NamePrefix=%2Ffoo%2F%E2%A0%80%2Fbar%2F"`,
+		`<span class="resource-name-path-leaf resource-name-path-blank-seg">(invisible)</span>`,
+	} {
+		if !strings.Contains(detailBrailleBoth, want) {
+			t.Fatalf("detail braille blank dir+leaf path HTML missing %q:\n%s", want, detailBrailleBoth)
+		}
+	}
+	cardBrailleBoth := RenderResourceNamePathLinkHTML(brailleBothPath, 16)
+	for _, want := range []string{
+		`href="/resources?NamePrefix=%2Ffoo%2F%E2%A0%80%2F" class="resource-name-path-link resource-name-path-blank-seg"`,
+		`href="/resource?id=16" class="resource-name-path-leaf-link resource-name-path-open-link" aria-label="Open /foo/` + "\u2800" + `/bar/` + "\u2800" + `" title="Open /foo/` + "\u2800" + `/bar/` + "\u2800" + `">Open</a>`,
+	} {
+		if !strings.Contains(cardBrailleBoth, want) {
+			t.Fatalf("card braille blank dir+leaf path HTML missing %q:\n%s", want, cardBrailleBoth)
 		}
 	}
 

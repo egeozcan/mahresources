@@ -6,7 +6,6 @@ import (
 	"mahresources/application_context"
 	"mahresources/constants"
 	"mahresources/models"
-	"mahresources/models/database_scopes"
 	"mahresources/models/query_models"
 	"mahresources/mrql"
 	"mahresources/server/http_utils"
@@ -18,19 +17,6 @@ import (
 	"strings"
 	"sync"
 )
-
-func validateResourceSortBy(sortBy []string) error {
-	for _, rawSort := range sortBy {
-		trimmed := strings.TrimSpace(rawSort)
-		if trimmed == "" {
-			continue
-		}
-		if !database_scopes.ValidateResourceSortColumn(trimmed) {
-			return http_utils.ErrInvalidSortColumn
-		}
-	}
-	return nil
-}
 
 func ResourceListContextProvider(context ResourcePageContext) func(request *http.Request) pongo2.Context {
 	return func(request *http.Request) pongo2.Context {
@@ -53,10 +39,6 @@ func ResourceListContextProvider(context ResourcePageContext) func(request *http
 		baseContext := StaticTemplateCtx(request)
 
 		if err != nil {
-			return addErrContext(err, baseContext)
-		}
-
-		if err := validateResourceSortBy(query.SortBy); err != nil {
 			return addErrContext(err, baseContext)
 		}
 

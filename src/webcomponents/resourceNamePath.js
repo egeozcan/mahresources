@@ -87,8 +87,8 @@ function truncateMiddleRunes(s, maxLen) {
     return `${runes.slice(0, head).join('')}…${runes.slice(runes.length - tail).join('')}`;
 }
 
-const ALL_BLANK_OR_INVISIBLE_RE = /^[\s\p{Cf}\p{Cc}\p{Default_Ignorable_Code_Point}]+$/u;
-const HAS_INVISIBLE_RE = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
+const ALL_BLANK_OR_INVISIBLE_RE = /^[\s\p{Cf}\p{Cc}\p{Default_Ignorable_Code_Point}\u2800]+$/u;
+const HAS_INVISIBLE_RE = /[\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/u;
 const NON_WS_CONTROL_RE = /[\p{Cc}]/u;
 
 export function blankPathDisplayLabel(s) {

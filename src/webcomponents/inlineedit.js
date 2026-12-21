@@ -94,10 +94,26 @@ function updateDocumentTitle(oldValue, newValue) {
     }
 }
 
+function extractNamePrefixFromHref(href) {
+    if (!href) return null;
+    try {
+        const base = (typeof window !== 'undefined' && window.location?.href) || 'http://localhost';
+        return new URL(href, base).searchParams.get('NamePrefix');
+    } catch {
+        return null;
+    }
+}
+
 function findMatchingPathLink(container, href) {
     if (!href) return null;
+    const targetPrefix = extractNamePrefixFromHref(href);
     for (const link of container.querySelectorAll('a.resource-name-path-link')) {
-        if (link.getAttribute('href') === href) {
+        const linkHref = link.getAttribute('href');
+        if (targetPrefix !== null) {
+            if (extractNamePrefixFromHref(linkHref) === targetPrefix) {
+                return link;
+            }
+        } else if (linkHref === href) {
             return link;
         }
     }

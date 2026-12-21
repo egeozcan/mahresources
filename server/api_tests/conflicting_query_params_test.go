@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"regexp"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -243,6 +242,135 @@ func TestConflictingQueryParamsRejectedDeterministically(t *testing.T) {
 		assert.Equal(t, int64(0), tagRows)
 	})
 
+	t.Run("numeric index segment MetaQuery.0.Key vs MetaQuery.00.Key rejected across API, HTML, and equal-cardinality massEdit", func(t *testing.T) {
+		rMetaA := &models.Resource{
+			Name:        "/numidx/a.jpg",
+			Location:    "2026/numidx-a.jpg",
+			ContentType: "image/jpeg",
+			FileSize:    10,
+			Meta:        []byte(`{"a": 1}`),
+		}
+		rMetaB := &models.Resource{
+			Name:        "/numidx/b.jpg",
+			Location:    "2026/numidx-b.jpg",
+			ContentType: "image/jpeg",
+			FileSize:    10,
+			Meta:        []byte(`{"b": 1}`),
+		}
+		require.NoError(t, tc.DB.Create(rMetaA).Error)
+		require.NoError(t, tc.DB.Create(rMetaB).Error)
+
+		tagWrite := &models.Tag{Name: "conflict-numidx-write-tag"}
+		require.NoError(t, tc.DB.Create(tagWrite).Error)
+
+		for _, q := range []string{
+			"NamePrefix=/numidx/&MetaQuery.0.Key=a&MetaQuery.00.Key=b&MetaQuery.0.Operation=EQ&MetaQuery.0.Value=1",
+			"NamePrefix=/numidx/&MetaQuery.0.Key=a&metaquery.00.key=b&MetaQuery.0.Operation=EQ&MetaQuery.0.Value=1",
+			"NamePrefix=/numidx/&MetaQuery.0.Key=a&MetaQuery.%2B0.Key=b&MetaQuery.0.Operation=EQ&MetaQuery.0.Value=1",
+		} {
+			for i := 0; i < 5; i++ {
+				rrAPI := tc.MakeRequest(http.MethodGet, "/v1/resources?"+q, nil)
+				assert.Equal(t, http.StatusBadRequest, rrAPI.Code, "API %s iter %d: %s", q, i, rrAPI.Body.String())
+
+				reqHTML := httptest.NewRequest(http.MethodGet, "/resources?"+q, nil)
+				reqHTML.Header.Set("Accept", "text/html")
+				rrHTML := httptest.NewRecorder()
+				tc.Router.ServeHTTP(rrHTML, reqHTML)
+				assert.Equal(t, http.StatusBadRequest, rrHTML.Code, "HTML %s iter %d", q, i)
+
+				rrME := tc.MakeRequest(http.MethodPost, "/v1/resources/massEdit", map[string]any{
+					"Target":        "filter",
+					"Filter":        q,
+					"ExpectedCount": 1,
+					"TagsOp":        "add",
+					"TagIds":        []uint{tagWrite.ID},
+				})
+				assert.Equal(t, http.StatusBadRequest, rrME.Code, "massEdit %s iter %d: %s", q, i, rrME.Body.String())
+			}
+		}
+
+		var tagRows int64
+		require.NoError(t, tc.DB.Raw("SELECT COUNT(*) FROM resource_tags WHERE tag_id = ?", tagWrite.ID).Scan(&tagRows).Error)
+		assert.Equal(t, int64(0), tagRows)
+	})
+
+	t.Run("case-variant metaquery=a:EQ:1 filters identically to MetaQuery=a:EQ:1 across list, picker, and massEdit", func(t *testing.T) {
+		rMatch := &models.Resource{
+			Name:        "/metacase/match.jpg",
+			Location:    "2026/metacase-match.jpg",
+			ContentType: "image/jpeg",
+			FileSize:    10,
+			Meta:        []byte(`{"a": 1}`),
+		}
+		rOther := &models.Resource{
+			Name:        "/metacase/other.jpg",
+			Location:    "2026/metacase-other.jpg",
+			ContentType: "image/jpeg",
+			FileSize:    10,
+			Meta:        []byte(`{"a": 2}`),
+		}
+		require.NoError(t, tc.DB.Create(rMatch).Error)
+		require.NoError(t, tc.DB.Create(rOther).Error)
+
+		// 1. API list
+		for _, q := range []string{
+			"NamePrefix=/metacase/&MetaQuery=a:EQ:1",
+			"NamePrefix=/metacase/&metaquery=a:EQ:1",
+			"NamePrefix=/metacase/&MetaQuery=a:EQ:1&metaquery=a:EQ:1",
+		} {
+			rr := tc.MakeRequest(http.MethodGet, "/v1/resources?"+q, nil)
+			require.Equal(t, http.StatusOK, rr.Code, q+": "+rr.Body.String())
+			var items []models.Resource
+			require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &items))
+			require.Len(t, items, 1, q)
+			assert.Equal(t, rMatch.ID, items[0].ID, q)
+		}
+
+		// 2. HTML list
+		reqHTML := httptest.NewRequest(http.MethodGet, "/resources?NamePrefix=/metacase/&metaquery=a:EQ:1", nil)
+		reqHTML.Header.Set("Accept", "text/html")
+		rrHTML := httptest.NewRecorder()
+		tc.Router.ServeHTTP(rrHTML, reqHTML)
+		require.Equal(t, http.StatusOK, rrHTML.Code)
+		assert.Contains(t, rrHTML.Body.String(), "/metacase/match.jpg")
+		assert.NotContains(t, rrHTML.Body.String(), "/metacase/other.jpg")
+
+		// 3. Entity picker
+		for _, inner := range []string{
+			"NamePrefix=/metacase/&MetaQuery=a:EQ:1",
+			"NamePrefix=/metacase/&metaquery=a:EQ:1",
+		} {
+			rrPicker := tc.MakeRequest(http.MethodGet, "/v1/entity-picker?entity=resource&filter="+url.QueryEscape(inner), nil)
+			require.Equal(t, http.StatusOK, rrPicker.Code, inner+": "+rrPicker.Body.String())
+			var pickerResp struct {
+				Items []struct {
+					Value struct {
+						ID uint `json:"ID"`
+					} `json:"value"`
+				} `json:"items"`
+			}
+			require.NoError(t, json.Unmarshal(rrPicker.Body.Bytes(), &pickerResp))
+			require.Len(t, pickerResp.Items, 1, inner)
+			assert.Equal(t, rMatch.ID, pickerResp.Items[0].Value.ID, inner)
+		}
+
+		// 4. Mass-edit
+		tag := &models.Tag{Name: "metacase-mass-edit-tag"}
+		require.NoError(t, tc.DB.Create(tag).Error)
+		rrME := tc.MakeRequest(http.MethodPost, "/v1/resources/massEdit", map[string]any{
+			"Target":        "filter",
+			"Filter":        "NamePrefix=/metacase/&metaquery=a:EQ:1",
+			"ExpectedCount": 1,
+			"TagsOp":        "add",
+			"TagIds":        []uint{tag.ID},
+		})
+		require.Equal(t, http.StatusOK, rrME.Code, rrME.Body.String())
+
+		var taggedIDs []uint
+		require.NoError(t, tc.DB.Raw("SELECT resource_id FROM resource_tags WHERE tag_id = ?", tag.ID).Pluck("resource_id", &taggedIDs).Error)
+		assert.Equal(t, []uint{rMatch.ID}, taggedIDs)
+	})
+
 	t.Run("entity picker rejects conflicting parameters inside filter and constraints", func(t *testing.T) {
 		conflictInner := url.QueryEscape("NamePrefix=/foo/a&namePrefix=/foo/b")
 		rrFilter := tc.MakeRequest(http.MethodGet, "/v1/entity-picker?entity=resource&filter="+conflictInner, nil)
@@ -277,7 +405,7 @@ func TestHTMLResourceListCaseInsensitiveQueryValuesAndMaxResultsIgnored(t *testi
 		require.NoError(t, tc.DB.Create(res).Error)
 	}
 
-	t.Run("uppercase NAME populates sidebar Name input on /resources", func(t *testing.T) {
+	t.Run("uppercase NAME filters matching resources on /resources", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/resources?NamePrefix=/htmlcase/&NAME=a.jpg", nil)
 		req.Header.Set("Accept", "text/html")
 		rr := httptest.NewRecorder()
@@ -285,8 +413,8 @@ func TestHTMLResourceListCaseInsensitiveQueryValuesAndMaxResultsIgnored(t *testi
 
 		require.Equal(t, http.StatusOK, rr.Code)
 		body := rr.Body.String()
-		nameInputRe := regexp.MustCompile(`(?s)<input\b[^>]*\bname="Name"[^>]*\bvalue="a\.jpg"`)
-		assert.Regexp(t, nameInputRe, body, "expected sidebar Name input to carry value=\"a.jpg\"")
+		assert.Contains(t, body, "/htmlcase/a.jpg")
+		assert.NotContains(t, body, "/htmlcase/b.jpg")
 	})
 
 	t.Run("MaxResults query parameter does not truncate HTML /resources page below resultsPerPage", func(t *testing.T) {

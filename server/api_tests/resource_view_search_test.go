@@ -334,7 +334,7 @@ func TestResourceViewSortColumnRejectsSQLReservedWordsAndLiterals(t *testing.T) 
 	assert.Equal(t, "/files/2026/sort-high.jpg", rrMeta.Header().Get("Location"))
 }
 
-func TestResourceListSortColumnValidationConsistentWithView(t *testing.T) {
+func TestResourceListPreservesLegacySavedSearchSortByCompatibility(t *testing.T) {
 	tc := SetupTestEnv(t)
 
 	rLow := &models.Resource{
@@ -354,48 +354,33 @@ func TestResourceListSortColumnValidationConsistentWithView(t *testing.T) {
 	require.NoError(t, tc.DB.Create(rLow).Error)
 	require.NoError(t, tc.DB.Create(rHigh).Error)
 
-	badSorts := []struct {
-		name   string
-		sortBy string
-	}{
-		{"reserved word order", "order"},
-		{"literal null", "null"},
-		{"literal true", "true"},
-		{"unknown column", "unknowncolumn"},
-		{"malformed direction", "name sideways"},
-	}
+	// Legacy saved searches carrying PascalCase SortBy entries (e.g.
+	// SortBy=Name&SortBy=CreatedAt+desc) remain accepted on /v1/resources and
+	// /resources (unrecognized sort columns are ignored, matching origin/master),
+	// while /v1/resource/view keeps strict 400 validation.
+	legacyQuery := "NamePrefix=" + url.QueryEscape("/listsort/") + "&SortBy=Name&SortBy=" + url.QueryEscape("CreatedAt desc")
 
-	for _, tcCase := range badSorts {
-		t.Run("API /v1/resources "+tcCase.name, func(t *testing.T) {
-			target := "/v1/resources?NamePrefix=" + url.QueryEscape("/listsort/") + "&SortBy=" + url.QueryEscape(tcCase.sortBy)
-			rr := tc.MakeRequest(http.MethodGet, target, nil)
-			assert.Equal(t, http.StatusBadRequest, rr.Code, "expected 400 for %s, got %d (%s)", target, rr.Code, rr.Body.String())
-			assert.Contains(t, rr.Body.String(), "invalid sort column")
-		})
+	rrAPI := tc.MakeRequest(http.MethodGet, "/v1/resources?"+legacyQuery, nil)
+	assert.Equal(t, http.StatusOK, rrAPI.Code, rrAPI.Body.String())
 
-		t.Run("HTML /resources "+tcCase.name, func(t *testing.T) {
-			target := "/resources?NamePrefix=" + url.QueryEscape("/listsort/") + "&SortBy=" + url.QueryEscape(tcCase.sortBy)
-			req := httptest.NewRequest(http.MethodGet, target, nil)
-			req.Header.Set("Accept", "text/html")
-			rr := httptest.NewRecorder()
-			tc.Router.ServeHTTP(rr, req)
-			assert.Equal(t, http.StatusBadRequest, rr.Code, "expected 400 for %s, got %d", target, rr.Code)
-			assert.Contains(t, rr.Body.String(), "invalid sort column")
-		})
-	}
+	reqHTML := httptest.NewRequest(http.MethodGet, "/resources?"+legacyQuery, nil)
+	reqHTML.Header.Set("Accept", "text/html")
+	rrHTML := httptest.NewRecorder()
+	tc.Router.ServeHTTP(rrHTML, reqHTML)
+	assert.Equal(t, http.StatusOK, rrHTML.Code)
 
-	// Valid column sort and metadata JSON sort still succeed on both API and HTML list routes.
+	// Valid column sort and metadata JSON sort also succeed on both API and HTML list routes.
 	for _, validSort := range []string{"name asc", "meta->>'rating' desc"} {
 		apiTarget := "/v1/resources?NamePrefix=" + url.QueryEscape("/listsort/") + "&SortBy=" + url.QueryEscape(validSort)
-		rrAPI := tc.MakeRequest(http.MethodGet, apiTarget, nil)
-		assert.Equal(t, http.StatusOK, rrAPI.Code, apiTarget+": "+rrAPI.Body.String())
+		rrValidAPI := tc.MakeRequest(http.MethodGet, apiTarget, nil)
+		assert.Equal(t, http.StatusOK, rrValidAPI.Code, apiTarget+": "+rrValidAPI.Body.String())
 
 		htmlTarget := "/resources?NamePrefix=" + url.QueryEscape("/listsort/") + "&SortBy=" + url.QueryEscape(validSort)
 		req := httptest.NewRequest(http.MethodGet, htmlTarget, nil)
 		req.Header.Set("Accept", "text/html")
-		rrHTML := httptest.NewRecorder()
-		tc.Router.ServeHTTP(rrHTML, req)
-		assert.Equal(t, http.StatusOK, rrHTML.Code, htmlTarget)
+		rrValidHTML := httptest.NewRecorder()
+		tc.Router.ServeHTTP(rrValidHTML, req)
+		assert.Equal(t, http.StatusOK, rrValidHTML.Code, htmlTarget)
 	}
 }
 

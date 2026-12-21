@@ -1222,18 +1222,12 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
                         : []]),
             );
             // MRQL is now the single filter source of truth. Remove sidebar
-            // predicates case-insensitively so the same filter (or a legacy/
-            // OpenAPI-cased variant) is not applied twice on navigation.
-            for (const name of this.synchronizedFormFields()) {
-                deleteParamCaseInsensitive(params, name);
+            // predicates so the same filter is not applied twice on navigation.
+            for (const name of this.synchronizedFormFields()) params.delete(name);
+            for (const name of [...params.keys()]) {
+                if (name === 'MetaQuery' || name.startsWith('MetaQuery.')) params.delete(name);
             }
-            for (const name of Array.from(params.keys())) {
-                const lower = name.toLowerCase();
-                if (lower === 'metaquery' || lower.startsWith('metaquery.')) {
-                    params.delete(name);
-                }
-            }
-            deleteParamCaseInsensitive(params, 'Untagged');
+            params.delete('Untagged');
             // The server needs these IDs to render the matching schema-driven
             // controls on the destination page. They mirror MRQL; they are not
             // an additional source of filter state.

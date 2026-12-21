@@ -5,10 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"mahresources/listviews"
-	"mahresources/models/query_models"
 	"os"
-	"reflect"
-	"sort"
 
 	"github.com/flosch/pongo2/v8"
 	"mahresources/server/http_utils"
@@ -291,107 +288,21 @@ func contains(s []string, e string) bool {
 	return false
 }
 
-// canonicalTemplateQueryKeys maps each recognized query struct field's
-// Unicode simple-fold key to its canonical Go struct field name (and schema
-// tag alias, if different) so normalizeQueryValues can populate template
-// queryValues lookups for any casing of a query parameter (e.g. ?NAME=a.jpg
-// -> queryValues.Name, ?minwidth=100 -> queryValues.MinWidth).
-var canonicalTemplateQueryKeys = buildCanonicalTemplateQueryKeys(
-	reflect.TypeOf(query_models.ResourceSearchQuery{}),
-	reflect.TypeOf(query_models.NoteQuery{}),
-	reflect.TypeOf(query_models.GroupQuery{}),
-	reflect.TypeOf(query_models.TagQuery{}),
-	reflect.TypeOf(query_models.CategoryQuery{}),
-	reflect.TypeOf(query_models.ResourceCategoryQuery{}),
-	reflect.TypeOf(query_models.NoteTypeQuery{}),
-	reflect.TypeOf(query_models.QueryQuery{}),
-	reflect.TypeOf(query_models.RelationshipTypeQuery{}),
-	reflect.TypeOf(query_models.GroupRelationshipQuery{}),
-	reflect.TypeOf(query_models.SeriesQuery{}),
-	reflect.TypeOf(query_models.TemplatePartialQuery{}),
-	reflect.TypeOf(query_models.LogEntryQuery{}),
-	reflect.TypeOf(query_models.DownloadHistoryQuery{}),
-	reflect.TypeOf(query_models.ResourceReductionQuery{}),
-)
-
-func buildCanonicalTemplateQueryKeys(types ...reflect.Type) map[string][]string {
-	out := make(map[string][]string)
-	add := func(fold, canonical string) {
-		for _, existing := range out[fold] {
-			if existing == canonical {
-				return
-			}
-		}
-		out[fold] = append(out[fold], canonical)
-	}
-	var walk func(t reflect.Type)
-	walk = func(t reflect.Type) {
-		for t.Kind() == reflect.Ptr {
-			t = t.Elem()
-		}
-		if t.Kind() != reflect.Struct {
-			return
-		}
-		for i := 0; i < t.NumField(); i++ {
-			f := t.Field(i)
-			if !f.IsExported() {
-				continue
-			}
-			tagName, _, _ := strings.Cut(f.Tag.Get("schema"), ",")
-			if tagName == "-" {
-				continue
-			}
-			ft := f.Type
-			for ft.Kind() == reflect.Ptr {
-				ft = ft.Elem()
-			}
-			if f.Anonymous && tagName == "" && ft.Kind() == reflect.Struct {
-				walk(ft)
-				continue
-			}
-			add(query_models.CanonicalFoldKey(f.Name), f.Name)
-			if tagName != "" {
-				tagFold := query_models.CanonicalFoldKey(tagName)
-				add(tagFold, f.Name)
-				if tagName != f.Name {
-					add(tagFold, tagName)
-				}
-			}
-		}
-	}
-	for _, t := range types {
-		walk(t)
-	}
-	return out
-}
-
 // normalizeQueryValues ensures URL query parameter keys are accessible with
-// their canonical field names in templates. gorilla/schema decodes using
-// Unicode case-folding, whereas templates read queryValues via case-sensitive
-// Go map lookups (e.g., queryValues.Name.0). This function copies any
-// recognized query parameter onto its canonical struct field name(s) and keeps
-// the lowercase-initial -> PascalCase fallback for template-only parameters.
+// PascalCase names in templates. gorilla/schema decodes case-insensitively,
+// but templates access queryValues via case-sensitive Go map lookups
+// (e.g., queryValues.Name.0). This function adds PascalCase copies of
+// lowercase-initial keys so both "name" and "Name" work as map keys.
 func normalizeQueryValues(values url.Values) url.Values {
-	result := make(url.Values, len(values))
-	keys := make([]string, 0, len(values))
+	result := make(url.Values)
 	for key, vals := range values {
 		result[key] = vals
-		keys = append(keys, key)
 	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		vals := values[key]
-		if canonicals, ok := canonicalTemplateQueryKeys[query_models.CanonicalFoldKey(key)]; ok {
-			for _, canonical := range canonicals {
-				if _, exists := result[canonical]; !exists {
-					result[canonical] = vals
-				}
-			}
-		}
+	for key, vals := range values {
 		if len(key) > 0 && key[0] >= 'a' && key[0] <= 'z' {
-			pascal := strings.ToUpper(key[:1]) + key[1:]
-			if _, exists := result[pascal]; !exists {
-				result[pascal] = vals
+			canonical := strings.ToUpper(key[:1]) + key[1:]
+			if _, exists := result[canonical]; !exists {
+				result[canonical] = vals
 			}
 		}
 	}

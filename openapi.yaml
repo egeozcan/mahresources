@@ -3022,7 +3022,7 @@ components:
                 Name:
                     type: string
                 NamePrefix:
-                    description: Filter to resources whose name starts with this exact-case prefix (byte/codepoint order, backed by the name prefix index). SQL wildcards (% and _) are matched literally.
+                    description: Filter to resources whose name starts with this exact-case prefix (byte/codepoint order, backed by the name prefix index). SQL wildcards (% and _) are matched literally. Indexed prefix-range seeks on SQLite require UTF-8 encoding (UTF-16 SQLite databases fall back to an exact non-indexed substr scan; UTF-8 is recommended for large libraries).
                     type: string
                 Notes:
                     items:
@@ -14943,7 +14943,7 @@ paths:
                   name: Name
                   schema:
                     type: string
-                - description: Filter to resources whose name starts with this exact-case prefix (byte/codepoint order, backed by the name prefix index). SQL wildcards (% and _) are matched literally.
+                - description: Filter to resources whose name starts with this exact-case prefix (byte/codepoint order, backed by the name prefix index). SQL wildcards (% and _) are matched literally. Indexed prefix-range seeks on SQLite require UTF-8 encoding (UTF-16 SQLite databases fall back to an exact non-indexed substr scan; UTF-8 is recommended for large libraries).
                   in: query
                   name: NamePrefix
                   schema:
@@ -15904,7 +15904,7 @@ paths:
                   name: Name
                   schema:
                     type: string
-                - description: Filter to resources whose name starts with this exact-case prefix (byte/codepoint order, backed by the name prefix index). SQL wildcards (% and _) are matched literally.
+                - description: Filter to resources whose name starts with this exact-case prefix (byte/codepoint order, backed by the name prefix index). SQL wildcards (% and _) are matched literally. Indexed prefix-range seeks on SQLite require UTF-8 encoding (UTF-16 SQLite databases fall back to an exact non-indexed substr scan; UTF-8 is recommended for large libraries).
                   in: query
                   name: NamePrefix
                   schema:
@@ -16405,7 +16405,7 @@ paths:
                   name: Name
                   schema:
                     type: string
-                - description: Filter to resources whose name starts with this exact-case prefix (byte/codepoint order, backed by the name prefix index). SQL wildcards (% and _) are matched literally.
+                - description: Filter to resources whose name starts with this exact-case prefix (byte/codepoint order, backed by the name prefix index). SQL wildcards (% and _) are matched literally. Indexed prefix-range seeks on SQLite require UTF-8 encoding (UTF-16 SQLite databases fall back to an exact non-indexed substr scan; UTF-8 is recommended for large libraries).
                   in: query
                   name: NamePrefix
                   schema:

@@ -19,8 +19,10 @@ same way to the timeline aggregation, though `--mrql` and `--sort-by`
 are not available here. `--name-prefix` restricts aggregation to
 resources whose name starts with the given string using an exact-case,
 literal prefix match (SQL wildcards `%` and `_` match literally, backed
-by the name prefix index). Pass the global `--json` flag to get the raw
-bucket data for scripting.
+by the name prefix index). On SQLite, indexed prefix-range seeks require
+UTF-8 encoding (UTF-16 SQLite databases fall back to an exact
+non-indexed `substr` scan; UTF-8 is recommended for large libraries).
+Pass the global `--json` flag to get the raw bucket data for scripting.
 
 # Example
 

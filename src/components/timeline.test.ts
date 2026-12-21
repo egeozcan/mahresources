@@ -84,4 +84,60 @@ describe('timeline component', () => {
         expect(component.columns).toBe(20);
         expect(component.fetchBuckets).toHaveBeenCalledTimes(1); // only once in init
     });
+
+    it('deduplicates case-variant createdAfter/createdBefore and page params on drill-down', () => {
+        window.history.replaceState(
+            null,
+            '',
+            '/resources/timeline?NamePrefix=%2Ffoo%2F&createdAfter=2026-01-01&createdBefore=2026-12-31&PAGE=3&timelineMode=created',
+        );
+        component = timeline({
+            apiUrl: '/v1/resources/timeline',
+            entityType: 'resource',
+            defaultView: '/resources',
+        });
+        component.buckets = [
+            { label: '2026-03', start: '2026-03-01T00:00:00Z', end: '2026-04-01T00:00:00Z', created: 5, updated: 2 },
+        ];
+        component.selectedBar = 0;
+        component.selectedBarType = 'created';
+
+        const drillUrl = new URL(component.showAllUrl, 'http://localhost');
+        expect(drillUrl.pathname).toBe('/resources');
+        expect([...drillUrl.searchParams.keys()]).toEqual(['NamePrefix', 'CreatedAfter', 'CreatedBefore']);
+        expect(drillUrl.searchParams.get('NamePrefix')).toBe('/foo/');
+        expect(drillUrl.searchParams.getAll('CreatedAfter')).toEqual(['2026-03-01']);
+        expect(drillUrl.searchParams.getAll('CreatedBefore')).toEqual(['2026-04-01']);
+        expect(drillUrl.searchParams.has('createdAfter')).toBe(false);
+        expect(drillUrl.searchParams.has('createdBefore')).toBe(false);
+        expect(drillUrl.searchParams.has('PAGE')).toBe(false);
+        expect(drillUrl.searchParams.has('timelineMode')).toBe(false);
+    });
+
+    it('deduplicates case-variant updatedAfter/updatedBefore and page params on updated drill-down', () => {
+        window.history.replaceState(
+            null,
+            '',
+            '/resources/timeline?NamePrefix=%2Ffoo%2F&updatedAfter=2026-01-01&UPDATEDBEFORE=2026-12-31&Page=2',
+        );
+        component = timeline({
+            apiUrl: '/v1/resources/timeline',
+            entityType: 'resource',
+            defaultView: '/resources',
+        });
+        component.buckets = [
+            { label: '2026-03', start: '2026-03-01T00:00:00Z', end: '2026-04-01T00:00:00Z', created: 1, updated: 4 },
+        ];
+        component.selectedBar = 0;
+        component.selectedBarType = 'updated';
+
+        const drillUrl = new URL(component.showAllUrl, 'http://localhost');
+        expect([...drillUrl.searchParams.keys()]).toEqual(['NamePrefix', 'UpdatedAfter', 'UpdatedBefore']);
+        expect(drillUrl.searchParams.get('NamePrefix')).toBe('/foo/');
+        expect(drillUrl.searchParams.getAll('UpdatedAfter')).toEqual(['2026-03-01']);
+        expect(drillUrl.searchParams.getAll('UpdatedBefore')).toEqual(['2026-04-01']);
+        expect(drillUrl.searchParams.has('updatedAfter')).toBe(false);
+        expect(drillUrl.searchParams.has('UPDATEDBEFORE')).toBe(false);
+        expect(drillUrl.searchParams.has('Page')).toBe(false);
+    });
 });

@@ -194,6 +194,67 @@ func TestRejectConflictingScalarParams(t *testing.T) {
 		assert.NoError(t, RejectConflictingQueryParams(&ResourceSearchQuery{}, okVals))
 	})
 
+	t.Run("nested numeric index segment collisions rejected (0 vs 00, +0, -0, 01 vs 1)", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			vals url.Values
+		}{
+			{
+				name: "0 vs 00",
+				vals: url.Values{
+					"MetaQuery.0.Key":  {"a"},
+					"MetaQuery.00.Key": {"b"},
+				},
+			},
+			{
+				name: "0 vs 00 mixed case",
+				vals: url.Values{
+					"MetaQuery.0.Key":  {"a"},
+					"metaquery.00.key": {"b"},
+				},
+			},
+			{
+				name: "+0 vs 0",
+				vals: url.Values{
+					"MetaQuery.+0.Key": {"a"},
+					"MetaQuery.0.Key":  {"b"},
+				},
+			},
+			{
+				name: "-0 vs 0",
+				vals: url.Values{
+					"MetaQuery.-0.Key": {"a"},
+					"MetaQuery.0.Key":  {"b"},
+				},
+			},
+			{
+				name: "01 vs 1",
+				vals: url.Values{
+					"MetaQuery.01.Key": {"a"},
+					"MetaQuery.1.Key":  {"b"},
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				err := RejectConflictingQueryParams(&ResourceSearchQuery{}, tc.vals)
+				require.Error(t, err)
+				assert.True(t, errors.Is(err, ErrConflictingQueryParam))
+			})
+		}
+
+		// Identical values across numeric index variants are deterministic and allowed.
+		assert.NoError(t, RejectConflictingQueryParams(&ResourceSearchQuery{}, url.Values{
+			"MetaQuery.0.Key":  {"a"},
+			"MetaQuery.00.Key": {"a"},
+		}))
+
+		// Distinct numeric indices (0 vs 01 -> 0 vs 1) do not collide.
+		assert.NoError(t, RejectConflictingQueryParams(&ResourceSearchQuery{}, url.Values{
+			"MetaQuery.0.Key":  {"a"},
+			"MetaQuery.01.Key": {"b"},
+		}))
+	})
+
 	t.Run("embedded struct scalar fields checked", func(t *testing.T) {
 		vals := url.Values{
 			"Name": {"first"},
@@ -232,6 +293,10 @@ func TestDecodeFiltersRejectConflictingScalarParams(t *testing.T) {
 			"Tags=1&tags=2",
 			"SeriesId=1&ſeriesId=2",
 			"MetaQuery.0.Key=abc&metaquery.0.key=xyz&MetaQuery.0.Operation=EQ",
+			"NamePrefix=/foo/&MetaQuery.0.Key=a&MetaQuery.00.Key=b",
+			"NamePrefix=/foo/&MetaQuery.0.Key=a&metaquery.00.key=b",
+			"NamePrefix=/foo/&MetaQuery.%2B0.Key=a&MetaQuery.0.Key=b",
+			"NamePrefix=/foo/&MetaQuery.-0.Key=a&MetaQuery.0.Key=b",
 		} {
 			_, err := DecodeResourceFilter(raw)
 			require.Error(t, err, raw)
@@ -264,11 +329,47 @@ func TestDecodeFiltersRejectConflictingScalarParams(t *testing.T) {
 			"Tags=1&tags=2",
 			"SeriesId=1&ſeriesId=2",
 			"MetaQuery.0.Key=abc&metaquery.0.key=xyz",
+			"NamePrefix=/foo/&MetaQuery.0.Key=a&MetaQuery.00.Key=b",
 		} {
 			_, err := DecodeEntityPickerFilter("resource", raw)
 			require.Error(t, err, raw)
 			assert.True(t, errors.Is(err, ErrEntityPickerInput), raw)
 			assert.True(t, errors.Is(err, ErrConflictingQueryParam), raw)
 		}
+	})
+}
+
+func TestFillMetaQueryFromValuesCaseVariants(t *testing.T) {
+	want := []ColumnMeta{{Key: "a", Value: float64(1), Operation: "EQ"}}
+
+	t.Run("lowercase metaquery matches MetaQuery in DecodeResourceFilter", func(t *testing.T) {
+		qCanonical, err := DecodeResourceFilter("NamePrefix=/foo/&MetaQuery=a:EQ:1")
+		require.NoError(t, err)
+		qLower, err := DecodeResourceFilter("NamePrefix=/foo/&metaquery=a:EQ:1")
+		require.NoError(t, err)
+		qUpper, err := DecodeResourceFilter("NamePrefix=/foo/&METAQUERY=a:EQ:1")
+		require.NoError(t, err)
+
+		assert.Equal(t, want, qCanonical.MetaQuery)
+		assert.Equal(t, qCanonical.MetaQuery, qLower.MetaQuery)
+		assert.Equal(t, qCanonical.MetaQuery, qUpper.MetaQuery)
+	})
+
+	t.Run("identical case-variant MetaQuery copies do not duplicate parsed filter", func(t *testing.T) {
+		q, err := DecodeResourceFilter("NamePrefix=/foo/&MetaQuery=a:EQ:1&metaquery=a:EQ:1")
+		require.NoError(t, err)
+		assert.Equal(t, want, q.MetaQuery)
+	})
+
+	t.Run("DecodeEntityPickerFilter parses lowercase metaquery identically to MetaQuery", func(t *testing.T) {
+		canonicalAny, err := DecodeEntityPickerFilter("resource", "NamePrefix=/foo/&MetaQuery=a:EQ:1")
+		require.NoError(t, err)
+		lowerAny, err := DecodeEntityPickerFilter("resource", "NamePrefix=/foo/&metaquery=a:EQ:1")
+		require.NoError(t, err)
+
+		qCanonical := canonicalAny.(*ResourceSearchQuery)
+		qLower := lowerAny.(*ResourceSearchQuery)
+		assert.Equal(t, want, qCanonical.MetaQuery)
+		assert.Equal(t, qCanonical.MetaQuery, qLower.MetaQuery)
 	})
 }

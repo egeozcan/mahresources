@@ -45,6 +45,26 @@ function parseTrigger(el) {
   return { type: m[1], id: m[2] };
 }
 
+function entityFromSavedDetail(detail) {
+  if (!detail) return null;
+  if (detail.entityType && detail.entityId != null && detail.entityId !== '') {
+    return { type: String(detail.entityType).toLowerCase(), id: String(detail.entityId) };
+  }
+  if (typeof detail.post === 'string' && detail.post) {
+    try {
+      const url = new URL(detail.post, window.location?.href || 'http://localhost');
+      const match = url.pathname.match(/^\/v1\/(group|resource|note)\//i);
+      const id = url.searchParams.get('id');
+      if (match && id) {
+        return { type: match[1].toLowerCase(), id: String(id) };
+      }
+    } catch {
+      // Ignore malformed post URLs.
+    }
+  }
+  return null;
+}
+
 // Exclude links that are part of the lightbox, or that live inside the popover
 // itself (its own title link), from triggering a preview.
 function isExcluded(el) {
@@ -94,6 +114,7 @@ export function setupHoverCard() {
     window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   const cache = new Map(); // "type:id" -> html string
+  const versions = new Map(); // "type:id" -> monotonic invalidation count
   let popover = null;
   let openTimer = null;
   let closeTimer = null;
@@ -185,6 +206,7 @@ export function setupHoverCard() {
       return;
     }
     if (aborter) aborter();
+    const startVersion = versions.get(key) || 0;
     const { abort, ready } = abortableFetch(
       `/hovercard?type=${encodeURIComponent(type)}&id=${encodeURIComponent(id)}`,
     );
@@ -192,8 +214,11 @@ export function setupHoverCard() {
     ready
       .then((r) => (r.ok ? r.text() : null))
       .then((html) => {
-        aborter = null;
+        if (aborter === abort) aborter = null;
         if (html == null) return;
+        // Entity was mutated while this preview was in flight: never populate
+        // the cache or paint stale HTML.
+        if ((versions.get(key) || 0) !== startVersion) return;
         cache.set(key, html);
         // Only show if this is still the intended trigger (no newer hover won).
         if (currentKey === key) show(trigger, html);
@@ -271,12 +296,12 @@ export function setupHoverCard() {
     return el;
   }
 
-  document.addEventListener('mouseover', (e) => {
+  function onMouseOver(e) {
     const t = triggerFrom(e.target);
     if (t) scheduleOpen(t, HOVER_DELAY);
-  });
+  }
 
-  document.addEventListener('mouseout', (e) => {
+  function onMouseOut(e) {
     const t = triggerFrom(e.target);
     if (!t) return;
     // Ignore moves between the trigger's own child nodes (mouseout bubbles and
@@ -286,35 +311,67 @@ export function setupHoverCard() {
     // popover's own mouseenter cancels the close (hoverable). Otherwise close.
     if (openTimer) cancelOpen();
     scheduleClose();
-  });
+  }
 
-  // Keyboard focus opens (shorter delay); blur closes with the same grace.
-  document.addEventListener(
-    'focusin',
-    (e) => {
-      const t = triggerFrom(e.target);
-      if (t) scheduleOpen(t, FOCUS_DELAY);
-    },
-    true,
-  );
-  document.addEventListener(
-    'focusout',
-    (e) => {
-      const t = triggerFrom(e.target);
-      if (t) scheduleClose();
-    },
-    true,
-  );
+  function onFocusIn(e) {
+    const t = triggerFrom(e.target);
+    if (t) scheduleOpen(t, FOCUS_DELAY);
+  }
 
-  // Dismissible: Escape closes without moving the pointer.
-  document.addEventListener('keydown', (e) => {
+  function onFocusOut(e) {
+    const t = triggerFrom(e.target);
+    if (t) scheduleClose();
+  }
+
+  function onKeyDown(e) {
     if (e.key === 'Escape' && currentKey) close();
-  });
+  }
 
-  // Detached popovers are worse than none: close on scroll and on navigation.
-  window.addEventListener('scroll', () => currentKey && close(), true);
-  document.addEventListener('click', (e) => {
+  function onScroll() {
+    if (currentKey) close();
+  }
+
+  function onClick(e) {
     // A click on the trigger navigates; a click elsewhere dismisses.
     if (!e.target.closest || !e.target.closest('#' + POPOVER_ID)) close();
-  });
+  }
+
+  function onInlineEditSaved(e) {
+    const entity = entityFromSavedDetail(e?.detail);
+    if (!entity) return;
+    const key = entity.type + ':' + entity.id;
+    cache.delete(key);
+    versions.set(key, (versions.get(key) || 0) + 1);
+    if (currentKey === key) close();
+  }
+
+  document.addEventListener('mouseover', onMouseOver);
+  document.addEventListener('mouseout', onMouseOut);
+  // Keyboard focus opens (shorter delay); blur closes with the same grace.
+  document.addEventListener('focusin', onFocusIn, true);
+  document.addEventListener('focusout', onFocusOut, true);
+  // Dismissible: Escape closes without moving the pointer.
+  document.addEventListener('keydown', onKeyDown);
+  // Detached popovers are worse than none: close on scroll and on navigation.
+  window.addEventListener('scroll', onScroll, true);
+  document.addEventListener('click', onClick);
+  // Inline edits (and lightbox renames) invalidate cached preview HTML and
+  // reject any in-flight preview fetch started before the edit settled.
+  window.addEventListener('inline-edit:saved', onInlineEditSaved);
+
+  return function teardownHoverCard() {
+    close();
+    document.removeEventListener('mouseover', onMouseOver);
+    document.removeEventListener('mouseout', onMouseOut);
+    document.removeEventListener('focusin', onFocusIn, true);
+    document.removeEventListener('focusout', onFocusOut, true);
+    document.removeEventListener('keydown', onKeyDown);
+    window.removeEventListener('scroll', onScroll, true);
+    document.removeEventListener('click', onClick);
+    window.removeEventListener('inline-edit:saved', onInlineEditSaved);
+    if (popover && popover.parentNode) {
+      popover.parentNode.removeChild(popover);
+      popover = null;
+    }
+  };
 }

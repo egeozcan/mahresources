@@ -168,8 +168,8 @@ test('restores an MRQL expression in a different resource layout', async ({ page
   const name = `mrql-saved-${Date.now()}`;
   const query = 'name ~ "*saved-search-missing*" AND created > -7d';
   const params = new URLSearchParams({ mrql: query });
-  params.append('SortBy', 'name');
-  params.append('SortBy', 'created_at desc');
+  params.append('SortBy', 'Name');
+  params.append('SortBy', 'CreatedAt desc');
   await page.goto(`/resources/details?${params}`);
   await saveCurrent(page, name);
   await page.goto('/resources/simple');
@@ -178,5 +178,5 @@ test('restores an MRQL expression in a different resource layout', async ({ page
   await expect(page).toHaveURL(/\/resources\/details\?/);
   const restored = new URL(page.url()).searchParams;
   expect(restored.get('mrql')).toBe(query);
-  expect(restored.getAll('SortBy')).toEqual(['name', 'created_at desc']);
+  expect(restored.getAll('SortBy')).toEqual(['Name', 'CreatedAt desc']);
 });

@@ -61,6 +61,13 @@ export const editPanelState = {
   // Drawn by every name, description and tag write as it starts, so a failure records which
   // write it was and an older save that lands later cannot clear it (see _clearWriteError).
   _writeSeq: 0,
+
+  // Track the browser-normalized value captured on #lightbox-edit-name focus and explicit
+  // Escape cancellation so focusing/blurring or escaping a resource whose Name contains
+  // CR/LF/CRLF (which single-line <input type="text"> strips) never persists a stripped name.
+  _nameEditInitialValue: null,
+  _nameEditResourceId: null,
+  _nameEditCancelled: false,
 };
 
 export const editPanelMethods = {
@@ -644,6 +651,9 @@ export const editPanelMethods = {
   },
 
   async onResourceChange() {
+    this._nameEditInitialValue = null;
+    this._nameEditResourceId = null;
+    this._nameEditCancelled = false;
     this.resetDisplayedVersion?.();
     // An open tag collection belongs to the image it was opened on. Closed now, not after the
     // details load below, so a digit pressed in that window opens the slot on the new image
@@ -702,7 +712,33 @@ export const editPanelMethods = {
     if (this.versionPanelOpen) this.scrollDisplayedVersion();
   },
 
+  beginNameEdit(inputValue) {
+    this._nameEditInitialValue = String(inputValue ?? '');
+    this._nameEditResourceId = this.getCurrentItem()?.id ?? null;
+    this._nameEditCancelled = false;
+  },
+
+  cancelNameEdit(inputEl) {
+    this._nameEditCancelled = true;
+    this._nameEditInitialValue = null;
+    this._nameEditResourceId = null;
+    if (inputEl) {
+      inputEl.value = this.displayDetails()?.Name || '';
+      if (typeof inputEl.blur === 'function') {
+        inputEl.blur();
+      }
+    }
+  },
+
   async updateName(newName) {
+    const cancelled = this._nameEditCancelled;
+    const initialValue = this._nameEditInitialValue;
+    const initialResourceId = this._nameEditResourceId;
+    this._nameEditCancelled = false;
+    this._nameEditInitialValue = null;
+    this._nameEditResourceId = null;
+    if (cancelled) return;
+
     const resourceId = this.getCurrentItem()?.id;
     // Only edit the live details when they authoritatively describe the current resource.
     // During a cache-miss navigation load window resourceDetails still holds the previous
@@ -716,6 +752,9 @@ export const editPanelMethods = {
 
     const oldName = details.Name;
     if (newName === oldName) return;
+    if (initialValue !== null && initialResourceId === resourceId && String(newName ?? '') === initialValue) {
+      return;
+    }
 
     const writeGeneration = this._beginDetailsWrite(resourceId);
     const session = this._session;

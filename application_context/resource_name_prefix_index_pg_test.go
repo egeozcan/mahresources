@@ -1440,3 +1440,204 @@ func TestNamePrefixIndex_ShadowedCollationNameInCustomSchema_Postgres(t *testing
 		t.Fatalf("connection block: %v", err)
 	}
 }
+
+// R6-4: EnsureResourceListIndexes must detect when a non-index relation
+// (sequence, table, view, etc.) already occupies the planned index name in the
+// target schema, returning a clear conflict error instead of silently letting
+// CREATE INDEX CONCURRENTLY IF NOT EXISTS skip creation.
+func TestNamePrefixIndex_RefusesNonIndexRelation_Postgres(t *testing.T) {
+	t.Run("refuses_sequence_occupying_index_name", func(t *testing.T) {
+		ctx := newMassEditPGContext(t)
+		db := ctx.db
+		for _, stmt := range []string{
+			`DROP INDEX IF EXISTS idx_resources_name_prefix`,
+			`CREATE SEQUENCE idx_resources_name_prefix`,
+		} {
+			if err := db.Exec(stmt).Error; err != nil {
+				t.Fatalf("setup %q: %v", stmt, err)
+			}
+		}
+		err := models.EnsureResourceListIndexes(db)
+		if err == nil || !strings.Contains(err.Error(), `relkind "S"`) || !strings.Contains(err.Error(), "idx_resources_name_prefix") {
+			t.Fatalf("EnsureResourceListIndexes err = %v, want conflict error naming relkind \"S\" and idx_resources_name_prefix", err)
+		}
+		var relkind string
+		if err := db.Raw(`SELECT relkind::text FROM pg_class WHERE relname = 'idx_resources_name_prefix'`).Scan(&relkind).Error; err != nil {
+			t.Fatalf("inspect pg_class: %v", err)
+		}
+		if relkind != "S" {
+			t.Fatalf("sequence relkind = %q, want \"S\"", relkind)
+		}
+	})
+
+	t.Run("refuses_table_occupying_index_name", func(t *testing.T) {
+		ctx := newMassEditPGContext(t)
+		db := ctx.db
+		for _, stmt := range []string{
+			`DROP INDEX IF EXISTS idx_resources_name_prefix`,
+			`CREATE TABLE idx_resources_name_prefix (id int)`,
+		} {
+			if err := db.Exec(stmt).Error; err != nil {
+				t.Fatalf("setup %q: %v", stmt, err)
+			}
+		}
+		err := models.EnsureResourceListIndexes(db)
+		if err == nil || !strings.Contains(err.Error(), `relkind "r"`) || !strings.Contains(err.Error(), "idx_resources_name_prefix") {
+			t.Fatalf("EnsureResourceListIndexes err = %v, want conflict error naming relkind \"r\" and idx_resources_name_prefix", err)
+		}
+		var relkind string
+		if err := db.Raw(`SELECT relkind::text FROM pg_class WHERE relname = 'idx_resources_name_prefix'`).Scan(&relkind).Error; err != nil {
+			t.Fatalf("inspect pg_class: %v", err)
+		}
+		if relkind != "r" {
+			t.Fatalf("table relkind = %q, want \"r\"", relkind)
+		}
+	})
+}
+
+// R6-7: Pushing direct OwnerId (and single-group subtree scope) into
+// PostgreSQL's chronological recent_window subquery lets a historical owner's
+// broad NamePrefix query hit recent_hits via idx_resources_owner_created and
+// skip slow_page (never executed / loops=0), even when thousands of newer rows
+// from other owners exist.
+func TestNamePrefixOwnerRecentWindow_Postgres(t *testing.T) {
+	ctx := newMassEditPGContext(t)
+	db := ctx.db
+	if err := models.EnsureResourceListIndexes(db); err != nil {
+		t.Fatalf("EnsureResourceListIndexes: %v", err)
+	}
+
+	historicalOwner := &models.Group{Name: "historical-owner"}
+	if err := db.Create(historicalOwner).Error; err != nil {
+		t.Fatalf("create historicalOwner: %v", err)
+	}
+	const newerOwnerCount = 500
+	if err := db.Exec(`
+		INSERT INTO groups (name, created_at, updated_at)
+		SELECT 'newer-owner-' || lpad(g::text, 3, '0'), now(), now()
+		FROM generate_series(1, ?) g`, newerOwnerCount).Error; err != nil {
+		t.Fatalf("create newer owners: %v", err)
+	}
+	var newerOwnerIDs []uint
+	if err := db.Raw(`SELECT id FROM groups WHERE id <> ? ORDER BY id`, historicalOwner.ID).Scan(&newerOwnerIDs).Error; err != nil {
+		t.Fatalf("load newer owner ids: %v", err)
+	}
+	if len(newerOwnerIDs) != newerOwnerCount {
+		t.Fatalf("newerOwnerIDs len = %d, want %d", len(newerOwnerIDs), newerOwnerCount)
+	}
+
+	// Seed 500 historical rows owned by historicalOwner (~1% of table) followed
+	// by 50,000 newer rows distributed across 500 other owners (100 rows each)
+	// so both custom and generic plans see realistic owner selectivity.
+	idList := make([]string, len(newerOwnerIDs))
+	for i, id := range newerOwnerIDs {
+		idList[i] = strconv.FormatUint(uint64(id), 10)
+	}
+	for _, stmt := range []string{
+		fmt.Sprintf(`INSERT INTO resources (name, owner_id, resource_category_id, created_at, updated_at, hash)
+		 SELECT '/hist/item-' || lpad(g::text, 3, '0') || '.jpg',
+		        %d,
+		        1,
+		        now() - interval '5 years' + (g || ' seconds')::interval,
+		        now(),
+		        'hist-' || g
+		 FROM generate_series(1, 500) g`, historicalOwner.ID),
+		fmt.Sprintf(`INSERT INTO resources (name, owner_id, resource_category_id, created_at, updated_at, hash)
+		 SELECT '/newer/item-' || lpad(g::text, 5, '0') || '.jpg',
+		        (ARRAY[%s])[1 + ((g - 1) %% %d)],
+		        1,
+		        now() - ((50001 - g) || ' seconds')::interval,
+		        now(),
+		        'newer-' || g
+		 FROM generate_series(1, 50000) g`, strings.Join(idList, ","), newerOwnerCount),
+		`ANALYZE resources`,
+	} {
+		if err := db.Exec(stmt).Error; err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+
+	scopedHistorical := ctx.WithPrincipal(&auth.Principal{
+		UserID:       77,
+		Role:         models.RoleUser,
+		ScopeGroupID: &historicalOwner.ID,
+	})
+
+	cases := []struct {
+		name               string
+		targetCtx          *MahresourcesContext
+		query              *query_models.ResourceSearchQuery
+		stmtBase           string
+		requireOwnerCreate bool
+	}{
+		{
+			name:               "direct_owner_id",
+			targetCtx:          ctx,
+			query:              &query_models.ResourceSearchQuery{NamePrefix: "/", OwnerId: historicalOwner.ID},
+			stmtBase:           "np_r67_owner",
+			requireOwnerCreate: true,
+		},
+		{
+			name:               "single_group_subtree_scope",
+			targetCtx:          scopedHistorical,
+			query:              &query_models.ResourceSearchQuery{NamePrefix: "/"},
+			stmtBase:           "np_r67_scoped",
+			requireOwnerCreate: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, mode := range []string{"auto", "force_generic_plan"} {
+				t.Run("plan_cache_mode="+mode, func(t *testing.T) {
+					err := db.Connection(func(conn *gorm.DB) error {
+						conn = conn.Session(&gorm.Session{})
+						if err := conn.Exec("SET plan_cache_mode = " + mode).Error; err != nil {
+							return err
+						}
+						defer conn.Exec("RESET plan_cache_mode")
+
+						pinned := *tc.targetCtx
+						pinned.db = conn.WithContext(tc.targetCtx.db.Statement.Context)
+
+						got, err := pinned.GetResources(0, 50, tc.query)
+						if err != nil {
+							t.Fatalf("GetResources: %v", err)
+						}
+						if len(got) != 50 {
+							t.Fatalf("GetResources returned %d rows, want 50", len(got))
+						}
+						if got[0].Name != "/hist/item-500.jpg" || got[49].Name != "/hist/item-451.jpg" {
+							t.Fatalf("unexpected rows: first=%q last=%q", got[0].Name, got[49].Name)
+						}
+						for _, r := range got {
+							if r.OwnerId == nil || *r.OwnerId != historicalOwner.ID {
+								t.Fatalf("leaked non-historical owner row: %+v", r)
+							}
+						}
+
+						plan := explainProductionListQuery(t, conn, &pinned, tc.stmtBase+"_"+mode, 0, 50, tc.query)
+						t.Logf("[R6-7 %s %s] EXPLAIN ANALYZE:\n%s", tc.name, mode, plan)
+						if tc.requireOwnerCreate || mode == "force_generic_plan" {
+							if !strings.Contains(plan, "idx_resources_owner_created") {
+								t.Errorf("expected recent_hits to use idx_resources_owner_created:\n%s", plan)
+							}
+						} else if !strings.Contains(plan, "idx_resources_owner_created") && !strings.Contains(plan, "idx_resources_owner_id") {
+							t.Errorf("expected recent_hits to seek by owner index:\n%s", plan)
+						}
+						if removed := totalRowsRemovedByFilter(plan); removed != 0 {
+							t.Errorf("expected 0 rows removed by filter (should not scan newer owners), got %d:\n%s", removed, plan)
+						}
+						if !strings.Contains(plan, "(never executed)") {
+							t.Errorf("expected slow_page to be skipped via One-Time Filter (never executed / loops=0):\n%s", plan)
+						}
+						return nil
+					})
+					if err != nil {
+						t.Fatalf("connection block: %v", err)
+					}
+				})
+			}
+		})
+	}
+}

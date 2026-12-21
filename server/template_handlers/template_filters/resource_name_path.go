@@ -301,7 +301,8 @@ func truncateMiddleRunes(s string, maxLen int) string {
 }
 
 func isDefaultIgnorableOrFormatRune(r rune) bool {
-	return unicode.Is(unicode.Cf, r) ||
+	return r == '\u2800' ||
+		unicode.Is(unicode.Cf, r) ||
 		unicode.Is(unicode.Variation_Selector, r) ||
 		unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r) ||
 		(unicode.IsControl(r) && !unicode.IsSpace(r))

@@ -1,6 +1,15 @@
 import { abortableFetch } from '../index.js';
 import { readTimelineState, writeTimelineState, TIMELINE_PARAMS } from '../utils/timelineState.js';
 
+function deleteParamCaseInsensitive(params, targetName) {
+    const lower = targetName.toLowerCase();
+    for (const key of Array.from(params.keys())) {
+        if (key.toLowerCase() === lower) {
+            params.delete(key);
+        }
+    }
+}
+
 export default function timeline({ apiUrl, entityType, defaultView }) {
     return {
         // Configuration (from template params)
@@ -262,16 +271,20 @@ export default function timeline({ apiUrl, entityType, defaultView }) {
         // Also drops 'page' param so drill-down always starts at page 1.
         _buildDateParams(bucket, barType) {
             const params = new URLSearchParams(window.location.search);
-            TIMELINE_PARAMS.forEach(name => params.delete(name));
-            params.delete('page');
+            TIMELINE_PARAMS.forEach(name => deleteParamCaseInsensitive(params, name));
+            deleteParamCaseInsensitive(params, 'page');
 
             const startDate = bucket.start.slice(0, 10);
             const beforeDate = bucket.end.slice(0, 10);
 
             if (barType === 'created') {
+                deleteParamCaseInsensitive(params, 'CreatedAfter');
+                deleteParamCaseInsensitive(params, 'CreatedBefore');
                 params.set('CreatedAfter', startDate);
                 params.set('CreatedBefore', beforeDate);
             } else {
+                deleteParamCaseInsensitive(params, 'UpdatedAfter');
+                deleteParamCaseInsensitive(params, 'UpdatedBefore');
                 params.set('UpdatedAfter', startDate);
                 params.set('UpdatedBefore', beforeDate);
             }
@@ -314,6 +327,7 @@ export default function timeline({ apiUrl, entityType, defaultView }) {
             }
 
             const params = this._buildDateParams(bucket, barType);
+            deleteParamCaseInsensitive(params, 'pageSize');
             params.set('pageSize', '20');
 
             try {

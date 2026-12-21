@@ -179,12 +179,15 @@ describe('renderResourceNamePath, aria labels, and collapse expansion', () => {
       ['\u00AD', '(invisible)'],
       ['\uFE0F', '(invisible)'],
       ['\u034F', '(invisible)'],
+      ['\u2800', '(invisible)'],
       [' \uFEFF ', '(invisible)'],
       [' \uFE0F ', '(invisible)'],
+      [' \u2800 ', '(invisible)'],
       ['\u200B\uFE0F', '(invisible)'],
       ['\x01', '(invisible)'],
       ['a\uFEFF', ''],
       ['a\uFE0F', ''],
+      ['a\u2800', ''],
       ['\u2764\uFE0F', ''],
       ['file.jpg', ''],
     ];
@@ -230,6 +233,27 @@ describe('renderResourceNamePath, aria labels, and collapse expansion', () => {
     const cgjLeaf = el.querySelector('.resource-name-path-leaf')!;
     expect(cgjLeaf.textContent).toBe('(invisible)');
     expect(cgjLeaf.classList.contains('resource-name-path-blank-seg')).toBe(true);
+
+    // Braille Pattern Blank (U+2800) directory segment renders visible (invisible) label.
+    renderResourceNamePath(el, '/foo/\u2800/file.jpg');
+    const brailleLinks = [...el.querySelectorAll('a')];
+    expect(brailleLinks.map(a => [a.textContent, a.className, a.getAttribute('href'), a.getAttribute('aria-label')])).toEqual([
+      ['foo', 'resource-name-path-link', '/resources?NamePrefix=%2Ffoo%2F', 'foo — resources starting with /foo/'],
+      ['(invisible)', 'resource-name-path-link resource-name-path-blank-seg', '/resources?NamePrefix=%2Ffoo%2F%E2%A0%80%2F', '(invisible) — resources starting with /foo/\u2800/'],
+    ]);
+    expect(el.querySelector('.resource-name-path-leaf')!.textContent).toBe('file.jpg');
+
+    // Braille Pattern Blank directory & leaf both render (invisible).
+    renderResourceNamePath(el, '/foo/\u2800/bar/\u2800');
+    const brailleBothLinks = [...el.querySelectorAll('a')];
+    expect(brailleBothLinks.map(a => [a.textContent, a.className, a.getAttribute('href'), a.getAttribute('aria-label')])).toEqual([
+      ['foo', 'resource-name-path-link', '/resources?NamePrefix=%2Ffoo%2F', 'foo — resources starting with /foo/'],
+      ['(invisible)', 'resource-name-path-link resource-name-path-blank-seg', '/resources?NamePrefix=%2Ffoo%2F%E2%A0%80%2F', '(invisible) — resources starting with /foo/\u2800/'],
+      ['bar', 'resource-name-path-link', '/resources?NamePrefix=%2Ffoo%2F%E2%A0%80%2Fbar%2F', 'bar — resources starting with /foo/\u2800/bar/'],
+    ]);
+    const brailleLeaf = el.querySelector('.resource-name-path-leaf')!;
+    expect(brailleLeaf.textContent).toBe('(invisible)');
+    expect(brailleLeaf.classList.contains('resource-name-path-blank-seg')).toBe(true);
 
     // Legitimate emoji with Variation Selector stays visible and does not get blank-seg class.
     renderResourceNamePath(el, '/emoji/\u2764\uFE0F/pic.jpg');
