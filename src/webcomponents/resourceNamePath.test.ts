@@ -576,4 +576,45 @@ describe('contact-sheet hover overlay dismissal on Escape (WCAG 1.4.13)', () => 
     card1.dispatchEvent(new Event('pointerleave'));
     expect(card1.classList.contains('path-trigger-dismissed')).toBe(false);
   });
+
+  it('dismisses keyboard-triggered (:focus-within) card overlays on Escape and clears only on genuine focusout', () => {
+    document.body.innerHTML = `
+      <div class="simple">
+        <div id="card-1" class="card">
+          <div class="card-image"><a id="thumb-1" href="/resource?id=1" data-lightbox-item>Thumb 1</a></div>
+          <button id="path-1" type="button" class="resource-name-path-simple-trigger">Path</button>
+          <div class="card-header"><div class="card-title"><a id="title-1" href="/resource?id=1">Title 1</a></div></div>
+        </div>
+        <div id="card-2" class="card">
+          <div class="card-image"><a id="thumb-2" href="/resource?id=2" data-lightbox-item>Thumb 2</a></div>
+          <button id="path-2" type="button" class="resource-name-path-simple-trigger">Path</button>
+        </div>
+      </div>
+    `;
+
+    const card1 = document.getElementById('card-1')!;
+    const card2 = document.getElementById('card-2')!;
+    const thumb1 = document.getElementById('thumb-1') as HTMLAnchorElement;
+    const path1 = document.getElementById('path-1') as HTMLButtonElement;
+    const thumb2 = document.getElementById('thumb-2') as HTMLAnchorElement;
+
+    // Focus thumbnail inside card-1 (no hover).
+    thumb1.focus();
+    expect(document.activeElement).toBe(thumb1);
+
+    // Pressing Escape dismisses overlays on focused card-1 only.
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(card1.classList.contains('path-trigger-dismissed')).toBe(true);
+    expect(card2.classList.contains('path-trigger-dismissed')).toBe(false);
+
+    // Moving focus to another control inside card-1 must NOT clear path-trigger-dismissed.
+    thumb1.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: path1 }));
+    path1.focus();
+    expect(card1.classList.contains('path-trigger-dismissed')).toBe(true);
+
+    // Genuine focusout leaving card-1 clears path-trigger-dismissed.
+    path1.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: thumb2 }));
+    thumb2.focus();
+    expect(card1.classList.contains('path-trigger-dismissed')).toBe(false);
+  });
 });

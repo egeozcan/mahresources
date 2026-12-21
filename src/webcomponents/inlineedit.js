@@ -1,7 +1,9 @@
 import {
-    beginResourceNameMutation,
-    isLatestResourceNameMutation,
+    enqueueResourceNameMutation,
+    getCommittedResourceName,
+    recordCommittedResourceName,
     renderResourceNamePath,
+    seedCommittedResourceName,
 } from './resourceNamePath.js';
 
 function hasRawName(el) {
@@ -213,9 +215,6 @@ function handleInlineEditSaved(event) {
 
     const entityType = detail.entityType ? String(detail.entityType).toLowerCase() : null;
     const entityId = detail.entityId != null && detail.entityId !== '' ? String(detail.entityId) : null;
-    if (entityType === 'resource' && field === 'name' && !isLatestResourceNameMutation(entityId, detail.mutationSeq)) {
-        return;
-    }
     const sourceElement = detail.sourceElement || (event.target instanceof Element ? event.target : null);
 
     // Sync any matching <inline-edit> components (e.g. when the rename originated
@@ -653,7 +652,7 @@ class InlineEdit extends HTMLElement {
      * 1x1 clipped live region and a one-second red flash, and the typed value
      * was discarded (findings 21 / 88).
      */
-    showError(message, keepValue) {
+    showError(message, keepValue = this.inputElement?.value ?? '') {
         this.errorElement.textContent = message;
         if (!this.errorElement.isConnected) {
             this.shadowRoot.appendChild(this.errorElement);
@@ -750,11 +749,10 @@ class InlineEdit extends HTMLElement {
         const rawValue = this.inputElement.value;
         const isRawNameEditor = hasRawName(this) || this.hasAttribute('data-resource-path-heading');
         if (isRawNameEditor && rawValue.trim() === '') {
-            this.clearError();
+            const message = 'Name must not be empty';
             this._value = this._originalValue;
-            this._renderValue();
-            this.shadowRoot.replaceChild(this.displayContainer, this.inputElement);
-            if (keyboardExit) this.editButton.focus();
+            this.showError(message, rawValue);
+            window.mahAnnounce?.(message, { assertive: true });
             return;
         }
 
@@ -774,82 +772,101 @@ class InlineEdit extends HTMLElement {
 
         // Only post if the value actually changed
         if (this.postUrl && newValue !== originalValue) {
-            const formData = new FormData();
-            formData.append(this.name, newValue);
-
             const entity = parseInlineEditEntity(this);
-            const isResourceNameSave = this.name === 'name' && entity?.entityType === 'resource' && Boolean(entity.entityId);
-            const mutationSeq = isResourceNameSave ? beginResourceNameMutation(entity.entityId) : null;
+            const isResourceNameSave = this.name.toLowerCase() === 'name'
+                && entity?.entityType === 'resource'
+                && Boolean(entity.entityId);
+            if (isResourceNameSave) {
+                seedCommittedResourceName(entity.entityId, originalValue);
+            }
 
             // Serialize heading saves without moving keyboard focus off the pencil.
             const customTitle = hasRawName(this);
             if (customTitle) this.editButton.setAttribute('aria-disabled', 'true');
-            fetch(this.postUrl, {
-                method: 'POST',
-                body: formData,
-            }).then(async (response) => {
-                if (!response.ok) {
-                    // The server explains itself — "a tag named "design" already
-                    // exists", "name must not be empty" — and this used to throw
-                    // that away in favour of "Could not save name" (finding 152).
-                    throw new Error(await readServerError(response, `Could not save ${this.label}`));
+
+            const runSave = async () => {
+                const previousValue = isResourceNameSave
+                    ? getCommittedResourceName(entity.entityId, originalValue)
+                    : originalValue;
+                try {
+                    const formData = new FormData();
+                    formData.append(this.name, newValue);
+
+                    const response = await fetch(this.postUrl, {
+                        method: 'POST',
+                        body: formData,
+                    });
+                    if (!response.ok) {
+                        // The server explains itself — "a tag named "design" already
+                        // exists", "name must not be empty" — and this used to throw
+                        // that away in favour of "Could not save name" (finding 152).
+                        throw new Error(await readServerError(response, `Could not save ${this.label}`));
+                    }
+                    if (isResourceNameSave) {
+                        recordCommittedResourceName(entity.entityId, newValue);
+                    }
+                    // Retire any message a previous rejection left behind, or a
+                    // corrected name lands under a red error that no longer applies.
+                    this.clearError();
+                    this._value = newValue;
+                    this._originalValue = newValue;
+                    // Update document title when the entity name changes
+                    if (this.name === 'name') {
+                        updateDocumentTitle(previousValue, newValue);
+                    }
+                    if (this.hasAttribute('data-resource-path-heading')) {
+                        this._updateResourcePathHeading(newValue);
+                    } else if (customTitle) {
+                        this.refreshTitle(newValue);
+                    }
+                    // Flash success indicator
+                    this.displayText.style.transition = 'background-color 0.3s';
+                    this.displayText.style.backgroundColor = '#d1fae5';
+                    setTimeout(() => { this.displayText.style.backgroundColor = ''; }, 1000);
+                    // Announce to assistive tech (the green flash alone is color-only). WCAG 4.1.3.
+                    window.mahAnnounce?.(`${this.label} saved`);
+                    // Let every other display of this field catch up (finding 151).
+                    this.dispatchEvent(new CustomEvent('inline-edit:saved', {
+                        bubbles: true,
+                        composed: true,
+                        detail: {
+                            field: this.name,
+                            value: newValue,
+                            previous: previousValue,
+                            post: this.postUrl,
+                            ...(entity || {}),
+                            sourceElement: this,
+                        },
+                    }));
+                } catch (error) {
+                    console.error('Error posting data:', error);
+                    const message = (error && error.message) || `Could not save ${this.label}`;
+                    const revertValue = isResourceNameSave
+                        ? getCommittedResourceName(entity.entityId, originalValue)
+                        : originalValue;
+                    // The stored value is unchanged, so every *display* of it reverts…
+                    this._value = revertValue;
+                    this._originalValue = revertValue;
+                    this._renderValue();
+                    if (!hasRawName(this)) this.textContent = revertValue;
+                    this.displayText.style.transition = 'background-color 0.3s';
+                    this.displayText.style.backgroundColor = '#fee2e2';
+                    setTimeout(() => { this.displayText.style.backgroundColor = ''; }, 1000);
+                    // …but the user's attempt is not thrown away: the editor reopens
+                    // holding it, next to a visible reason.
+                    this.showError(message, newValue);
+                    // Announce the failure assertively (the red flash alone is color-only). WCAG 4.1.3.
+                    window.mahAnnounce?.(message, { assertive: true });
+                } finally {
+                    if (customTitle) this.editButton.removeAttribute('aria-disabled');
                 }
-                if (isResourceNameSave && !isLatestResourceNameMutation(entity.entityId, mutationSeq)) {
-                    return;
-                }
-                // Retire any message a previous rejection left behind, or a
-                // corrected name lands under a red error that no longer applies.
-                this.clearError();
-                // Update document title when the entity name changes
-                if (this.name === 'name') {
-                    updateDocumentTitle(originalValue, newValue);
-                }
-                if (this.hasAttribute('data-resource-path-heading')) {
-                    this._updateResourcePathHeading(newValue);
-                } else if (customTitle) {
-                    this.refreshTitle(newValue);
-                }
-                // Flash success indicator
-                this.displayText.style.transition = 'background-color 0.3s';
-                this.displayText.style.backgroundColor = '#d1fae5';
-                setTimeout(() => { this.displayText.style.backgroundColor = ''; }, 1000);
-                // Announce to assistive tech (the green flash alone is color-only). WCAG 4.1.3.
-                window.mahAnnounce?.(`${this.label} saved`);
-                // Let every other display of this field catch up (finding 151).
-                this.dispatchEvent(new CustomEvent('inline-edit:saved', {
-                    bubbles: true,
-                    composed: true,
-                    detail: {
-                        field: this.name,
-                        value: newValue,
-                        previous: originalValue,
-                        post: this.postUrl,
-                        ...(entity || {}),
-                        ...(mutationSeq != null ? { mutationSeq } : {}),
-                        sourceElement: this,
-                    },
-                }));
-            }).catch((error) => {
-                console.error('Error posting data:', error);
-                if (isResourceNameSave && !isLatestResourceNameMutation(entity.entityId, mutationSeq)) {
-                    return;
-                }
-                const message = (error && error.message) || `Could not save ${this.label}`;
-                // The stored value is unchanged, so every *display* of it reverts…
-                this._value = originalValue;
-                this._renderValue();
-                if (!hasRawName(this)) this.textContent = originalValue;
-                this.displayText.style.transition = 'background-color 0.3s';
-                this.displayText.style.backgroundColor = '#fee2e2';
-                setTimeout(() => { this.displayText.style.backgroundColor = ''; }, 1000);
-                // …but the user's attempt is not thrown away: the editor reopens
-                // holding it, next to a visible reason.
-                this.showError(message, newValue);
-                // Announce the failure assertively (the red flash alone is color-only). WCAG 4.1.3.
-                window.mahAnnounce?.(message, { assertive: true });
-            }).finally(() => {
-                if (customTitle) this.editButton.removeAttribute('aria-disabled');
-            });
+            };
+
+            if (isResourceNameSave) {
+                void enqueueResourceNameMutation(entity.entityId, runSave);
+            } else {
+                void runSave();
+            }
         }
     }
 }

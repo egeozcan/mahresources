@@ -9,7 +9,7 @@
 
 {% block body %}
     {% include "/partials/customListHeader.tpl" %}
-    {% include "/partials/mrqlBar.tpl" with entity="resource" %}
+    {% if !isBodyFragment %}{% include "/partials/mrqlBar.tpl" with entity="resource" %}{% endif %}
     {% include "/partials/namePrefixBar.tpl" %}
     {# data-list-container is the JS hook the bulk-operation refresh morphs into. #}
     {# It is an attribute and not the .list-container class, which carries a CSS #}

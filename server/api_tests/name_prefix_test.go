@@ -123,11 +123,13 @@ func assertNamePrefixLookup(t *testing.T, tc *TestContext) {
 	assert.Contains(t, trailHTML, `href="/resource?id=`+rTrailingID+`" class="resource-name-path-leaf-link resource-name-path-open-link" aria-label="Open /trail/dir/" title="Open /trail/dir/">Open</a>`)
 
 	// .body fragment requests (e.g. timeline preview) do not duplicate the prefix
-	// bar or emit /resources.body?NamePrefix=... navigation links.
+	// bar, initialize a second mrqlBar, or emit /resources.body?NamePrefix=... links.
 	bodyResp := tc.MakeRequest(http.MethodGet, "/resources.body?NamePrefix="+url.QueryEscape("/foo/bar/"), nil)
 	require.Equal(t, http.StatusOK, bodyResp.Code)
 	bodyHTML := bodyResp.Body.String()
 	assert.NotContains(t, bodyHTML, `data-testid="name-prefix-bar"`)
+	assert.NotContains(t, bodyHTML, `class="mrql-bar`)
+	assert.NotContains(t, bodyHTML, `x-data="mrqlBar(`)
 	assert.NotContains(t, bodyHTML, `/resources.body?NamePrefix=`)
 
 	// Details table view renders clickable path links, prefix bar, and preserves
@@ -221,6 +223,28 @@ func assertNamePrefixLookup(t *testing.T, tc *TestContext) {
 
 func TestNamePrefixFilterAndPathLinks(t *testing.T) {
 	assertNamePrefixLookup(t, SetupTestEnv(t))
+}
+
+func TestNamePrefixBodyFragmentsSuppressMRQLBar(t *testing.T) {
+	tc := SetupTestEnv(t)
+	tc.CreateDummyResource(t, "/foo/bar/sample.jpg")
+
+	query := "?NamePrefix=" + url.QueryEscape("/foo/bar/")
+	for _, route := range []string{"/resources", "/resources/details", "/resources/simple"} {
+		bodyResp := tc.MakeRequest(http.MethodGet, route+".body"+query, nil)
+		require.Equal(t, http.StatusOK, bodyResp.Code, "body route %s", route)
+		bodyHTML := bodyResp.Body.String()
+		assert.NotContains(t, bodyHTML, `data-testid="name-prefix-bar"`, "body route %s", route)
+		assert.NotContains(t, bodyHTML, `class="mrql-bar`, "body route %s", route)
+		assert.NotContains(t, bodyHTML, `x-data="mrqlBar(`, "body route %s", route)
+
+		fullResp := tc.MakeRequest(http.MethodGet, route+query, nil)
+		require.Equal(t, http.StatusOK, fullResp.Code, "full route %s", route)
+		fullHTML := fullResp.Body.String()
+		assert.Contains(t, fullHTML, `data-testid="name-prefix-bar"`, "full route %s", route)
+		assert.Contains(t, fullHTML, `class="mrql-bar`, "full route %s", route)
+		assert.Contains(t, fullHTML, `x-data="mrqlBar(`, "full route %s", route)
+	}
 }
 
 func TestNamePrefixRespectsGroupSubtreeScope(t *testing.T) {

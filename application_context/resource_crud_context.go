@@ -773,7 +773,9 @@ func (ctx *MahresourcesContext) buildResourceListQuery(offset, resLimit int, que
 		isDefaultResourceCreatedAtDescSort(query.SortBy) {
 		switch ctx.db.Dialector.Name() {
 		case "postgres":
-			return ctx.buildPostgresNamePrefixPageQuery(offset, resLimit, query)
+			if database_scopes.PostgresSupportsBinaryUTF8Prefix(ctx.db) {
+				return ctx.buildPostgresNamePrefixPageQuery(offset, resLimit, query)
+			}
 		case "sqlite":
 			if database_scopes.SQLiteSupportsBinaryUTF8Prefix(ctx.db) {
 				return ctx.buildSQLiteNamePrefixPageQuery(offset, resLimit, query)

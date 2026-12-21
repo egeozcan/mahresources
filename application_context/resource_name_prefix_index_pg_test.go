@@ -16,11 +16,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/afero"
 	pgdriver "gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
 	"mahresources/auth"
+	"mahresources/constants"
 	"mahresources/models"
 	"mahresources/models/database_scopes"
 	"mahresources/models/query_models"
@@ -1747,6 +1749,338 @@ func TestNamePrefixOwnerRecentWindow_Postgres(t *testing.T) {
 					t.Fatalf("connection block: %v", err)
 				}
 			})
+		}
+	})
+}
+
+// R8-4: On non-UTF-8 PostgreSQL databases (e.g. WIN1252 and LATIN1),
+// COLLATE pg_catalog."C" orders by server-encoded bytes rather than UTF-8
+// bytes, so Unicode-scalar successor bounds from PrefixRangeBounds either admit
+// intermediate characters (WIN1252 0x93 '“' between 0x8E 'Ž' and 0x9E 'ž') or
+// produce a successor that cannot be encoded in the server encoding (U+0100 'Ā'
+// as successor of U+00FF 'ÿ' on LATIN1). PostgresSupportsBinaryUTF8Prefix must
+// detect non-UTF-8 server_encoding (including inside a single-connection
+// transaction) and fall back to left(col, ?) COLLATE pg_catalog."C" = ? for
+// both GetResources and GetResourceCount.
+func TestNamePrefixNonUTF8ServerEncoding_Postgres(t *testing.T) {
+	adminDB, adminDSN := pgContainer.CreateTestDBWithDSN(t)
+
+	// Sanity check: default UTF8 database reports true.
+	if !database_scopes.PostgresSupportsBinaryUTF8Prefix(adminDB) {
+		t.Fatal("default UTF8 PostgreSQL DB reported PostgresSupportsBinaryUTF8Prefix = false, want true")
+	}
+
+	cases := []struct {
+		name              string
+		encoding          string
+		clientEncoding    string
+		seed              []string
+		prefix            string
+		want              []string
+		wantOctetLenFirst int
+	}{
+		{
+			name:              "WIN1252_no_false_match_between_0x8E_and_0x9E",
+			encoding:          "WIN1252",
+			clientEncoding:    "UTF8",
+			seed:              []string{"Žfoo", "“bar", "žbaz", "Zfoo"},
+			prefix:            "Ž",
+			want:              []string{"Žfoo"},
+			wantOctetLenFirst: 4, // 0x8E + "foo"
+		},
+		{
+			name:              "LATIN1_no_encoding_error_on_0xFF_successor",
+			encoding:          "LATIN1",
+			clientEncoding:    "UTF8",
+			seed:              []string{"ÿfoo", "zfoo", "ýfoo", "þfoo"},
+			prefix:            "ÿ",
+			want:              []string{"ÿfoo"},
+			wantOctetLenFirst: 4, // 0xFF + "foo"
+		},
+		{
+			name:              "SQL_ASCII_exact_multibyte_prefix",
+			encoding:          "SQL_ASCII",
+			clientEncoding:    "UTF8",
+			seed:              []string{"Žfoo", "“bar", "žbaz"},
+			prefix:            "Ž",
+			want:              []string{"Žfoo"},
+			wantOctetLenFirst: 5, // 2 raw UTF-8 bytes + "foo"
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dbName := fmt.Sprintf("np_%s_%d", strings.ToLower(tc.encoding), time.Now().UnixNano())
+			createSQL := fmt.Sprintf(
+				`CREATE DATABASE %s TEMPLATE template0 ENCODING '%s' LC_COLLATE 'C' LC_CTYPE 'C'`,
+				dbName, tc.encoding,
+			)
+			if err := adminDB.Exec(createSQL).Error; err != nil {
+				t.Fatalf("create %s database: %v", tc.encoding, err)
+			}
+			t.Cleanup(func() {
+				_ = adminDB.Exec(fmt.Sprintf(`DROP DATABASE IF EXISTS %s WITH (FORCE)`, dbName)).Error
+			})
+
+			u, err := url.Parse(adminDSN)
+			if err != nil {
+				t.Fatalf("parse adminDSN: %v", err)
+			}
+			u.Path = "/" + dbName
+			q := u.Query()
+			q.Set("client_encoding", tc.clientEncoding)
+			u.RawQuery = q.Encode()
+			encDB, err := gorm.Open(pgdriver.Open(u.String()), &gorm.Config{
+				Logger:                                   logger.Discard,
+				DisableForeignKeyConstraintWhenMigrating: true,
+			})
+			if err != nil {
+				t.Fatalf("open %s db: %v", tc.encoding, err)
+			}
+			sqlDB, err := encDB.DB()
+			if err != nil {
+				t.Fatalf("encDB.DB: %v", err)
+			}
+			sqlDB.SetMaxOpenConns(1)
+			t.Cleanup(func() { _ = sqlDB.Close() })
+
+			var serverEnc string
+			if err := encDB.Raw("SHOW server_encoding").Scan(&serverEnc).Error; err != nil {
+				t.Fatalf("SHOW server_encoding: %v", err)
+			}
+			if !strings.EqualFold(strings.TrimSpace(serverEnc), tc.encoding) {
+				t.Fatalf("server_encoding = %q, want %q", serverEnc, tc.encoding)
+			}
+			var clientEnc string
+			if err := encDB.Raw("SHOW client_encoding").Scan(&clientEnc).Error; err != nil {
+				t.Fatalf("SHOW client_encoding: %v", err)
+			}
+			if !strings.EqualFold(strings.TrimSpace(clientEnc), tc.clientEncoding) {
+				t.Fatalf("client_encoding = %q, want %q", clientEnc, tc.clientEncoding)
+			}
+
+			if err := encDB.AutoMigrate(
+				&models.Resource{}, &models.Group{}, &models.Tag{}, &models.Note{},
+				&models.Category{}, &models.ResourceCategory{}, &models.Series{},
+				&models.NoteType{},
+			); err != nil {
+				t.Fatalf("migrate %s db: %v", tc.encoding, err)
+			}
+			defaultRC := &models.ResourceCategory{Name: "Default"}
+			defaultRC.ID = 1
+			if err := encDB.FirstOrCreate(defaultRC, 1).Error; err != nil {
+				t.Fatalf("seed default resource category: %v", err)
+			}
+			if err := models.EnsureResourceListIndexes(encDB); err != nil {
+				t.Fatalf("EnsureResourceListIndexes on %s db: %v", tc.encoding, err)
+			}
+
+			for i, name := range tc.seed {
+				r := &models.Resource{
+					Name:               name,
+					ResourceCategoryId: 1,
+					Hash:               fmt.Sprintf("%s-%d", tc.encoding, i),
+				}
+				if err := encDB.Create(r).Error; err != nil {
+					t.Fatalf("insert %q on %s db: %v", name, tc.encoding, err)
+				}
+			}
+
+			// Verify the first seeded string was actually stored in the target
+			// server encoding (e.g. 1 byte for 'Ž' in WIN1252 or 'ÿ' in LATIN1).
+			var firstOctetLen int
+			if err := encDB.Raw("SELECT octet_length(name) FROM resources WHERE name = ?", tc.seed[0]).Scan(&firstOctetLen).Error; err != nil {
+				t.Fatalf("octet_length(%q): %v", tc.seed[0], err)
+			}
+			if firstOctetLen != tc.wantOctetLenFirst {
+				t.Fatalf("[%s] octet_length(%q) = %d, want %d", tc.encoding, tc.seed[0], firstOctetLen, tc.wantOctetLenFirst)
+			}
+
+			// Prove the raw Unicode-scalar range bounds would indeed fail on
+			// WIN1252 (false positive on '“bar') and LATIN1 (encoding error on 'Ā').
+			lower, upper, hasUpper := database_scopes.PrefixRangeBounds(tc.prefix)
+			if tc.encoding == "WIN1252" && hasUpper {
+				var rawRangeCount int64
+				if err := encDB.Raw(`SELECT count(*) FROM resources WHERE name COLLATE pg_catalog."C" >= ? AND name COLLATE pg_catalog."C" < ?`, lower, upper).Scan(&rawRangeCount).Error; err != nil {
+					t.Fatalf("WIN1252 raw range sanity check: %v", err)
+				}
+				if rawRangeCount < 2 {
+					t.Fatalf("expected raw UTF-8 range bounds on WIN1252 to falsely admit '“bar' (>= 2 rows), got %d", rawRangeCount)
+				}
+			}
+			if tc.encoding == "LATIN1" && hasUpper {
+				var rawRangeCount int64
+				if err := encDB.Raw(`SELECT count(*) FROM resources WHERE name COLLATE pg_catalog."C" >= ? AND name COLLATE pg_catalog."C" < ?`, lower, upper).Scan(&rawRangeCount).Error; err == nil {
+					t.Fatalf("expected raw UTF-8 range bound %q on LATIN1 to fail encoding, got count=%d", upper, rawRangeCount)
+				}
+			}
+
+			encCtx := NewMahresourcesContext(afero.NewMemMapFs(), encDB, nil, &MahresourcesConfig{
+				DbType: constants.DbTypePosgres,
+			})
+
+			// Probe on cache miss inside a transaction with SetMaxOpenConns(1)
+			// to ensure SHOW server_encoding uses the active tx ConnPool and
+			// never deadlocks.
+			if err := encCtx.WithTransaction(func(txCtx *MahresourcesContext) error {
+				if database_scopes.PostgresSupportsBinaryUTF8Prefix(txCtx.db) {
+					t.Fatalf("PostgresSupportsBinaryUTF8Prefix(%s tx) = true, want false", tc.encoding)
+				}
+				gotTx, err := txCtx.GetResources(0, 50, &query_models.ResourceSearchQuery{NamePrefix: tc.prefix})
+				if err != nil {
+					return fmt.Errorf("tx GetResources(%q): %w", tc.prefix, err)
+				}
+				gotTxNames := make([]string, len(gotTx))
+				for i, r := range gotTx {
+					gotTxNames[i] = r.Name
+				}
+				slices.Sort(gotTxNames)
+				if !slices.Equal(gotTxNames, tc.want) {
+					t.Fatalf("[%s tx] GetResources(%q) = %v, want %v", tc.encoding, tc.prefix, gotTxNames, tc.want)
+				}
+				return nil
+			}); err != nil {
+				t.Fatalf("WithTransaction on %s db: %v", tc.encoding, err)
+			}
+
+			got, err := encCtx.GetResources(0, 50, &query_models.ResourceSearchQuery{NamePrefix: tc.prefix})
+			if err != nil {
+				t.Fatalf("[%s] GetResources(%q): %v", tc.encoding, tc.prefix, err)
+			}
+			gotNames := make([]string, len(got))
+			for i, r := range got {
+				gotNames[i] = r.Name
+			}
+			slices.Sort(gotNames)
+			if !slices.Equal(gotNames, tc.want) {
+				t.Fatalf("[%s] GetResources(%q) = %v, want %v", tc.encoding, tc.prefix, gotNames, tc.want)
+			}
+
+			cnt, err := encCtx.GetResourceCount(&query_models.ResourceSearchQuery{NamePrefix: tc.prefix})
+			if err != nil {
+				t.Fatalf("[%s] GetResourceCount(%q): %v", tc.encoding, tc.prefix, err)
+			}
+			if cnt != int64(len(tc.want)) {
+				t.Fatalf("[%s] GetResourceCount(%q) = %d, want %d", tc.encoding, tc.prefix, cnt, len(tc.want))
+			}
+		})
+	}
+}
+
+// R8-8: A malformed sibling planned index in the same ensurePlannedIndexes
+// batch (for example idx_resources_name_prefix mistakenly indexing
+// (created_at, id) while idx_resources_created_at_id is missing) must NOT be
+// accepted as an equivalent index for idx_resources_created_at_id, because the
+// later iteration will drop and rebuild idx_resources_name_prefix onto
+// (name COLLATE pg_catalog."C"). Both indexes must end up present with their
+// exact planned definitions.
+func TestNamePrefixIndex_MalformedSiblingNotTreatedAsEquivalent_Postgres(t *testing.T) {
+	ctx := newMassEditPGContext(t)
+	db := ctx.db
+
+	for _, stmt := range []string{
+		`DROP INDEX IF EXISTS idx_resources_created_at_id`,
+		`DROP INDEX IF EXISTS idx_resources_name_prefix`,
+		`CREATE INDEX idx_resources_name_prefix ON resources (created_at, id)`,
+	} {
+		if err := db.Exec(stmt).Error; err != nil {
+			t.Fatalf("setup %q: %v", stmt, err)
+		}
+	}
+
+	if err := models.EnsureResourceListIndexes(db); err != nil {
+		t.Fatalf("EnsureResourceListIndexes: %v", err)
+	}
+
+	createdDef, _, createdCols, _ := inspectPostgresIndexInfo(t, db, "idx_resources_created_at_id")
+	if createdCols != "created_at,id" || !strings.Contains(createdDef, "USING btree (created_at, id)") {
+		t.Fatalf("idx_resources_created_at_id missing or wrong: def=%q keyCols=%q", createdDef, createdCols)
+	}
+
+	prefixDef, prefixColl, prefixCols, _ := inspectPostgresIndexInfo(t, db, "idx_resources_name_prefix")
+	if prefixCols != "name" || prefixColl != "pg_catalog.C" || !strings.Contains(prefixDef, `USING btree (name COLLATE "C")`) {
+		t.Fatalf("idx_resources_name_prefix missing or wrong: def=%q coll=%q keyCols=%q", prefixDef, prefixColl, prefixCols)
+	}
+}
+
+// R8-13: Ordering idx_resources_owner_created_id ahead of
+// idx_resources_owner_created lets fresh PostgreSQL databases create only
+// idx_resources_owner_created_id and skip the redundant
+// idx_resources_owner_created, while existing databases that already have a
+// healthy idx_resources_owner_created preserve it untouched.
+func TestNamePrefixIndex_FreshDBSkipsRedundantOwnerCreated_Postgres(t *testing.T) {
+	t.Run("fresh_db_skips_redundant_owner_created", func(t *testing.T) {
+		ctx := newMassEditPGContext(t)
+		db := ctx.db
+
+		for _, stmt := range []string{
+			`DROP INDEX IF EXISTS idx_resources_owner_created`,
+			`DROP INDEX IF EXISTS idx_resources_owner_created_id`,
+		} {
+			if err := db.Exec(stmt).Error; err != nil {
+				t.Fatalf("setup %q: %v", stmt, err)
+			}
+		}
+
+		if err := models.EnsureResourceListIndexes(db); err != nil {
+			t.Fatalf("EnsureResourceListIndexes pass 1: %v", err)
+		}
+
+		def, _, keyCols, node1 := inspectPostgresIndexInfo(t, db, "idx_resources_owner_created_id")
+		if keyCols != "owner_id,created_at,id" || !strings.Contains(def, "USING btree (owner_id, created_at, id)") {
+			t.Fatalf("idx_resources_owner_created_id mismatch: def=%q keyCols=%q", def, keyCols)
+		}
+
+		var redundantCount int64
+		if err := db.Raw(`SELECT count(*) FROM pg_class WHERE relkind = 'i' AND relname = 'idx_resources_owner_created'`).Scan(&redundantCount).Error; err != nil {
+			t.Fatalf("check idx_resources_owner_created: %v", err)
+		}
+		if redundantCount != 0 {
+			t.Fatalf("EnsureResourceListIndexes redundantly created idx_resources_owner_created on fresh PG DB (count=%d)", redundantCount)
+		}
+
+		// Second pass is idempotent: does not rebuild idx_resources_owner_created_id
+		// and still does not create idx_resources_owner_created.
+		if err := models.EnsureResourceListIndexes(db); err != nil {
+			t.Fatalf("EnsureResourceListIndexes pass 2: %v", err)
+		}
+		_, _, _, node2 := inspectPostgresIndexInfo(t, db, "idx_resources_owner_created_id")
+		if node1 != node2 {
+			t.Fatalf("idempotent pass rebuilt idx_resources_owner_created_id (%d -> %d)", node1, node2)
+		}
+		if err := db.Raw(`SELECT count(*) FROM pg_class WHERE relkind = 'i' AND relname = 'idx_resources_owner_created'`).Scan(&redundantCount).Error; err != nil {
+			t.Fatalf("recheck idx_resources_owner_created: %v", err)
+		}
+		if redundantCount != 0 {
+			t.Fatalf("idempotent pass created redundant idx_resources_owner_created (count=%d)", redundantCount)
+		}
+	})
+
+	t.Run("existing_healthy_owner_created_is_preserved", func(t *testing.T) {
+		ctx := newMassEditPGContext(t)
+		db := ctx.db
+
+		for _, stmt := range []string{
+			`DROP INDEX IF EXISTS idx_resources_owner_created`,
+			`DROP INDEX IF EXISTS idx_resources_owner_created_id`,
+			`CREATE INDEX idx_resources_owner_created ON resources (owner_id, created_at)`,
+		} {
+			if err := db.Exec(stmt).Error; err != nil {
+				t.Fatalf("setup %q: %v", stmt, err)
+			}
+		}
+		_, _, _, existingNode := inspectPostgresIndexInfo(t, db, "idx_resources_owner_created")
+
+		if err := models.EnsureResourceListIndexes(db); err != nil {
+			t.Fatalf("EnsureResourceListIndexes on upgrade DB: %v", err)
+		}
+		defOld, _, colsOld, afterOldNode := inspectPostgresIndexInfo(t, db, "idx_resources_owner_created")
+		if colsOld != "owner_id,created_at" || afterOldNode != existingNode {
+			t.Fatalf("existing healthy idx_resources_owner_created was altered: def=%q cols=%q node %d -> %d", defOld, colsOld, existingNode, afterOldNode)
+		}
+		defNew, _, colsNew, _ := inspectPostgresIndexInfo(t, db, "idx_resources_owner_created_id")
+		if colsNew != "owner_id,created_at,id" || !strings.Contains(defNew, "USING btree (owner_id, created_at, id)") {
+			t.Fatalf("idx_resources_owner_created_id not created on upgrade DB: def=%q cols=%q", defNew, colsNew)
 		}
 	})
 }

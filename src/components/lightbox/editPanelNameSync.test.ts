@@ -5,7 +5,7 @@ vi.mock('../../index.js', () => ({ abortableFetch: vi.fn() }));
 vi.mock('../../userSettings.js', () => ({ whenLoaded: vi.fn().mockResolvedValue(undefined), get: vi.fn(), set: vi.fn() }));
 
 import { editPanelMethods, editPanelState } from './editPanel.js';
-import { resetResourceNameMutationSeqs } from '../../webcomponents/resourceNamePath.js';
+import { resetResourceNameMutationQueues } from '../../webcomponents/resourceNamePath.js';
 import '../../webcomponents/inlineedit.js';
 
 function makeStore(resourceId: number, initialName: string) {
@@ -35,7 +35,7 @@ function makeStore(resourceId: number, initialName: string) {
 }
 
 afterEach(() => {
-  resetResourceNameMutationSeqs();
+  resetResourceNameMutationQueues();
   vi.unstubAllGlobals();
   document.body.replaceChildren();
   document.title = '';
@@ -82,7 +82,6 @@ describe('editPanel updateName synchronization', () => {
         value: nextName,
         previous: 'old.jpg',
         source: 'lightbox',
-        mutationSeq: 1,
       });
 
       const editor = document.querySelector<HTMLElement>('inline-edit')!;
@@ -119,13 +118,17 @@ describe('editPanel updateName synchronization', () => {
     }
   });
 
-  it('does not dispatch inline-edit:saved when save fails or when a response is superseded by a newer rename', async () => {
+  it('does not dispatch inline-edit:saved on failure and serializes overlapping lightbox renames in FIFO order', async () => {
+    const sentNames: string[] = [];
     let resolveFirst!: (res: Response) => void;
     let resolveSecond!: (res: Response) => void;
-    const fetchSpy = vi.fn()
-      .mockResolvedValueOnce(new Response('bad', { status: 500 }))
-      .mockReturnValueOnce(new Promise<Response>(r => { resolveFirst = r; }))
-      .mockReturnValueOnce(new Promise<Response>(r => { resolveSecond = r; }));
+    const fetchSpy = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+      const name = (init?.body as FormData | undefined)?.get('Name');
+      if (typeof name === 'string') sentNames.push(name);
+      if (sentNames.length === 1) return Promise.resolve(new Response('bad', { status: 500 }));
+      if (sentNames.length === 2) return new Promise<Response>(r => { resolveFirst = r; });
+      return new Promise<Response>(r => { resolveSecond = r; });
+    });
     vi.stubGlobal('fetch', fetchSpy);
 
     const received: CustomEvent[] = [];
@@ -139,18 +142,22 @@ describe('editPanel updateName synchronization', () => {
       await store.updateName('/fail/name.jpg');
       expect(received).toHaveLength(0);
 
-      // Concurrent saves where the newer rename completes first: the older
-      // superseded response must not broadcast its stale name afterward.
-      const first = store.updateName('/stale/first.jpg');
+      // Overlapping renames on the same resource serialize in strict FIFO order.
+      const first = store.updateName('/older/first.jpg');
       const second = store.updateName('/latest/second.jpg');
-      resolveSecond(new Response('{}', { status: 200 }));
-      await second;
-      expect(received).toHaveLength(1);
-      expect(received[0].detail.value).toBe('/latest/second.jpg');
+
+      await vi.waitFor(() => expect(sentNames).toEqual(['/fail/name.jpg', '/older/first.jpg']));
+      // Second request MUST NOT be dispatched while first is still in flight.
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
 
       resolveFirst(new Response('{}', { status: 200 }));
       await first;
-      expect(received).toHaveLength(1);
+      await vi.waitFor(() => expect(sentNames).toEqual(['/fail/name.jpg', '/older/first.jpg', '/latest/second.jpg']));
+
+      resolveSecond(new Response('{}', { status: 200 }));
+      await second;
+      expect(received.map(ev => ev.detail.value)).toEqual(['/older/first.jpg', '/latest/second.jpg']);
+      expect(received.map(ev => ev.detail.previous)).toEqual(['initial.jpg', '/older/first.jpg']);
     } finally {
       window.removeEventListener('inline-edit:saved', onSaved);
     }
@@ -235,19 +242,25 @@ describe('editPanel updateName synchronization', () => {
         value: '/photos/renamed.jpg',
         previous: storedName,
         source: 'lightbox',
-        mutationSeq: 1,
       });
     } finally {
       window.removeEventListener('inline-edit:saved', onSaved);
     }
   });
 
-  it('prevents a delayed lightbox rename from overwriting a newer successful inline heading rename', async () => {
+  it('serializes delayed lightbox rename before concurrent heading rename so DB and UI both end at the later rename (R8-1)', async () => {
+    const sentNames: string[] = [];
     let resolveLightbox!: (res: Response) => void;
     let resolveHeading!: (res: Response) => void;
-    const fetchSpy = vi.fn()
-      .mockReturnValueOnce(new Promise<Response>(r => { resolveLightbox = r; }))
-      .mockReturnValueOnce(new Promise<Response>(r => { resolveHeading = r; }));
+    const fetchSpy = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+      const body = init?.body as FormData;
+      const value = String(body.get('Name') ?? body.get('name') ?? '');
+      sentNames.push(value);
+      if (sentNames.length === 1) {
+        return new Promise<Response>(r => { resolveLightbox = r; });
+      }
+      return new Promise<Response>(r => { resolveHeading = r; });
+    });
     vi.stubGlobal('fetch', fetchSpy);
 
     document.title = 'old.jpg - mahresources';
@@ -273,41 +286,57 @@ describe('editPanel updateName synchronization', () => {
     const meta = document.querySelector<HTMLElement>('[data-entity-field="name"]')!;
     const preview = document.querySelector<HTMLElement>('[data-testid="resource-main-preview"]')!;
 
-    // 1. Slow lightbox rename starts first (seq=1).
-    const slowLightbox = store.updateName('/stale/lightbox.jpg');
+    // 1. Delayed lightbox rename starts first.
+    const slowLightbox = store.updateName('/older/second.png');
+    await vi.waitFor(() => expect(sentNames).toEqual(['/older/second.png']));
 
-    // 2. Fast inline heading rename starts second (seq=2) and finishes first.
+    // 2. Heading rename starts while lightbox rename is still pending.
     pencil.click();
     const input = root.querySelector('input')!;
-    input.value = '/newer/heading.jpg';
+    input.value = '/later/third.png';
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+
+    // Fetch #2 MUST NOT be sent until fetch #1 resolves.
+    await Promise.resolve();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(sentNames).toEqual(['/older/second.png']);
+
+    // 3. Resolve lightbox rename -> heading fetch #2 now fires strictly after #1.
+    resolveLightbox(new Response('{}', { status: 200 }));
+    await slowLightbox;
+    await vi.waitFor(() => expect(sentNames).toEqual(['/older/second.png', '/later/third.png']));
+
+    // 4. Resolve heading rename -> UI, metadata, Copy Name, preview, and title all settle at /later/third.png.
     resolveHeading(new Response('{}', { status: 200 }));
     await vi.waitFor(() => expect(pencil.hasAttribute('aria-disabled')).toBe(false));
 
-    // 3. Slow lightbox rename resolves later and must NOT overwrite the newer heading rename.
-    resolveLightbox(new Response('{}', { status: 200 }));
-    await slowLightbox;
-
+    expect(sentNames).toEqual(['/older/second.png', '/later/third.png']);
     expect([...display.querySelectorAll('a.resource-name-path-link')].map(a => a.getAttribute('href'))).toEqual([
-      '/resources?NamePrefix=%2Fnewer%2F',
+      '/resources?NamePrefix=%2Flater%2F',
     ]);
-    expect(editor.dataset.rawName).toBe('/newer/heading.jpg');
-    expect(JSON.parse(editor.dataset.rawNameJson!)).toBe('/newer/heading.jpg');
+    expect(editor.dataset.rawName).toBe('/later/third.png');
+    expect(JSON.parse(editor.dataset.rawNameJson!)).toBe('/later/third.png');
     expect([...meta.querySelectorAll('a.resource-name-path-link')].map(a => a.getAttribute('href'))).toEqual([
-      '/resources?NamePrefix=%2Fnewer%2F',
+      '/resources?NamePrefix=%2Flater%2F',
     ]);
-    expect(JSON.parse(meta.dataset.rawNameJson!)).toBe('/newer/heading.jpg');
-    expect(preview.dataset.resourceName).toBe('/newer/heading.jpg');
-    expect(document.title).toBe('/newer/heading.jpg - mahresources');
-    expect(store.detailsCache.has(55)).toBe(false);
+    expect(JSON.parse(meta.dataset.rawNameJson!)).toBe('/later/third.png');
+    expect(preview.dataset.resourceName).toBe('/later/third.png');
+    expect(document.title).toBe('/later/third.png - mahresources');
   });
 
-  it('prevents a delayed inline heading rename from overwriting a newer successful lightbox rename', async () => {
+  it('serializes delayed heading rename before concurrent lightbox rename so DB and UI both end at the later rename (R8-1)', async () => {
+    const sentNames: string[] = [];
     let resolveHeading!: (res: Response) => void;
     let resolveLightbox!: (res: Response) => void;
-    const fetchSpy = vi.fn()
-      .mockReturnValueOnce(new Promise<Response>(r => { resolveHeading = r; }))
-      .mockReturnValueOnce(new Promise<Response>(r => { resolveLightbox = r; }));
+    const fetchSpy = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+      const body = init?.body as FormData;
+      const value = String(body.get('Name') ?? body.get('name') ?? '');
+      sentNames.push(value);
+      if (sentNames.length === 1) {
+        return new Promise<Response>(r => { resolveHeading = r; });
+      }
+      return new Promise<Response>(r => { resolveLightbox = r; });
+    });
     vi.stubGlobal('fetch', fetchSpy);
 
     document.title = 'old.jpg - mahresources';
@@ -333,21 +362,28 @@ describe('editPanel updateName synchronization', () => {
     const meta = document.querySelector<HTMLElement>('[data-entity-field="name"]')!;
     const preview = document.querySelector<HTMLElement>('[data-testid="resource-main-preview"]')!;
 
-    // 1. Slow inline heading rename starts first (seq=1).
+    // 1. Delayed inline heading rename starts first.
     pencil.click();
     const input = root.querySelector('input')!;
-    input.value = '/stale/heading.jpg';
+    input.value = '/older/heading.jpg';
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    await vi.waitFor(() => expect(sentNames).toEqual(['/older/heading.jpg']));
 
-    // 2. Fast lightbox rename starts second (seq=2) and finishes first.
-    const fastLightbox = store.updateName('/newer/lightbox.jpg');
-    resolveLightbox(new Response('{}', { status: 200 }));
-    await fastLightbox;
+    // 2. Lightbox rename starts while heading rename is still pending.
+    const lightboxSave = store.updateName('/newer/lightbox.jpg');
+    await Promise.resolve();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
 
-    // 3. Slow inline heading rename resolves later and must NOT overwrite the newer lightbox rename.
+    // 3. Resolve heading rename -> lightbox fetch now fires second.
     resolveHeading(new Response('{}', { status: 200 }));
+    await vi.waitFor(() => expect(sentNames).toEqual(['/older/heading.jpg', '/newer/lightbox.jpg']));
+
+    // 4. Resolve lightbox rename -> final state everywhere is /newer/lightbox.jpg.
+    resolveLightbox(new Response('{}', { status: 200 }));
+    await lightboxSave;
     await vi.waitFor(() => expect(pencil.hasAttribute('aria-disabled')).toBe(false));
 
+    expect(sentNames).toEqual(['/older/heading.jpg', '/newer/lightbox.jpg']);
     expect([...display.querySelectorAll('a.resource-name-path-link')].map(a => a.getAttribute('href'))).toEqual([
       '/resources?NamePrefix=%2Fnewer%2F',
     ]);
@@ -359,6 +395,174 @@ describe('editPanel updateName synchronization', () => {
     expect(JSON.parse(meta.dataset.rawNameJson!)).toBe('/newer/lightbox.jpg');
     expect(preview.dataset.resourceName).toBe('/newer/lightbox.jpg');
     expect(document.title).toBe('/newer/lightbox.jpg - mahresources');
+  });
+
+  it('commits delayed valid lightbox rename even when a queued heading rename fails with HTTP 400 (R8-2)', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const announceSpy = vi.fn();
+    vi.stubGlobal('mahAnnounce', announceSpy);
+
+    const sentNames: string[] = [];
+    let resolveLightbox!: (res: Response) => void;
+    let resolveHeading!: (res: Response) => void;
+    const fetchSpy = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+      const body = init?.body as FormData;
+      const value = String(body.get('Name') ?? body.get('name') ?? '');
+      sentNames.push(value);
+      if (sentNames.length === 1) {
+        return new Promise<Response>(r => { resolveLightbox = r; });
+      }
+      return new Promise<Response>(r => { resolveHeading = r; });
+    });
+    vi.stubGlobal('fetch', fetchSpy);
+
+    document.title = 'old.jpg - mahresources';
+    document.body.innerHTML = `
+      <h1 id="page-title">
+        <inline-edit name="name" post="/v1/resource/editName?id=57" data-raw-name="old.jpg" data-raw-name-json="&quot;old.jpg&quot;" data-resource-path-heading="true">
+          <span slot="display">old.jpg</span>
+        </inline-edit>
+      </h1>
+      <span data-entity-field="name" data-resource-path-links="true" data-raw-name="old.jpg" data-raw-name-json="&quot;old.jpg&quot;">old.jpg</span>
+      <a data-lightbox-item data-testid="resource-main-preview" data-resource-id="57" data-resource-name="old.jpg">
+        <img data-resource-preview-img alt="Preview of old.jpg" src="/preview" />
+        <span class="sr-only" data-resource-preview-sr-label> Preview of old.jpg</span>
+      </a>
+      <a data-testid="resource-open-original" aria-label="Open original file for old.jpg">Open original</a>
+    `;
+
+    try {
+      const { store } = makeStore(57, 'old.jpg');
+      const editor = document.querySelector('inline-edit') as HTMLElement & { _value: string; isEditing: boolean };
+      const root = editor.shadowRoot!;
+      const pencil = root.querySelector('button')!;
+      const display = editor.querySelector('[slot="display"]')!;
+      const meta = document.querySelector<HTMLElement>('[data-entity-field="name"]')!;
+      const preview = document.querySelector<HTMLElement>('[data-testid="resource-main-preview"]')!;
+
+      // 1. Valid delayed lightbox rename starts first.
+      const lightboxSave = store.updateName('/good/name.png');
+      await vi.waitFor(() => expect(sentNames).toEqual(['/good/name.png']));
+
+      // 2. Failing heading rename queues behind it.
+      pencil.click();
+      const input = root.querySelector('input')!;
+      input.value = '/rejected/name.png';
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+
+      // 3. Lightbox rename succeeds -> commits /good/name.png everywhere.
+      resolveLightbox(new Response('{}', { status: 200 }));
+      await lightboxSave;
+      await vi.waitFor(() => expect(sentNames).toEqual(['/good/name.png', '/rejected/name.png']));
+
+      // 4. Heading rename fails with HTTP 400 -> shows error without reverting committed /good/name.png to old.jpg.
+      resolveHeading(new Response(JSON.stringify({ error: 'invalid resource name' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      }));
+      await vi.waitFor(() => expect(root.querySelector('[data-inline-edit-error]')?.textContent).toBe('invalid resource name'));
+
+      expect(editor._value).toBe('/good/name.png');
+      expect(editor.dataset.rawName).toBe('/good/name.png');
+      expect(JSON.parse(editor.dataset.rawNameJson!)).toBe('/good/name.png');
+      expect([...display.querySelectorAll('a.resource-name-path-link')].map(a => a.getAttribute('href'))).toEqual([
+        '/resources?NamePrefix=%2Fgood%2F',
+      ]);
+      expect(meta.dataset.rawName).toBe('/good/name.png');
+      expect(JSON.parse(meta.dataset.rawNameJson!)).toBe('/good/name.png');
+      expect([...meta.querySelectorAll('a.resource-name-path-link')].map(a => a.getAttribute('href'))).toEqual([
+        '/resources?NamePrefix=%2Fgood%2F',
+      ]);
+      expect(preview.dataset.resourceName).toBe('/good/name.png');
+      expect(document.title).toBe('/good/name.png - mahresources');
+      expect(announceSpy).toHaveBeenCalledWith('invalid resource name', { assertive: true });
+
+      // Cancelling the failed heading edit with Escape keeps /good/name.png (not stale old.jpg).
+      root.querySelector('input')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      expect(editor.isEditing).toBe(false);
+      expect(editor._value).toBe('/good/name.png');
+      expect(editor.dataset.rawName).toBe('/good/name.png');
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('commits delayed valid heading rename even when a queued lightbox rename fails with HTTP 400 (R8-2)', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const sentNames: string[] = [];
+    let resolveHeading!: (res: Response) => void;
+    let resolveLightbox!: (res: Response) => void;
+    const fetchSpy = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+      const body = init?.body as FormData;
+      const value = String(body.get('Name') ?? body.get('name') ?? '');
+      sentNames.push(value);
+      if (sentNames.length === 1) {
+        return new Promise<Response>(r => { resolveHeading = r; });
+      }
+      return new Promise<Response>(r => { resolveLightbox = r; });
+    });
+    vi.stubGlobal('fetch', fetchSpy);
+
+    document.title = 'old.jpg - mahresources';
+    document.body.innerHTML = `
+      <h1 id="page-title">
+        <inline-edit name="name" post="/v1/resource/editName?id=58" data-raw-name="old.jpg" data-raw-name-json="&quot;old.jpg&quot;" data-resource-path-heading="true">
+          <span slot="display">old.jpg</span>
+        </inline-edit>
+      </h1>
+      <span data-entity-field="name" data-resource-path-links="true" data-raw-name="old.jpg" data-raw-name-json="&quot;old.jpg&quot;">old.jpg</span>
+      <a data-lightbox-item data-testid="resource-main-preview" data-resource-id="58" data-resource-name="old.jpg">
+        <img data-resource-preview-img alt="Preview of old.jpg" src="/preview" />
+        <span class="sr-only" data-resource-preview-sr-label> Preview of old.jpg</span>
+      </a>
+      <a data-testid="resource-open-original" aria-label="Open original file for old.jpg">Open original</a>
+    `;
+
+    try {
+      const { store, details, item } = makeStore(58, 'old.jpg');
+      const editor = document.querySelector<HTMLElement>('inline-edit')!;
+      const root = editor.shadowRoot!;
+      const pencil = root.querySelector('button')!;
+      const display = editor.querySelector('[slot="display"]')!;
+      const meta = document.querySelector<HTMLElement>('[data-entity-field="name"]')!;
+      const preview = document.querySelector<HTMLElement>('[data-testid="resource-main-preview"]')!;
+
+      // 1. Valid delayed heading rename starts first.
+      pencil.click();
+      const input = root.querySelector('input')!;
+      input.value = '/good/name.png';
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+      await vi.waitFor(() => expect(sentNames).toEqual(['/good/name.png']));
+
+      // 2. Failing lightbox rename queues behind it.
+      const lightboxSave = store.updateName('/rejected/lightbox.png');
+
+      // 3. Heading rename succeeds -> commits /good/name.png everywhere.
+      resolveHeading(new Response('{}', { status: 200 }));
+      await vi.waitFor(() => expect(sentNames).toEqual(['/good/name.png', '/rejected/lightbox.png']));
+
+      // 4. Lightbox rename fails with HTTP 400 -> reverts lightbox to /good/name.png (not stale old.jpg) and keeps page at /good/name.png.
+      resolveLightbox(new Response('bad', { status: 400 }));
+      await lightboxSave;
+      await vi.waitFor(() => expect(pencil.hasAttribute('aria-disabled')).toBe(false));
+
+      expect(details.Name).toBe('/good/name.png');
+      expect(item.name).toBe('/good/name.png');
+      expect(store.writeError('name')).toBe('Could not save the name "/rejected/lightbox.png". The previous name is back.');
+      expect([...display.querySelectorAll('a.resource-name-path-link')].map(a => a.getAttribute('href'))).toEqual([
+        '/resources?NamePrefix=%2Fgood%2F',
+      ]);
+      expect(editor.dataset.rawName).toBe('/good/name.png');
+      expect(JSON.parse(editor.dataset.rawNameJson!)).toBe('/good/name.png');
+      expect([...meta.querySelectorAll('a.resource-name-path-link')].map(a => a.getAttribute('href'))).toEqual([
+        '/resources?NamePrefix=%2Fgood%2F',
+      ]);
+      expect(JSON.parse(meta.dataset.rawNameJson!)).toBe('/good/name.png');
+      expect(preview.dataset.resourceName).toBe('/good/name.png');
+      expect(document.title).toBe('/good/name.png - mahresources');
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 
   it('calls registered _previewRefresh instead of fetching .body in _refreshPageContentOnce', async () => {

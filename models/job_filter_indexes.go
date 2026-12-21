@@ -233,6 +233,11 @@ func EnsureJobFilterIndexes(db *gorm.DB) error {
 func ensurePlannedIndexes(db *gorm.DB, what string, lockKey int64, indexes []plannedIndex) error {
 	switch db.Dialector.Name() {
 	case "postgres":
+		plannedNames := make(map[string]bool, len(indexes))
+		for _, index := range indexes {
+			plannedNames[index.name] = true
+		}
+		verified := make(map[string]bool, len(indexes))
 		return db.Connection(func(conn *gorm.DB) error {
 			conn = conn.Session(&gorm.Session{})
 			if err := pollAdvisoryLock(conn, lockKey); err != nil {
@@ -240,9 +245,10 @@ func ensurePlannedIndexes(db *gorm.DB, what string, lockKey int64, indexes []pla
 			}
 			defer conn.Exec("SELECT pg_advisory_unlock(?)", lockKey)
 			for _, index := range indexes {
-				if err := ensurePostgresPlannedIndex(conn, index); err != nil {
+				if err := ensurePostgresPlannedIndex(conn, index, plannedNames, verified); err != nil {
 					return err
 				}
+				verified[index.name] = true
 			}
 			return nil
 		})
@@ -550,19 +556,22 @@ func onOwnConnection(dsn, what string, ensure func(*gorm.DB) error) error {
 //     untouched (so deployments with a COLLATE NOCASE name column keep their
 //     ORDER BY name index) and adds two dedicated covering BINARY prefix
 //     indexes: (name COLLATE BINARY, created_at, id) for unscoped queries/counts
-//     and (owner_id, name COLLATE BINARY, created_at, id) for owner-filtered and
-//     subtree-scoped queries/counts. PostgreSQL specifies `name COLLATE "C"` so
-//     bytewise prefix ranges (`COLLATE "C" >= ? AND < ?`) work across every
-//     locale — including nondeterministic ICU collations where text_pattern_ops
-//     is unsupported — and skips creating idx_resources_name_prefix when an
+//     and (owner_id COLLATE BINARY, name COLLATE BINARY, created_at, id) for
+//     owner-filtered and subtree-scoped queries/counts. PostgreSQL specifies
+//     `name COLLATE pg_catalog."C"` so bytewise prefix ranges
+//     (`COLLATE pg_catalog."C" >= ? AND < ?`) work across every locale —
+//     including nondeterministic ICU collations where text_pattern_ops is
+//     unsupported — and skips creating idx_resources_name_prefix when an
 //     equivalent valid non-partial B-tree index (such as idx_resources_name on a
 //     COLLATE "C" column) already exists.
 //   - idx_resources_owner_created_id (PostgreSQL) extends (owner_id, created_at)
 //     with id so ORDER BY created_at DESC, id DESC LIMIT N on an owner with
 //     thousands of tied created_at timestamps reads backward in index order with
 //     no sort (SQLite's idx_resources_owner_created already carries id as the
-//     implicit rowid). idx_resources_owner_created is kept untouched to avoid
-//     dropping or rebuilding an existing index.
+//     implicit rowid). On PostgreSQL it is ordered ahead of
+//     idx_resources_owner_created so fresh databases skip building a redundant
+//     idx_resources_owner_created, while existing databases that already have a
+//     healthy idx_resources_owner_created preserve it untouched.
 var resourceListIndexes = []plannedIndex{
 	{"idx_resources_owner_created", "resources", "owner_id, created_at"},
 	{"idx_resources_adjacent_created", "resources", "owner_id, resource_category_id, created_at, id"},
@@ -573,7 +582,7 @@ var resourceListIndexes = []plannedIndex{
 var (
 	resourceNamePrefixIndexesSQLite = []plannedIndex{
 		{"idx_resources_name_prefix", "resources", "name COLLATE BINARY, created_at, id"},
-		{"idx_resources_owner_name_prefix", "resources", "owner_id, name COLLATE BINARY, created_at, id"},
+		{"idx_resources_owner_name_prefix", "resources", "owner_id COLLATE BINARY, name COLLATE BINARY, created_at, id"},
 	}
 	resourceOwnerCreatedIDPostgres  = plannedIndex{"idx_resources_owner_created_id", "resources", "owner_id, created_at, id"}
 	resourceNamePrefixIndexPostgres = plannedIndex{"idx_resources_name_prefix", "resources", `name COLLATE pg_catalog."C"`}
@@ -582,8 +591,9 @@ var (
 func resourceListIndexesFor(dialect string) []plannedIndex {
 	if dialect == "postgres" {
 		out := make([]plannedIndex, 0, len(resourceListIndexes)+2)
+		out = append(out, resourceOwnerCreatedIDPostgres)
 		out = append(out, resourceListIndexes...)
-		out = append(out, resourceOwnerCreatedIDPostgres, resourceNamePrefixIndexPostgres)
+		out = append(out, resourceNamePrefixIndexPostgres)
 		return out
 	}
 	out := make([]plannedIndex, 0, len(resourceListIndexes)+len(resourceNamePrefixIndexesSQLite))
@@ -804,7 +814,7 @@ func postgresEquivalentIndexMatches(index plannedIndex, cand postgresIndexCandid
 	return true
 }
 
-func postgresEquivalentIndexExists(conn *gorm.DB, index plannedIndex) (bool, error) {
+func postgresEquivalentIndexExists(conn *gorm.DB, index plannedIndex, plannedNames, verified map[string]bool) (bool, error) {
 	if index.isExpression() {
 		return false, nil
 	}
@@ -813,6 +823,7 @@ func postgresEquivalentIndexExists(conn *gorm.DB, index plannedIndex) (bool, err
 		return false, nil
 	}
 	var rows []struct {
+		IndexName      string
 		KeyColumns     string
 		Collations     string
 		KeyOptions     string
@@ -820,6 +831,7 @@ func postgresEquivalentIndexExists(conn *gorm.DB, index plannedIndex) (bool, err
 		MatchesAttColl string
 	}
 	if err := conn.Raw(`SELECT
+		c.relname AS index_name,
 		COALESCE((
 			SELECT json_agg(COALESCE(a.attname, '') ORDER BY k.ord)::text
 			FROM unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
@@ -864,6 +876,14 @@ func postgresEquivalentIndexExists(conn *gorm.DB, index plannedIndex) (bool, err
 		return false, fmt.Errorf("inspect equivalent indexes for %s: %w", index.name, err)
 	}
 	for _, r := range rows {
+		// Never treat another planned index in the current batch as equivalent
+		// until it has already been verified/built in this pass: a malformed
+		// sibling (e.g. idx_resources_name_prefix mistakenly indexing
+		// (created_at, id)) will be dropped and rebuilt later in the same pass,
+		// which would leave this planned index missing.
+		if plannedNames[r.IndexName] && !verified[r.IndexName] {
+			continue
+		}
 		var cand postgresIndexCandidate
 		if err := json.Unmarshal([]byte(r.KeyColumns), &cand.KeyColumns); err != nil {
 			continue
@@ -887,7 +907,7 @@ func postgresEquivalentIndexExists(conn *gorm.DB, index plannedIndex) (bool, err
 	return false, nil
 }
 
-func ensurePostgresPlannedIndex(conn *gorm.DB, index plannedIndex) error {
+func ensurePostgresPlannedIndex(conn *gorm.DB, index plannedIndex, plannedNames, verified map[string]bool) error {
 	var found []struct {
 		RelKind    string
 		Valid      bool
@@ -965,7 +985,7 @@ func ensurePostgresPlannedIndex(conn *gorm.DB, index plannedIndex) error {
 			return fmt.Errorf("drop %s: %w", index.name, err)
 		}
 	}
-	if exists, err := postgresEquivalentIndexExists(conn, index); err != nil {
+	if exists, err := postgresEquivalentIndexExists(conn, index, plannedNames, verified); err != nil {
 		return err
 	} else if exists {
 		return nil

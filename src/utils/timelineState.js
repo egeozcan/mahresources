@@ -70,7 +70,10 @@ function resolveTimelineParams(stateOrUrl) {
 export function syncNamePrefixBarTimelineLinks(stateOrUrl) {
     if (typeof document === 'undefined' || typeof window === 'undefined') return;
     const links = document.querySelectorAll('[data-testid="name-prefix-bar"] a[href]');
-    if (!links.length) return;
+    const expandButtons = document.querySelectorAll(
+        '[data-testid="name-prefix-bar"] button.resource-name-path-expand, [data-testid="name-prefix-bar"] [data-path-query]',
+    );
+    if (!links.length && !expandButtons.length) return;
 
     const resolved = resolveTimelineParams(stateOrUrl);
     for (const link of links) {
@@ -91,6 +94,24 @@ export function syncNamePrefixBarTimelineLinks(stateOrUrl) {
             }
         }
         link.setAttribute('href', url.pathname + (url.search || '') + (url.hash || ''));
+    }
+
+    for (const btn of expandButtons) {
+        const qParams = new URLSearchParams(btn.getAttribute('data-path-query') || '');
+        TIMELINE_PARAMS.forEach((name) => deleteParamCaseInsensitive(qParams, name));
+        deleteParamCaseInsensitive(qParams, 'page');
+        for (const name of TIMELINE_PARAMS) {
+            const val = resolved[name];
+            if (typeof val === 'string' && val !== '') {
+                qParams.set(name, val);
+            }
+        }
+        const serialized = qParams.toString();
+        if (serialized) {
+            btn.setAttribute('data-path-query', serialized);
+        } else {
+            btn.removeAttribute('data-path-query');
+        }
     }
 }
 

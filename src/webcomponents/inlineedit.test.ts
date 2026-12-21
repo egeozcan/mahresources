@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from 'vitest';
-import { resetResourceNameMutationSeqs } from './resourceNamePath.js';
+import { resetResourceNameMutationQueues } from './resourceNamePath.js';
 import './inlineedit.js';
 
 afterEach(() => {
-  resetResourceNameMutationSeqs();
+  resetResourceNameMutationQueues();
   vi.unstubAllGlobals();
   document.body.replaceChildren();
   document.title = '';
@@ -680,9 +680,14 @@ it('preserves meaningful leading/trailing whitespace on actual resource-name inl
   ]);
 });
 
-it('rejects and reverts whitespace-only edits on a resource-name inline editor without POSTing', () => {
+it.each([
+  ['whitespace-only', '   '],
+  ['empty', ''],
+])('shows visible and announced error on %s resource-name submit without POSTing, and lets Escape cancel cleanly', (_label, badInput) => {
   const fetchSpy = vi.fn();
+  const announceSpy = vi.fn();
   vi.stubGlobal('fetch', fetchSpy);
+  vi.stubGlobal('mahAnnounce', announceSpy);
 
   document.body.innerHTML = `
     <h1 id="page-title">
@@ -692,18 +697,34 @@ it('rejects and reverts whitespace-only edits on a resource-name inline editor w
     </h1>
   `;
 
-  const editor = document.querySelector('inline-edit') as HTMLElement & { _value: string };
+  const editor = document.querySelector('inline-edit') as HTMLElement & { _value: string; isEditing: boolean };
   const root = editor.shadowRoot!;
   const pencil = root.querySelector('button')!;
 
   pencil.click();
   const input = root.querySelector('input')!;
-  input.value = '   ';
+  input.value = badInput;
   input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
 
+  // Must not POST; must keep stored value unchanged, stay in edit mode with user's attempted input, and show + announce error.
   expect(fetchSpy).not.toHaveBeenCalled();
   expect(editor._value).toBe('  album/old.jpg');
   expect(editor.dataset.rawName).toBe('  album/old.jpg');
   expect(JSON.parse(editor.dataset.rawNameJson!)).toBe('  album/old.jpg');
+  expect(editor.isEditing).toBe(true);
+  expect(root.querySelector('input')).toBe(input);
+  expect(input.value).toBe(badInput);
+  expect(input.getAttribute('aria-invalid')).toBe('true');
+  expect(input.getAttribute('aria-describedby')).toBe('inline-edit-error');
+  const errorEl = root.querySelector('[data-inline-edit-error]')!;
+  expect(errorEl).not.toBeNull();
+  expect(errorEl.textContent).toBe('Name must not be empty');
+  expect(announceSpy).toHaveBeenCalledWith('Name must not be empty', { assertive: true });
+
+  // Pressing Escape cancels cleanly, clearing the error and returning focus to the pencil button.
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  expect(editor.isEditing).toBe(false);
+  expect(root.querySelector('[data-inline-edit-error]')).toBeNull();
+  expect(editor._value).toBe('  album/old.jpg');
   expect(root.activeElement).toBe(pencil);
 });

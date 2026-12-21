@@ -569,7 +569,7 @@ test.describe('Clickable path segments on path-like resource names', () => {
     });
     await expect(plainCard.locator('button.resource-name-path-simple-trigger')).toHaveCount(0);
 
-    // R7-12 (WCAG 2.2 1.4.13): Hover-revealed Path button on desktop is dismissible with Escape without moving pointer.
+    // R7-12 & R8-6 (WCAG 2.2 1.4.13): Hover-revealed AND focus-within-revealed overlays on desktop are dismissible with Escape.
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(`/resources/simple?NamePrefix=${encodeURIComponent(`${prefixRoot}/bar/`)}`);
     await page.waitForLoadState('load');
@@ -582,6 +582,16 @@ test.describe('Clickable path segments on path-like resource names', () => {
     await page.keyboard.press('Escape');
     await expect(hoverPathBtn).toHaveCSS('opacity', '0');
     await expect(hoverPathBtn).toHaveCSS('pointer-events', 'none');
+
+    // Keyboard-focus thumbnail without hover -> Escape hides Path button and caption while thumbnail keeps focus.
+    await page.mouse.move(0, 0);
+    const thumbLink = hoverCard.locator('.card-image a[data-lightbox-item]');
+    await thumbLink.focus();
+    await expect(hoverPathBtn).toHaveCSS('opacity', '1');
+    await page.keyboard.press('Escape');
+    await expect(hoverPathBtn).toHaveCSS('opacity', '0');
+    await expect(hoverCard.locator('.card-header')).toHaveCSS('opacity', '0');
+    await expect(thumbLink).toBeFocused();
   });
 
   test('contact sheet exposes immediately visible Path button and unobstructed thumbnail on touch devices without hover', async ({ browser, baseURL }) => {
@@ -685,6 +695,7 @@ test.describe('Clickable path segments on path-like resource names', () => {
     const bodyHtml = await bodyResp.text();
     expect(bodyHtml).not.toContain('/resources.body?');
     expect(bodyHtml).not.toContain('data-testid="name-prefix-bar"');
+    expect(bodyHtml).not.toContain('class="mrql-bar');
   });
 
   test('inline rename no-ops on trailing whitespace and CR/LF/CRLF, supports plain<->path, and updates clipboard copy and lightbox', async ({ page, apiClient }) => {

@@ -504,4 +504,21 @@ func TestConflictingQueryParamsIgnoreUnknownPresentationKeysAndCanonicalizePagin
 		rr := tc.MakeRequest(http.MethodGet, "/v1/entity-picker?entity=resource&Page=1&page=2", nil)
 		assert.Equal(t, http.StatusBadRequest, rr.Code, rr.Body.String())
 	})
+
+	t.Run("unresolved dotted keys under decoded roots are ignored while valid nested numeric index conflicts still return 400", func(t *testing.T) {
+		rr := tc.MakeRequest(http.MethodGet, "/v1/resources?NamePrefix=/a/&NamePrefix.extra=x&nameprefix.extra=y", nil)
+		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+		var items []models.Resource
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &items))
+		assert.Len(t, items, 3)
+
+		rrOther := tc.MakeRequest(http.MethodGet, "/v1/resources?NamePrefix=/a/&Tags.foo=x&tags.foo=y&MetaQuery.0.NoSuchField=x&metaquery.0.nosuchfield=y", nil)
+		require.Equal(t, http.StatusOK, rrOther.Code, rrOther.Body.String())
+
+		rrMetaConflict := tc.MakeRequest(http.MethodGet, "/v1/resources?NamePrefix=/a/&MetaQuery.0.Key=a&MetaQuery.00.Key=b", nil)
+		assert.Equal(t, http.StatusBadRequest, rrMetaConflict.Code, rrMetaConflict.Body.String())
+
+		rrTagsConflict := tc.MakeRequest(http.MethodGet, "/v1/resources?NamePrefix=/a/&Tags.0=1&Tags.00=2", nil)
+		assert.Equal(t, http.StatusBadRequest, rrTagsConflict.Code, rrTagsConflict.Body.String())
+	})
 }

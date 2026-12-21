@@ -109,6 +109,7 @@ func TestNamePrefixQueryReadsNameIndexSQLite(t *testing.T) {
 	// Repair pass also replaces malformed non-unique variants of idx_resources_owner_name_prefix.
 	for _, wrong := range []string{
 		"CREATE INDEX idx_resources_owner_name_prefix ON resources(owner_id, name COLLATE BINARY, created_at, id) WHERE owner_id IS NOT NULL",
+		"CREATE INDEX idx_resources_owner_name_prefix ON resources(owner_id COLLATE NOCASE, name COLLATE BINARY, created_at, id)",
 		"CREATE INDEX idx_resources_owner_name_prefix ON resources(owner_id, name COLLATE NOCASE, created_at, id)",
 		"CREATE INDEX idx_resources_owner_name_prefix ON resources(owner_id, name COLLATE BINARY DESC, created_at, id)",
 		"CREATE INDEX idx_resources_owner_name_prefix ON resources(owner_id, created_at)",
@@ -126,9 +127,10 @@ func TestNamePrefixQueryReadsNameIndexSQLite(t *testing.T) {
 		if err := db.Raw(`SELECT COALESCE(name, '') AS name, "desc" AS "desc", coll FROM pragma_index_xinfo('idx_resources_owner_name_prefix') WHERE key = 1 ORDER BY seqno`).Scan(&xinfo).Error; err != nil {
 			t.Fatalf("inspect owner xinfo after %q: %v", wrong, err)
 		}
-		if len(xinfo) != 4 || xinfo[0].Name != "owner_id" || xinfo[1].Name != "name" || xinfo[1].Desc != 0 || !strings.EqualFold(xinfo[1].Coll, "BINARY") ||
+		if len(xinfo) != 4 || xinfo[0].Name != "owner_id" || xinfo[0].Desc != 0 || !strings.EqualFold(xinfo[0].Coll, "BINARY") ||
+			xinfo[1].Name != "name" || xinfo[1].Desc != 0 || !strings.EqualFold(xinfo[1].Coll, "BINARY") ||
 			xinfo[2].Name != "created_at" || xinfo[3].Name != "id" {
-			t.Fatalf("after %q, idx_resources_owner_name_prefix xinfo = %+v, want [owner_id, name(BINARY), created_at, id]", wrong, xinfo)
+			t.Fatalf("after %q, idx_resources_owner_name_prefix xinfo = %+v, want [owner_id(BINARY), name(BINARY), created_at, id]", wrong, xinfo)
 		}
 	}
 }
@@ -1165,4 +1167,55 @@ func TestSQLiteReadOnlyInspectionRetriesSchemaLock(t *testing.T) {
 			t.Fatalf("repaired idx_resources_name_prefix xinfo = %+v, want [name(BINARY), created_at, id]", xinfo)
 		}
 	})
+}
+
+// R8-9: idx_resources_owner_name_prefix must require BINARY collation on
+// owner_id as well as name so a malformed index built with
+// (owner_id COLLATE NOCASE, name COLLATE BINARY, created_at, id) is repaired
+// and SQLite uses COVERING INDEX idx_resources_owner_name_prefix
+// (owner_id=? AND name>? AND name<?) for owner-filtered prefix counts.
+func TestSQLiteOwnerNamePrefixIndexRequiresBinaryOwnerID(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:r8_9_owner_id_binary_collation?mode=memory&cache=private"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	if sqlDB, err := db.DB(); err == nil {
+		t.Cleanup(func() { _ = sqlDB.Close() })
+	}
+	for _, stmt := range []string{
+		"CREATE TABLE resources (id integer primary key, name text, owner_id integer, resource_category_id integer, created_at datetime)",
+		"CREATE INDEX idx_resources_owner_name_prefix ON resources(owner_id COLLATE NOCASE, name COLLATE BINARY, created_at, id)",
+	} {
+		if err := db.Exec(stmt).Error; err != nil {
+			t.Fatalf("setup %q: %v", stmt, err)
+		}
+	}
+
+	var before []sqliteIndexKeyInfo
+	if err := db.Raw(`SELECT COALESCE(name, '') AS name, "desc" AS "desc", coll FROM pragma_index_xinfo('idx_resources_owner_name_prefix') WHERE key = 1 ORDER BY seqno`).Scan(&before).Error; err != nil {
+		t.Fatalf("inspect before repair: %v", err)
+	}
+	if len(before) != 4 || !asciiEqualFold(before[0].Coll, "NOCASE") {
+		t.Fatalf("setup expected NOCASE on owner_id, got %+v", before)
+	}
+
+	if err := EnsureResourceListIndexes(db); err != nil {
+		t.Fatalf("EnsureResourceListIndexes: %v", err)
+	}
+
+	var after []sqliteIndexKeyInfo
+	if err := db.Raw(`SELECT COALESCE(name, '') AS name, "desc" AS "desc", coll FROM pragma_index_xinfo('idx_resources_owner_name_prefix') WHERE key = 1 ORDER BY seqno`).Scan(&after).Error; err != nil {
+		t.Fatalf("inspect after repair: %v", err)
+	}
+	if len(after) != 4 ||
+		!asciiEqualFold(after[0].Name, "owner_id") || after[0].Desc != 0 || !asciiEqualFold(after[0].Coll, "BINARY") ||
+		!asciiEqualFold(after[1].Name, "name") || after[1].Desc != 0 || !asciiEqualFold(after[1].Coll, "BINARY") ||
+		!asciiEqualFold(after[2].Name, "created_at") || !asciiEqualFold(after[3].Name, "id") {
+		t.Fatalf("repaired idx_resources_owner_name_prefix xinfo = %+v, want [owner_id(BINARY), name(BINARY), created_at, id]", after)
+	}
+
+	countPlan := explainPlan(t, db, "SELECT count(*) FROM `resources` WHERE resources.owner_id = ? AND resources.name COLLATE BINARY >= ? AND resources.name COLLATE BINARY < ?", 1, "/foo/bar/", "/foo/bar0")
+	if !strings.Contains(countPlan, "COVERING INDEX idx_resources_owner_name_prefix (owner_id=? AND name>? AND name<?)") {
+		t.Fatalf("owner-filtered prefix count did not seek covering idx_resources_owner_name_prefix with both owner_id and name range:\n%s", countPlan)
+	}
 }

@@ -163,9 +163,11 @@ func (g *SchemaGenerator) generateSchemaInternal(t reflect.Type, asPartial bool,
 	// Handle query_models.ColumnMeta before basic/struct checks: on the wire,
 	// MetaQuery filters are repeated strings ("key:OP:value" or "key:value")
 	// parsed by query_models.ParseMeta, not JSON objects.
+	// Omit ".*$" so embedded newlines in multiline metadata values remain valid
+	// under JSON Schema ECMA-262 regex semantics where "." does not match "\n".
 	if isColumnMetaType(t) {
 		schema := openapi3.NewStringSchema()
-		schema.Pattern = "^[^:]+:.*$"
+		schema.Pattern = "^[^:]+:"
 		return openapi3.NewSchemaRef("", schema)
 	}
 

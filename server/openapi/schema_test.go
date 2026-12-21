@@ -2,6 +2,7 @@ package openapi
 
 import (
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -460,6 +461,9 @@ func TestGenerateQueryParams_MetaQueryIsStringArray(t *testing.T) {
 	if got := items.Value.Type.Slice(); len(got) != 1 || got[0] != "string" {
 		t.Errorf("MetaQuery items type = %v, want [string]", got)
 	}
+	if items.Value.Pattern != "^[^:]+:" {
+		t.Errorf("MetaQuery items pattern = %q, want %q", items.Value.Pattern, "^[^:]+:")
+	}
 	for _, token := range []string{"key:OP:value", "EQ", "LI", "NE", "NL", "GT", "GE", "LT", "LE"} {
 		if !strings.Contains(metaParam.Description, token) {
 			t.Errorf("MetaQuery description %q missing %q", metaParam.Description, token)
@@ -491,7 +495,42 @@ func TestGenerateQueryParams_MetaQueryIsStringArray(t *testing.T) {
 	if prop.Items == nil || prop.Items.Ref != "" || prop.Items.Value == nil || prop.Items.Value.Type.Slice()[0] != "string" {
 		t.Errorf("ResourceSearchQuery.MetaQuery items = %+v, want inline string", prop.Items)
 	}
+	if prop.Items != nil && prop.Items.Value != nil && prop.Items.Value.Pattern != "^[^:]+:" {
+		t.Errorf("ResourceSearchQuery.MetaQuery items pattern = %q, want %q", prop.Items.Value.Pattern, "^[^:]+:")
+	}
 	if _, exists := g.Schemas["ColumnMetaPartial"]; exists {
 		t.Error("expected ColumnMetaPartial not to be generated after GenerateSchema")
+	}
+}
+
+func TestOpenAPI_MetaQueryPatternAllowsMultilineValues(t *testing.T) {
+	g := NewSchemaGenerator()
+	schema := g.GenerateSchema(reflect.TypeOf(query_models.ColumnMeta{}))
+	if schema == nil || schema.Value == nil {
+		t.Fatal("expected non-nil ColumnMeta schema")
+	}
+	if schema.Value.Pattern != "^[^:]+:" {
+		t.Fatalf("ColumnMeta pattern = %q, want %q", schema.Value.Pattern, "^[^:]+:")
+	}
+	re := regexp.MustCompile(schema.Value.Pattern)
+	for _, valid := range []string{
+		"title:EQ:one\ntwo",
+		"color:red",
+		"title:",
+		"url:EQ:https://example.com/a\nb",
+	} {
+		if !re.MatchString(valid) {
+			t.Errorf("pattern %q failed to match valid MetaQuery %q", schema.Value.Pattern, valid)
+		}
+	}
+	for _, invalid := range []string{
+		"",
+		"no_colon",
+		":missing_key",
+		":EQ:value",
+	} {
+		if re.MatchString(invalid) {
+			t.Errorf("pattern %q unexpectedly matched invalid MetaQuery %q", schema.Value.Pattern, invalid)
+		}
 	}
 }

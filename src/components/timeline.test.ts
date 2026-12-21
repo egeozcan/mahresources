@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import timeline from './timeline.js';
+import { expandPathSegments } from '../webcomponents/resourceNamePath.js';
 
 // Mock ResizeObserver to be constructable
 global.ResizeObserver = vi.fn(function () {
@@ -418,5 +419,93 @@ describe('timeline component', () => {
         expect(clearUrl.searchParams.get('timelineGranularity')).toBe('week');
         expect(clearUrl.searchParams.get('timelineAnchor')).toBe(component.anchor);
         expect(clearUrl.searchParams.has('page')).toBe(false);
+    });
+
+    it('synchronizes data-path-query on collapsed name-prefix-bar expansion buttons across mode, granularity, and anchor changes', () => {
+        const deepPath = '/d1/d2/d3/d4/d5/d6/d7/d8/';
+        window.history.replaceState(
+            null,
+            '',
+            `/resources/timeline?NamePrefix=${encodeURIComponent(deepPath)}&Name=foo&timelineMode=created&timelineGranularity=month&timelineAnchor=2026-09-01`,
+        );
+        document.body.innerHTML = `
+            <div class="name-prefix-bar" data-testid="name-prefix-bar">
+                <span class="name-prefix-bar-value">
+                    <span class="resource-name-path">
+                        <a href="/resources/timeline?Name=foo&amp;NamePrefix=%2Fd1%2F&amp;timelineMode=created">d1</a>
+                        <button
+                            id="expand-filtered"
+                            type="button"
+                            class="resource-name-path-expand"
+                            data-path-expand="${deepPath}"
+                            data-path-base="/resources/timeline"
+                            data-path-query="Name=foo&amp;timelineMode=created&amp;timelineGranularity=month&amp;timelineAnchor=2026-09-01&amp;page=2"
+                            data-path-start="2"
+                            data-path-end="6"
+                        >Show 4 more</button>
+                        <button
+                            id="expand-bare"
+                            type="button"
+                            class="resource-name-path-expand"
+                            data-path-expand="${deepPath}"
+                            data-path-base="/resources/timeline"
+                            data-path-start="2"
+                            data-path-end="6"
+                        >Show 4 more</button>
+                    </span>
+                </span>
+                <a href="/resources/timeline?Name=foo&amp;timelineMode=created" class="name-prefix-bar-clear">Clear</a>
+            </div>
+        `;
+
+        component = timeline({
+            apiUrl: '/v1/resources/timeline',
+            entityType: 'resources',
+            defaultView: '/resources',
+        });
+        component.$el = { clientWidth: 1200 };
+        component.$refs = { chart: document.createElement('div') };
+        component.fetchBuckets = vi.fn();
+        component.buckets = [
+            { label: '2026-07', start: '2026-07-01T00:00:00Z', end: '2026-08-01T00:00:00Z', created: 1, updated: 2 },
+        ];
+
+        component.setTimelineMode('updated');
+        component.setGranularity('week');
+        component.prev();
+        expect(component.anchor).toBe('2026-07-01');
+
+        const filteredBtn = document.getElementById('expand-filtered') as HTMLButtonElement;
+        const filteredQuery = filteredBtn.getAttribute('data-path-query')!;
+        expect(filteredQuery.startsWith('?')).toBe(false);
+        const filteredParams = new URLSearchParams(filteredQuery);
+        expect(filteredParams.get('Name')).toBe('foo');
+        expect(filteredParams.getAll('timelineMode')).toEqual(['updated']);
+        expect(filteredParams.getAll('timelineGranularity')).toEqual(['week']);
+        expect(filteredParams.getAll('timelineAnchor')).toEqual([component.anchor]);
+        expect(filteredParams.has('page')).toBe(false);
+
+        const bareBtn = document.getElementById('expand-bare') as HTMLButtonElement;
+        const bareQuery = bareBtn.getAttribute('data-path-query')!;
+        expect(bareQuery.startsWith('?')).toBe(false);
+        const bareParams = new URLSearchParams(bareQuery);
+        expect(bareParams.getAll('timelineMode')).toEqual(['updated']);
+        expect(bareParams.getAll('timelineGranularity')).toEqual(['week']);
+        expect(bareParams.getAll('timelineAnchor')).toEqual([component.anchor]);
+
+        // Expanding the button after switching timeline state produces links with the updated timeline state.
+        expect(expandPathSegments(filteredBtn)).toBe(true);
+        const expandedLink = document.querySelector<HTMLAnchorElement>(
+            '[data-testid="name-prefix-bar"] a[href*="NamePrefix=%2Fd1%2Fd2%2Fd3%2F"]',
+        );
+        expect(expandedLink).not.toBeNull();
+        const expandedUrl = new URL(expandedLink!.getAttribute('href')!, 'http://localhost');
+        expect(expandedUrl.pathname).toBe('/resources/timeline');
+        expect(expandedUrl.searchParams.get('Name')).toBe('foo');
+        expect(expandedUrl.searchParams.get('NamePrefix')).toBe('/d1/d2/d3/');
+        expect(expandedUrl.searchParams.get('timelineMode')).toBe('updated');
+        expect(expandedUrl.searchParams.get('timelineGranularity')).toBe('week');
+        expect(expandedUrl.searchParams.get('timelineAnchor')).toBe(component.anchor);
+        expect(expandedUrl.searchParams.has('page')).toBe(false);
     });
 });

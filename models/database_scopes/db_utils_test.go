@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"gorm.io/driver/postgres"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"mahresources/models"
@@ -486,6 +487,95 @@ func TestSQLiteSupportsBinaryUTF8Prefix_FailsClosedOnProbeError(t *testing.T) {
 		dryDB := db.Session(&gorm.Session{DryRun: true})
 		if !SQLiteSupportsBinaryUTF8Prefix(dryDB) {
 			t.Fatal("SQLiteSupportsBinaryUTF8Prefix on explicit DryRun session = false, want true")
+		}
+	})
+}
+
+// R8-4: When SHOW server_encoding fails on a live PostgreSQL connection (or no
+// connection is available on a non-DryRun session),
+// PostgresSupportsBinaryUTF8Prefix must fail closed (return false) without
+// poisoning postgresUTF8Cache, while explicit DryRun PostgreSQL sessions still
+// return true and emit indexed COLLATE pg_catalog."C" range bounds.
+func TestPostgresSupportsBinaryUTF8Prefix_FailsClosedOnProbeError(t *testing.T) {
+	openClosedSQLDB := func(t *testing.T) *gorm.DB {
+		t.Helper()
+		dsn := fmt.Sprintf("file:pg_utf8_probe_closed_%d?mode=memory&cache=private", time.Now().UnixNano())
+		sqDB, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+		if err != nil {
+			t.Fatalf("open sqlite handle for closed sql.DB: %v", err)
+		}
+		rawDB, err := sqDB.DB()
+		if err != nil {
+			t.Fatalf("sqDB.DB: %v", err)
+		}
+		if err := rawDB.Close(); err != nil {
+			t.Fatalf("close rawDB: %v", err)
+		}
+		pgDB, err := gorm.Open(postgres.New(postgres.Config{Conn: rawDB}), &gorm.Config{DisableAutomaticPing: true})
+		if err != nil {
+			t.Fatalf("open postgres dialector with closed conn: %v", err)
+		}
+		return pgDB
+	}
+
+	t.Run("closed_db_fails_closed_without_caching_and_uses_left_predicate", func(t *testing.T) {
+		pgDB := openClosedSQLDB(t)
+		sqlDB := underlyingSQLDB(pgDB)
+		if sqlDB == nil {
+			t.Fatal("expected non-nil underlying *sql.DB")
+		}
+
+		if PostgresSupportsBinaryUTF8Prefix(pgDB) {
+			t.Fatal("PostgresSupportsBinaryUTF8Prefix on closed DB = true, want false (fail closed)")
+		}
+		if _, cached := postgresUTF8Cache.Load(sqlDB); cached {
+			t.Fatal("SHOW server_encoding failure on closed DB was cached; expected cache to stay empty")
+		}
+
+		// When non-UTF-8 (or probe fails), ApplyPrefixFilter must emit the
+		// encoding-independent left(col, char_length(?)) COLLATE pg_catalog."C" = ? predicate.
+		postgresUTF8Cache.Store(sqlDB, false)
+		t.Cleanup(func() { postgresUTF8Cache.Delete(sqlDB) })
+
+		stmt := ApplyPrefixFilter(
+			pgDB.Session(&gorm.Session{DryRun: true}).Model(&models.Resource{}),
+			"resources.name",
+			"ÿ",
+		).Find(&[]models.Resource{}).Statement
+		gotSQL := stmt.SQL.String()
+		if !strings.Contains(gotSQL, `left(resources.name, char_length($1)) COLLATE pg_catalog."C" = $2`) {
+			t.Fatalf("non-UTF-8 Postgres SQL = %q, want left(resources.name, char_length($1)) COLLATE pg_catalog.\"C\" = $2", gotSQL)
+		}
+		if len(stmt.Vars) != 2 || stmt.Vars[0] != "ÿ" || stmt.Vars[1] != "ÿ" {
+			t.Fatalf("non-UTF-8 Postgres vars = %#v, want [\"ÿ\" \"ÿ\"]", stmt.Vars)
+		}
+	})
+
+	t.Run("explicit_dry_run_without_live_conn_returns_true_and_uses_range", func(t *testing.T) {
+		pgDB := openClosedSQLDB(t)
+		dryDB := pgDB.Session(&gorm.Session{DryRun: true})
+		if !PostgresSupportsBinaryUTF8Prefix(dryDB) {
+			t.Fatal("PostgresSupportsBinaryUTF8Prefix on explicit DryRun session = false, want true")
+		}
+
+		stmt := ApplyPrefixFilter(
+			dryDB.Model(&models.Resource{}),
+			"resources.name",
+			"/foo/",
+		).Find(&[]models.Resource{}).Statement
+		gotSQL := stmt.SQL.String()
+		if !strings.Contains(gotSQL, `resources.name COLLATE pg_catalog."C" >= $1 AND resources.name COLLATE pg_catalog."C" < $2`) {
+			t.Fatalf("DryRun Postgres SQL = %q, want COLLATE pg_catalog.\"C\" >= / < range", gotSQL)
+		}
+	})
+
+	t.Run("nil_and_non_postgres_return_false", func(t *testing.T) {
+		if PostgresSupportsBinaryUTF8Prefix(nil) {
+			t.Fatal("PostgresSupportsBinaryUTF8Prefix(nil) = true, want false")
+		}
+		sqliteDB := openTestDB(t)
+		if PostgresSupportsBinaryUTF8Prefix(sqliteDB) {
+			t.Fatal("PostgresSupportsBinaryUTF8Prefix(sqlite) = true, want false")
 		}
 	})
 }

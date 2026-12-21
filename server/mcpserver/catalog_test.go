@@ -2,6 +2,7 @@ package mcpserver_test
 
 import (
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -342,6 +343,48 @@ func TestPutNoteAppGrantsIsDestructiveOnlyWhenItStripsOrDrops(t *testing.T) {
 	} {
 		if got := mcpserver.EffectiveSafety(op, tc.args); got != tc.want {
 			t.Errorf("%v: class %v, want %v", tc.args, got, tc.want)
+		}
+	}
+}
+
+func TestMCP_MetaQueryPatternAllowsMultilineValues(t *testing.T) {
+	c := buildCatalog(t)
+	for _, opID := range []string{"listResources", "viewResource"} {
+		op, ok := c.Get(opID)
+		if !ok {
+			t.Fatalf("%s missing from MCP catalog", opID)
+		}
+		props, _ := op.InputSchema["properties"].(map[string]any)
+		mq, ok := props["MetaQuery"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s input schema lacks MetaQuery: %v", opID, props)
+		}
+		items, ok := mq["items"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s MetaQuery lacks items schema: %v", opID, mq)
+		}
+		pattern, _ := items["pattern"].(string)
+		if pattern != "^[^:]+:" {
+			t.Fatalf("%s MetaQuery items pattern = %q, want %q", opID, pattern, "^[^:]+:")
+		}
+		re := regexp.MustCompile(pattern)
+		for _, valid := range []string{
+			"title:EQ:one\ntwo",
+			"color:red",
+			"title:",
+		} {
+			if !re.MatchString(valid) {
+				t.Errorf("%s pattern %q failed to match valid MetaQuery %q", opID, pattern, valid)
+			}
+		}
+		for _, invalid := range []string{
+			"",
+			"no_colon",
+			":missing_key",
+		} {
+			if re.MatchString(invalid) {
+				t.Errorf("%s pattern %q unexpectedly matched invalid MetaQuery %q", opID, pattern, invalid)
+			}
 		}
 	}
 }

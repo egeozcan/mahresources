@@ -20,6 +20,7 @@ GET /v1/resources
 |-----------|------|-------------|
 | `page` | integer | Page number (default: 1) |
 | `Name` | string | Filter by name (partial match) |
+| `NamePrefix` | string | Filter by literal, case-sensitive name prefix (URL-encoded, e.g., `NamePrefix=%2Fphotos%2F`; SQL wildcards `%` and `_` are matched literally). Backed by a prefix index on UTF-8 SQLite and UTF-8 PostgreSQL; UTF-16 SQLite and non-UTF-8 PostgreSQL databases fall back to exact substring matching |
 | `ExactName` | string | Filter by whole name, case-insensitively |
 | `Description` | string | Filter by description (partial match) |
 | `ContentType` | string | Filter by MIME type (partial match, e.g., `image/jpeg`) |
@@ -57,6 +58,9 @@ GET /v1/resources
 ```bash
 # List all resources
 curl http://localhost:8181/v1/resources
+
+# Filter by literal case-sensitive name prefix
+curl "http://localhost:8181/v1/resources?NamePrefix=%2Fphotos%2F"
 
 # Filter by content type
 curl "http://localhost:8181/v1/resources?ContentType=image/jpeg"
@@ -352,17 +356,39 @@ curl -X POST "http://localhost:8181/v1/resource/delete?Id=123" \
 
 ## View Resource Content
 
-Returns a `302 Found` redirect to the file's storage location (e.g., `/files/ab/cd/abcdef1234...`). The browser or HTTP client follows the redirect to retrieve the file.
+Returns a `302 Found` redirect (`Location` header) to the matched resource's stored file (e.g., `/files/ab/cd/abcdef1234...`). The browser or HTTP client follows the redirect to retrieve the file.
+
+You can select the resource either directly by `id` or, when `id` is omitted, using the resource search query parameters from [List Resources](#list-resources) (`NamePrefix`, `Name`, `ExactName`, `Tags`, `OwnerId`, `MetaQuery`, `MRQL`, `SortBy`, etc., excluding `MaxResults`). When searching, the server selects the **first matching resource** in the requested sort order (or the default list sort when `SortBy` is omitted) and redirects to its file.
 
 ```
 GET /v1/resource/view?id={id}
+GET /v1/resource/view?NamePrefix=%2Fphotos%2F
 ```
+
+### Query Parameters
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `id` | integer | Resource ID. Optional when at least one resource search parameter is supplied |
+| `v` | string | Expected file hash. When it matches the resource's current hash and authentication is off, the redirect response is cached for a day (`private, max-age=86400`) |
+| *Search parameters* | various | Any [List Resources](#list-resources) filter or `SortBy` parameter (except `MaxResults`) when `id` is omitted; the first matching resource is selected |
+
+### Status Codes
+
+| Status | When |
+|--------|------|
+| `302` | Redirect (`Location` header) to the matched resource's stored file |
+| `400` | Invalid `id`, neither `id` nor any search criterion supplied, or invalid/conflicting query parameters (such as malformed `MRQL`, `SortBy`, or date filter) |
+| `404` | No matching resource found, or the resource is outside the caller's group scope |
 
 ### Example
 
 ```bash
-# Follow the redirect to download the file
+# Follow the redirect to download a resource by ID
 curl -L http://localhost:8181/v1/resource/view?id=123 -o downloaded-file.jpg
+
+# Redirect to the first resource whose name starts with "/photos/"
+curl -L "http://localhost:8181/v1/resource/view?NamePrefix=%2Fphotos%2F" -o first-photo.jpg
 ```
 
 ## Get Resource Preview

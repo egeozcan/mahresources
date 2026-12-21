@@ -3,6 +3,7 @@ package query_models
 import (
 	"errors"
 	"net/url"
+	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -392,6 +393,131 @@ func TestRejectConflictingScalarParams(t *testing.T) {
 		})
 		require.Error(t, err)
 		assert.True(t, errors.Is(err, ErrConflictingQueryParam))
+	})
+
+	t.Run("dotted paths that do not resolve on dst are ignored while valid nested paths still reject", func(t *testing.T) {
+		rsqType := reflect.TypeOf(ResourceSearchQuery{})
+		for _, tc := range []struct {
+			key  string
+			want bool
+		}{
+			{"NamePrefix", true},
+			{"NamePrefix.extra", false},
+			{"NamePrefix.", false},
+			{"Tags", true},
+			{"Tags.0", true},
+			{"Tags.00", true},
+			{"Tags.+0", true},
+			{"Tags.-0", true},
+			{"Tags.-1", false},
+			{"Tags.foo", false},
+			{"Tags.0.extra", false},
+			{"MetaQuery", true},
+			{"MetaQuery.0", true},
+			{"MetaQuery.0.Key", true},
+			{"MetaQuery.00.Key", true},
+			{"MetaQuery.0.Value", true},
+			{"MetaQuery.0.Value.extra", false},
+			{"MetaQuery.0.Key.extra", false},
+			{"MetaQuery.0.NoSuchField", false},
+			{"MetaQuery.foo.Key", false},
+			{"MetaQuery..Key", false},
+			{".NamePrefix", false},
+		} {
+			assert.Equal(t, tc.want, resolvesToDecodedPath(rsqType, tc.key), "key=%q", tc.key)
+		}
+
+		// Maps, arrays, and pointer elements are traversed accurately.
+		type nestedChild struct {
+			Label string
+		}
+		type compositeDTO struct {
+			MapField   map[string]*nestedChild
+			ArrayField [2]string
+			PtrSlice   []*nestedChild
+		}
+		compType := reflect.TypeOf(compositeDTO{})
+		assert.True(t, resolvesToDecodedPath(compType, "MapField.anyKey.Label"))
+		assert.False(t, resolvesToDecodedPath(compType, "MapField.anyKey.Missing"))
+		assert.True(t, resolvesToDecodedPath(compType, "ArrayField.0"))
+		assert.True(t, resolvesToDecodedPath(compType, "ArrayField.1"))
+		assert.False(t, resolvesToDecodedPath(compType, "ArrayField.2"))
+		assert.True(t, resolvesToDecodedPath(compType, "PtrSlice.0.Label"))
+		assert.False(t, resolvesToDecodedPath(compType, "PtrSlice.0.Label.extra"))
+
+		// Unresolved dotted keys on real roots must be ignored (no conflict error).
+		for _, tc := range []struct {
+			name string
+			vals url.Values
+		}{
+			{
+				name: "extra segment under scalar NamePrefix",
+				vals: url.Values{
+					"NamePrefix":       {"/one/"},
+					"NamePrefix.extra": {"x"},
+					"nameprefix.extra": {"y"},
+				},
+			},
+			{
+				name: "non-numeric index under slice Tags",
+				vals: url.Values{
+					"Tags.foo": {"x"},
+					"tags.foo": {"y"},
+				},
+			},
+			{
+				name: "negative index under slice Tags",
+				vals: url.Values{
+					"Tags.-1": {"x"},
+					"tags.-1": {"y"},
+				},
+			},
+			{
+				name: "unknown nested field under MetaQuery.0",
+				vals: url.Values{
+					"MetaQuery.0.NoSuchField": {"x"},
+					"metaquery.0.nosuchfield": {"y"},
+				},
+			},
+			{
+				name: "extra segment under scalar MetaQuery.0.Key",
+				vals: url.Values{
+					"MetaQuery.0.Key.extra": {"x"},
+					"metaquery.0.key.extra": {"y"},
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				assert.NoError(t, RejectConflictingQueryParams(&ResourceSearchQuery{}, tc.vals))
+			})
+		}
+
+		// Valid nested/indexed paths continue to reject collisions.
+		for _, tc := range []struct {
+			name string
+			vals url.Values
+		}{
+			{
+				name: "Tags.0 vs Tags.00",
+				vals: url.Values{
+					"Tags.0":  {"1"},
+					"Tags.00": {"2"},
+				},
+			},
+			{
+				name: "MetaQuery.0.Key vs MetaQuery.00.Key",
+				vals: url.Values{
+					"MetaQuery.0.Key":  {"a"},
+					"MetaQuery.00.Key": {"b"},
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				err := RejectConflictingQueryParams(&ResourceSearchQuery{}, tc.vals)
+				require.Error(t, err)
+				assert.True(t, errors.Is(err, ErrConflictingQueryParam))
+			})
+		}
 	})
 }
 

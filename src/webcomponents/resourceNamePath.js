@@ -10,23 +10,52 @@ const TAIL_VISIBLE_PATH_SEGMENTS = 2;
 const MAX_ARIA_PREFIX_RUNES = 160;
 const MAX_EXPAND_CHUNK = 64;
 
-const _resourceNameSeqs = new Map();
+const _resourceNameQueues = new Map();
+const _committedResourceNames = new Map();
 
-export function beginResourceNameMutation(resourceId) {
+export function seedCommittedResourceName(resourceId, name) {
+    if (resourceId == null || resourceId === '') return;
+    const key = String(resourceId);
+    if (!_committedResourceNames.has(key)) {
+        _committedResourceNames.set(key, name);
+    }
+}
+
+export function recordCommittedResourceName(resourceId, name) {
+    if (resourceId == null || resourceId === '') return;
+    _committedResourceNames.set(String(resourceId), name);
+}
+
+export function getCommittedResourceName(resourceId, fallback) {
     const key = String(resourceId ?? '');
-    const next = (_resourceNameSeqs.get(key) || 0) + 1;
-    _resourceNameSeqs.set(key, next);
+    return _committedResourceNames.has(key) ? _committedResourceNames.get(key) : fallback;
+}
+
+export function enqueueResourceNameMutation(resourceId, task) {
+    const key = String(resourceId ?? '');
+    const run = () => {
+        try {
+            return Promise.resolve(task());
+        } catch (err) {
+            return Promise.reject(err);
+        }
+    };
+    const prev = _resourceNameQueues.get(key);
+    const next = prev ? prev.then(run, run) : run();
+    const clear = () => {
+        if (_resourceNameQueues.get(key) === cleanup) {
+            _resourceNameQueues.delete(key);
+            _committedResourceNames.delete(key);
+        }
+    };
+    const cleanup = next.then(clear, clear);
+    _resourceNameQueues.set(key, cleanup);
     return next;
 }
 
-export function isLatestResourceNameMutation(resourceId, seq) {
-    if (seq == null) return true;
-    const key = String(resourceId ?? '');
-    return seq >= (_resourceNameSeqs.get(key) || 0);
-}
-
-export function resetResourceNameMutationSeqs() {
-    _resourceNameSeqs.clear();
+export function resetResourceNameMutationQueues() {
+    _resourceNameQueues.clear();
+    _committedResourceNames.clear();
 }
 
 function isASCIIAlpha(ch) {
@@ -488,9 +517,11 @@ function hasVisibleDialog() {
 const hoveredSimpleCards = new Set();
 const dismissedLeaveHandlers = new WeakMap();
 
-function clearDismissedSimpleCard(card) {
+function clearDismissedSimpleCard(card, { keepHovered = false } = {}) {
     card.classList.remove('path-trigger-dismissed');
-    hoveredSimpleCards.delete(card);
+    if (!keepHovered) {
+        hoveredSimpleCards.delete(card);
+    }
     const leaveHandler = dismissedLeaveHandlers.get(card);
     if (leaveHandler) {
         card.removeEventListener('pointerleave', leaveHandler);
@@ -498,27 +529,38 @@ function clearDismissedSimpleCard(card) {
     }
 }
 
-function getHoveredSimpleCards() {
+function getActiveSimpleCards() {
     if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') {
         return [];
     }
     if (!document.querySelector('.simple')) return [];
     const cards = new Set();
-    try {
-        for (const card of document.querySelectorAll('.simple .card:hover')) {
-            cards.add(card);
-        }
-    } catch {
-        // Ignore unsupported :hover pseudo-class in non-browser DOMs.
-    }
-    for (const card of document.querySelectorAll('.simple .card')) {
+    for (const selector of ['.simple .card:hover', '.simple .card:focus-within']) {
         try {
-            if (typeof card.matches === 'function' && card.matches(':hover')) {
+            for (const card of document.querySelectorAll(selector)) {
                 cards.add(card);
             }
         } catch {
-            // Ignore unsupported :hover pseudo-class.
+            // Ignore unsupported pseudo-classes in non-browser DOMs.
         }
+    }
+    for (const card of document.querySelectorAll('.simple .card')) {
+        for (const pseudo of [':hover', ':focus-within']) {
+            try {
+                if (typeof card.matches === 'function' && card.matches(pseudo)) {
+                    cards.add(card);
+                }
+            } catch {
+                // Ignore unsupported pseudo-classes.
+            }
+        }
+    }
+    const active = document.activeElement;
+    const focusedCard = active && typeof active.closest === 'function'
+        ? active.closest('.simple .card')
+        : null;
+    if (focusedCard) {
+        cards.add(focusedCard);
     }
     for (const card of [...hoveredSimpleCards]) {
         if (!card.isConnected) {
@@ -530,8 +572,8 @@ function getHoveredSimpleCards() {
     return [...cards];
 }
 
-function dismissHoveredSimpleCards() {
-    for (const card of getHoveredSimpleCards()) {
+function dismissActiveSimpleCards() {
+    for (const card of getActiveSimpleCards()) {
         card.classList.add('path-trigger-dismissed');
         if (!dismissedLeaveHandlers.has(card)) {
             const onLeave = () => clearDismissedSimpleCard(card);
@@ -560,6 +602,18 @@ function installResourceNamePathHandlers() {
     document.addEventListener('focusin', (event) => {
         closeOpenResourceNamePathPopovers(event.target);
     });
+    document.addEventListener('focusout', (event) => {
+        const target = event.target;
+        const card = target && typeof target.closest === 'function'
+            ? target.closest('.simple .card')
+            : null;
+        if (!card) return;
+        const related = event.relatedTarget;
+        if (related && typeof Node !== 'undefined' && related instanceof Node && card.contains(related)) {
+            return;
+        }
+        clearDismissedSimpleCard(card, { keepHovered: true });
+    });
     document.addEventListener('pointerover', (event) => {
         const target = event.target;
         const card = target && typeof target.closest === 'function'
@@ -584,7 +638,7 @@ function installResourceNamePathHandlers() {
     document.addEventListener('keydown', (event) => {
         if (event.key !== 'Escape' || event.defaultPrevented) return;
         if (getOpenPathPopovers().length > 0 || hasVisibleDialog()) return;
-        dismissHoveredSimpleCards();
+        dismissActiveSimpleCards();
     });
 }
 

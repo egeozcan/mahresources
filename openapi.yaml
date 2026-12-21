@@ -763,7 +763,7 @@ components:
                 MetaQuery:
                     description: 'Meta filters, each a string in key:OP:value format (repeated query parameter, e.g. MetaQuery=color:EQ:red). Supported operators: EQ, LI (like, default when written as key:value), NE, NL (not like), GT, GE, LT, LE.'
                     items:
-                        pattern: ^[^:]+:.*$
+                        pattern: '^[^:]+:'
                         type: string
                     type: array
                 Name:
@@ -2010,7 +2010,7 @@ components:
                 MetaQuery:
                     description: 'Meta filters, each a string in key:OP:value format (repeated query parameter, e.g. MetaQuery=color:EQ:red). Supported operators: EQ, LI (like, default when written as key:value), NE, NL (not like), GT, GE, LT, LE.'
                     items:
-                        pattern: ^[^:]+:.*$
+                        pattern: '^[^:]+:'
                         type: string
                     type: array
                 Name:
@@ -3012,7 +3012,7 @@ components:
                 MetaQuery:
                     description: 'Meta filters, each a string in key:OP:value format (repeated query parameter, e.g. MetaQuery=color:EQ:red). Supported operators: EQ, LI (like, default when written as key:value), NE, NL (not like), GT, GE, LT, LE.'
                     items:
-                        pattern: ^[^:]+:.*$
+                        pattern: '^[^:]+:'
                         type: string
                     type: array
                 MinHeight:
@@ -7190,7 +7190,7 @@ paths:
                   name: MetaQuery
                   schema:
                     items:
-                        pattern: ^[^:]+:.*$
+                        pattern: '^[^:]+:'
                         type: string
                     type: array
                   style: form
@@ -7574,7 +7574,7 @@ paths:
                   name: MetaQuery
                   schema:
                     items:
-                        pattern: ^[^:]+:.*$
+                        pattern: '^[^:]+:'
                         type: string
                     type: array
                   style: form
@@ -12114,7 +12114,7 @@ paths:
                   name: MetaQuery
                   schema:
                     items:
-                        pattern: ^[^:]+:.*$
+                        pattern: '^[^:]+:'
                         type: string
                     type: array
                   style: form
@@ -12403,7 +12403,7 @@ paths:
                   name: MetaQuery
                   schema:
                     items:
-                        pattern: ^[^:]+:.*$
+                        pattern: '^[^:]+:'
                         type: string
                     type: array
                   style: form
@@ -15034,7 +15034,7 @@ paths:
                   name: MetaQuery
                   schema:
                     items:
-                        pattern: ^[^:]+:.*$
+                        pattern: '^[^:]+:'
                         type: string
                     type: array
                   style: form
@@ -15995,7 +15995,7 @@ paths:
                   name: MetaQuery
                   schema:
                     items:
-                        pattern: ^[^:]+:.*$
+                        pattern: '^[^:]+:'
                         type: string
                     type: array
                   style: form
@@ -16496,7 +16496,7 @@ paths:
                   name: MetaQuery
                   schema:
                     items:
-                        pattern: ^[^:]+:.*$
+                        pattern: '^[^:]+:'
                         type: string
                     type: array
                   style: form

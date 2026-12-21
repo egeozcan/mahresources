@@ -4,8 +4,10 @@ import { findListContainer, LIST_CONTAINER_SELECTOR } from '../../utils/listCont
 import { focusFirstIn, focusOn, focusedElement, restoreFocus } from '../../utils/focus.js';
 import { isViewerType } from './mediaKind.js';
 import {
-  beginResourceNameMutation,
-  isLatestResourceNameMutation,
+  enqueueResourceNameMutation,
+  getCommittedResourceName,
+  recordCommittedResourceName,
+  seedCommittedResourceName,
 } from '../../webcomponents/resourceNamePath.js';
 
 /**
@@ -747,6 +749,10 @@ export const editPanelMethods = {
     }
   },
 
+  _enqueueNameMutation(resourceId, task) {
+    return enqueueResourceNameMutation(resourceId, task);
+  },
+
   async updateName(newName) {
     const cancelled = this._nameEditCancelled;
     const initialValue = this._nameEditInitialValue;
@@ -776,66 +782,68 @@ export const editPanelMethods = {
     const writeGeneration = this._beginDetailsWrite(resourceId);
     const session = this._session;
     const seq = ++this._writeSeq;
-    const mutationSeq = beginResourceNameMutation(resourceId);
+    seedCommittedResourceName(resourceId, oldName);
     details.Name = newName;
     if (item) {
       item.name = newName;
     }
 
     try {
-      const formData = new FormData();
-      formData.append('Name', newName);
+      await this._enqueueNameMutation(resourceId, async () => {
+        const previousName = getCommittedResourceName(resourceId, oldName);
+        try {
+          const formData = new FormData();
+          formData.append('Name', newName);
 
-      const response = await fetch(`/v1/resource/editName?id=${resourceId}`, {
-        method: 'POST',
-        body: formData,
-        headers: { 'Accept': 'application/json' }
-      });
+          const response = await fetch(`/v1/resource/editName?id=${resourceId}`, {
+            method: 'POST',
+            body: formData,
+            headers: { 'Accept': 'application/json' }
+          });
 
-      if (!response.ok) {
-        throw new Error(`Failed to update name: ${response.status}`);
-      }
+          if (!response.ok) {
+            throw new Error(`Failed to update name: ${response.status}`);
+          }
 
-      if (!isLatestResourceNameMutation(resourceId, mutationSeq)) {
-        this.detailsCache.delete(resourceId);
-        return;
-      }
-
-      const superseded = this._isSuperseded('name', resourceId, seq);
-      this._settleDetailsCache(resourceId, writeGeneration, { ...details });
-      this._refreshOnClose(session);
-      this._clearWriteError('name', resourceId, session, seq);
-      if (!superseded) {
-        if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('inline-edit:saved', {
-            detail: {
-              entityType: 'resource',
-              entityId: String(resourceId),
-              field: 'name',
-              value: newName,
-              previous: oldName,
-              source: 'lightbox',
-              mutationSeq,
-            },
-          }));
+          recordCommittedResourceName(resourceId, newName);
+          details.Name = newName;
+          if (item) {
+            item.name = newName;
+          }
+          this._settleDetailsCache(resourceId, writeGeneration, { ...details });
+          this._refreshOnClose(session);
+          this._clearWriteError('name', resourceId, session, seq);
+          if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+              detail: {
+                entityType: 'resource',
+                entityId: String(resourceId),
+                field: 'name',
+                value: newName,
+                previous: previousName,
+                source: 'lightbox',
+              },
+            }));
+          }
+          this.announce('Name updated');
+        } catch (err) {
+          console.error('Failed to update name:', err);
+          // A rename that started later has already saved. Rolling back would put a name on screen
+          // the server no longer has, and with no panel open nothing would refetch to correct it.
+          if (this._isSuperseded('name', resourceId, seq)) return;
+          const revertName = getCommittedResourceName(resourceId, oldName);
+          details.Name = revertName;
+          if (item) {
+            item.name = revertName;
+          }
+          // The cached copy for this resource is now uncertain — drop it so a later view refetches.
+          this.detailsCache.delete(resourceId);
+          const message = `Could not save the name "${newName}". The previous name is back.`;
+          this._setWriteError('name', resourceId, message, session, seq);
+          // The words on screen: after Enter, focus has left the field the message describes.
+          this.announce(message);
         }
-      }
-      this.announce('Name updated');
-    } catch (err) {
-      console.error('Failed to update name:', err);
-      // A rename that started later has already saved. Rolling back would put a name on screen
-      // the server no longer has, and with no panel open nothing would refetch to correct it.
-      if (this._isSuperseded('name', resourceId, seq) || !isLatestResourceNameMutation(resourceId, mutationSeq)) return;
-      details.Name = oldName;
-      if (item) {
-        item.name = oldName;
-      }
-      // The cached copy for this resource is now uncertain — drop it so a later view refetches.
-      this.detailsCache.delete(resourceId);
-      const message = `Could not save the name "${newName}". The previous name is back.`;
-      this._setWriteError('name', resourceId, message, session, seq);
-      // The words on screen: after Enter, focus has left the field the message describes.
-      this.announce(message);
+      });
     } finally {
       this._endDetailsWrite(resourceId);
     }

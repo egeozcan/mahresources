@@ -181,6 +181,11 @@ func LikePattern(term string) (pattern string, escapeClause string) {
 // check per *sql.DB avoids repeated PRAGMA round trips on hot list queries.
 var sqliteUTF8Cache sync.Map // map[*sql.DB]bool
 
+// postgresUTF8Cache caches SHOW server_encoding == "UTF8" per *sql.DB handle.
+// A PostgreSQL database's server_encoding is immutable after CREATE DATABASE,
+// so a single check per *sql.DB avoids repeated round trips on hot list queries.
+var postgresUTF8Cache sync.Map // map[*sql.DB]bool
+
 func underlyingSQLDB(db *gorm.DB) *sql.DB {
 	if db == nil {
 		return nil
@@ -196,6 +201,22 @@ func underlyingSQLDB(db *gorm.DB) *sql.DB {
 		}
 	}
 	if sqlDB, err := db.DB(); err == nil && sqlDB != nil {
+		return sqlDB
+	}
+	return nil
+}
+
+// activeConnPool returns the active connection pool for probing encoding on db,
+// preferring db.Statement.ConnPool so an open *sql.Tx on a single-connection
+// pool (SetMaxOpenConns(1)) never deadlocks waiting for a second connection.
+func activeConnPool(db *gorm.DB, sqlDB *sql.DB) gorm.ConnPool {
+	if db.Statement != nil && db.Statement.ConnPool != nil {
+		return db.Statement.ConnPool
+	}
+	if db.Config != nil && db.Config.ConnPool != nil {
+		return db.Config.ConnPool
+	}
+	if sqlDB != nil {
 		return sqlDB
 	}
 	return nil
@@ -221,16 +242,7 @@ func SQLiteSupportsBinaryUTF8Prefix(db *gorm.DB) bool {
 			return v.(bool)
 		}
 	}
-	// Run PRAGMA encoding on the active statement ConnPool when present so an
-	// open *sql.Tx on a single-connection pool (SetMaxOpenConns(1)) never
-	// deadlocks waiting for a second connection, and never interferes with
-	// GORM's DryRun statement state.
-	var pool gorm.ConnPool
-	if db.Statement != nil && db.Statement.ConnPool != nil {
-		pool = db.Statement.ConnPool
-	} else if sqlDB != nil {
-		pool = sqlDB
-	}
+	pool := activeConnPool(db, sqlDB)
 	if pool == nil {
 		return db.DryRun
 	}
@@ -245,6 +257,50 @@ func SQLiteSupportsBinaryUTF8Prefix(db *gorm.DB) bool {
 	isUTF8 := strings.EqualFold(strings.TrimSpace(enc), "UTF-8")
 	if sqlDB != nil {
 		sqliteUTF8Cache.Store(sqlDB, isUTF8)
+	}
+	return isUTF8
+}
+
+// PostgresSupportsBinaryUTF8Prefix reports whether db is a PostgreSQL database
+// using UTF-8 server_encoding, where COLLATE pg_catalog."C" compares strings in
+// UTF-8 byte order (matching Unicode scalar order and PrefixRangeBounds).
+//
+// On non-UTF-8 PostgreSQL databases (such as WIN1252, LATIN1, or SQL_ASCII),
+// COLLATE pg_catalog."C" compares server-encoded bytes, so Unicode-scalar
+// successor bounds from PrefixRangeBounds can falsely admit intermediate bytes
+// (e.g. WIN1252 0x93 between 'Ž' 0x8E and 'ž' 0x9E) or fail to encode into the
+// server encoding at all (e.g. U+0100 'Ā' as successor of U+00FF 'ÿ' on LATIN1).
+// Returns true only for an explicit DryRun PostgreSQL session when no live
+// connection is available to probe; on a live connection, any probe failure
+// fails closed (returns false without caching) so queries fall back to the
+// encoding-independent left(column, char_length(?)) COLLATE pg_catalog."C" = ?
+// predicate.
+func PostgresSupportsBinaryUTF8Prefix(db *gorm.DB) bool {
+	if db == nil || db.Config == nil || db.Config.Dialector == nil || db.Config.Dialector.Name() != "postgres" {
+		return false
+	}
+	sqlDB := underlyingSQLDB(db)
+	if sqlDB != nil {
+		if v, ok := postgresUTF8Cache.Load(sqlDB); ok {
+			return v.(bool)
+		}
+	}
+	pool := activeConnPool(db, sqlDB)
+	if pool == nil {
+		return db.DryRun
+	}
+	ctx := context.Background()
+	if db.Statement != nil && db.Statement.Context != nil {
+		ctx = db.Statement.Context
+	}
+	var enc string
+	if err := pool.QueryRowContext(ctx, "SHOW server_encoding").Scan(&enc); err != nil {
+		return db.DryRun
+	}
+	trimmed := strings.TrimSpace(enc)
+	isUTF8 := strings.EqualFold(trimmed, "UTF8") || strings.EqualFold(trimmed, "UTF-8")
+	if sqlDB != nil {
+		postgresUTF8Cache.Store(sqlDB, isUTF8)
 	}
 	return isUTF8
 }
@@ -285,11 +341,15 @@ func PrefixRangeBounds(prefix string) (lower, upper string, hasUpper bool) {
 // encoding-independent substr(column, 1, runeLen) COLLATE BINARY = ? predicate
 // is used instead.
 //
-// On PostgreSQL, explicit COLLATE pg_catalog."C" with >= / < seeks the
-// (column COLLATE pg_catalog."C") index regardless of database locale or
-// search_path (immune to custom collations named "C" in another schema), even
-// when the column uses a nondeterministic ICU collation and under generic
-// prepared-statement plans.
+// On UTF-8 PostgreSQL databases, explicit COLLATE pg_catalog."C" with >= / <
+// seeks the (column COLLATE pg_catalog."C") index regardless of database locale
+// or search_path (immune to custom collations named "C" in another schema),
+// even when the column uses a nondeterministic ICU collation and under generic
+// prepared-statement plans. On non-UTF-8 PostgreSQL databases (e.g. WIN1252,
+// LATIN1, or SQL_ASCII), COLLATE pg_catalog."C" compares server-encoded bytes
+// rather than UTF-8 bytes, so an encoding-independent
+// left(column, char_length(?)) COLLATE pg_catalog."C" = ? predicate is used
+// instead (computing character length in the server's own encoding).
 func ApplyPrefixFilter(db *gorm.DB, column, prefix string) *gorm.DB {
 	if prefix == "" {
 		return db
@@ -299,6 +359,9 @@ func ApplyPrefixFilter(db *gorm.DB, column, prefix string) *gorm.DB {
 	}
 	lower, upper, hasUpper := PrefixRangeBounds(prefix)
 	if db.Config.Dialector.Name() == "postgres" {
+		if !PostgresSupportsBinaryUTF8Prefix(db) {
+			return db.Where(`left(`+column+`, char_length(?)) COLLATE pg_catalog."C" = ?`, prefix, prefix)
+		}
 		if hasUpper {
 			return db.Where(column+` COLLATE pg_catalog."C" >= ? AND `+column+` COLLATE pg_catalog."C" < ?`, lower, upper)
 		}

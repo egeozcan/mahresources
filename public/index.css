@@ -8694,11 +8694,16 @@ html.no-field-sizing .block-field {
         pointer-events: auto;
     }
 
-    .simple .card.path-trigger-dismissed:hover:not(:focus-within) .resource-name-path-simple-trigger,
-    .simple .card.path-trigger-dismissed:hover:not(:focus-within) .card-header {
+    .simple .card.path-trigger-dismissed .resource-name-path-simple-trigger:not(:focus),
+    .simple .card.path-trigger-dismissed .card-header:not(:focus-within) {
         opacity: 0;
         pointer-events: none;
     }
+}
+
+.simple .card.path-trigger-dismissed .card-header:not(:focus-within) {
+    opacity: 0;
+    pointer-events: none;
 }
 
 .simple .resource-name-path-simple-trigger:hover {
