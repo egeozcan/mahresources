@@ -62,7 +62,9 @@ Clicking a bar opens a preview panel below the chart:
 1. The bar highlights as selected
 2. A heading shows the bucket label, bar type (Created or Updated), and total count
 3. Up to **20 entities** from that time range load below the heading
-4. A **"Show all"** link (showing the bucket's total count) navigates to the standard list view filtered to that date range
+4. A **"Show all"** link (showing the bucket's total count) navigates to the standard list view filtered to that bar
+
+The preview and the "Show all" list hold exactly the entities the bar counts. They keep every sidebar filter you applied, and add the bar itself as three parameters: `TimelineBucket` (`created` or `updated`), `TimelineBucketStart` and `TimelineBucketEnd` (RFC 3339 instants, the end excluded). As in the chart, an entity is in the bar when the moment of its timestamp falls in the bucket, and an updated bar holds only entities edited after they were created. The list page shows which bar it holds, with a link to the same list without the bar, and the sidebar filters keep the bar when you refine or re-sort the list. The three parameters work on any resource, note, group, tag, category or query list. A partial or malformed bucket is refused: the `/v1` list endpoints answer HTTP 400.
 
 Clicking the same bar again closes the preview. Clicking a different bar switches to it.
 

@@ -327,6 +327,9 @@ var StaticTemplateCtx = func(request *http.Request) pongo2.Context {
 		// URL, and every list template extends this context.
 		"hasActiveFilter": hasActiveFilter(request),
 		"clearFiltersUrl": clearFiltersURL(request),
+		// #242: the timeline bar a list was drilled down from, for
+		// partials/timelineBucketNotice.tpl.
+		"timelineBucket": timelineBucketNotice(request),
 		// WS10 findings 116/121: which nav entry the current URL belongs to. See
 		// activeNavURL — a detail page has to keep its section lit, so this is a
 		// section match and not `path`.
@@ -531,6 +534,18 @@ func getPathExtensionOptions(url *url.URL, options *[]*SelectOption) *[]*SelectO
 		// blank dead end with no explanation. Switching views lands on page 1.
 		if q := urlWithNewPath.Query(); q.Has("page") {
 			q.Del("page")
+			urlWithNewPath.RawQuery = q.Encode()
+		}
+		// A timeline view draws every bar, so a drill-down's bar (#242) does
+		// not follow the reader there to come back when they return to a list.
+		if strings.HasSuffix(option.Link, "/timeline") {
+			q := urlWithNewPath.Query()
+			for key := range q {
+				switch strings.ToLower(key) {
+				case "timelinebucket", "timelinebucketstart", "timelinebucketend":
+					q.Del(key)
+				}
+			}
 			urlWithNewPath.RawQuery = q.Encode()
 		}
 		(*option).Link = urlWithNewPath.String()

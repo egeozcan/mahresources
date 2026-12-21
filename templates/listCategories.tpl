@@ -5,6 +5,7 @@
 {% endblock %}
 
 {% block body %}
+    {% include "/partials/timelineBucketNotice.tpl" %}
     <div class="list-container">
         {% for category in categories %}
             <article class="card category-card">
@@ -25,6 +26,7 @@
 
 {% block sidebar %}
     <form class="flex gap-2 items-start flex-col w-full" aria-label="Filter categories">
+        {% include "/partials/form/timelineBucketInputs.tpl" %}
         <div class="filter-controls-scroll">
         <div class="sidebar-group">
             {% include "/partials/sideTitle.tpl" with title="Sort" %}

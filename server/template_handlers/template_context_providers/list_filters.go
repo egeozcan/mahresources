@@ -6,8 +6,10 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/flosch/pongo2/v8"
+	"mahresources/models/database_scopes"
 	"mahresources/server/http_utils"
 )
 
@@ -124,4 +126,66 @@ func outOfRangePageRedirect(request *http.Request, numResults int64, pageSize in
 	// RequestURI, not String: the absolute form would let a proxied Host header
 	// steer the redirect off-site.
 	return pongo2.Context{"_redirect": target.RequestURI()}
+}
+
+// timelineBucketNotice describes the timeline bar a list was drilled down from
+// (#242), or nil. The bar travels as TimelineBucket, TimelineBucketStart and
+// TimelineBucketEnd, which no sidebar field shows, so the list says what is
+// narrowing it and links to the same list without it, and the sidebar form
+// carries the three on as hidden inputs (partials/form/timelineBucketInputs.tpl)
+// so refining or re-sorting the list keeps the bar. The preview panel's .body
+// fragment sits under the bar's own heading and gets no notice.
+//
+// A repeated key is read as its last value, the one the schema decoder keeps.
+func timelineBucketNotice(request *http.Request) pongo2.Context {
+	// A timeline view draws every bar itself and never narrows to one.
+	if strings.HasSuffix(request.URL.Path, ".body") || strings.HasSuffix(request.URL.Path, "/timeline") {
+		return nil
+	}
+	query := request.URL.Query()
+	var mode, start, end string
+	kept := url.Values{}
+	for key, values := range query {
+		switch strings.ToLower(key) {
+		case "timelinebucket":
+			mode = values[len(values)-1]
+		case "timelinebucketstart":
+			start = values[len(values)-1]
+		case "timelinebucketend":
+			end = values[len(values)-1]
+		case "page":
+		default:
+			kept[key] = values
+		}
+	}
+	if mode == "" && start == "" && end == "" {
+		return nil
+	}
+	without := &url.URL{Path: request.URL.Path, RawQuery: kept.Encode()}
+	return pongo2.Context{
+		"updated":  mode == database_scopes.TimelineUpdated,
+		"start":    timelineBucketBoundLabel(start),
+		"end":      timelineBucketBoundLabel(end),
+		"clearUrl": without.String(),
+		// As sent, for the sidebar form's hidden inputs.
+		"params": []struct{ Name, Value string }{
+			{"TimelineBucket", mode},
+			{"TimelineBucketStart", start},
+			{"TimelineBucketEnd", end},
+		},
+	}
+}
+
+// timelineBucketBoundLabel shows a bucket bound as its UTC date when it is a
+// UTC midnight, as every generated bound is, and as written otherwise.
+func timelineBucketBoundLabel(bound string) string {
+	at, err := time.Parse(time.RFC3339, bound)
+	if err != nil {
+		return bound
+	}
+	at = at.UTC()
+	if at.Hour() == 0 && at.Minute() == 0 && at.Second() == 0 && at.Nanosecond() == 0 {
+		return at.Format("2006-01-02")
+	}
+	return at.Format(time.RFC3339)
 }

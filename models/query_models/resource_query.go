@@ -120,6 +120,13 @@ type ResourceSearchQuery struct {
 	// parsed with mrql.ParseFilter (WHERE-clause grammar only, type = "resource"
 	// implied) and composed as an id-membership predicate. Empty = no MRQL filter.
 	MRQL string
+
+	// TimelineBucket ("created" or "updated"), TimelineBucketStart and
+	// TimelineBucketEnd (instants, end exclusive) name one timeline bar, so the
+	// list a bar drills down to holds exactly the rows the bar counts.
+	TimelineBucket      string
+	TimelineBucketStart string
+	TimelineBucketEnd   string
 }
 
 type ResourceThumbnailQuery struct {

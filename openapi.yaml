@@ -376,6 +376,12 @@ components:
                     items:
                         type: string
                     type: array
+                TimelineBucket:
+                    type: string
+                TimelineBucketEnd:
+                    type: string
+                TimelineBucketStart:
+                    type: string
                 UpdatedAfter:
                     type: string
                 UpdatedBefore:
@@ -798,6 +804,12 @@ components:
                     items:
                         type: integer
                     type: array
+                TimelineBucket:
+                    type: string
+                TimelineBucketEnd:
+                    type: string
+                TimelineBucketStart:
+                    type: string
                 URL:
                     type: string
                 UpdatedAfter:
@@ -2038,6 +2050,12 @@ components:
                     items:
                         type: integer
                     type: array
+                TimelineBucket:
+                    type: string
+                TimelineBucketEnd:
+                    type: string
+                TimelineBucketStart:
+                    type: string
                 UpdatedAfter:
                     type: string
                 UpdatedBefore:
@@ -2330,6 +2348,12 @@ components:
                         type: string
                     type: array
                 Text:
+                    type: string
+                TimelineBucket:
+                    type: string
+                TimelineBucketEnd:
+                    type: string
+                TimelineBucketStart:
                     type: string
                 UpdatedAfter:
                     type: string
@@ -3052,6 +3076,12 @@ components:
                     items:
                         type: integer
                     type: array
+                TimelineBucket:
+                    type: string
+                TimelineBucketEnd:
+                    type: string
+                TimelineBucketStart:
+                    type: string
                 Untagged:
                     type: boolean
                 UpdatedAfter:
@@ -3453,6 +3483,12 @@ components:
                     items:
                         type: string
                     type: array
+                TimelineBucket:
+                    type: string
+                TimelineBucketEnd:
+                    type: string
+                TimelineBucketStart:
+                    type: string
                 UpdatedAfter:
                     type: string
                 UpdatedBefore:
@@ -4570,6 +4606,18 @@ paths:
                         type: string
                     type: array
                   style: form
+                - in: query
+                  name: TimelineBucket
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucketStart
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucketEnd
+                  schema:
+                    type: string
                 - description: Page number for pagination
                   in: query
                   name: page
@@ -4629,6 +4677,18 @@ paths:
                         type: string
                     type: array
                   style: form
+                - in: query
+                  name: TimelineBucket
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucketStart
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucketEnd
+                  schema:
+                    type: string
                 - description: 'Time granularity: yearly, monthly, or weekly (default: monthly)'
                   in: query
                   name: granularity
@@ -7218,6 +7278,18 @@ paths:
                   name: MRQL
                   schema:
                     type: string
+                - in: query
+                  name: TimelineBucket
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucketStart
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucketEnd
+                  schema:
+                    type: string
                 - description: Page number for pagination
                   in: query
                   name: page
@@ -7600,6 +7672,18 @@ paths:
                   style: form
                 - in: query
                   name: MRQL
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucket
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucketStart
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucketEnd
                   schema:
                     type: string
                 - description: 'Time granularity: yearly, monthly, or weekly (default: monthly)'
@@ -12139,6 +12223,18 @@ paths:
                   name: MRQL
                   schema:
                     type: string
+                - in: query
+                  name: TimelineBucket
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucketStart
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucketEnd
+                  schema:
+                    type: string
                 - description: Page number for pagination
                   in: query
                   name: page
@@ -12426,6 +12522,18 @@ paths:
                     type: boolean
                 - in: query
                   name: MRQL
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucket
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucketStart
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucketEnd
                   schema:
                     type: string
                 - description: 'Time granularity: yearly, monthly, or weekly (default: monthly)'
@@ -13042,6 +13150,18 @@ paths:
                         type: string
                     type: array
                   style: form
+                - in: query
+                  name: TimelineBucket
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucketStart
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucketEnd
+                  schema:
+                    type: string
                 - description: Page number for pagination
                   in: query
                   name: page
@@ -13101,6 +13221,18 @@ paths:
                         type: string
                     type: array
                   style: form
+                - in: query
+                  name: TimelineBucket
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucketStart
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucketEnd
+                  schema:
+                    type: string
                 - description: 'Time granularity: yearly, monthly, or weekly (default: monthly)'
                   in: query
                   name: granularity
@@ -15099,6 +15231,18 @@ paths:
                   schema:
                     type: string
                 - in: query
+                  name: TimelineBucket
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucketStart
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucketEnd
+                  schema:
+                    type: string
+                - in: query
                   name: id
                   schema:
                     type: integer
@@ -16063,6 +16207,18 @@ paths:
                   name: MRQL
                   schema:
                     type: string
+                - in: query
+                  name: TimelineBucket
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucketStart
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucketEnd
+                  schema:
+                    type: string
                 - description: Page number for pagination
                   in: query
                   name: page
@@ -16562,6 +16718,18 @@ paths:
                     type: boolean
                 - in: query
                   name: MRQL
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucket
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucketStart
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucketEnd
                   schema:
                     type: string
                 - description: 'Time granularity: yearly, monthly, or weekly (default: monthly)'
@@ -17145,6 +17313,18 @@ paths:
                         type: string
                     type: array
                   style: form
+                - in: query
+                  name: TimelineBucket
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucketStart
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucketEnd
+                  schema:
+                    type: string
                 - description: Page number for pagination
                   in: query
                   name: page
@@ -17251,6 +17431,18 @@ paths:
                         type: string
                     type: array
                   style: form
+                - in: query
+                  name: TimelineBucket
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucketStart
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucketEnd
+                  schema:
+                    type: string
             responses:
                 "200":
                     content:
@@ -17308,6 +17500,18 @@ paths:
                         type: string
                     type: array
                   style: form
+                - in: query
+                  name: TimelineBucket
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucketStart
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucketEnd
+                  schema:
+                    type: string
                 - description: 'Time granularity: yearly, monthly, or weekly (default: monthly)'
                   in: query
                   name: granularity
