@@ -1,72 +1,150 @@
 // @vitest-environment happy-dom
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { parseResourceNamePath, renderResourceNamePath } from './resourceNamePath.js';
+import {
+  expandPathSegments,
+  formatLeafAriaLabel,
+  formatOpenAriaLabel,
+  formatSegmentAriaLabel,
+  parseResourceNamePath,
+  renderResourceNamePath,
+} from './resourceNamePath.js';
 import './inlineedit.js';
+
+interface SharedFixture {
+  positive: Array<{
+    name: string;
+    input: string;
+    links: Array<{ text: string; prefix: string }>;
+  }>;
+  negative: string[];
+}
+
+const sharedFixture: SharedFixture = JSON.parse(
+  fs.readFileSync(path.resolve(process.cwd(), 'testdata/resource_name_path_cases.json'), 'utf8'),
+);
 
 afterEach(() => {
   vi.unstubAllGlobals();
   document.body.replaceChildren();
 });
 
-describe('parseResourceNamePath', () => {
-  it('parses Unix, Windows, UNC, relative, and URL paths losslessly', () => {
-    const cases: Array<[string, Array<[string, string]>]> = [
-      ['/foo/bar/fizz/buzz/1.jpg', [
-        ['foo', '/foo/'],
-        ['bar', '/foo/bar/'],
-        ['fizz', '/foo/bar/fizz/'],
-        ['buzz', '/foo/bar/fizz/buzz/'],
-      ]],
-      ['photos/1.jpg', [['photos', 'photos/']]],
-      ['C:\\Users\\alice\\1.jpg', [
-        ['C:', 'C:\\'],
-        ['Users', 'C:\\Users\\'],
-        ['alice', 'C:\\Users\\alice\\'],
-      ]],
-      ['\\\\server\\share\\1.jpg', [
-        ['server', '\\\\server\\'],
-        ['share', '\\\\server\\share\\'],
-      ]],
-      ['https://example.com/a/b.png', [
-        ['example.com', 'https://example.com/'],
-        ['a', 'https://example.com/a/'],
-      ]],
-    ];
-
-    for (const [input, expectedLinks] of cases) {
-      const tokens = parseResourceNamePath(input);
-      expect(tokens, input).not.toBeNull();
-      expect(tokens!.map(t => t.text).join('')).toBe(input);
-      expect(tokens!.filter(t => t.prefix).map(t => [t.text, t.prefix])).toEqual(expectedLinks);
+describe('parseResourceNamePath (shared Go/JS parity fixture)', () => {
+  it('matches every positive fixture case losslessly', () => {
+    expect(sharedFixture.positive.length).toBeGreaterThan(0);
+    for (const tc of sharedFixture.positive) {
+      const tokens = parseResourceNamePath(tc.input);
+      expect(tokens, tc.name).not.toBeNull();
+      expect(tokens!.map(t => t.text).join(''), tc.name).toBe(tc.input);
+      expect(
+        tokens!.filter(t => t.prefix).map(t => ({ text: t.text, prefix: t.prefix })),
+        tc.name,
+      ).toEqual(tc.links);
     }
   });
 
-  it('ignores non-path strings and prose with slashes', () => {
-    for (const s of ['', 'plain.jpg', '/1.jpg', 'Before / After', 'yes/no', 'AC/DC', '10/10', '1/2.5', 'https://example.com']) {
-      expect(parseResourceNamePath(s), s).toBeNull();
+  it('rejects every negative fixture case including numeric dates/ratios', () => {
+    expect(sharedFixture.negative.length).toBeGreaterThan(0);
+    for (const input of sharedFixture.negative) {
+      expect(parseResourceNamePath(input), JSON.stringify(input)).toBeNull();
     }
   });
 });
 
-describe('renderResourceNamePath and inline-edit sync', () => {
-  it('renders clickable links for path names and plain text otherwise', () => {
+describe('renderResourceNamePath, aria labels, and collapse expansion', () => {
+  it('renders clickable links with destination aria-labels and plain text otherwise', () => {
     const el = document.createElement('span');
     renderResourceNamePath(el, '/foo/bar/1.jpg');
     const links = [...el.querySelectorAll('a')];
-    expect(links.map(a => [a.textContent, a.getAttribute('href')])).toEqual([
-      ['foo', '/resources?NamePrefix=%2Ffoo%2F'],
-      ['bar', '/resources?NamePrefix=%2Ffoo%2Fbar%2F'],
+    expect(links.map(a => [a.textContent, a.getAttribute('href'), a.getAttribute('aria-label')])).toEqual([
+      ['foo', '/resources?NamePrefix=%2Ffoo%2F', 'foo — resources starting with /foo/'],
+      ['bar', '/resources?NamePrefix=%2Ffoo%2Fbar%2F', 'bar — resources starting with /foo/bar/'],
     ]);
     expect(el.textContent).toBe('/foo/bar/1.jpg');
+
+    expect(formatSegmentAriaLabel('bar', '/foo/bar/')).toBe('bar — resources starting with /foo/bar/');
+    expect(formatLeafAriaLabel('1.jpg', '/foo/bar/1.jpg')).toBe('1.jpg — /foo/bar/1.jpg');
+    expect(formatOpenAriaLabel('/foo/bar/')).toBe('Open /foo/bar/');
 
     renderResourceNamePath(el, 'plain.jpg');
     expect(el.querySelectorAll('a')).toHaveLength(0);
     expect(el.textContent).toBe('plain.jpg');
   });
 
-  it('updates [data-entity-field="name"][data-resource-path-links] on inline-edit:saved', () => {
-    document.body.innerHTML = '<span data-entity-field="name" data-resource-path-links="true">old.jpg</span>';
-    const meta = document.querySelector('[data-entity-field="name"]')!;
+  it('collapses deep paths and expands hidden segments in place on click with focus management', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const deep = '/a/b/c/d/e/f/g/file.jpg';
+    renderResourceNamePath(host, deep);
+
+    const expandBtn = host.querySelector<HTMLButtonElement>('button.resource-name-path-expand')!;
+    expect(expandBtn).not.toBeNull();
+    expect(expandBtn.textContent).toBe('… (+3)');
+    expect(expandBtn.getAttribute('aria-label')).toBe('Show 3 hidden path segments');
+    expect(expandBtn.getAttribute('aria-expanded')).toBe('false');
+    expect([...host.querySelectorAll('a')].map(a => a.textContent)).toEqual(['a', 'b', 'f', 'g']);
+
+    expandBtn.click();
+
+    expect(host.querySelector('button.resource-name-path-expand')).toBeNull();
+    const links = [...host.querySelectorAll('a')];
+    expect(links.map(a => a.textContent)).toEqual(['a', 'b', 'c', 'd', 'e', 'f', 'g']);
+    expect(host.textContent).toBe(deep);
+    expect(document.activeElement).toBe(links[2]);
+  });
+
+  it('preserves query params and strips .body suffix when expanding active prefix bars', () => {
+    document.body.innerHTML = `
+      <span class="resource-name-path">
+        <span class="resource-name-path-dirs">
+          <span class="resource-name-path-sep">/</span><a href="/resources/details?Name=x&amp;NamePrefix=%2Fa%2F" class="resource-name-path-link">a</a><span class="resource-name-path-sep">/</span><a href="/resources/details?Name=x&amp;NamePrefix=%2Fa%2Fb%2F" class="resource-name-path-link">b</a><span class="resource-name-path-sep">/</span><button type="button" class="resource-name-path-expand" data-path-expand="/a/b/c/d/e/f/g/" data-path-base="/resources/details.body" data-path-query="Name=x&amp;OwnerId=7&amp;page=2" data-path-start="2" data-path-end="5" aria-expanded="false">… (+3)</button><span class="resource-name-path-sep">/</span><a href="/resources/details?Name=x&amp;NamePrefix=%2Fa%2Fb%2Fc%2Fd%2Fe%2Ff%2F" class="resource-name-path-link">f</a>
+        </span>
+      </span>
+    `;
+    const btn = document.querySelector<HTMLButtonElement>('.resource-name-path-expand')!;
+    expect(expandPathSegments(btn)).toBe(true);
+    const dirs = document.querySelector('.resource-name-path-dirs')!;
+    expect(dirs.getAttribute('data-path-expanded')).toBe('true');
+    const cLink = [...document.querySelectorAll('a')].find(a => a.textContent === 'c')!;
+    expect(cLink.getAttribute('href')).toBe('/resources/details?Name=x&NamePrefix=%2Fa%2Fb%2Fc%2F&OwnerId=7');
+  });
+
+  it('expands huge paths in bounded chunks without freezing', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const huge = 'a/'.repeat(100) + 'file.jpg';
+    renderResourceNamePath(host, huge);
+
+    const firstBtn = host.querySelector<HTMLButtonElement>('button.resource-name-path-expand')!;
+    expect(firstBtn.textContent).toBe('… (+96)');
+    firstBtn.click();
+
+    const remainingBtn = host.querySelector<HTMLButtonElement>('button.resource-name-path-expand')!;
+    expect(remainingBtn).not.toBeNull();
+    expect(remainingBtn.textContent).toBe('… (+32)');
+    remainingBtn.click();
+
+    expect(host.querySelector('button.resource-name-path-expand')).toBeNull();
+    expect(host.textContent).toBe(huge);
+  });
+});
+
+describe('inline-edit:saved synchronization across metadata, copy raw name, and preview', () => {
+  it('updates [data-entity-field="name"], data-raw-name, preview metadata, and open-original label', () => {
+    document.body.innerHTML = `
+      <span data-entity-field="name" data-resource-path-links="true" data-raw-name="old.jpg">old.jpg</span>
+      <a data-testid="resource-main-preview" data-resource-name="old.jpg">
+        <img alt="Preview of old.jpg" src="/preview" />
+        <span class="sr-only"> Preview of old.jpg</span>
+      </a>
+      <a data-testid="resource-open-original" aria-label="Open original file for old.jpg">Open original</a>
+    `;
+    const meta = document.querySelector<HTMLElement>('[data-entity-field="name"]')!;
+    const preview = document.querySelector<HTMLElement>('[data-testid="resource-main-preview"]')!;
+    const img = preview.querySelector<HTMLImageElement>('img')!;
+    const srOnly = preview.querySelector<HTMLElement>('.sr-only')!;
+    const openOriginal = document.querySelector<HTMLElement>('[data-testid="resource-open-original"]')!;
 
     document.dispatchEvent(new CustomEvent('inline-edit:saved', {
       detail: { field: 'name', value: '/alpha/beta/pic.jpg' },
@@ -77,11 +155,21 @@ describe('renderResourceNamePath and inline-edit sync', () => {
       '/resources?NamePrefix=%2Falpha%2Fbeta%2F',
     ]);
     expect(meta.textContent).toBe('/alpha/beta/pic.jpg');
+    expect(meta.dataset.rawName).toBe('/alpha/beta/pic.jpg');
+    expect(preview.dataset.resourceName).toBe('/alpha/beta/pic.jpg');
+    expect(img.alt).toBe('Preview of /alpha/beta/pic.jpg');
+    expect(srOnly.textContent).toBe(' Preview of /alpha/beta/pic.jpg');
+    expect(openOriginal.getAttribute('aria-label')).toBe('Open original file for /alpha/beta/pic.jpg');
 
     document.dispatchEvent(new CustomEvent('inline-edit:saved', {
       detail: { field: 'name', value: 'plain.jpg' },
     }));
     expect(meta.querySelectorAll('a')).toHaveLength(0);
     expect(meta.textContent).toBe('plain.jpg');
+    expect(meta.dataset.rawName).toBe('plain.jpg');
+    expect(preview.dataset.resourceName).toBe('plain.jpg');
+    expect(img.alt).toBe('Preview of plain.jpg');
+    expect(srOnly.textContent).toBe(' Preview of plain.jpg');
+    expect(openOriginal.getAttribute('aria-label')).toBe('Open original file for plain.jpg');
   });
 });

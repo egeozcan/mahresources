@@ -542,15 +542,15 @@ html {
     display: none;
 }
 
-/* Title overlay: gradient caption at bottom, visible on hover */
+/* Title overlay: solid dark scrim at bottom, visible on hover/focus with >=4.5:1 contrast over white thumbnails */
 .simple .card-header {
     position: absolute;
     bottom: 0;
     left: 0;
     right: 0;
     margin: 0;
-    padding: 2rem 0.5rem 0.5rem;
-    background: linear-gradient(to top, rgba(0, 0, 0, 0.7), transparent);
+    padding: 0.45rem 0.5rem;
+    background: rgba(28, 25, 23, 0.88);
     opacity: 0;
     transition: opacity var(--transition-normal);
     z-index: 1;
@@ -8427,6 +8427,71 @@ html.no-field-sizing .block-field {
     overflow-wrap: anywhere;
 }
 
+.card-title:has(.resource-name-path--card) {
+    display: block;
+    -webkit-line-clamp: unset;
+    -webkit-box-orient: initial;
+    overflow: hidden;
+}
+
+.resource-name-path--card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.resource-name-path-dirs {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: baseline;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    font-size: 0.8em;
+    font-weight: 500;
+    line-height: 1.35;
+}
+
+.resource-name-path-dirs .resource-name-path-link {
+    flex: 0 1 auto;
+    min-width: 1.5ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.resource-name-path-dirs .resource-name-path-sep,
+.resource-name-path-dirs .resource-name-path-expand {
+    flex-shrink: 0;
+}
+
+.resource-name-path-dirs[data-path-expanded="true"] {
+    flex-wrap: wrap;
+    overflow: visible;
+    overflow-wrap: anywhere;
+}
+
+.resource-name-path-dirs[data-path-expanded="true"] .resource-name-path-link {
+    flex: 0 0 auto;
+    min-width: 0;
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+}
+
+.resource-name-path-target {
+    display: block;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex-shrink: 0;
+    line-height: 1.35;
+}
+
 .resource-name-path-sep {
     opacity: 0.55;
     padding-inline: 0.03em;
@@ -8446,8 +8511,35 @@ html.no-field-sizing .block-field {
     text-decoration-color: currentColor;
 }
 
+.resource-name-path-open-link {
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 0.14em;
+}
+
+.resource-name-path-expand {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 0.25em;
+    margin: 0 0.06em;
+    border: 1px solid currentColor;
+    border-radius: 3px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 0.85em;
+    line-height: 1.25;
+    cursor: pointer;
+    vertical-align: baseline;
+}
+
+.resource-name-path-expand:hover {
+    color: var(--nav-hover);
+}
+
 .resource-name-path-link:focus-visible,
-.resource-name-path-leaf-link:focus-visible {
+.resource-name-path-leaf-link:focus-visible,
+.resource-name-path-expand:focus-visible {
     outline: 2px solid var(--nav-hover);
     outline-offset: 2px;
     border-radius: 3px;
@@ -8456,21 +8548,38 @@ html.no-field-sizing .block-field {
 .card-title .resource-name-path-link,
 .detail-table .detail-table-name .resource-name-path-link {
     color: #57534e;
-    text-decoration: none;
+    text-decoration: underline;
+    text-decoration-color: rgba(87, 83, 78, 0.45);
+    text-underline-offset: 0.14em;
 }
 
 .card-title .resource-name-path-link:hover,
 .detail-table .detail-table-name .resource-name-path-link:hover {
     color: var(--nav-hover);
-    text-decoration: underline;
-    text-underline-offset: 0.14em;
+    text-decoration-color: currentColor;
 }
 
 .simple .card-title .resource-name-path-link {
-    color: rgba(255, 255, 255, 0.85);
+    color: #ffffff;
+    text-decoration: underline;
+    text-decoration-color: rgba(255, 255, 255, 0.65);
+    text-underline-offset: 0.14em;
 }
 
 .simple .card-title .resource-name-path-link:hover {
+    color: #fbbf24;
+    text-decoration-color: currentColor;
+}
+
+.simple .card-title .resource-name-path-sep {
+    opacity: 0.75;
+}
+
+.simple .card-title .resource-name-path-leaf-link {
+    color: #ffffff;
+}
+
+.simple .card-title .resource-name-path-leaf-link:hover {
     color: #fbbf24;
 }
 
@@ -8531,4 +8640,50 @@ html.no-field-sizing .block-field {
 .name-prefix-bar-clear:focus-visible {
     outline: 2px solid var(--nav-hover);
     outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+    .resource-name-path-link,
+    .card-title .resource-name-path-link,
+    .detail-table .detail-table-name .resource-name-path-link,
+    .simple .card-title .resource-name-path-link,
+    .name-prefix-bar-value .resource-name-path-link {
+        color: LinkText;
+        text-decoration: underline;
+        text-decoration-color: LinkText;
+    }
+
+    .resource-name-path-leaf-link {
+        color: LinkText;
+    }
+
+    .resource-name-path-expand {
+        background-color: ButtonFace;
+        color: ButtonText;
+        border-color: ButtonText;
+    }
+
+    .resource-name-path-link:focus-visible,
+    .resource-name-path-leaf-link:focus-visible,
+    .resource-name-path-expand:focus-visible,
+    .name-prefix-bar-clear:focus-visible {
+        outline: 2px solid Highlight;
+        outline-offset: 2px;
+    }
+
+    .name-prefix-bar {
+        background-color: Canvas;
+        color: CanvasText;
+        border-color: CanvasText;
+    }
+
+    .name-prefix-bar-label {
+        color: CanvasText;
+    }
+
+    .name-prefix-bar-clear {
+        background-color: ButtonFace;
+        color: LinkText;
+        border-color: CanvasText;
+    }
 }

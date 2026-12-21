@@ -1,0 +1,171 @@
+{
+  "positive": [
+    {
+      "name": "unix absolute path example",
+      "input": "/foo/bar/fizz/buzz/1.jpg",
+      "links": [
+        { "text": "foo", "prefix": "/foo/" },
+        { "text": "bar", "prefix": "/foo/bar/" },
+        { "text": "fizz", "prefix": "/foo/bar/fizz/" },
+        { "text": "buzz", "prefix": "/foo/bar/fizz/buzz/" }
+      ]
+    },
+    {
+      "name": "unix absolute two segments",
+      "input": "/foo/bar",
+      "links": [
+        { "text": "foo", "prefix": "/foo/" }
+      ]
+    },
+    {
+      "name": "unix trailing slash single segment",
+      "input": "/foo/",
+      "links": [
+        { "text": "foo", "prefix": "/foo/" }
+      ]
+    },
+    {
+      "name": "unix trailing slash multiple segments",
+      "input": "/foo/bar/",
+      "links": [
+        { "text": "foo", "prefix": "/foo/" },
+        { "text": "bar", "prefix": "/foo/bar/" }
+      ]
+    },
+    {
+      "name": "unix repeated slash preserves exact bytes",
+      "input": "/foo//bar/1.jpg",
+      "links": [
+        { "text": "foo", "prefix": "/foo/" },
+        { "text": "bar", "prefix": "/foo//bar/" }
+      ]
+    },
+    {
+      "name": "relative multi-segment path",
+      "input": "foo/bar/1.jpg",
+      "links": [
+        { "text": "foo", "prefix": "foo/" },
+        { "text": "bar", "prefix": "foo/bar/" }
+      ]
+    },
+    {
+      "name": "relative single directory with filename extension",
+      "input": "photos/1.jpg",
+      "links": [
+        { "text": "photos", "prefix": "photos/" }
+      ]
+    },
+    {
+      "name": "relative dot anchor",
+      "input": "./readme",
+      "links": [
+        { "text": ".", "prefix": "./" }
+      ]
+    },
+    {
+      "name": "relative parent anchor",
+      "input": "../notes",
+      "links": [
+        { "text": "..", "prefix": "../" }
+      ]
+    },
+    {
+      "name": "relative tilde anchor",
+      "input": "~/docs",
+      "links": [
+        { "text": "~", "prefix": "~/" }
+      ]
+    },
+    {
+      "name": "anchored numeric path with leaf",
+      "input": "/2026/12/21/photo.jpg",
+      "links": [
+        { "text": "2026", "prefix": "/2026/" },
+        { "text": "12", "prefix": "/2026/12/" },
+        { "text": "21", "prefix": "/2026/12/21/" }
+      ]
+    },
+    {
+      "name": "anchored pure numeric path",
+      "input": "/2026/12/21",
+      "links": [
+        { "text": "2026", "prefix": "/2026/" },
+        { "text": "12", "prefix": "/2026/12/" }
+      ]
+    },
+    {
+      "name": "unanchored numeric dirs with non-numeric filename",
+      "input": "2026/12/21/photo.jpg",
+      "links": [
+        { "text": "2026", "prefix": "2026/" },
+        { "text": "12", "prefix": "2026/12/" },
+        { "text": "21", "prefix": "2026/12/21/" }
+      ]
+    },
+    {
+      "name": "unanchored numeric dirs with trailing slash",
+      "input": "2026/12/21/",
+      "links": [
+        { "text": "2026", "prefix": "2026/" },
+        { "text": "12", "prefix": "2026/12/" },
+        { "text": "21", "prefix": "2026/12/21/" }
+      ]
+    },
+    {
+      "name": "spaces inside path segments",
+      "input": "/My Photos/Summer 2026/beach 1.jpg",
+      "links": [
+        { "text": "My Photos", "prefix": "/My Photos/" },
+        { "text": "Summer 2026", "prefix": "/My Photos/Summer 2026/" }
+      ]
+    },
+    {
+      "name": "windows drive path",
+      "input": "C:\\Users\\alice\\photos\\1.jpg",
+      "links": [
+        { "text": "C:", "prefix": "C:\\" },
+        { "text": "Users", "prefix": "C:\\Users\\" },
+        { "text": "alice", "prefix": "C:\\Users\\alice\\" },
+        { "text": "photos", "prefix": "C:\\Users\\alice\\photos\\" }
+      ]
+    },
+    {
+      "name": "windows UNC path",
+      "input": "\\\\server\\share\\dir\\1.jpg",
+      "links": [
+        { "text": "server", "prefix": "\\\\server\\" },
+        { "text": "share", "prefix": "\\\\server\\share\\" },
+        { "text": "dir", "prefix": "\\\\server\\share\\dir\\" }
+      ]
+    },
+    {
+      "name": "URL with path",
+      "input": "https://example.com/foo/bar/1.jpg",
+      "links": [
+        { "text": "example.com", "prefix": "https://example.com/" },
+        { "text": "foo", "prefix": "https://example.com/foo/" },
+        { "text": "bar", "prefix": "https://example.com/foo/bar/" }
+      ]
+    }
+  ],
+  "negative": [
+    "",
+    "plain-file.jpg",
+    "/1.jpg",
+    "///",
+    "Before / After",
+    "Cats / Dogs / Birds",
+    "foo /bar/baz",
+    "yes/no",
+    "AC/DC",
+    "10/10",
+    "1/2.5",
+    "2026/12/21",
+    "12/21/2026",
+    "1/2/3",
+    "2026\\12\\21",
+    "https://example.com",
+    "a/b\\c",
+    "/foo/bar\n/baz.jpg"
+  ]
+}

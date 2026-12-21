@@ -9,6 +9,15 @@ import (
 	"github.com/flosch/pongo2/v8"
 )
 
+const (
+	// Bound immediately rendered directory segments so pathological names with
+	// hundreds of segments stay O(L) in output HTML size rather than O(L^2).
+	maxVisiblePathSegments  = 6
+	headVisiblePathSegments = 2
+	tailVisiblePathSegments = 2
+	maxAriaPrefixRunes      = 160
+)
+
 // ResourcePathToken is one contiguous slice of a path-like resource name.
 // Concatenating Text across all tokens reproduces the original name verbatim.
 type ResourcePathToken struct {
@@ -23,7 +32,8 @@ type ResourcePathToken struct {
 // that path.
 //
 // Returns (nil, false) when name does not resemble a path so ordinary titles
-// like "Before / After", "yes/no", "10/10" or "photo.jpg" render untouched.
+// like "Before / After", "yes/no", "10/10", "2026/12/21", or "photo.jpg" render
+// untouched.
 func ParseResourceNamePath(name string) ([]ResourcePathToken, bool) {
 	if name == "" || strings.ContainsAny(name, "\n\r\t\x00") {
 		return nil, false
@@ -117,16 +127,32 @@ func ParseResourceNamePath(name string) ([]ResourcePathToken, bool) {
 		return tokens, true
 	}
 
-	// Relative paths without a leading anchor:
-	// - Two or more directory segments (e.g. "foo/bar/1.jpg", "foo/bar/baz", "foo/bar/")
-	//   unambiguously resemble a path.
-	// - A single directory segment (e.g. "photos/1.jpg" vs "yes/no" or "AC/DC")
-	//   requires a trailing separator ("foo/"), a path anchor (".", "..", "~"),
-	//   or a filename-like extension on the leaf ("photos/1.jpg").
-	if clickableCount >= 2 {
+	if name[len(name)-1] == sep {
 		return tokens, true
 	}
-	if name[len(name)-1] == sep {
+
+	// Exclude unanchored pure-numeric dates and ratios such as "2026/12/21",
+	// "12/21/2026", or "1/2/3" when there is no leading anchor or trailing
+	// separator. Paths like "/2026/12/21/photo.jpg", "2026/12/21/photo.jpg",
+	// and "2026/12/21/" still parse above or via a non-numeric segment.
+	allNumeric := true
+	for _, tok := range tokens {
+		if !tok.IsSep && !isAllASCIIDigits(tok.Text) {
+			allNumeric = false
+			break
+		}
+	}
+	if allNumeric {
+		return nil, false
+	}
+
+	// Relative paths without a leading anchor:
+	// - Two or more directory segments (e.g. "foo/bar/1.jpg", "foo/bar/baz")
+	//   unambiguously resemble a path.
+	// - A single directory segment (e.g. "photos/1.jpg" vs "yes/no" or "AC/DC")
+	//   requires a path anchor (".", "..", "~") or a filename-like extension on
+	//   the leaf ("photos/1.jpg").
+	if clickableCount >= 2 {
 		return tokens, true
 	}
 	firstSeg := ""
@@ -147,6 +173,18 @@ func ParseResourceNamePath(name string) ([]ResourcePathToken, bool) {
 
 func isASCIIAlpha(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+func isAllASCIIDigits(s string) bool {
+	if len(s) == 0 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func isURLScheme(s string) bool {
@@ -186,27 +224,163 @@ func looksLikeFilename(s string) bool {
 	return hasLetter
 }
 
-func resourcePrefixHref(basePath, prefix string) string {
-	if basePath == "" {
-		basePath = "/resources"
+func canonicalResourceListPath(basePath string) string {
+	basePath = strings.TrimSuffix(basePath, ".body")
+	basePath = strings.TrimSuffix(basePath, ".json")
+	if basePath == "" || !strings.HasPrefix(basePath, "/resources") {
+		return "/resources"
 	}
-	return basePath + "?NamePrefix=" + url.QueryEscape(prefix)
+	return basePath
 }
 
-func writePathSegmentLink(b *strings.Builder, basePath, text, prefix string) {
-	href := resourcePrefixHref(basePath, prefix)
-	title := "Resources starting with " + prefix
-	fmt.Fprintf(b, `<a href="%s" class="resource-name-path-link" title="%s">%s</a>`,
+func cleanNamePrefixQuery(baseQuery url.Values) url.Values {
+	if len(baseQuery) == 0 {
+		return nil
+	}
+	cleaned := url.Values{}
+	for key, vals := range baseQuery {
+		if strings.EqualFold(key, "NamePrefix") || strings.EqualFold(key, "page") {
+			continue
+		}
+		cp := make([]string, len(vals))
+		copy(cp, vals)
+		cleaned[key] = cp
+	}
+	if len(cleaned) == 0 {
+		return nil
+	}
+	return cleaned
+}
+
+func resourcePrefixHref(basePath string, baseQuery url.Values, prefix string) string {
+	basePath = canonicalResourceListPath(basePath)
+	if len(baseQuery) == 0 {
+		return basePath + "?NamePrefix=" + url.QueryEscape(prefix)
+	}
+	q := url.Values{}
+	for key, vals := range baseQuery {
+		cp := make([]string, len(vals))
+		copy(cp, vals)
+		q[key] = cp
+	}
+	q.Set("NamePrefix", prefix)
+	return basePath + "?" + q.Encode()
+}
+
+func truncateMiddleRunes(s string, maxLen int) string {
+	if maxLen <= 0 || len(s) <= maxLen {
+		return s
+	}
+	runes := []rune(s)
+	if len(runes) <= maxLen {
+		return s
+	}
+	head := (maxLen - 1) / 2
+	tail := maxLen - 1 - head
+	return string(runes[:head]) + "…" + string(runes[len(runes)-tail:])
+}
+
+func formatSegmentAriaLabel(segText, prefix string) string {
+	return segText + " — resources starting with " + truncateMiddleRunes(prefix, maxAriaPrefixRunes)
+}
+
+func formatLeafAriaLabel(leafText, fullName string) string {
+	return leafText + " — " + truncateMiddleRunes(fullName, maxAriaPrefixRunes)
+}
+
+func formatOpenAriaLabel(fullName string) string {
+	return "Open " + truncateMiddleRunes(fullName, maxAriaPrefixRunes)
+}
+
+func writePathSegmentLink(b *strings.Builder, basePath string, baseQuery url.Values, text, prefix string) {
+	href := resourcePrefixHref(basePath, baseQuery, prefix)
+	ariaLabel := formatSegmentAriaLabel(text, prefix)
+	fmt.Fprintf(b, `<a href="%s" class="resource-name-path-link" aria-label="%s">%s</a>`,
 		html.EscapeString(href),
-		html.EscapeString(title),
+		html.EscapeString(ariaLabel),
 		html.EscapeString(text),
 	)
 }
 
+type pathRenderOptions struct {
+	basePath     string
+	baseQuery    url.Values
+	activePrefix string
+	rawInput     string
+}
+
+func renderPathTokens(b *strings.Builder, tokens []ResourcePathToken, opts pathRenderOptions) {
+	basePath := canonicalResourceListPath(opts.basePath)
+	cleanedQuery := cleanNamePrefixQuery(opts.baseQuery)
+	encodedQuery := ""
+	if len(cleanedQuery) > 0 {
+		encodedQuery = cleanedQuery.Encode()
+	}
+
+	clickableIndices := make([]int, 0, len(tokens))
+	for i, tok := range tokens {
+		if tok.Prefix != "" {
+			clickableIndices = append(clickableIndices, i)
+		}
+	}
+
+	collapse := len(clickableIndices) > maxVisiblePathSegments
+	hideStartClick := 0
+	hideEndClick := 0
+	hideStartTok := -1
+	hideEndTok := -1
+	if collapse {
+		hideStartClick = headVisiblePathSegments
+		hideEndClick = len(clickableIndices) - tailVisiblePathSegments
+		hideStartTok = clickableIndices[hideStartClick]
+		hideEndTok = clickableIndices[hideEndClick-1]
+	}
+
+	for i := 0; i < len(tokens); i++ {
+		if collapse && i == hideStartTok {
+			hiddenCount := hideEndClick - hideStartClick
+			btnAria := fmt.Sprintf("Show %d hidden path segments", hiddenCount)
+			if hiddenCount == 1 {
+				btnAria = "Show 1 hidden path segment"
+			}
+			fmt.Fprintf(b, `<button type="button" class="resource-name-path-expand" data-path-expand="%s" data-path-base="%s"`,
+				html.EscapeString(opts.rawInput),
+				html.EscapeString(basePath),
+			)
+			if encodedQuery != "" {
+				fmt.Fprintf(b, ` data-path-query="%s"`, html.EscapeString(encodedQuery))
+			}
+			fmt.Fprintf(b, ` data-path-start="%d" data-path-end="%d" aria-expanded="false" aria-label="%s">… (+%d)</button>`,
+				hideStartClick,
+				hideEndClick,
+				html.EscapeString(btnAria),
+				hiddenCount,
+			)
+			i = hideEndTok
+			continue
+		}
+
+		tok := tokens[i]
+		switch {
+		case tok.Prefix != "" && opts.activePrefix != "" && tok.Prefix == opts.activePrefix:
+			fmt.Fprintf(b, `<span class="resource-name-path-current" aria-current="page">%s</span>`, html.EscapeString(tok.Text))
+		case tok.Prefix != "":
+			writePathSegmentLink(b, basePath, cleanedQuery, tok.Text, tok.Prefix)
+		case tok.IsSep:
+			fmt.Fprintf(b, `<span class="resource-name-path-sep">%s</span>`, html.EscapeString(tok.Text))
+		case opts.activePrefix != "":
+			fmt.Fprintf(b, `<span class="resource-name-path-current" aria-current="page">%s</span>`, html.EscapeString(tok.Text))
+		default:
+			fmt.Fprintf(b, `<span class="resource-name-path-leaf">%s</span>`, html.EscapeString(tok.Text))
+		}
+	}
+}
+
 // RenderResourceNamePathHTML renders a resource name for detail views (<h1> and
 // metadata card): clickable directory segments linking to /resources?NamePrefix=...
-// and plain text for separators and the trailing leaf. Non-path names return
-// plain HTML-escaped text.
+// and plain text for separators and the trailing leaf. Deep paths collapse
+// middle segments behind an expand button so output size stays O(L). Non-path
+// names return plain HTML-escaped text.
 func RenderResourceNamePathHTML(name string) string {
 	tokens, ok := ParseResourceNamePath(name)
 	if !ok {
@@ -214,26 +388,21 @@ func RenderResourceNamePathHTML(name string) string {
 	}
 	var b strings.Builder
 	b.WriteString(`<span class="resource-name-path">`)
-	for _, tok := range tokens {
-		switch {
-		case tok.Prefix != "":
-			writePathSegmentLink(&b, "/resources", tok.Text, tok.Prefix)
-		case tok.IsSep:
-			fmt.Fprintf(&b, `<span class="resource-name-path-sep">%s</span>`, html.EscapeString(tok.Text))
-		default:
-			fmt.Fprintf(&b, `<span class="resource-name-path-leaf">%s</span>`, html.EscapeString(tok.Text))
-		}
-	}
+	renderPathTokens(&b, tokens, pathRenderOptions{
+		basePath: "/resources",
+		rawInput: name,
+	})
 	b.WriteString(`</span>`)
 	return b.String()
 }
 
 // RenderResourceNamePathLinkHTML renders a resource name for cards and table
 // rows, where the resource itself must remain directly reachable via
-// /resource?id=<id>. Directory segments link to /resources?NamePrefix=..., and
-// the trailing leaf links to /resource?id=<id>. For trailing-separator names
-// (no leaf), the final directory segment (with its trailing separator) links to
-// the resource so the card always retains a direct resource link.
+// /resource?id=<id>. Every directory segment always links to
+// /resources?NamePrefix=... inside a bounded breadcrumb row, followed by a
+// guaranteed-visible target row linking directly to /resource?id=<id> (the
+// filename leaf when present, or an explicit "Open" link for trailing-separator
+// names).
 func RenderResourceNamePathLinkHTML(name string, id uint) string {
 	escapedName := html.EscapeString(name)
 	plainLink := fmt.Sprintf(`<a href="/resource?id=%d" title="%s">%s</a>`, id, escapedName, escapedName)
@@ -243,58 +412,38 @@ func RenderResourceNamePathLinkHTML(name string, id uint) string {
 		return plainLink
 	}
 
-	hasLeaf := false
-	lastClickable := -1
-	clickableCount := 0
-	for i, tok := range tokens {
-		if tok.Prefix != "" {
-			lastClickable = i
-			clickableCount++
-		} else if !tok.IsSep {
-			hasLeaf = true
-		}
-	}
-
-	// Trailing-separator name with only one segment (e.g. "/foo/"): keep the
-	// whole title as the link to the resource so the card has a clear entry link.
-	if !hasLeaf && clickableCount <= 1 {
-		return plainLink
+	dirTokens := tokens
+	leafText := ""
+	if last := tokens[len(tokens)-1]; !last.IsSep && last.Prefix == "" {
+		dirTokens = tokens[:len(tokens)-1]
+		leafText = last.Text
 	}
 
 	var b strings.Builder
-	b.WriteString(`<span class="resource-name-path">`)
-	if hasLeaf {
-		for _, tok := range tokens {
-			switch {
-			case tok.Prefix != "":
-				writePathSegmentLink(&b, "/resources", tok.Text, tok.Prefix)
-			case tok.IsSep:
-				fmt.Fprintf(&b, `<span class="resource-name-path-sep">%s</span>`, html.EscapeString(tok.Text))
-			default:
-				fmt.Fprintf(&b, `<a href="/resource?id=%d" class="resource-name-path-leaf-link" title="%s">%s</a>`,
-					id, escapedName, html.EscapeString(tok.Text))
-			}
-		}
+	b.WriteString(`<span class="resource-name-path resource-name-path--card">`)
+	b.WriteString(`<span class="resource-name-path-dirs">`)
+	renderPathTokens(&b, dirTokens, pathRenderOptions{
+		basePath: "/resources",
+		rawInput: name,
+	})
+	b.WriteString(`</span><span class="resource-name-path-target">`)
+	if leafText != "" {
+		displayTitle := truncateMiddleRunes(name, maxAriaPrefixRunes)
+		fmt.Fprintf(&b, `<a href="/resource?id=%d" class="resource-name-path-leaf-link" aria-label="%s" title="%s">%s</a>`,
+			id,
+			html.EscapeString(formatLeafAriaLabel(leafText, name)),
+			html.EscapeString(displayTitle),
+			html.EscapeString(leafText),
+		)
 	} else {
-		// Trailing separator with >= 2 segments (e.g. "/foo/bar/"): link earlier
-		// segments to their prefixes and the final segment + trailing separators
-		// to the resource itself.
-		var tail strings.Builder
-		for i, tok := range tokens {
-			if i >= lastClickable {
-				tail.WriteString(tok.Text)
-				continue
-			}
-			if tok.Prefix != "" {
-				writePathSegmentLink(&b, "/resources", tok.Text, tok.Prefix)
-			} else {
-				fmt.Fprintf(&b, `<span class="resource-name-path-sep">%s</span>`, html.EscapeString(tok.Text))
-			}
-		}
-		fmt.Fprintf(&b, `<a href="/resource?id=%d" class="resource-name-path-leaf-link" title="%s">%s</a>`,
-			id, escapedName, html.EscapeString(tail.String()))
+		openLabel := formatOpenAriaLabel(name)
+		fmt.Fprintf(&b, `<a href="/resource?id=%d" class="resource-name-path-leaf-link resource-name-path-open-link" aria-label="%s" title="%s">Open</a>`,
+			id,
+			html.EscapeString(openLabel),
+			html.EscapeString(openLabel),
+		)
 	}
-	b.WriteString(`</span>`)
+	b.WriteString(`</span></span>`)
 	return b.String()
 }
 
@@ -302,31 +451,27 @@ func RenderResourceNamePathLinkHTML(name string, id uint) string {
 // resources list banner so users can click any parent path segment to widen
 // the prefix filter directly from the list view.
 func RenderActiveNamePrefixHTML(prefix, basePath string) string {
-	if basePath == "" || !strings.HasPrefix(basePath, "/resources") {
-		basePath = "/resources"
-	}
+	return RenderActiveNamePrefixWithQueryHTML(prefix, basePath, nil)
+}
+
+// RenderActiveNamePrefixWithQueryHTML renders the active ?NamePrefix=... value
+// while preserving unrelated query parameters (and dropping any page or
+// case-variant NamePrefix parameter) on every parent segment link.
+func RenderActiveNamePrefixWithQueryHTML(prefix, basePath string, baseQuery url.Values) string {
+	basePath = canonicalResourceListPath(basePath)
 	tokens, ok := ParseResourceNamePath(prefix)
 	if !ok {
 		return fmt.Sprintf(`<span class="resource-name-path-current">%s</span>`, html.EscapeString(prefix))
 	}
 
-	// Find the last clickable segment whose Prefix equals the full active prefix;
-	// render it as the current segment (not a redundant link to the same URL)
-	// while earlier parent segments link up the path hierarchy.
 	var b strings.Builder
 	b.WriteString(`<span class="resource-name-path">`)
-	for _, tok := range tokens {
-		switch {
-		case tok.Prefix != "" && tok.Prefix != prefix:
-			writePathSegmentLink(&b, basePath, tok.Text, tok.Prefix)
-		case tok.Prefix != "":
-			fmt.Fprintf(&b, `<span class="resource-name-path-current" aria-current="page">%s</span>`, html.EscapeString(tok.Text))
-		case tok.IsSep:
-			fmt.Fprintf(&b, `<span class="resource-name-path-sep">%s</span>`, html.EscapeString(tok.Text))
-		default:
-			fmt.Fprintf(&b, `<span class="resource-name-path-current" aria-current="page">%s</span>`, html.EscapeString(tok.Text))
-		}
-	}
+	renderPathTokens(&b, tokens, pathRenderOptions{
+		basePath:     basePath,
+		baseQuery:    baseQuery,
+		activePrefix: prefix,
+		rawInput:     prefix,
+	})
 	b.WriteString(`</span>`)
 	return b.String()
 }

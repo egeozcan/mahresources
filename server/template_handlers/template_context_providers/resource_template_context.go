@@ -10,6 +10,7 @@ import (
 	"mahresources/mrql"
 	"mahresources/server/http_utils"
 	"mahresources/server/template_handlers/template_entities"
+	"mahresources/server/template_handlers/template_filters"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -101,6 +102,12 @@ func ResourceListContextProvider(context ResourcePageContext) func(request *http
 			}
 		}
 
+		isBodyFragment := strings.HasSuffix(request.URL.Path, ".body")
+		activeNamePrefixHTML := ""
+		if query.NamePrefix != "" && !isBodyFragment {
+			activeNamePrefixHTML = template_filters.RenderActiveNamePrefixWithQueryHTML(query.NamePrefix, request.URL.Path, request.URL.Query())
+		}
+
 		return pongo2.Context{
 			"listTaxonomyID":    query.ResourceCategoryId,
 			"listHeaderCarrier": listHeaderCarrier,
@@ -120,6 +127,8 @@ func ResourceListContextProvider(context ResourcePageContext) func(request *http
 			"groups":                   groups,
 			"selectedResourceCategory": selectedResourceCategory,
 			"parsedQuery":              query,
+			"isBodyFragment":           isBodyFragment,
+			"activeNamePrefixHTML":     activeNamePrefixHTML,
 			"clearNamePrefixUrl":       clearNamePrefixURL(request),
 			"simpleMode":               simpleMode,
 			"action": template_entities.Entry{
@@ -206,7 +215,8 @@ func clearNamePrefixURL(request *http.Request) string {
 		}
 		q[key] = vals
 	}
-	out := &url.URL{Path: strings.TrimSuffix(request.URL.Path, ".body")}
+	cleanPath := strings.TrimSuffix(strings.TrimSuffix(request.URL.Path, ".body"), ".json")
+	out := &url.URL{Path: cleanPath}
 	out.RawQuery = q.Encode()
 	return out.String()
 }
@@ -345,6 +355,12 @@ func ResourceTimelineContextProvider(context ResourcePageContext) func(request *
 			popularTags = []application_context.PopularTag{}
 		}
 
+		isBodyFragment := strings.HasSuffix(request.URL.Path, ".body")
+		activeNamePrefixHTML := ""
+		if query.NamePrefix != "" && !isBodyFragment {
+			activeNamePrefixHTML = template_filters.RenderActiveNamePrefixWithQueryHTML(query.NamePrefix, request.URL.Path, request.URL.Query())
+		}
+
 		return pongo2.Context{
 			"pageTitle":                "Resources - Timeline",
 			"totalCount":               resourceCount,
@@ -359,6 +375,8 @@ func ResourceTimelineContextProvider(context ResourcePageContext) func(request *
 			"selectedResourceCategory": selectedResourceCategory,
 			"listHeaderCarrier":        listHeaderCarrier,
 			"parsedQuery":              query,
+			"isBodyFragment":           isBodyFragment,
+			"activeNamePrefixHTML":     activeNamePrefixHTML,
 			"clearNamePrefixUrl":       clearNamePrefixURL(request),
 			"action": template_entities.Entry{
 				Name: "Create",

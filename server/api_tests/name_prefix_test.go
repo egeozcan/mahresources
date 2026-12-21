@@ -40,6 +40,7 @@ func assertNamePrefixLookup(t *testing.T, tc *TestContext) {
 	tc.CreateDummyResource(t, "/FOO/bar/5.jpg")
 	tc.CreateDummyResource(t, "/foo/100%_a/6.jpg")
 	tc.CreateDummyResource(t, "/foo/1000Xa/7.jpg")
+	rTrailing := tc.CreateDummyResource(t, "/trail/dir/")
 	rPlain := tc.CreateDummyResource(t, "plain-file.jpg")
 
 	assert.Equal(t, []string{
@@ -68,12 +69,16 @@ func assertNamePrefixLookup(t *testing.T, tc *TestContext) {
 	assert.Contains(t, detailHTML, `href="/resources?NamePrefix=%2Ffoo%2Fbar%2Ffizz%2F"`)
 	assert.Contains(t, detailHTML, `href="/resources?NamePrefix=%2Ffoo%2Fbar%2Ffizz%2Fbuzz%2F"`)
 	assert.Contains(t, detailHTML, `data-raw-name="/foo/bar/fizz/buzz/1.jpg"`)
+	assert.Contains(t, detailHTML, `data-resource-path-heading="true"`)
 
-	// Non-path resource detail page does not render path links.
+	// Non-path resource detail page does not render path links, but still carries
+	// data-resource-path-heading so a plain->path inline rename renders links in place.
 	rPlainID := strconv.FormatUint(uint64(rPlain.ID), 10)
 	plainResp := tc.MakeRequest(http.MethodGet, "/resource?id="+rPlainID, nil)
 	require.Equal(t, http.StatusOK, plainResp.Code)
-	assert.NotContains(t, plainResp.Body.String(), "resource-name-path-link")
+	plainHTML := plainResp.Body.String()
+	assert.NotContains(t, plainHTML, "resource-name-path-link")
+	assert.Contains(t, plainHTML, `data-resource-path-heading="true"`)
 
 	// Filtered list page shows only matching resources, sidebar input value, and prefix bar.
 	listResp := tc.MakeRequest(http.MethodGet, "/resources?NamePrefix="+url.QueryEscape("/foo/bar/"), nil)
@@ -87,13 +92,52 @@ func assertNamePrefixLookup(t *testing.T, tc *TestContext) {
 	assert.NotContains(t, listHTML, "plain-file.jpg")
 	assert.NotContains(t, listHTML, "/foo/baz/4.jpg")
 
-	// Details table view also renders clickable path links and prefix bar.
-	detailsResp := tc.MakeRequest(http.MethodGet, "/resources/details?NamePrefix="+url.QueryEscape("/foo/bar/"), nil)
+	// Trailing-slash resource card keeps EVERY directory segment linking to
+	// NamePrefix and renders a separate Open link to /resource?id=<id>.
+	rTrailingID := strconv.FormatUint(uint64(rTrailing.ID), 10)
+	trailResp := tc.MakeRequest(http.MethodGet, "/resources?NamePrefix="+url.QueryEscape("/trail/"), nil)
+	require.Equal(t, http.StatusOK, trailResp.Code)
+	trailHTML := trailResp.Body.String()
+	assert.Contains(t, trailHTML, `href="/resources?NamePrefix=%2Ftrail%2Fdir%2F"`)
+	assert.Contains(t, trailHTML, `href="/resource?id=`+rTrailingID+`" class="resource-name-path-leaf-link resource-name-path-open-link" aria-label="Open /trail/dir/" title="Open /trail/dir/">Open</a>`)
+
+	// .body fragment requests (e.g. timeline preview) do not duplicate the prefix
+	// bar or emit /resources.body?NamePrefix=... navigation links.
+	bodyResp := tc.MakeRequest(http.MethodGet, "/resources.body?NamePrefix="+url.QueryEscape("/foo/bar/"), nil)
+	require.Equal(t, http.StatusOK, bodyResp.Code)
+	bodyHTML := bodyResp.Body.String()
+	assert.NotContains(t, bodyHTML, `data-testid="name-prefix-bar"`)
+	assert.NotContains(t, bodyHTML, `/resources.body?NamePrefix=`)
+
+	// Details table view renders clickable path links, prefix bar, and preserves
+	// unrelated active filters (dropping page) on parent prefix links.
+	detailsResp := tc.MakeRequest(http.MethodGet, "/resources/details?NamePrefix="+url.QueryEscape("/foo/bar/")+"&Name=file&OwnerId=7&page=1", nil)
 	require.Equal(t, http.StatusOK, detailsResp.Code)
 	detailsHTML := detailsResp.Body.String()
 	assert.Contains(t, detailsHTML, `data-testid="name-prefix-bar"`)
-	assert.Contains(t, detailsHTML, `href="/resources/details?NamePrefix=%2Ffoo%2F"`)
-	assert.Contains(t, detailsHTML, `href="/resources?NamePrefix=%2Ffoo%2Fbar%2Ffizz%2F"`)
+	assert.Contains(t, detailsHTML, `href="/resources/details?Name=file&amp;NamePrefix=%2Ffoo%2F&amp;OwnerId=7"`)
+	assert.NotContains(t, detailsHTML, `NamePrefix=%2Ffoo%2F&amp;OwnerId=7&amp;page=`)
+
+	// Plain details list without extra filters still emits clean parent link and card links.
+	detailsSimpleResp := tc.MakeRequest(http.MethodGet, "/resources/details?NamePrefix="+url.QueryEscape("/foo/bar/"), nil)
+	require.Equal(t, http.StatusOK, detailsSimpleResp.Code)
+	detailsSimpleHTML := detailsSimpleResp.Body.String()
+	assert.Contains(t, detailsSimpleHTML, `href="/resources/details?NamePrefix=%2Ffoo%2F"`)
+	assert.Contains(t, detailsSimpleHTML, `href="/resources?NamePrefix=%2Ffoo%2Fbar%2Ffizz%2F"`)
+
+	// Invalid CustomDetailTitle fallback on a resource still renders path links.
+	badCat := models.ResourceCategory{
+		Name:              "InvalidTitleCat",
+		CustomDetailTitle: "<div>disallowed block markup</div>",
+	}
+	require.NoError(t, tc.DB.Create(&badCat).Error)
+	rBadTitle := tc.CreateDummyResource(t, "/fallback/custom/item.jpg")
+	require.NoError(t, tc.DB.Model(&models.Resource{}).Where("id = ?", rBadTitle.ID).Update("resource_category_id", badCat.ID).Error)
+	badTitleResp := tc.MakeRequest(http.MethodGet, "/resource?id="+strconv.FormatUint(uint64(rBadTitle.ID), 10), nil)
+	require.Equal(t, http.StatusOK, badTitleResp.Code)
+	badTitleHTML := badTitleResp.Body.String()
+	assert.Contains(t, badTitleHTML, `href="/resources?NamePrefix=%2Ffallback%2F"`)
+	assert.Contains(t, badTitleHTML, `href="/resources?NamePrefix=%2Ffallback%2Fcustom%2F"`)
 }
 
 func TestNamePrefixFilterAndPathLinks(t *testing.T) {

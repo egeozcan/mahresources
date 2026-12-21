@@ -153,6 +153,40 @@ func TestPaginatedListExposesPage(t *testing.T) {
 	}
 }
 
+func TestResourceNamePrefixExposedInMCPToolSchemas(t *testing.T) {
+	c := buildCatalog(t)
+	for _, opID := range []string{"listResources", "getResourceTimeline", "viewResource"} {
+		op, ok := c.Get(opID)
+		if !ok {
+			t.Fatalf("%s missing from MCP catalog", opID)
+		}
+		props, _ := op.InputSchema["properties"].(map[string]any)
+		np, ok := props["NamePrefix"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s input schema lacks NamePrefix: %v", opID, props)
+		}
+		if np["type"] != "string" {
+			t.Errorf("%s NamePrefix type = %v, want string", opID, np["type"])
+		}
+		desc, _ := np["description"].(string)
+		if !containsFold(desc, "exact-case") || !strings.Contains(desc, "%") || !strings.Contains(desc, "_") {
+			t.Errorf("%s NamePrefix description = %q, want exact-case and literal %%/_ wildcard semantics", opID, desc)
+		}
+	}
+
+	viewOp, _ := c.Get("viewResource")
+	viewProps, _ := viewOp.InputSchema["properties"].(map[string]any)
+	if _, ok := viewProps["id"]; !ok {
+		t.Fatalf("viewResource input schema lacks id: %v", viewProps)
+	}
+	if requires(viewOp.InputSchema, "id") {
+		t.Errorf("viewResource must keep id optional when search criteria are used")
+	}
+	if !containsFold(viewOp.Description, "first matching resource") {
+		t.Errorf("viewResource description = %q, want explanation of first matching resource selection", viewOp.Description)
+	}
+}
+
 func requires(schema map[string]any, name string) bool {
 	req, _ := schema["required"].([]any)
 	for _, r := range req {

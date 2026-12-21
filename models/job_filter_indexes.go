@@ -113,6 +113,40 @@ func splitTopLevel(s string) []string {
 // than by comparing its columns.
 func (i plannedIndex) isExpression() bool { return strings.Contains(i.columns, "(") }
 
+// plannedIndexKey is one parsed plain column entry from plannedIndex.columns.
+type plannedIndexKey struct {
+	column    string
+	collation string // empty when no explicit COLLATE clause was given
+}
+
+// plannedKeySpec matches one simple column key with an optional COLLATE clause,
+// such as `name`, `"name"`, `name COLLATE BINARY`, or `name COLLATE "C"`.
+var plannedKeySpec = regexp.MustCompile(`(?i)^\s*(?:"([a-z_][a-z0-9_]*)"|([a-z_][a-z0-9_]*))(?:\s+collate\s+(?:"([^"]+)"|([a-z_][a-z0-9_]*)))?\s*$`)
+
+func (p plannedIndex) parsedKeys() ([]plannedIndexKey, bool) {
+	parts := splitTopLevel(p.columns)
+	keys := make([]plannedIndexKey, 0, len(parts))
+	for _, part := range parts {
+		m := plannedKeySpec.FindStringSubmatch(part)
+		if m == nil {
+			return nil, false
+		}
+		col := m[1]
+		if col == "" {
+			col = m[2]
+		}
+		coll := m[3]
+		if coll == "" {
+			coll = m[4]
+		}
+		keys = append(keys, plannedIndexKey{
+			column:    strings.ToLower(col),
+			collation: coll,
+		})
+	}
+	return keys, len(keys) > 0
+}
+
 // jobFilterIndexes serve the list filters added after the jobs tables were
 // created:
 //
@@ -194,54 +228,98 @@ func ensurePlannedIndexes(db *gorm.DB, what string, lockKey int64, indexes []pla
 		})
 	default:
 		for _, index := range indexes {
-			var table []string
-			if err := db.Raw("SELECT tbl_name FROM sqlite_master WHERE type = 'index' AND name = ?", index.name).Scan(&table).Error; err != nil {
-				return fmt.Errorf("inspect %s: %w", index.name, err)
-			}
-			if index.isExpression() {
-				var sqls []string
-				if err := db.Raw("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?", index.name).Scan(&sqls).Error; err != nil {
-					return fmt.Errorf("inspect %s: %w", index.name, err)
-				}
-				if len(table) == 1 && table[0] == index.table && len(sqls) == 1 && index.definitionMatches(sqls[0]) {
-					continue
-				}
-				if err := db.Exec("DROP INDEX IF EXISTS " + index.name).Error; err != nil {
-					return fmt.Errorf("drop %s: %w", index.name, err)
-				}
-				if err := db.Exec(fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s ON %s (%s)", index.name, index.table, index.columns)).Error; err != nil {
-					return fmt.Errorf("create %s: %w", index.name, err)
-				}
-				continue
-			}
-			var columns []string
-			if err := db.Raw("SELECT name FROM pragma_index_info(?) ORDER BY seqno", index.name).Scan(&columns).Error; err != nil {
-				return fmt.Errorf("inspect %s: %w", index.name, err)
-			}
-			// A unique or partial index on the right columns is not the index
-			// either, as the PostgreSQL check below also refuses: a partial one
-			// serves only the rows its WHERE admits.
-			var plain []bool
-			if len(table) == 1 {
-				if err := db.Raw(`SELECT "unique" = 0 AND partial = 0 FROM pragma_index_list(?) WHERE name = ?`, table[0], index.name).Scan(&plain).Error; err != nil {
-					return fmt.Errorf("inspect %s: %w", index.name, err)
-				}
-			}
-			if len(table) == 1 && table[0] == index.table && strings.Join(columns, ", ") == index.columns && len(plain) == 1 && plain[0] {
-				continue
-			}
-			// Missing, or under the name on another table, other columns, or with a
-			// UNIQUE or a WHERE.
-			if err := db.Exec("DROP INDEX IF EXISTS " + index.name).Error; err != nil {
-				return fmt.Errorf("drop %s: %w", index.name, err)
-			}
-			statement := fmt.Sprintf("CREATE INDEX %s ON %s (%s)", index.name, index.table, index.columns)
-			if err := db.Exec(statement).Error; err != nil {
-				return fmt.Errorf("create %s: %w", index.name, err)
+			if err := ensureSQLitePlannedIndex(db, index); err != nil {
+				return err
 			}
 		}
 		return nil
 	}
+}
+
+type sqliteIndexKeyInfo struct {
+	Name string
+	Desc int
+	Coll string
+}
+
+func sqliteIndexKeysMatch(index plannedIndex, actual []sqliteIndexKeyInfo) bool {
+	planned, ok := index.parsedKeys()
+	if !ok || len(actual) != len(planned) {
+		return false
+	}
+	for i, want := range planned {
+		got := actual[i]
+		if !strings.EqualFold(got.Name, want.column) {
+			return false
+		}
+		if got.Desc != 0 {
+			return false
+		}
+		wantColl := want.collation
+		if wantColl == "" {
+			wantColl = "BINARY"
+		}
+		if !strings.EqualFold(got.Coll, wantColl) {
+			return false
+		}
+	}
+	return true
+}
+
+// ensureSQLitePlannedIndex inspects and, if needed, rebuilds one SQLite index
+// inside a writer transaction so a failed CREATE rolls back the DROP and
+// concurrent connections serialize cleanly.
+func ensureSQLitePlannedIndex(db *gorm.DB, index plannedIndex) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		var table []string
+		if err := tx.Raw("SELECT tbl_name FROM sqlite_master WHERE type = 'index' AND name = ?", index.name).Scan(&table).Error; err != nil {
+			return fmt.Errorf("inspect %s: %w", index.name, err)
+		}
+		// A unique or partial index on the right columns is not the index
+		// either, as the PostgreSQL check below also refuses: a partial one
+		// serves only the rows its WHERE admits.
+		var plain []bool
+		if len(table) == 1 {
+			if err := tx.Raw(`SELECT "unique" = 0 AND partial = 0 FROM pragma_index_list(?) WHERE name = ?`, table[0], index.name).Scan(&plain).Error; err != nil {
+				return fmt.Errorf("inspect %s: %w", index.name, err)
+			}
+		}
+		if index.isExpression() {
+			var sqls []string
+			if err := tx.Raw("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?", index.name).Scan(&sqls).Error; err != nil {
+				return fmt.Errorf("inspect %s: %w", index.name, err)
+			}
+			if len(table) == 1 && table[0] == index.table && len(plain) == 1 && plain[0] && len(sqls) == 1 && index.definitionMatches(sqls[0]) {
+				return nil
+			}
+			if err := tx.Exec("DROP INDEX IF EXISTS " + index.name).Error; err != nil {
+				return fmt.Errorf("drop %s: %w", index.name, err)
+			}
+			if err := tx.Exec(fmt.Sprintf("CREATE INDEX %s ON %s (%s)", index.name, index.table, index.columns)).Error; err != nil {
+				return fmt.Errorf("create %s: %w", index.name, err)
+			}
+			return nil
+		}
+		// Inspect key columns, sort direction, and collations via
+		// pragma_index_xinfo (key = 1 excludes the implicit rowid column).
+		var xinfo []sqliteIndexKeyInfo
+		if err := tx.Raw(`SELECT COALESCE(name, '') AS name, "desc" AS "desc", coll FROM pragma_index_xinfo(?) WHERE key = 1 ORDER BY seqno`, index.name).Scan(&xinfo).Error; err != nil {
+			return fmt.Errorf("inspect %s: %w", index.name, err)
+		}
+		if len(table) == 1 && table[0] == index.table && len(plain) == 1 && plain[0] && sqliteIndexKeysMatch(index, xinfo) {
+			return nil
+		}
+		// Missing, or under the name on another table, other columns/collation/
+		// direction, or with a UNIQUE or a WHERE.
+		if err := tx.Exec("DROP INDEX IF EXISTS " + index.name).Error; err != nil {
+			return fmt.Errorf("drop %s: %w", index.name, err)
+		}
+		statement := fmt.Sprintf("CREATE INDEX %s ON %s (%s)", index.name, index.table, index.columns)
+		if err := tx.Exec(statement).Error; err != nil {
+			return fmt.Errorf("create %s: %w", index.name, err)
+		}
+		return nil
+	})
 }
 
 // pollAdvisoryLock takes a session advisory lock by polling pg_try_advisory_lock
@@ -324,12 +402,14 @@ func onOwnConnection(dsn, what string, ensure func(*gorm.DB) error) error {
 //     resource category, in created_at, id order. It sits in this set because a
 //     concurrent build on resources must take the resources table lock.
 //   - idx_resources_name (SQLite) / idx_resources_name_prefix (PostgreSQL)
-//     covers prefix searches (?NamePrefix=/foo/bar/). SQLite's plain BINARY
-//     B-tree on name serves `name >= ? AND name < ?` directly (and matches
-//     GORM's idx_resources_name tag when AutoMigrate already created it). On
-//     PostgreSQL a plain B-tree uses the database's default collation (often
-//     en_US.UTF-8), which cannot serve bytewise prefix ranges (`~>=~` / `~<~`)
-//     or `LIKE 'prefix%'`; `name text_pattern_ops` covers both in every locale.
+//     covers prefix searches (?NamePrefix=/foo/bar/). SQLite specifies
+//     `name COLLATE BINARY` so `name COLLATE BINARY >= ? AND name COLLATE BINARY < ?`
+//     seeks the index even if the column was declared COLLATE NOCASE, while
+//     pragma_index_xinfo still accepts an existing healthy GORM `name` index on
+//     a standard BINARY column without rebuilding. PostgreSQL specifies
+//     `name COLLATE "C"` so bytewise prefix ranges (`COLLATE "C" >= ? AND < ?`)
+//     work across every locale — including nondeterministic ICU collations where
+//     text_pattern_ops is unsupported.
 var resourceListIndexes = []plannedIndex{
 	{"idx_resources_owner_created", "resources", "owner_id, created_at"},
 	{"idx_resources_adjacent_created", "resources", "owner_id, resource_category_id, created_at, id"},
@@ -338,8 +418,8 @@ var resourceListIndexes = []plannedIndex{
 }
 
 var (
-	resourceNamePrefixIndexSQLite   = plannedIndex{"idx_resources_name", "resources", "name"}
-	resourceNamePrefixIndexPostgres = plannedIndex{"idx_resources_name_prefix", "resources", "name text_pattern_ops"}
+	resourceNamePrefixIndexSQLite   = plannedIndex{"idx_resources_name", "resources", "name COLLATE BINARY"}
+	resourceNamePrefixIndexPostgres = plannedIndex{"idx_resources_name_prefix", "resources", `name COLLATE "C"`}
 )
 
 func resourceListIndexesFor(dialect string) []plannedIndex {
@@ -431,38 +511,110 @@ func EnsureResourceTagIndexesOnOwnConnection(dsn string) error {
 	return onOwnConnection(dsn, "resource tag index", EnsureResourceTagIndexes)
 }
 
+func postgresPlannedIndexMatches(index plannedIndex, def, collations string) bool {
+	if strings.HasPrefix(def, "CREATE UNIQUE") {
+		return false
+	}
+	if index.isExpression() {
+		return index.definitionMatches(def)
+	}
+	planned, ok := index.parsedKeys()
+	if !ok {
+		shape := fmt.Sprintf(" USING btree (%s)", index.columns)
+		return strings.HasSuffix(def, shape)
+	}
+	m := indexKeyList.FindStringSubmatch(def)
+	if m == nil || !strings.EqualFold(m[1], "btree") {
+		return false
+	}
+	actualKeys := splitTopLevel(m[2])
+	if len(actualKeys) != len(planned) {
+		return false
+	}
+	actualCollations := strings.Split(collations, ",")
+	for i, want := range planned {
+		gotKey := strings.TrimSpace(actualKeys[i])
+		if want.collation == "" {
+			if !strings.EqualFold(strings.Trim(gotKey, `"`), want.column) {
+				return false
+			}
+			continue
+		}
+		// When the column's own collation already matches the requested one
+		// (e.g. a column declared COLLATE "C"), pg_get_indexdef omits the
+		// redundant COLLATE clause and prints bare `(name)`. Accept either
+		// spelling only when pg_index.indcollation confirms the key's actual
+		// collation matches want.collation.
+		if i >= len(actualCollations) || actualCollations[i] != want.collation {
+			return false
+		}
+		gm := plannedKeySpec.FindStringSubmatch(gotKey)
+		if gm == nil {
+			return false
+		}
+		gotCol := gm[1]
+		if gotCol == "" {
+			gotCol = gm[2]
+		}
+		if !strings.EqualFold(gotCol, want.column) {
+			return false
+		}
+		gotColl := gm[3]
+		if gotColl == "" {
+			gotColl = gm[4]
+		}
+		if gotColl != "" && gotColl != want.collation {
+			return false
+		}
+	}
+	return true
+}
+
 func ensurePostgresPlannedIndex(conn *gorm.DB, index plannedIndex) error {
 	var found []struct {
-		Valid     bool
-		Def       string
-		Qualified string
+		Valid      bool
+		Unique     bool
+		Partial    bool
+		HasInclude bool
+		OnTable    bool
+		Def        string
+		Qualified  string
+		Collations string
 	}
 	// Looked up in the table's own schema, where CREATE INDEX puts it, which
 	// current_schema() need not be: a search_path can name an existing schema
 	// ahead of the one holding the tables. For the same reason a repair drops
 	// it by its schema-qualified name: unqualified, the DROP would resolve
 	// through search_path to a same-named index in another schema.
-	if err := conn.Raw(`SELECT i.indisvalid AS valid, pg_get_indexdef(i.indexrelid) AS def,
-		format('%I.%I', n.nspname, c.relname) AS qualified FROM pg_class c
+	if err := conn.Raw(`SELECT i.indisvalid AS valid,
+		i.indisunique AS unique,
+		(i.indpred IS NOT NULL) AS partial,
+		(i.indnatts <> i.indnkeyatts) AS has_include,
+		(i.indrelid = t.oid) AS on_table,
+		pg_get_indexdef(i.indexrelid) AS def,
+		format('%I.%I', n.nspname, c.relname) AS qualified,
+		COALESCE((
+			SELECT string_agg(COALESCE(col.collname, ''), ',' ORDER BY k.ord)
+			FROM unnest(i.indcollation) WITH ORDINALITY AS k(colloid, ord)
+			LEFT JOIN pg_collation col ON col.oid = k.colloid
+			WHERE k.ord <= i.indnkeyatts
+		), '') AS collations
+		FROM pg_class c
 		JOIN pg_namespace n ON n.oid = c.relnamespace
 		JOIN pg_index i ON i.indexrelid = c.oid
 		JOIN pg_class t ON t.oid = ?::regclass
 		WHERE c.relname = ? AND c.relnamespace = t.relnamespace`, index.table, index.name).Scan(&found).Error; err != nil {
 		return fmt.Errorf("inspect %s: %w", index.name, err)
 	}
-	// The expected shape is a plain btree on the table over exactly these
-	// columns; pg_get_indexdef spells it "... ON <schema>.<table> USING btree
-	// (<columns>)".
-	shape := fmt.Sprintf(" USING btree (%s)", index.columns)
-	if len(found) == 1 && found[0].Valid && !strings.HasPrefix(found[0].Def, "CREATE UNIQUE") &&
-		(index.isExpression() && index.definitionMatches(found[0].Def) || !index.isExpression() && strings.HasSuffix(found[0].Def, shape)) &&
-		strings.Contains(found[0].Def, "."+index.table+" USING") {
+	if len(found) == 1 && found[0].Valid && !found[0].Unique && !found[0].Partial && !found[0].HasInclude && found[0].OnTable &&
+		postgresPlannedIndexMatches(index, found[0].Def, found[0].Collations) {
 		return nil
 	}
 	if len(found) == 1 {
 		// Invalid — left behind by a concurrent build that failed, and this
 		// server holds the lock, so nothing else is building it — or valid on
-		// other columns, which is not the index the filters are planned around.
+		// other columns/collation/options, which is not the index the filters
+		// are planned around.
 		if err := conn.Exec("DROP INDEX CONCURRENTLY IF EXISTS " + found[0].Qualified).Error; err != nil {
 			return fmt.Errorf("drop %s: %w", index.name, err)
 		}

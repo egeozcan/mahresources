@@ -378,3 +378,39 @@ func TestPointerTypes(t *testing.T) {
 		t.Error("expected nullable for pointer type")
 	}
 }
+
+type DescribedQueryStruct struct {
+	Prefix string `openapi_desc:"Exact-case literal prefix filter."`
+	Plain  string
+}
+
+func TestOpenAPIDescTag(t *testing.T) {
+	g := NewSchemaGenerator()
+
+	params := g.GenerateQueryParams(reflect.TypeOf(DescribedQueryStruct{}))
+	if len(params) != 2 {
+		t.Fatalf("expected 2 params, got %d", len(params))
+	}
+	byName := map[string]*openapi3.Parameter{}
+	for _, p := range params {
+		byName[p.Value.Name] = p.Value
+	}
+	if got := byName["Prefix"].Description; got != "Exact-case literal prefix filter." {
+		t.Errorf("Prefix query param description = %q, want %q", got, "Exact-case literal prefix filter.")
+	}
+	if got := byName["Plain"].Description; got != "" {
+		t.Errorf("Plain query param description = %q, want empty", got)
+	}
+
+	g.GenerateSchema(reflect.TypeOf(DescribedQueryStruct{}))
+	comp := g.Schemas["DescribedQueryStruct"]
+	if comp == nil || comp.Value == nil {
+		t.Fatal("expected DescribedQueryStruct component schema")
+	}
+	if got := comp.Value.Properties["Prefix"].Value.Description; got != "Exact-case literal prefix filter." {
+		t.Errorf("Prefix schema description = %q, want %q", got, "Exact-case literal prefix filter.")
+	}
+	if got := comp.Value.Properties["Plain"].Value.Description; got != "" {
+		t.Errorf("Plain schema description = %q, want empty", got)
+	}
+}

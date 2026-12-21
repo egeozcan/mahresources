@@ -102,9 +102,10 @@ func (g *SchemaGenerator) GenerateQueryParams(t reflect.Type) openapi3.Parameter
 		schema := g.generateFieldSchema(field.Type)
 
 		param := &openapi3.Parameter{
-			Name:   name,
-			In:     "query",
-			Schema: schema,
+			Name:        name,
+			In:          "query",
+			Description: getFieldDescription(field),
+			Schema:      schema,
 		}
 
 		// Arrays in query params need special handling
@@ -305,6 +306,9 @@ func (g *SchemaGenerator) collectStructFields(t reflect.Type, schema *openapi3.S
 
 		name := getFieldName(field)
 		fieldSchema := g.generateFieldSchema(field.Type)
+		if desc := getFieldDescription(field); desc != "" && fieldSchema != nil && fieldSchema.Value != nil {
+			fieldSchema.Value.Description = desc
+		}
 		if hasOpenAPIOption(field, "required") {
 			schema.Required = append(schema.Required, name)
 		}
@@ -405,6 +409,12 @@ func partialCandidateFields(t reflect.Type) []reflect.StructField {
 
 func (g *SchemaGenerator) generateFieldSchema(t reflect.Type) *openapi3.SchemaRef {
 	return g.generateSchemaInternal(t, true, 0)
+}
+
+// getFieldDescription extracts an explicit OpenAPI description from the
+// field's `openapi_desc` struct tag.
+func getFieldDescription(field reflect.StructField) string {
+	return strings.TrimSpace(field.Tag.Get("openapi_desc"))
 }
 
 // getFieldName extracts the JSON field name from struct tags or falls back to field name.

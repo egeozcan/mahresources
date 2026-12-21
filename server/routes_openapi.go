@@ -1698,9 +1698,18 @@ func registerResourceRoutes(r *openapi.Registry) {
 		Path:         "/v1/resource/view",
 		OperationID:  "viewResource",
 		Summary:      "View a resource's content",
+		Description:  "Redirects (302 Found) to the stored file for the resource selected by `id`. When `id` is omitted, decodes the resource search query parameters (`NamePrefix`, `Name`, `Tags`, `OwnerId`, `SortBy`, etc.) and selects the first matching resource (HTTP 400 if neither `id` nor any search criterion is supplied; HTTP 404 if no resource matches or it is outside the caller's scope). When `v` matches the resource's hash and authentication is off, the redirect response is cached for a day (`private, max-age=86400`).",
 		Tags:         []string{"resources"},
+		QueryType:    resourceQueryType,
 		IDQueryParam: "id",
 		IDRequired:   false,
+		ExtraQueryParams: []openapi.QueryParam{
+			{Name: "v", Type: "string", Description: "Expected file hash. When it matches the resource's current hash and authentication is off, the redirect is cached for a day."},
+		},
+		ErrorResponses: map[int]string{
+			http.StatusBadRequest: "Invalid id, invalid query parameters, or neither id nor search criteria were supplied",
+			http.StatusNotFound:   "No matching resource found or outside the caller's group scope",
+		},
 	})
 
 	r.Register(openapi.RouteInfo{

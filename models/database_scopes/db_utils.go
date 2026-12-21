@@ -127,8 +127,7 @@ func LikePattern(term string) (pattern string, escapeClause string) {
 // upper bound for matching valid UTF-8 strings that start with prefix in
 // byte/codepoint order. Because UTF-8 preserves Unicode scalar order, a valid
 // UTF-8 string s starts with prefix iff s >= lower (and s < upper when
-// hasUpper is true) under SQLite BINARY collation or PostgreSQL text_pattern_ops
-// (~>=~ / ~<~).
+// hasUpper is true) under SQLite COLLATE BINARY or PostgreSQL COLLATE "C".
 //
 // Stepping at the rune level (skipping the surrogate range U+D800..U+DFFF)
 // guarantees upper is always valid UTF-8, which PostgreSQL requires of text
@@ -150,13 +149,16 @@ func PrefixRangeBounds(prefix string) (lower, upper string, hasUpper bool) {
 }
 
 // ApplyPrefixFilter restricts column to rows starting with prefix using an
-// indexable byte/codepoint-order range predicate on both SQLite and PostgreSQL.
+// indexable deterministic byte/codepoint-order range predicate on both SQLite
+// and PostgreSQL.
 //
-// SQLite uses >= / < on the BINARY B-tree index (avoiding LIKE's ESCAPE and
-// case-insensitivity de-optimizations). PostgreSQL uses text_pattern_ops's
-// ~>=~ / ~<~ operators so the query uses a (column text_pattern_ops) index
-// regardless of database locale (e.g. en_US.UTF-8) and even under generic
-// prepared-statement plans.
+// SQLite uses explicit COLLATE BINARY with >= / < so exact-case semantics and
+// index seeking hold even if the column was declared COLLATE NOCASE (and still
+// seeks an ordinary BINARY B-tree index on a standard TEXT column). PostgreSQL
+// uses explicit COLLATE "C" with >= / < so the query seeks a (column COLLATE
+// "C") index regardless of database locale, even when the column uses a
+// nondeterministic ICU collation (where text_pattern_ops is unsupported) and
+// even under generic prepared-statement plans.
 func ApplyPrefixFilter(db *gorm.DB, column, prefix string) *gorm.DB {
 	if prefix == "" {
 		return db
@@ -167,14 +169,14 @@ func ApplyPrefixFilter(db *gorm.DB, column, prefix string) *gorm.DB {
 	lower, upper, hasUpper := PrefixRangeBounds(prefix)
 	if db.Config.Dialector.Name() == "postgres" {
 		if hasUpper {
-			return db.Where(column+" ~>=~ ? AND "+column+" ~<~ ?", lower, upper)
+			return db.Where(column+` COLLATE "C" >= ? AND `+column+` COLLATE "C" < ?`, lower, upper)
 		}
-		return db.Where(column+" ~>=~ ?", lower)
+		return db.Where(column+` COLLATE "C" >= ?`, lower)
 	}
 	if hasUpper {
-		return db.Where(column+" >= ? AND "+column+" < ?", lower, upper)
+		return db.Where(column+" COLLATE BINARY >= ? AND "+column+" COLLATE BINARY < ?", lower, upper)
 	}
-	return db.Where(column+" >= ?", lower)
+	return db.Where(column+" COLLATE BINARY >= ?", lower)
 }
 
 // deduplicateUints returns a new slice with duplicate values removed, preserving order.

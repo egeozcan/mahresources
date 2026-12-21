@@ -526,3 +526,182 @@ describe('MRQL list form synchronization', () => {
         expect(mrqlToFormValues('resource', query).values.get('Untagged')).toEqual(['1']);
     });
 });
+
+describe('MRQL editor handoff and NamePrefix handling', () => {
+    beforeEach(() => {
+        vi.stubGlobal('CSS', { escape: (value: string) => value });
+        vi.stubGlobal('window', {
+            location: {
+                pathname: '/resources',
+                search: '',
+                assign: vi.fn(),
+            },
+        });
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    test('emits normal editorLink when NamePrefix is empty', () => {
+        const bar = mrqlBar({ entity: 'resource', value: '' });
+        expect(bar.editorLinkDisabled()).toBe(false);
+        expect(bar.editorLinkDisabledReason()).toBe('');
+        expect(bar.editorLink()).toBe('/mrql?q=' + encodeURIComponent('type = resource'));
+
+        bar.query = 'tags = "vacation"';
+        expect(bar.editorLink()).toBe(
+            '/mrql?q=' + encodeURIComponent('type = resource AND (tags = "vacation")'),
+        );
+    });
+
+    test('disables editorLink when NamePrefix is active from initial options', () => {
+        const bar = mrqlBar({ entity: 'resource', value: '', namePrefix: '/foo/bar/' });
+        expect(bar.editorLinkDisabled()).toBe(true);
+        expect(bar.editorLink()).toBeNull();
+        expect(bar.editorLinkDisabledReason()).toContain('Name prefix');
+
+        bar.query = 'tags = "vacation"';
+        expect(bar.editorLinkDisabled()).toBe(true);
+        expect(bar.editorLink()).toBeNull();
+    });
+
+    test('disables editorLink when NamePrefix is active in the URL (any casing)', () => {
+        window.location.search = '?NamePrefix=%2Ffoo%2Fbar%2F';
+        const exactCase = mrqlBar({ entity: 'resource' });
+        expect(exactCase.editorLinkDisabled()).toBe(true);
+        expect(exactCase.editorLink()).toBeNull();
+        expect(exactCase.editorLinkDisabledReason()).toContain('Name prefix');
+
+        window.location.search = '?nameprefix=%2Ffoo%2Fbar%2F';
+        const lowerCase = mrqlBar({ entity: 'resource' });
+        expect(lowerCase.editorLinkDisabled()).toBe(true);
+        expect(lowerCase.editorLink()).toBeNull();
+    });
+
+    test('treats whitespace-only NamePrefix as active without trimming', () => {
+        const bar = mrqlBar({ entity: 'resource', namePrefix: ' ' });
+        expect(bar.editorLinkDisabled()).toBe(true);
+        expect(bar.editorLink()).toBeNull();
+    });
+
+    test('re-enables editorLink when NamePrefix is cleared in the sidebar form and disables again when entered', () => {
+        window.location.search = '?NamePrefix=%2Ffoo%2Fbar%2F';
+        const namePrefixControl = { value: '/foo/bar/' } as HTMLInputElement;
+        const form = {
+            querySelector: vi.fn((selector: string) => (
+                selector === '[name="NamePrefix"]' ? namePrefixControl : null
+            )),
+        } as unknown as HTMLFormElement;
+
+        const bar = mrqlBar({ entity: 'resource', value: 'tags = "vacation"', namePrefix: '/foo/bar/' });
+        bar.filterForm = form;
+        bar.syncNamePrefixFromForm();
+
+        expect(bar.editorLinkDisabled()).toBe(true);
+        expect(bar.editorLink()).toBeNull();
+
+        // Clearing the sidebar NamePrefix input re-enables the MRQL editor handoff.
+        namePrefixControl.value = '';
+        bar.syncNamePrefixFromForm();
+        expect(bar.namePrefix).toBe('');
+        expect(bar.editorLinkDisabled()).toBe(false);
+        expect(bar.editorLinkDisabledReason()).toBe('');
+        expect(bar.editorLink()).toBe(
+            '/mrql?q=' + encodeURIComponent('type = resource AND (tags = "vacation")'),
+        );
+
+        // Entering a NamePrefix again immediately disables the handoff.
+        namePrefixControl.value = '/archive/';
+        bar.syncNamePrefixFromForm();
+        expect(bar.namePrefix).toBe('/archive/');
+        expect(bar.editorLinkDisabled()).toBe(true);
+        expect(bar.editorLink()).toBeNull();
+    });
+
+    test('does not disable editorLink for non-resource entities', () => {
+        window.location.search = '?NamePrefix=%2Ffoo%2F';
+        const noteBar = mrqlBar({ entity: 'note' });
+        expect(noteBar.editorLinkDisabled()).toBe(false);
+        expect(noteBar.editorLink()).toBe('/mrql?q=' + encodeURIComponent('type = note'));
+
+        const groupBar = mrqlBar({ entity: 'group' });
+        expect(groupBar.editorLinkDisabled()).toBe(false);
+        expect(groupBar.editorLink()).toBe('/mrql?q=' + encodeURIComponent('type = group'));
+    });
+
+    test('submit preserves active NamePrefix in URL params while stripping synchronized fields', () => {
+        const assign = vi.fn();
+        window.location.pathname = '/resources';
+        window.location.search = '?NamePrefix=%2Ffoo%2Fbar%2F&Name=old&page=3';
+        window.location.assign = assign;
+
+        const namePrefixControl = { value: '/foo/bar/' } as HTMLInputElement;
+        const form = {
+            querySelector: vi.fn((selector: string) => (
+                selector === '[name="NamePrefix"]' ? namePrefixControl : null
+            )),
+        } as unknown as HTMLFormElement;
+
+        const bar = mrqlBar({ entity: 'resource', value: 'tags = "vacation"', namePrefix: '/foo/bar/' });
+        bar.filterForm = form;
+        bar.submit();
+
+        expect(assign).toHaveBeenCalledOnce();
+        const target = new URL(assign.mock.calls[0][0], 'http://localhost');
+        expect(target.pathname).toBe('/resources');
+        expect(target.searchParams.get('NamePrefix')).toBe('/foo/bar/');
+        expect(target.searchParams.get('mrql')).toBe('tags = "vacation"');
+        expect(target.searchParams.has('Name')).toBe(false);
+        expect(target.searchParams.has('page')).toBe(false);
+    });
+
+    test('submit preserves NamePrefix from URL even without a mounted filterForm', () => {
+        const assign = vi.fn();
+        window.location.pathname = '/resources';
+        window.location.search = '?NamePrefix=%2Ffoo%2Fbar%2F';
+        window.location.assign = assign;
+
+        const bar = mrqlBar({ entity: 'resource', value: 'width >= 800' });
+        bar.submit();
+
+        expect(assign).toHaveBeenCalledOnce();
+        const target = new URL(assign.mock.calls[0][0], 'http://localhost');
+        expect(target.searchParams.get('NamePrefix')).toBe('/foo/bar/');
+        expect(target.searchParams.get('mrql')).toBe('width >= 800');
+    });
+
+    test('submit reflects sidebar NamePrefix edits and clearing', () => {
+        const assign = vi.fn();
+        window.location.pathname = '/resources';
+        window.location.search = '?nameprefix=%2Ffoo%2Fbar%2F&mrql=tags+%3D+%22old%22';
+        window.location.assign = assign;
+
+        const namePrefixControl = { value: '' } as HTMLInputElement;
+        const form = {
+            querySelector: vi.fn((selector: string) => (
+                selector === '[name="NamePrefix"]' ? namePrefixControl : null
+            )),
+        } as unknown as HTMLFormElement;
+
+        const bar = mrqlBar({ entity: 'resource', value: 'tags = "new"', namePrefix: '/foo/bar/' });
+        bar.filterForm = form;
+        bar.submit();
+
+        const clearedTarget = new URL(assign.mock.calls[0][0], 'http://localhost');
+        expect(clearedTarget.searchParams.has('NamePrefix')).toBe(false);
+        expect(clearedTarget.searchParams.has('nameprefix')).toBe(false);
+        expect(clearedTarget.searchParams.get('mrql')).toBe('tags = "new"');
+
+        // Clearing MRQL while NamePrefix is set keeps NamePrefix and removes mrql.
+        assign.mockClear();
+        window.location.search = '?mrql=tags+%3D+%22new%22';
+        namePrefixControl.value = '/foo/baz/';
+        bar.query = '';
+        bar.submit();
+
+        const keptTarget = new URL(assign.mock.calls[0][0], 'http://localhost');
+        expect(keptTarget.searchParams.get('NamePrefix')).toBe('/foo/baz/');
+        expect(keptTarget.searchParams.has('mrql')).toBe(false);
+    });
+});

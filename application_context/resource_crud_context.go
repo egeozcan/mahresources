@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -260,6 +262,30 @@ func (ctx *MahresourcesContext) GetResourceCount(query *query_models.ResourceSea
 	return count, db.Count(&count).Error
 }
 
+// pgNamePrefixProbeLimit is the selectivity cutoff for the bounded PostgreSQL
+// prefix-index probe in GetResources. When a NamePrefix matches at most this
+// many visible rows, GetResources constrains the main ordered query by those
+// candidate IDs so PostgreSQL resolves the selective prefix via
+// idx_resources_name_prefix + resources_pkey instead of scanning
+// idx_resources_created_at backwards across the entire table. Broad prefixes
+// that exceed the cap fall through to the normal query so ORDER BY created_at
+// DESC LIMIT N still stops early.
+const pgNamePrefixProbeLimit = 5000
+
+func pgBigintArrayLiteral(ids []uint) string {
+	var b strings.Builder
+	b.Grow(len(ids)*8 + 2)
+	b.WriteByte('{')
+	for i, id := range ids {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(strconv.FormatUint(uint64(id), 10))
+	}
+	b.WriteByte('}')
+	return b.String()
+}
+
 func (ctx *MahresourcesContext) GetResources(offset, maxResults int, query *query_models.ResourceSearchQuery) ([]models.Resource, error) {
 	var resources []models.Resource
 	resLimit := maxResults
@@ -268,10 +294,56 @@ func (ctx *MahresourcesContext) GetResources(offset, maxResults int, query *quer
 		resLimit = int(query.MaxResults)
 	}
 
-	db := ctx.db.Scopes(database_scopes.ResourceQuery(query, false, ctx.db, ctx.listVisibility()))
-	db, err := ctx.applyMRQLFilter(db, mrql.EntityResource, query.MRQL)
+	effectiveQuery := query
+	var narrowedPrefixIDs []uint
+	emptyPrefixMatch := false
+
+	// On PostgreSQL, combining a selective NamePrefix filter with ORDER BY
+	// created_at DESC LIMIT N can trick the planner (under both custom plans
+	// with skewed stats and generic prepared-statement plans) into walking
+	// idx_resources_created_at backwards across millions of rows hoping to hit
+	// LIMIT N early. Run a bounded Pluck on ctx.db (preserving transaction
+	// membership and WithPrincipal subtree scope callbacks):
+	//   - 0 matches: force an unmatchable predicate (still validating MRQL and
+	//     date filters on the main query).
+	//   - <= pgNamePrefixProbeLimit matches: constrain the main query by the
+	//     exact candidate ID set via a single bigint[] parameter (already
+	//     intersected with query.Ids if present, never widening).
+	//   - > pgNamePrefixProbeLimit matches: fall through to the normal query so
+	//     broad prefixes like "/" keep early-stop ORDER BY scans.
+	if ctx.db.Dialector.Name() == "postgres" && query.NamePrefix != "" && !database_scopes.LikeTermIsUnmatchable(query.NamePrefix) {
+		probeDB := database_scopes.ApplyPrefixFilter(
+			ctx.db.Session(&gorm.Session{NewDB: true}).Model(&models.Resource{}),
+			"resources.name",
+			query.NamePrefix,
+		)
+		if len(query.Ids) > 0 {
+			cond, arg := idSetCondition(ctx.db, "resources.id", query.Ids, 1)
+			probeDB = probeDB.Where(cond, arg)
+		}
+		var probedIDs []uint
+		if err := probeDB.Limit(pgNamePrefixProbeLimit+1).Pluck("resources.id", &probedIDs).Error; err != nil {
+			return nil, err
+		}
+		if len(probedIDs) == 0 {
+			emptyPrefixMatch = true
+		} else if len(probedIDs) <= pgNamePrefixProbeLimit {
+			narrowedPrefixIDs = probedIDs
+			qCopy := *query
+			qCopy.Ids = nil
+			effectiveQuery = &qCopy
+		}
+	}
+
+	db := ctx.db.Scopes(database_scopes.ResourceQuery(effectiveQuery, false, ctx.db, ctx.listVisibility()))
+	db, err := ctx.applyMRQLFilter(db, mrql.EntityResource, effectiveQuery.MRQL)
 	if err != nil {
 		return nil, err
+	}
+	if emptyPrefixMatch {
+		db = db.Where("1 = 0")
+	} else if len(narrowedPrefixIDs) > 0 {
+		db = db.Where("resources.id = ANY(CAST(? AS bigint[]))", pgBigintArrayLiteral(narrowedPrefixIDs))
 	}
 
 	return resources, db.

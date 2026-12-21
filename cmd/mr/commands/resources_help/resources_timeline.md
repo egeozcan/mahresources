@@ -14,10 +14,13 @@ count in the range.
 The chart is anchored at the `--anchor` date (default: today) and shows
 `--columns` buckets backward from the anchor (default 15, max 60; a
 value outside that range falls back to 15). The resource-list filter
-flags (`--name`, `--tags`, `--groups`, etc.) apply the same way to the
-timeline aggregation, though `--mrql` and `--sort-by` are not available
-here. Pass the global `--json` flag to get the raw bucket data for
-scripting.
+flags (`--name`, `--name-prefix`, `--tags`, `--groups`, etc.) apply the
+same way to the timeline aggregation, though `--mrql` and `--sort-by`
+are not available here. `--name-prefix` restricts aggregation to
+resources whose name starts with the given string using an exact-case,
+literal prefix match (SQL wildcards `%` and `_` match literally, backed
+by the name prefix index). Pass the global `--json` flag to get the raw
+bucket data for scripting.
 
 # Example
 
@@ -29,6 +32,9 @@ scripting.
 
   # Yearly timeline filtered by tag, JSON output
   mr resources timeline --granularity yearly --tags 5 --json
+
+  # Filter timeline by exact-case name prefix (path-like names)
+  mr resources timeline --name-prefix /foo/bar/
 
   # mr-doctest: upload a fixture and verify timeline has at least one non-zero bucket
   GRP=$(mr group create --name "doctest-timeline-$$-$RANDOM" --json | jq -r '.ID')

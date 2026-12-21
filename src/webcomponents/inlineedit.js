@@ -30,12 +30,33 @@ document.addEventListener('inline-edit:saved', (event) => {
     document.querySelectorAll(`[data-entity-field="${CSS.escape(field)}"]`).forEach((el) => {
         // The editor keeps its own text; rewriting it here would fight it.
         if (el.closest('inline-edit')) return;
+        if (field === 'name') {
+            el.dataset.rawName = value;
+        }
         if (el.hasAttribute('data-resource-path-links')) {
             renderResourceNamePath(el, value);
         } else {
             el.textContent = value;
         }
     });
+    if (field === 'name') {
+        const preview = document.querySelector('[data-testid="resource-main-preview"]');
+        if (preview) {
+            preview.dataset.resourceName = value;
+            const img = preview.querySelector('img');
+            if (img) {
+                img.alt = `Preview of ${value}`;
+            }
+            const srOnly = preview.querySelector('.sr-only');
+            if (srOnly) {
+                srOnly.textContent = ` Preview of ${value}`;
+            }
+        }
+        const openOriginal = document.querySelector('[data-testid="resource-open-original"]');
+        if (openOriginal) {
+            openOriginal.setAttribute('aria-label', `Open original file for ${value}`);
+        }
+    }
 });
 
 class InlineEdit extends HTMLElement {
@@ -161,11 +182,18 @@ class InlineEdit extends HTMLElement {
         // name belongs in the input, including when a template omits it.
         if (this.hasAttribute('data-raw-name')) {
             this._value = this.dataset.rawName;
+            const displayLabel = this.querySelector('[slot="display"]');
+            if (this.hasAttribute('value-is-placeholder') && !this._value) {
+                this._placeholder = displayLabel ? displayLabel.textContent.trim() : '';
+            } else {
+                this._placeholder = '';
+            }
             this.displayContainer.style.maxWidth = '100%';
             this.displayText.style.minWidth = '0';
             const slot = document.createElement('slot');
             slot.name = 'display';
             this.displayText.replaceChildren(slot);
+            this._syncDisplayPlaceholder();
             return;
         }
         const slotText = this.textContent.trim();
@@ -197,8 +225,36 @@ class InlineEdit extends HTMLElement {
      * page title *is* the name, so inferring it would make a real name open an
      * empty editor.
      */
+    _syncDisplayPlaceholder() {
+        if (this._placeholder && !this._value) {
+            this.displayText.setAttribute('data-placeholder', 'true');
+            this.displayText.style.opacity = '0.75';
+        } else {
+            this.displayText.removeAttribute('data-placeholder');
+            this.displayText.style.opacity = '';
+        }
+    }
+
+    _updateResourcePathHeading(name) {
+        this.dataset.rawName = name;
+        const label = this.querySelector('[slot="display"]');
+        if (label) {
+            if (name) {
+                renderResourceNamePath(label, name);
+            } else if (this._placeholder) {
+                label.textContent = this._placeholder;
+            } else {
+                label.textContent = '';
+            }
+        }
+        this._syncDisplayPlaceholder();
+    }
+
     _renderValue() {
-        if (this.hasAttribute('data-raw-name')) return;
+        if (this.hasAttribute('data-raw-name')) {
+            this._syncDisplayPlaceholder();
+            return;
+        }
         const placeholder = this._placeholder || '';
         if (this._value) {
             this.displayText.textContent = this._value;
@@ -414,6 +470,17 @@ class InlineEdit extends HTMLElement {
             return;
         }
 
+        // Check raw value BEFORE trimming so opening and leaving an editor on a
+        // stored name with leading/trailing whitespace never POSTs a silent rename.
+        if (this.inputElement.value === this._originalValue) {
+            this.clearError();
+            this._value = this._originalValue;
+            this._renderValue();
+            this.shadowRoot.replaceChild(this.displayContainer, this.inputElement);
+            if (keyboardExit) this.editButton.focus();
+            return;
+        }
+
         const newValue = this.inputElement.value.trim();
         this._value = newValue;
         if (newValue) {
@@ -464,7 +531,11 @@ class InlineEdit extends HTMLElement {
                         }
                     }
                 }
-                if (customTitle) this.refreshTitle(newValue);
+                if (this.hasAttribute('data-resource-path-heading')) {
+                    this._updateResourcePathHeading(newValue);
+                } else if (customTitle) {
+                    this.refreshTitle(newValue);
+                }
                 // Flash success indicator
                 this.displayText.style.transition = 'background-color 0.3s';
                 this.displayText.style.backgroundColor = '#d1fae5';

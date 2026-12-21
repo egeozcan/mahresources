@@ -1,11 +1,26 @@
 /**
  * Client-side mirror of server/template_handlers/template_filters/resource_name_path.go.
  * Used when an inline rename updates a resource's name in place so clickable path
- * segments stay in sync without a page reload.
+ * segments stay in sync without a page reload, and to expand collapsed deep paths.
  */
+
+const MAX_VISIBLE_PATH_SEGMENTS = 6;
+const HEAD_VISIBLE_PATH_SEGMENTS = 2;
+const TAIL_VISIBLE_PATH_SEGMENTS = 2;
+const MAX_ARIA_PREFIX_RUNES = 160;
+const MAX_EXPAND_CHUNK = 64;
 
 function isASCIIAlpha(ch) {
     return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
+}
+
+function isAllASCIIDigits(s) {
+    if (!s) return false;
+    for (let i = 0; i < s.length; i++) {
+        const c = s[i];
+        if (c < '0' || c > '9') return false;
+    }
+    return true;
 }
 
 function isURLScheme(s) {
@@ -34,6 +49,54 @@ function looksLikeFilename(s) {
         }
     }
     return hasLetter;
+}
+
+function canonicalResourceListPath(basePath) {
+    let cleaned = typeof basePath === 'string' ? basePath : '';
+    if (cleaned.endsWith('.body')) cleaned = cleaned.slice(0, -5);
+    if (cleaned.endsWith('.json')) cleaned = cleaned.slice(0, -5);
+    if (!cleaned || !cleaned.startsWith('/resources')) {
+        return '/resources';
+    }
+    return cleaned;
+}
+
+function buildPrefixHref(basePath, baseQuery, prefix) {
+    const cleanPath = canonicalResourceListPath(basePath);
+    if (!baseQuery) {
+        return `${cleanPath}?NamePrefix=${encodeURIComponent(prefix)}`;
+    }
+    const params = new URLSearchParams(baseQuery);
+    for (const key of [...params.keys()]) {
+        const lower = key.toLowerCase();
+        if (lower === 'nameprefix' || lower === 'page') {
+            params.delete(key);
+        }
+    }
+    params.set('NamePrefix', prefix);
+    params.sort();
+    return `${cleanPath}?${params.toString()}`;
+}
+
+function truncateMiddleRunes(s, maxLen) {
+    if (maxLen <= 0 || s.length <= maxLen) return s;
+    const runes = Array.from(s);
+    if (runes.length <= maxLen) return s;
+    const head = Math.floor((maxLen - 1) / 2);
+    const tail = maxLen - 1 - head;
+    return `${runes.slice(0, head).join('')}…${runes.slice(runes.length - tail).join('')}`;
+}
+
+export function formatSegmentAriaLabel(segText, prefix) {
+    return `${segText} — resources starting with ${truncateMiddleRunes(prefix, MAX_ARIA_PREFIX_RUNES)}`;
+}
+
+export function formatLeafAriaLabel(leafText, fullName) {
+    return `${leafText} — ${truncateMiddleRunes(fullName, MAX_ARIA_PREFIX_RUNES)}`;
+}
+
+export function formatOpenAriaLabel(fullName) {
+    return `Open ${truncateMiddleRunes(fullName, MAX_ARIA_PREFIX_RUNES)}`;
 }
 
 export function parseResourceNamePath(name) {
@@ -91,7 +154,19 @@ export function parseResourceNamePath(name) {
 
     if (clickableCount === 0) return null;
     if (isAbsSlash || isURL || isUNC || isWinDrive) return tokens;
-    if (clickableCount >= 2 || name.endsWith(sep)) return tokens;
+    if (name.endsWith(sep)) return tokens;
+
+    // Exclude unanchored pure-numeric dates and ratios like "2026/12/21" or "1/2/3".
+    let allNumeric = true;
+    for (const tok of tokens) {
+        if (!tok.isSep && !isAllASCIIDigits(tok.text)) {
+            allNumeric = false;
+            break;
+        }
+    }
+    if (allNumeric) return null;
+
+    if (clickableCount >= 2) return tokens;
 
     let firstSeg = '';
     let lastLeaf = '';
@@ -105,22 +180,74 @@ export function parseResourceNamePath(name) {
     return null;
 }
 
+function createSegmentLink(basePath, baseQuery, text, prefix) {
+    const link = document.createElement('a');
+    link.href = buildPrefixHref(basePath, baseQuery, prefix);
+    link.className = 'resource-name-path-link';
+    link.setAttribute('aria-label', formatSegmentAriaLabel(text, prefix));
+    link.textContent = text;
+    return link;
+}
+
+function createExpandButton({ rawPath, basePath, baseQuery, start, end }) {
+    const hiddenCount = end - start;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'resource-name-path-expand';
+    btn.dataset.pathExpand = rawPath;
+    btn.dataset.pathBase = canonicalResourceListPath(basePath);
+    if (baseQuery) {
+        btn.dataset.pathQuery = baseQuery;
+    }
+    btn.dataset.pathStart = String(start);
+    btn.dataset.pathEnd = String(end);
+    btn.setAttribute('aria-expanded', 'false');
+    btn.setAttribute(
+        'aria-label',
+        hiddenCount === 1
+            ? 'Show 1 hidden path segment'
+            : `Show ${hiddenCount} hidden path segments`,
+    );
+    btn.textContent = `… (+${hiddenCount})`;
+    return btn;
+}
+
 export function renderResourceNamePath(container, name) {
     const tokens = parseResourceNamePath(name);
     if (!tokens) {
         container.textContent = name;
         return;
     }
+
+    const clickableIndices = [];
+    for (let i = 0; i < tokens.length; i++) {
+        if (tokens[i].prefix) clickableIndices.push(i);
+    }
+
+    const collapse = clickableIndices.length > MAX_VISIBLE_PATH_SEGMENTS;
+    const hideStartClick = collapse ? HEAD_VISIBLE_PATH_SEGMENTS : 0;
+    const hideEndClick = collapse ? clickableIndices.length - TAIL_VISIBLE_PATH_SEGMENTS : 0;
+    const hideStartTok = collapse ? clickableIndices[hideStartClick] : -1;
+    const hideEndTok = collapse ? clickableIndices[hideEndClick - 1] : -1;
+
     const wrapper = document.createElement('span');
     wrapper.className = 'resource-name-path';
-    for (const tok of tokens) {
+    for (let i = 0; i < tokens.length; i++) {
+        if (collapse && i === hideStartTok) {
+            wrapper.appendChild(createExpandButton({
+                rawPath: name,
+                basePath: '/resources',
+                baseQuery: '',
+                start: hideStartClick,
+                end: hideEndClick,
+            }));
+            i = hideEndTok;
+            continue;
+        }
+
+        const tok = tokens[i];
         if (tok.prefix) {
-            const link = document.createElement('a');
-            link.href = `/resources?NamePrefix=${encodeURIComponent(tok.prefix)}`;
-            link.className = 'resource-name-path-link';
-            link.title = `Resources starting with ${tok.prefix}`;
-            link.textContent = tok.text;
-            wrapper.appendChild(link);
+            wrapper.appendChild(createSegmentLink('/resources', '', tok.text, tok.prefix));
         } else if (tok.isSep) {
             const sep = document.createElement('span');
             sep.className = 'resource-name-path-sep';
@@ -135,3 +262,81 @@ export function renderResourceNamePath(container, name) {
     }
     container.replaceChildren(wrapper);
 }
+
+export function expandPathSegments(btn) {
+    const rawPath = btn.dataset.pathExpand;
+    if (!rawPath) return false;
+    const tokens = parseResourceNamePath(rawPath);
+    if (!tokens) return false;
+
+    const clickableIndices = [];
+    for (let i = 0; i < tokens.length; i++) {
+        if (tokens[i].prefix) clickableIndices.push(i);
+    }
+
+    const start = Number.parseInt(btn.dataset.pathStart ?? '', 10);
+    const end = Number.parseInt(btn.dataset.pathEnd ?? '', 10);
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start || end > clickableIndices.length) {
+        return false;
+    }
+
+    const basePath = canonicalResourceListPath(btn.dataset.pathBase);
+    const baseQuery = btn.dataset.pathQuery || '';
+    const chunkEnd = Math.min(end, start + MAX_EXPAND_CHUNK);
+    const tokStart = clickableIndices[start];
+    const tokEndExclusive = chunkEnd < end
+        ? clickableIndices[chunkEnd]
+        : clickableIndices[end - 1] + 1;
+
+    const fragment = document.createDocumentFragment();
+    let firstLink = null;
+    for (let i = tokStart; i < tokEndExclusive; i++) {
+        const tok = tokens[i];
+        if (tok.prefix) {
+            const link = createSegmentLink(basePath, baseQuery, tok.text, tok.prefix);
+            if (!firstLink) firstLink = link;
+            fragment.appendChild(link);
+        } else if (tok.isSep) {
+            const sep = document.createElement('span');
+            sep.className = 'resource-name-path-sep';
+            sep.textContent = tok.text;
+            fragment.appendChild(sep);
+        }
+    }
+
+    if (chunkEnd < end) {
+        fragment.appendChild(createExpandButton({
+            rawPath,
+            basePath,
+            baseQuery,
+            start: chunkEnd,
+            end,
+        }));
+    }
+
+    const dirsContainer = btn.closest('.resource-name-path-dirs');
+    if (dirsContainer) {
+        dirsContainer.dataset.pathExpanded = 'true';
+    }
+    btn.replaceWith(fragment);
+    firstLink?.focus();
+    return true;
+}
+
+let expandListenerRegistered = false;
+function registerExpandListener() {
+    if (expandListenerRegistered || typeof document === 'undefined') return;
+    expandListenerRegistered = true;
+    document.addEventListener('click', (event) => {
+        const target = event.target;
+        const btn = target && typeof target.closest === 'function'
+            ? target.closest('.resource-name-path-expand')
+            : null;
+        if (!btn) return;
+        event.preventDefault();
+        event.stopPropagation();
+        expandPathSegments(btn);
+    });
+}
+
+registerExpandListener();

@@ -1,11 +1,44 @@
 package template_filters
 
 import (
+	"encoding/json"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/flosch/pongo2/v8"
 )
+
+type resourceNamePathFixture struct {
+	Positive []struct {
+		Name  string `json:"name"`
+		Input string `json:"input"`
+		Links []struct {
+			Text   string `json:"text"`
+			Prefix string `json:"prefix"`
+		} `json:"links"`
+	} `json:"positive"`
+	Negative []string `json:"negative"`
+}
+
+func loadResourceNamePathFixture(t *testing.T) resourceNamePathFixture {
+	t.Helper()
+	path := filepath.Join("..", "..", "..", "testdata", "resource_name_path_cases.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read shared fixture %s: %v", path, err)
+	}
+	var fixture resourceNamePathFixture
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatalf("unmarshal shared fixture %s: %v", path, err)
+	}
+	if len(fixture.Positive) == 0 || len(fixture.Negative) == 0 {
+		t.Fatalf("shared fixture %s must have both positive and negative cases", path)
+	}
+	return fixture
+}
 
 func TestParseResourceNamePath(t *testing.T) {
 	type wantLink struct {
@@ -13,103 +46,13 @@ func TestParseResourceNamePath(t *testing.T) {
 		prefix string
 	}
 
-	positive := []struct {
-		name  string
-		input string
-		links []wantLink
-	}{
-		{
-			name:  "unix absolute path example",
-			input: "/foo/bar/fizz/buzz/1.jpg",
-			links: []wantLink{
-				{"foo", "/foo/"},
-				{"bar", "/foo/bar/"},
-				{"fizz", "/foo/bar/fizz/"},
-				{"buzz", "/foo/bar/fizz/buzz/"},
-			},
-		},
-		{
-			name:  "unix absolute two segments",
-			input: "/foo/bar",
-			links: []wantLink{{"foo", "/foo/"}},
-		},
-		{
-			name:  "unix trailing slash",
-			input: "/foo/bar/",
-			links: []wantLink{
-				{"foo", "/foo/"},
-				{"bar", "/foo/bar/"},
-			},
-		},
-		{
-			name:  "unix repeated slash preserves exact bytes",
-			input: "/foo//bar/1.jpg",
-			links: []wantLink{
-				{"foo", "/foo/"},
-				{"bar", "/foo//bar/"},
-			},
-		},
-		{
-			name:  "relative multi-segment path",
-			input: "foo/bar/1.jpg",
-			links: []wantLink{
-				{"foo", "foo/"},
-				{"bar", "foo/bar/"},
-			},
-		},
-		{
-			name:  "relative single directory with filename extension",
-			input: "photos/1.jpg",
-			links: []wantLink{{"photos", "photos/"}},
-		},
-		{
-			name:  "relative dot anchor",
-			input: "./readme",
-			links: []wantLink{{".", "./"}},
-		},
-		{
-			name:  "spaces inside path segments",
-			input: "/My Photos/Summer 2026/beach 1.jpg",
-			links: []wantLink{
-				{"My Photos", "/My Photos/"},
-				{"Summer 2026", "/My Photos/Summer 2026/"},
-			},
-		},
-		{
-			name:  "windows drive path",
-			input: `C:\Users\alice\photos\1.jpg`,
-			links: []wantLink{
-				{"C:", `C:\`},
-				{"Users", `C:\Users\`},
-				{"alice", `C:\Users\alice\`},
-				{"photos", `C:\Users\alice\photos\`},
-			},
-		},
-		{
-			name:  "windows UNC path",
-			input: `\\server\share\dir\1.jpg`,
-			links: []wantLink{
-				{"server", `\\server\`},
-				{"share", `\\server\share\`},
-				{"dir", `\\server\share\dir\`},
-			},
-		},
-		{
-			name:  "URL with path",
-			input: "https://example.com/foo/bar/1.jpg",
-			links: []wantLink{
-				{"example.com", "https://example.com/"},
-				{"foo", "https://example.com/foo/"},
-				{"bar", "https://example.com/foo/bar/"},
-			},
-		},
-	}
+	fixture := loadResourceNamePathFixture(t)
 
-	for _, tc := range positive {
-		t.Run(tc.name, func(t *testing.T) {
-			tokens, ok := ParseResourceNamePath(tc.input)
+	for _, tc := range fixture.Positive {
+		t.Run(tc.Name, func(t *testing.T) {
+			tokens, ok := ParseResourceNamePath(tc.Input)
 			if !ok {
-				t.Fatalf("ParseResourceNamePath(%q) = false, want true", tc.input)
+				t.Fatalf("ParseResourceNamePath(%q) = false, want true", tc.Input)
 			}
 			// Lossless reconstruction invariant.
 			var rebuilt strings.Builder
@@ -120,37 +63,22 @@ func TestParseResourceNamePath(t *testing.T) {
 					gotLinks = append(gotLinks, wantLink{tok.Text, tok.Prefix})
 				}
 			}
-			if rebuilt.String() != tc.input {
-				t.Fatalf("rebuilt %q != input %q", rebuilt.String(), tc.input)
+			if rebuilt.String() != tc.Input {
+				t.Fatalf("rebuilt %q != input %q", rebuilt.String(), tc.Input)
 			}
-			if len(gotLinks) != len(tc.links) {
-				t.Fatalf("links = %+v, want %+v", gotLinks, tc.links)
+			if len(gotLinks) != len(tc.Links) {
+				t.Fatalf("links = %+v, want %+v", gotLinks, tc.Links)
 			}
-			for i := range tc.links {
-				if gotLinks[i] != tc.links[i] {
-					t.Errorf("link[%d] = %+v, want %+v", i, gotLinks[i], tc.links[i])
+			for i := range tc.Links {
+				want := wantLink{tc.Links[i].Text, tc.Links[i].Prefix}
+				if gotLinks[i] != want {
+					t.Errorf("link[%d] = %+v, want %+v", i, gotLinks[i], want)
 				}
 			}
 		})
 	}
 
-	negative := []string{
-		"",
-		"plain-file.jpg",
-		"/1.jpg",
-		"///",
-		"Before / After",
-		"Cats / Dogs / Birds",
-		"foo /bar/baz",
-		"yes/no",
-		"AC/DC",
-		"10/10",
-		"1/2.5",
-		"https://example.com",
-		`a/b\c`,
-		"/foo/bar\n/baz.jpg",
-	}
-	for _, input := range negative {
+	for _, input := range fixture.Negative {
 		if tokens, ok := ParseResourceNamePath(input); ok {
 			t.Errorf("ParseResourceNamePath(%q) = true (%+v), want false", input, tokens)
 		}
@@ -161,6 +89,9 @@ func TestRenderResourceNamePathHTMLAndXSSSafety(t *testing.T) {
 	got := RenderResourceNamePathHTML("/foo/bar/fizz/buzz/1.jpg")
 	if !strings.Contains(got, `href="/resources?NamePrefix=%2Ffoo%2Fbar%2F"`) {
 		t.Fatalf("missing /foo/bar/ link in %s", got)
+	}
+	if !strings.Contains(got, `aria-label="bar — resources starting with /foo/bar/"`) {
+		t.Fatalf("missing accessible destination label in %s", got)
 	}
 	if !strings.Contains(got, `<span class="resource-name-path-leaf">1.jpg</span>`) {
 		t.Fatalf("missing plain leaf in %s", got)
@@ -181,25 +112,47 @@ func TestRenderResourceNamePathHTMLAndXSSSafety(t *testing.T) {
 }
 
 func TestRenderResourceNamePathLinkHTML(t *testing.T) {
-	// Standard path: directory segments link to NamePrefix, leaf links to resource.
+	// Standard path: two-part layout; directory segments link to NamePrefix,
+	// leaf links to resource with destination context in aria-label.
 	got := RenderResourceNamePathLinkHTML("/foo/bar/1.jpg", 42)
-	if !strings.Contains(got, `href="/resources?NamePrefix=%2Ffoo%2F"`) ||
-		!strings.Contains(got, `href="/resources?NamePrefix=%2Ffoo%2Fbar%2F"`) ||
-		!strings.Contains(got, `href="/resource?id=42" class="resource-name-path-leaf-link"`) {
-		t.Fatalf("unexpected card link HTML: %s", got)
+	for _, want := range []string{
+		`class="resource-name-path resource-name-path--card"`,
+		`class="resource-name-path-dirs"`,
+		`class="resource-name-path-target"`,
+		`href="/resources?NamePrefix=%2Ffoo%2F"`,
+		`aria-label="foo — resources starting with /foo/"`,
+		`href="/resources?NamePrefix=%2Ffoo%2Fbar%2F"`,
+		`aria-label="bar — resources starting with /foo/bar/"`,
+		`href="/resource?id=42" class="resource-name-path-leaf-link" aria-label="1.jpg — /foo/bar/1.jpg" title="/foo/bar/1.jpg">1.jpg</a>`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("card link HTML missing %q:\n%s", want, got)
+		}
 	}
 
-	// Trailing slash with multiple segments keeps final segment linked to resource.
+	// Trailing slash with multiple segments: EVERY directory segment links to
+	// NamePrefix, and a separate Open link opens the resource directly.
 	trailing := RenderResourceNamePathLinkHTML("/foo/bar/", 42)
-	if !strings.Contains(trailing, `href="/resources?NamePrefix=%2Ffoo%2F"`) ||
-		!strings.Contains(trailing, `href="/resource?id=42" class="resource-name-path-leaf-link" title="/foo/bar/">bar/</a>`) {
-		t.Fatalf("unexpected trailing-slash card link HTML: %s", trailing)
+	for _, want := range []string{
+		`href="/resources?NamePrefix=%2Ffoo%2F"`,
+		`href="/resources?NamePrefix=%2Ffoo%2Fbar%2F"`,
+		`href="/resource?id=42" class="resource-name-path-leaf-link resource-name-path-open-link" aria-label="Open /foo/bar/" title="Open /foo/bar/">Open</a>`,
+	} {
+		if !strings.Contains(trailing, want) {
+			t.Fatalf("trailing-slash card link HTML missing %q:\n%s", want, trailing)
+		}
 	}
 
-	// Single-segment trailing slash falls back to plain resource link.
+	// Single-segment trailing slash ALSO keeps its directory segment linking to
+	// NamePrefix and renders a separate Open link to the resource.
 	single := RenderResourceNamePathLinkHTML("/foo/", 42)
-	if single != `<a href="/resource?id=42" title="/foo/">/foo/</a>` {
-		t.Fatalf("single trailing slash = %q", single)
+	for _, want := range []string{
+		`href="/resources?NamePrefix=%2Ffoo%2F"`,
+		`href="/resource?id=42" class="resource-name-path-leaf-link resource-name-path-open-link" aria-label="Open /foo/" title="Open /foo/">Open</a>`,
+	} {
+		if !strings.Contains(single, want) {
+			t.Fatalf("single trailing-slash card link HTML missing %q:\n%s", want, single)
+		}
 	}
 
 	// Non-path falls back to plain resource link.
@@ -222,6 +175,90 @@ func TestRenderActiveNamePrefixHTML(t *testing.T) {
 	}
 	if !strings.Contains(got, `aria-current="page">fizz</span>`) {
 		t.Fatalf("expected aria-current on active segment: %s", got)
+	}
+
+	// .body and .json suffixes are canonicalized away so fragments never leak into links.
+	fromBody := RenderActiveNamePrefixHTML("/foo/bar/", "/resources.body")
+	if strings.Contains(fromBody, ".body") {
+		t.Fatalf("active prefix link leaked .body suffix: %s", fromBody)
+	}
+	if !strings.Contains(fromBody, `href="/resources?NamePrefix=%2Ffoo%2F"`) {
+		t.Fatalf("expected canonical /resources link, got: %s", fromBody)
+	}
+
+	fromDetailsJSON := RenderActiveNamePrefixHTML("/foo/bar/", "/resources/details.json")
+	if strings.Contains(fromDetailsJSON, ".json") {
+		t.Fatalf("active prefix link leaked .json suffix: %s", fromDetailsJSON)
+	}
+	if !strings.Contains(fromDetailsJSON, `href="/resources/details?NamePrefix=%2Ffoo%2F"`) {
+		t.Fatalf("expected canonical /resources/details link, got: %s", fromDetailsJSON)
+	}
+
+	// Preserves unrelated query parameters, drops page and case-variant namePrefix.
+	q := url.Values{
+		"namePrefix": {"/foo/bar/"},
+		"Name":       {"file"},
+		"OwnerId":    {"7"},
+		"page":       {"3"},
+	}
+	withQuery := RenderActiveNamePrefixWithQueryHTML("/foo/bar/", "/resources/details.body", q)
+	if !strings.Contains(withQuery, `href="/resources/details?Name=file&amp;NamePrefix=%2Ffoo%2F&amp;OwnerId=7"`) {
+		t.Fatalf("expected preserved query params without page or .body, got: %s", withQuery)
+	}
+	if strings.Contains(withQuery, "page=") || strings.Contains(withQuery, "namePrefix=") {
+		t.Fatalf("unexpected page or duplicate namePrefix in: %s", withQuery)
+	}
+}
+
+func TestRenderPathLinearSizeForDeepPaths(t *testing.T) {
+	// 6 clickable segments render directly without collapse.
+	six := "/a/b/c/d/e/f/file.jpg"
+	if got := RenderResourceNamePathHTML(six); strings.Contains(got, "resource-name-path-expand") {
+		t.Fatalf("6-segment path should not collapse: %s", got)
+	}
+
+	// 7 clickable segments collapse middle 3 behind an expand button.
+	seven := "/a/b/c/d/e/f/g/file.jpg"
+	gotSeven := RenderResourceNamePathHTML(seven)
+	for _, want := range []string{
+		`class="resource-name-path-expand"`,
+		`data-path-start="2"`,
+		`data-path-end="5"`,
+		`aria-expanded="false"`,
+		`aria-label="Show 3 hidden path segments"`,
+		`>… (+3)</button>`,
+	} {
+		if !strings.Contains(gotSeven, want) {
+			t.Fatalf("7-segment collapsed HTML missing %q:\n%s", want, gotSeven)
+		}
+	}
+
+	// 498-segment ~1,000-byte path stays strictly linear (< 8 KB instead of ~820 KB).
+	deepName := strings.Repeat("a/", 498) + "file"
+	deepPrefix := strings.Repeat("a/", 498)
+
+	detailHTML := RenderResourceNamePathHTML(deepName)
+	if len(detailHTML) >= 8192 {
+		t.Fatalf("RenderResourceNamePathHTML(498 segments) = %d bytes, want < 8192", len(detailHTML))
+	}
+	if !strings.Contains(detailHTML, `aria-label="Show 494 hidden path segments"`) {
+		t.Fatalf("expected 494 hidden segments in expand button: %s", detailHTML)
+	}
+
+	cardHTML := RenderResourceNamePathLinkHTML(deepName, 42)
+	if len(cardHTML) >= 8192 {
+		t.Fatalf("RenderResourceNamePathLinkHTML(498 segments) = %d bytes, want < 8192", len(cardHTML))
+	}
+	if !strings.Contains(cardHTML, `href="/resource?id=42"`) {
+		t.Fatalf("expected direct resource link in deep card HTML")
+	}
+
+	activeHTML := RenderActiveNamePrefixHTML(deepPrefix, "/resources")
+	if len(activeHTML) >= 8192 {
+		t.Fatalf("RenderActiveNamePrefixHTML(498 segments) = %d bytes, want < 8192", len(activeHTML))
+	}
+	if !strings.Contains(activeHTML, `aria-label="Show 494 hidden path segments"`) {
+		t.Fatalf("expected 494 hidden segments in active prefix expand button")
 	}
 }
 

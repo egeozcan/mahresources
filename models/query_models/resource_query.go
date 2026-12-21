@@ -72,7 +72,7 @@ type ResourceSearchQuery struct {
 	// NamePrefix keeps only rows whose name starts with it (exact case,
 	// byte/codepoint order), backed by a B-tree prefix index on both SQLite
 	// and Postgres. Powers clickable path segments on path-like resource names.
-	NamePrefix string
+	NamePrefix string `openapi_desc:"Filter to resources whose name starts with this exact-case prefix (byte/codepoint order, backed by the name prefix index). SQL wildcards (% and _) are matched literally."`
 	// ExactName keeps only rows whose whole name equals it, case-insensitively,
 	// as MRQL compares names. The list-page MRQL bar resolves a quoted name to
 	// its entity through it.

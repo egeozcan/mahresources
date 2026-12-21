@@ -61,6 +61,18 @@ const SORT_TO_MRQL = {
 };
 const SORT_FROM_MRQL = Object.fromEntries(Object.entries(SORT_TO_MRQL).map(([raw, mrql]) => [mrql, raw]));
 
+const NAME_PREFIX_EDITOR_DISABLED_REASON =
+    'Name prefix filter cannot be represented in the MRQL editor.';
+
+function readNamePrefixFromLocation() {
+    if (typeof window === 'undefined' || !window.location?.search) return '';
+    const params = new URLSearchParams(window.location.search);
+    for (const [key, value] of params.entries()) {
+        if (key.toLowerCase() === 'nameprefix' && value !== '') return value;
+    }
+    return '';
+}
+
 function quoteMRQL(value) {
     return `"${String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
@@ -593,13 +605,17 @@ export function mrqlToFormValues(entity, query) {
 // CodeMirror — the list pages are hot and must not pull the editor chunks) with
 // server-driven autocomplete and validation in filter mode, wired as an ARIA
 // combobox. Submitting navigates the surrounding list to ?mrql=<expr>.
-export function mrqlBar({ entity = 'resource', value = '', error = '' } = {}) {
+export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefix = '' } = {}) {
     return {
         entity,
         query: value,
         // error holds the current inline validation message, seeded from the
         // server fail-closed banner and replaced by client-side validation.
         error,
+        // Exact-case resource NamePrefix cannot be expressed in MRQL (whose
+        // string predicates are case-insensitive and treat * / ? as wildcards).
+        // Track it live so the MRQL editor handoff refuses to broaden the set.
+        namePrefix: entity === 'resource' ? (String(namePrefix || '') || readNamePrefixFromLocation()) : '',
         suggestions: [],
         selectedIndex: -1,
         open: false,
@@ -651,7 +667,9 @@ export function mrqlBar({ entity = 'resource', value = '', error = '' } = {}) {
         initFormSync() {
             this.filterForm = document.querySelector(`form[aria-label="Filter ${this.entity}s"]`);
             if (!this.filterForm) return;
+            this.syncNamePrefixFromForm();
             this._formChangeHandler = () => {
+                this.syncNamePrefixFromForm();
                 if (this._applyingMRQL || !this.formCompatible) return;
                 clearTimeout(this._formSyncTimer);
                 this._formSyncTimer = setTimeout(() => this.syncMRQLFromForm(), 0);
@@ -768,6 +786,7 @@ export function mrqlBar({ entity = 'resource', value = '', error = '' } = {}) {
 
         syncMRQLFromForm() {
             if (!this.filterForm || this._applyingMRQL) return;
+            this.syncNamePrefixFromForm();
             const relations = this.relationFormValues();
             if (!relations.compatible || !formMetadataIsRepresentable(this.entity, new FormData(this.filterForm))) {
                 this.formCompatible = false;
@@ -1083,6 +1102,19 @@ export function mrqlBar({ entity = 'resource', value = '', error = '' } = {}) {
             }
             const sort = parseMRQLSort(this.entity, queryParts.order);
             if (sort.compatible) for (const value of sort.values) params.append('SortBy', value);
+            // NamePrefix is not representable in MRQL, so it composes via AND on
+            // the server. Sync it from the sidebar control when mounted (preserving
+            // or clearing edits), and otherwise keep any existing URL parameter.
+            if (this.entity === 'resource') {
+                const namePrefixControl = this.filterForm?.querySelector?.('[name="NamePrefix"]');
+                if (namePrefixControl) {
+                    for (const key of [...params.keys()]) {
+                        if (key.toLowerCase() === 'nameprefix') params.delete(key);
+                    }
+                    const prefixValue = String(namePrefixControl.value ?? '');
+                    if (prefixValue !== '') params.set('NamePrefix', prefixValue);
+                }
+            }
             if (val) {
                 params.set('mrql', val);
             } else {
@@ -1093,9 +1125,38 @@ export function mrqlBar({ entity = 'resource', value = '', error = '' } = {}) {
             window.location.assign(window.location.pathname + (qs ? '?' + qs : ''));
         },
 
+        activeNamePrefix() {
+            if (this.entity !== 'resource') return '';
+            // Read this.namePrefix unconditionally so Alpine tracks reactivity on it.
+            const tracked = this.namePrefix;
+            const control = this.filterForm?.querySelector?.('[name="NamePrefix"]');
+            if (control) return String(control.value ?? '');
+            return tracked || readNamePrefixFromLocation();
+        },
+
+        syncNamePrefixFromForm() {
+            if (this.entity !== 'resource' || !this.filterForm) return;
+            const control = this.filterForm.querySelector?.('[name="NamePrefix"]');
+            if (control) {
+                this.namePrefix = String(control.value ?? '');
+            }
+        },
+
+        editorLinkDisabled() {
+            return this.activeNamePrefix() !== '';
+        },
+
+        editorLinkDisabledReason() {
+            return this.editorLinkDisabled() ? NAME_PREFIX_EDITOR_DISABLED_REASON : '';
+        },
+
         // editorLink graduates the current filter to the full /mrql editor by
-        // wrapping it with the page's implied entity type.
+        // wrapping it with the page's implied entity type. Returns null when
+        // an active filter cannot be faithfully represented in MRQL (such as
+        // exact-case NamePrefix) so the handoff cannot silently broaden the
+        // result set.
         editorLink() {
+            if (this.editorLinkDisabled()) return null;
             const queryParts = splitOrderBy(this.query.trim());
             const inner = (queryParts.filter
                 ? `type = ${this.entity} AND (${queryParts.filter})`
