@@ -1,6 +1,7 @@
 package models
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -343,25 +344,72 @@ func isSQLiteBusyError(err error) bool {
 		strings.Contains(msg, "sqlite_locked")
 }
 
-func retrySQLiteOnBusy(deadline time.Time, fn func() error) error {
+func clampSQLiteBusyTimeout(conn *gorm.DB, origBusyTimeout int, canClamp bool, remaining time.Duration) {
+	if !canClamp {
+		return
+	}
+	targetMs := int(remaining / time.Millisecond)
+	if targetMs < 1 {
+		targetMs = 1
+	}
+	if targetMs > origBusyTimeout {
+		targetMs = origBusyTimeout
+	}
+	_ = conn.WithContext(context.Background()).Exec(fmt.Sprintf("PRAGMA busy_timeout = %d", targetMs)).Error
+}
+
+func retrySQLiteOnBusy(baseCtx context.Context, deadline time.Time, fn func(remaining time.Duration) error) error {
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	if ctxDeadline, ok := baseCtx.Deadline(); ok && ctxDeadline.Before(deadline) {
+		deadline = ctxDeadline
+	}
 	backoff := sqliteIndexRepairMinBackoff
+	var lastErr error
 	for {
-		err := fn()
-		if err == nil || !isSQLiteBusyError(err) {
+		if err := baseCtx.Err(); err != nil {
 			return err
 		}
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
+			if lastErr != nil {
+				return lastErr
+			}
+			return fmt.Errorf("database is locked (wait deadline exceeded): %w", context.DeadlineExceeded)
+		}
+		err := fn(remaining)
+		if err == nil {
+			return nil
+		}
+		if !isSQLiteBusyError(err) {
 			return err
+		}
+		lastErr = err
+		remaining = time.Until(deadline)
+		if remaining <= 0 {
+			return lastErr
 		}
 		sleep := backoff
 		if jitterRange := backoff / 4; jitterRange > 0 {
 			sleep += time.Duration(rand.Int64N(int64(jitterRange)))
 		}
-		if sleep > remaining {
-			sleep = remaining
+		if sleep >= remaining {
+			// Sleeping until the deadline would leave no budget for another
+			// attempt; return the busy error immediately instead of waiting
+			// only to expire.
+			return lastErr
 		}
-		time.Sleep(sleep)
+		timer := time.NewTimer(sleep)
+		select {
+		case <-baseCtx.Done():
+			timer.Stop()
+			return baseCtx.Err()
+		case <-timer.C:
+		}
+		if !time.Now().Before(deadline) {
+			return lastErr
+		}
 		backoff *= 2
 		if backoff > sqliteIndexRepairMaxBackoff {
 			backoff = sqliteIndexRepairMaxBackoff
@@ -429,44 +477,79 @@ func inspectSQLitePlannedIndex(tx *gorm.DB, index plannedIndex) (sqliteIndexStat
 // same bounded retry deadline) and re-inspect before dropping/creating so a
 // failed CREATE rolls back the DROP and concurrent connections serialize
 // cleanly.
+func withSQLitePinnedConn(db *gorm.DB, baseCtx context.Context, fn func(conn *gorm.DB, origBusyTimeout int, canClamp bool) error) error {
+	if db.Statement != nil {
+		if _, inTx := db.Statement.ConnPool.(gorm.TxCommitter); inTx {
+			return fn(db, 0, false)
+		}
+	}
+	return db.WithContext(baseCtx).Connection(func(conn *gorm.DB) error {
+		conn = conn.Session(&gorm.Session{Context: baseCtx})
+		var origBusyTimeout int
+		canClamp := false
+		if err := conn.Raw("PRAGMA busy_timeout").Scan(&origBusyTimeout).Error; err == nil && origBusyTimeout > 0 {
+			canClamp = true
+			defer func() {
+				_ = conn.WithContext(context.Background()).Exec(fmt.Sprintf("PRAGMA busy_timeout = %d", origBusyTimeout)).Error
+			}()
+		}
+		return fn(conn, origBusyTimeout, canClamp)
+	})
+}
+
 func ensureSQLitePlannedIndex(db *gorm.DB, index plannedIndex) error {
+	baseCtx := context.Background()
+	if db.Statement != nil && db.Statement.Context != nil {
+		baseCtx = db.Statement.Context
+	}
 	deadline := time.Now().Add(sqliteIndexRepairMaxWait)
 
-	var status sqliteIndexStatus
-	if err := retrySQLiteOnBusy(deadline, func() error {
-		return db.Transaction(func(tx *gorm.DB) error {
-			var err error
-			status, err = inspectSQLitePlannedIndex(tx, index)
-			return err
-		}, ReadOnlyTxOptions(db)...)
-	}); err != nil {
-		return err
-	}
-	if status == sqliteIndexHealthy {
-		return nil
-	}
-
-	return retrySQLiteOnBusy(deadline, func() error {
-		return db.Transaction(func(tx *gorm.DB) error {
-			// Re-inspect inside the writer transaction: a concurrent startup
-			// may have already created or repaired the index while we waited.
-			curStatus, err := inspectSQLitePlannedIndex(tx, index)
-			if err != nil {
+	return withSQLitePinnedConn(db, baseCtx, func(conn *gorm.DB, origBusyTimeout int, canClamp bool) error {
+		var status sqliteIndexStatus
+		if err := retrySQLiteOnBusy(baseCtx, deadline, func(remaining time.Duration) error {
+			clampSQLiteBusyTimeout(conn, origBusyTimeout, canClamp, remaining)
+			attemptCtx, cancel := context.WithDeadline(baseCtx, deadline)
+			defer cancel()
+			return conn.WithContext(attemptCtx).Transaction(func(tx *gorm.DB) error {
+				var err error
+				status, err = inspectSQLitePlannedIndex(tx, index)
 				return err
-			}
-			if curStatus == sqliteIndexHealthy {
-				return nil
-			}
-			if curStatus == sqliteIndexNeedsRepair {
-				if err := tx.Exec("DROP INDEX IF EXISTS " + index.name).Error; err != nil {
-					return fmt.Errorf("drop %s: %w", index.name, err)
-				}
-			}
-			statement := fmt.Sprintf("CREATE INDEX %s ON %s (%s)", index.name, index.table, index.columns)
-			if err := tx.Exec(statement).Error; err != nil {
-				return fmt.Errorf("create %s: %w", index.name, err)
-			}
+			}, ReadOnlyTxOptions(conn)...)
+		}); err != nil {
+			return err
+		}
+		if status == sqliteIndexHealthy {
 			return nil
+		}
+
+		return retrySQLiteOnBusy(baseCtx, deadline, func(remaining time.Duration) error {
+			// Cap SQLite's busy_timeout to the remaining retry budget so
+			// BEGIN IMMEDIATE never waits a full 10s busy_timeout past deadline
+			// (SQLite's default busy handler ignores sqlite3_interrupt), while
+			// keeping the transaction itself on baseCtx so a large CREATE INDEX
+			// is never rolled back mid-build after acquiring the writer lock.
+			clampSQLiteBusyTimeout(conn, origBusyTimeout, canClamp, remaining)
+			return conn.WithContext(baseCtx).Transaction(func(tx *gorm.DB) error {
+				// Re-inspect inside the writer transaction: a concurrent startup
+				// may have already created or repaired the index while we waited.
+				curStatus, err := inspectSQLitePlannedIndex(tx, index)
+				if err != nil {
+					return err
+				}
+				if curStatus == sqliteIndexHealthy {
+					return nil
+				}
+				if curStatus == sqliteIndexNeedsRepair {
+					if err := tx.Exec("DROP INDEX IF EXISTS " + index.name).Error; err != nil {
+						return fmt.Errorf("drop %s: %w", index.name, err)
+					}
+				}
+				statement := fmt.Sprintf("CREATE INDEX %s ON %s (%s)", index.name, index.table, index.columns)
+				if err := tx.Exec(statement).Error; err != nil {
+					return fmt.Errorf("create %s: %w", index.name, err)
+				}
+				return nil
+			})
 		})
 	})
 }

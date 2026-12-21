@@ -3,6 +3,7 @@ package database_scopes
 import (
 	"encoding/json"
 	"math"
+	"regexp"
 	"strconv"
 
 	"gorm.io/gorm"
@@ -16,6 +17,102 @@ import (
 // 32,766 or PostgreSQL's 65,535 bind-variable ceilings.
 const maxInlineResourceIDs = 500
 
+var safeResourceIDCTEName = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
+
+// PreparedResourceIDFilter holds the pre-validated, deduplicated representation
+// of a ResourceSearchQuery.Ids filter so multi-branch queries can compute it
+// once instead of re-deduplicating and re-marshaling JSON on every branch.
+type PreparedResourceIDFilter struct {
+	active      bool
+	empty       bool
+	useJSON     bool
+	validIDs    []int64
+	encodedJSON string
+	cteName     string
+}
+
+// PrepareResourceIDFilter deduplicates ids, drops values exceeding
+// math.MaxInt64 (which cannot match SQLite INTEGER or PostgreSQL bigint primary
+// keys), and pre-serializes the JSON array once when the count exceeds
+// maxInlineResourceIDs.
+func PrepareResourceIDFilter(ids []uint) PreparedResourceIDFilter {
+	if len(ids) == 0 {
+		return PreparedResourceIDFilter{}
+	}
+	dedup := deduplicateUints(ids)
+	validIDs := make([]int64, 0, len(dedup))
+	for _, id := range dedup {
+		if uint64(id) <= math.MaxInt64 {
+			validIDs = append(validIDs, int64(id))
+		}
+	}
+	if len(validIDs) == 0 {
+		return PreparedResourceIDFilter{
+			active: true,
+			empty:  true,
+		}
+	}
+	if len(validIDs) <= maxInlineResourceIDs {
+		return PreparedResourceIDFilter{
+			active:   true,
+			validIDs: validIDs,
+		}
+	}
+	encoded, _ := json.Marshal(validIDs) // []int64 always encodes
+	return PreparedResourceIDFilter{
+		active:      true,
+		useJSON:     true,
+		validIDs:    validIDs,
+		encodedJSON: string(encoded),
+	}
+}
+
+// Active reports whether any IDs were supplied in the original filter.
+func (f PreparedResourceIDFilter) Active() bool { return f.active }
+
+// Empty reports whether IDs were supplied but none fit in a signed 64-bit
+// primary key (all exceeded math.MaxInt64), so the query can short-circuit.
+func (f PreparedResourceIDFilter) Empty() bool { return f.empty }
+
+// UseJSON reports whether the filter exceeds maxInlineResourceIDs and uses a
+// JSON array parameter.
+func (f PreparedResourceIDFilter) UseJSON() bool { return f.useJSON }
+
+// EncodedJSON returns the pre-marshaled JSON array when UseJSON is true.
+func (f PreparedResourceIDFilter) EncodedJSON() string { return f.encodedJSON }
+
+// ValidIDs returns the deduplicated signed 64-bit IDs.
+func (f PreparedResourceIDFilter) ValidIDs() []int64 { return f.validIDs }
+
+// WithCTE returns a copy of f that filters via `resources.id IN (SELECT id FROM
+// <cteName>)` when UseJSON is true, letting multi-branch queries bind and parse
+// EncodedJSON once in a shared CTE instead of per branch.
+func (f PreparedResourceIDFilter) WithCTE(cteName string) PreparedResourceIDFilter {
+	if f.useJSON && safeResourceIDCTEName.MatchString(cteName) {
+		f.cteName = cteName
+	}
+	return f
+}
+
+func applyPreparedResourceIDFilter(db *gorm.DB, prepared PreparedResourceIDFilter) *gorm.DB {
+	if !prepared.active {
+		return db
+	}
+	switch {
+	case prepared.empty:
+		return db.Where("1 = 0")
+	case !prepared.useJSON:
+		return db.Where("resources.id IN (?)", prepared.validIDs)
+	case prepared.cteName != "":
+		return db.Where("resources.id IN (SELECT id FROM " + prepared.cteName + ")")
+	default:
+		if db.Config.Dialector.Name() == "postgres" {
+			return db.Where("resources.id IN (SELECT (value)::bigint FROM jsonb_array_elements_text(?::jsonb) AS value)", prepared.encodedJSON)
+		}
+		return db.Where("resources.id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))", prepared.encodedJSON)
+	}
+}
+
 // ResourceQuery builds the resource list filter. vis confines the rows its
 // subqueries read besides the listed resource itself (see Visibility): a
 // related group or note, a duplicate image hash, the root of an OwnerId
@@ -23,6 +120,13 @@ const maxInlineResourceIDs = 500
 // the caller's whole subtree, so it would list the caller's rows where any
 // other hidden or missing id lists none, revealing the scope root's ancestry.
 func ResourceQuery(query *query_models.ResourceSearchQuery, ignoreSort bool, originalDb *gorm.DB, vis Visibility) func(db *gorm.DB) *gorm.DB {
+	return ResourceQueryWithIDFilter(query, ignoreSort, originalDb, vis, PrepareResourceIDFilter(query.Ids))
+}
+
+// ResourceQueryWithIDFilter is ResourceQuery accepting a precomputed
+// PreparedResourceIDFilter so callers that invoke the filter across multiple
+// query branches deduplicate and JSON-marshal query.Ids at most once.
+func ResourceQueryWithIDFilter(query *query_models.ResourceSearchQuery, ignoreSort bool, originalDb *gorm.DB, vis Visibility, preparedIDs PreparedResourceIDFilter) func(db *gorm.DB) *gorm.DB {
 	return func(db *gorm.DB) *gorm.DB {
 		likeOperator := GetLikeOperator(db)
 		dbQuery := db
@@ -31,28 +135,7 @@ func ResourceQuery(query *query_models.ResourceSearchQuery, ignoreSort bool, ori
 			dbQuery = ApplySortColumns(dbQuery, query.SortBy, "", "created_at desc, id desc")
 		}
 
-		if len(query.Ids) > 0 {
-			dedup := deduplicateUints(query.Ids)
-			validIds := make([]int64, 0, len(dedup))
-			for _, id := range dedup {
-				if uint64(id) <= math.MaxInt64 {
-					validIds = append(validIds, int64(id))
-				}
-			}
-			switch {
-			case len(validIds) == 0:
-				dbQuery = dbQuery.Where("1 = 0")
-			case len(validIds) <= maxInlineResourceIDs:
-				dbQuery = dbQuery.Where("resources.id IN (?)", validIds)
-			default:
-				encoded, _ := json.Marshal(validIds) // []int64 always encodes
-				if db.Config.Dialector.Name() == "postgres" {
-					dbQuery = dbQuery.Where("resources.id IN (SELECT (value)::bigint FROM jsonb_array_elements_text(?::jsonb) AS value)", string(encoded))
-				} else {
-					dbQuery = dbQuery.Where("resources.id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))", string(encoded))
-				}
-			}
-		}
+		dbQuery = applyPreparedResourceIDFilter(dbQuery, preparedIDs)
 
 		if len(query.Tags) > 0 {
 			tags := deduplicateUints(query.Tags)

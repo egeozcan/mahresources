@@ -293,6 +293,7 @@ class InlineEdit extends HTMLElement {
         super();
         this.attachShadow({ mode: 'open' });
         this.isEditing = false;
+        this._rejectedDraft = null;
 
         // Add styles for focus indicator
         const style = document.createElement('style');
@@ -501,11 +502,53 @@ class InlineEdit extends HTMLElement {
         }
     }
 
+    _hasActiveModalOutside() {
+        const ownDialog = typeof this.closest === 'function' ? this.closest('[role="dialog"], dialog') : null;
+        if (!ownDialog && typeof window !== 'undefined' && window.Alpine?.store?.('lightbox')?.isOpen) {
+            return true;
+        }
+        if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') {
+            return false;
+        }
+        for (const dlg of document.querySelectorAll('[role="dialog"][aria-modal="true"]:not([hidden]), dialog[open]')) {
+            if (ownDialog && dlg === ownDialog) continue;
+            if (dlg.hidden || (typeof dlg.closest === 'function' && dlg.closest('[hidden]'))) continue;
+            if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+                let cur = dlg;
+                let visible = true;
+                while (cur && cur.nodeType === 1) {
+                    const style = window.getComputedStyle(cur);
+                    if (style.display === 'none' || style.visibility === 'hidden') {
+                        visible = false;
+                        break;
+                    }
+                    cur = cur.parentElement;
+                }
+                if (!visible) continue;
+            }
+            return true;
+        }
+        return false;
+    }
+
     _syncExternalValue(value, previous) {
         const prevValue = (typeof previous === 'string' && previous) ? previous : (this._value ?? '');
+        const hadRejectedDraft = this._rejectedDraft !== null;
+        if (hadRejectedDraft) {
+            this._rejectedDraft = null;
+            this.clearError();
+            if (this.isEditing) {
+                this.isEditing = false;
+                this._restoreHostLayout();
+                if (this.inputElement?.parentNode === this.shadowRoot) {
+                    this.shadowRoot.replaceChild(this.displayContainer, this.inputElement);
+                }
+            }
+        }
         this._value = value;
-        if (this.isEditing) {
+        if (this.isEditing || hadRejectedDraft) {
             this._originalValue = value;
+            this._initialInputValue = this.multiline ? String(value ?? '') : String(value ?? '').replace(/[\r\n]/g, '');
         }
         if (value) {
             this._placeholder = '';
@@ -565,6 +608,7 @@ class InlineEdit extends HTMLElement {
         // If currently editing, cancel without saving
         if (this.isEditing) {
             this.isEditing = false;
+            this._rejectedDraft = null;
         }
     }
 
@@ -611,17 +655,20 @@ class InlineEdit extends HTMLElement {
                 e.stopPropagation();
                 e.preventDefault();
             });
-            this.inputElement.addEventListener('blur', () => this.exitEditMode());
+            this.inputElement.addEventListener('input', () => {
+                this._rejectedDraft = null;
+            });
+            this.inputElement.addEventListener('blur', () => this.exitEditMode({ trigger: 'blur' }));
             this.inputElement.addEventListener('keydown', (e) => {
                 if (e.key === 'Escape') {
                     e.preventDefault();
                     this._cancelled = true;
                     this._keyboardExit = true;
-                    this.exitEditMode();
+                    this.exitEditMode({ trigger: 'escape' });
                 } else if (!this.multiline && e.key === 'Enter') {
                     e.preventDefault();
                     this._keyboardExit = true;
-                    this.exitEditMode();
+                    this.exitEditMode({ trigger: 'enter' });
                 }
             });
         } else {
@@ -669,14 +716,20 @@ class InlineEdit extends HTMLElement {
         // save is typed into a 166px box (finding 141).
         this._borrowHostLayout();
         this.inputElement.value = keepValue;
+        this._rejectedDraft = this.inputElement.value;
         if (this.displayContainer.parentNode === this.shadowRoot) {
             this.shadowRoot.replaceChild(this.inputElement, this.displayContainer);
         }
-        this.inputElement.focus();
-        this.inputElement.select();
+        // Never steal focus from an active modal dialog (e.g. lightbox): stealing focus
+        // triggers the modal focus trap to yank focus back, firing blur on this input.
+        if (!this._hasActiveModalOutside()) {
+            this.inputElement.focus();
+            this.inputElement.select();
+        }
     }
 
     clearError() {
+        this._rejectedDraft = null;
         if (this.errorElement.isConnected) {
             this.errorElement.remove();
         }
@@ -713,8 +766,19 @@ class InlineEdit extends HTMLElement {
         this.style.width = this._previousHostWidth || '';
     }
 
-    exitEditMode() {
+    exitEditMode(options = {}) {
         if (!this.isEditing) return;
+        const trigger = options?.trigger || 'blur';
+
+        // A failed save leaves the rejected draft in the input next to its error.
+        // Blurring away (e.g. clicking elsewhere or a modal focus trap reclaiming
+        // focus) must NOT automatically resubmit the same rejected value. Only an
+        // explicit Enter or a user edit of the draft may submit again.
+        if (!this._cancelled && trigger === 'blur' && this._rejectedDraft !== null && this.inputElement.value === this._rejectedDraft) {
+            this._keyboardExit = false;
+            return;
+        }
+
         this.isEditing = false;
         this._restoreHostLayout();
 
@@ -746,6 +810,7 @@ class InlineEdit extends HTMLElement {
             return;
         }
 
+        this._rejectedDraft = null;
         const rawValue = this.inputElement.value;
         const isRawNameEditor = hasRawName(this) || this.hasAttribute('data-resource-path-heading');
         if (isRawNameEditor && rawValue.trim() === '') {
@@ -847,6 +912,9 @@ class InlineEdit extends HTMLElement {
                     // The stored value is unchanged, so every *display* of it reverts…
                     this._value = revertValue;
                     this._originalValue = revertValue;
+                    if (revertValue !== originalValue) {
+                        this._initialInputValue = this.multiline ? String(revertValue ?? '') : String(revertValue ?? '').replace(/[\r\n]/g, '');
+                    }
                     this._renderValue();
                     if (!hasRawName(this)) this.textContent = revertValue;
                     this.displayText.style.transition = 'background-color 0.3s';

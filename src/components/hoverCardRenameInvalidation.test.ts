@@ -174,4 +174,116 @@ describe('hoverCard cache invalidation on inline-edit:saved', () => {
     expect(abortableFetchMock).toHaveBeenCalledTimes(1);
     expect(document.getElementById('hovercard-popover')!.innerHTML).toContain('keep-me.jpg');
   });
+
+  it('clears displayed preview A immediately on inline-edit:saved while B fetch is pending and stays hidden if B fails', async () => {
+    let rejectB!: (err: Error) => void;
+    const abortB = vi.fn();
+    abortableFetchMock
+      .mockReturnValueOnce({
+        abort: vi.fn(),
+        ready: Promise.resolve(new Response('<div class="hc-name">stale-a.jpg</div>', { status: 200 })),
+      })
+      .mockReturnValueOnce({
+        abort: abortB,
+        ready: new Promise<Response>((_resolve, reject) => { rejectB = reject; }),
+      });
+
+    const linkA = addResourceLink('101');
+    const linkB = addResourceLink('202');
+
+    // Hover A and display A's preview.
+    linkA.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    vi.advanceTimersByTime(500);
+    await flushMicrotasks();
+
+    const popover = document.getElementById('hovercard-popover')!;
+    expect(popover.style.display).toBe('block');
+    expect(popover.innerHTML).toContain('stale-a.jpg');
+    expect(linkA.getAttribute('aria-describedby')).toBe('hovercard-popover');
+
+    // Move pointer from A to B so B's fetch starts while A is still displayed.
+    linkA.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: linkB }));
+    linkB.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    vi.advanceTimersByTime(500);
+    expect(abortableFetchMock).toHaveBeenCalledTimes(2);
+    expect(popover.style.display).toBe('block');
+    expect(popover.innerHTML).toContain('stale-a.jpg');
+
+    // Resource A is renamed while B's fetch is still pending: A's displayed HTML
+    // must be cleared/hidden immediately without cancelling B's pending fetch.
+    window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+      detail: {
+        entityType: 'resource',
+        entityId: '101',
+        field: 'name',
+        value: 'renamed-a.jpg',
+      },
+    }));
+
+    expect(popover.style.display).toBe('none');
+    expect(popover.innerHTML).toBe('');
+    expect(linkA.hasAttribute('aria-describedby')).toBe(false);
+    expect(abortB).not.toHaveBeenCalled();
+
+    // B's fetch fails -> A's stale preview must NOT remain visible.
+    rejectB(new Error('network failure'));
+    await flushMicrotasks();
+
+    expect(popover.style.display).toBe('none');
+    expect(popover.innerHTML).toBe('');
+  });
+
+  it('clears displayed preview A on inline-edit:saved while B fetch is pending and still renders B when B succeeds', async () => {
+    let resolveB!: (res: Response) => void;
+    const abortB = vi.fn();
+    abortableFetchMock
+      .mockReturnValueOnce({
+        abort: vi.fn(),
+        ready: Promise.resolve(new Response('<div class="hc-name">stale-a.jpg</div>', { status: 200 })),
+      })
+      .mockReturnValueOnce({
+        abort: abortB,
+        ready: new Promise<Response>((resolve) => { resolveB = resolve; }),
+      });
+
+    const linkA = addResourceLink('301');
+    const linkB = addResourceLink('302');
+
+    // Display A.
+    linkA.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    vi.advanceTimersByTime(500);
+    await flushMicrotasks();
+
+    const popover = document.getElementById('hovercard-popover')!;
+    expect(popover.style.display).toBe('block');
+    expect(popover.innerHTML).toContain('stale-a.jpg');
+
+    // Move to B and start B's pending fetch.
+    linkA.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: linkB }));
+    linkB.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    vi.advanceTimersByTime(500);
+    expect(abortableFetchMock).toHaveBeenCalledTimes(2);
+
+    // Invalidate A while B's fetch is in flight -> A disappears, B is not aborted.
+    window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+      detail: {
+        entityType: 'resource',
+        entityId: '301',
+        field: 'name',
+        value: 'renamed-a.jpg',
+      },
+    }));
+    expect(popover.style.display).toBe('none');
+    expect(popover.innerHTML).toBe('');
+    expect(abortB).not.toHaveBeenCalled();
+
+    // B's fetch resolves -> B renders cleanly.
+    resolveB(new Response('<div class="hc-name">fresh-b.jpg</div>', { status: 200 }));
+    await flushMicrotasks();
+
+    expect(popover.style.display).toBe('block');
+    expect(popover.innerHTML).toContain('fresh-b.jpg');
+    expect(linkB.getAttribute('aria-describedby')).toBe('hovercard-popover');
+    expect(linkA.hasAttribute('aria-describedby')).toBe(false);
+  });
 });

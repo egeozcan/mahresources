@@ -590,7 +590,7 @@ Filter field types: `tags` and `groups` accept arrays of numeric IDs. `sort_by` 
 
 `name` and `content_type` are substring matches, and `%` and `_` are escaped before the query runs, so a SQL wildcard written into one matches as a literal character: `content_type = "image/%"` finds nothing, while `content_type = "image/"` finds every image.
 
-`name_prefix` (supported by `query_resources` and `count_resources`) restricts results to resources whose `name` starts with the given string using an exact-case prefix match backed by the name prefix index. SQL wildcards (`%` and `_`) are matched as literal characters rather than wildcards: `name_prefix = "/foo/100%_a/"` matches `"/foo/100%_a/file.jpg"` and excludes `"/foo/1000Xa/file.jpg"` as well as `"/FOO/100%_a/file.jpg"`.
+`name_prefix` (supported by `query_resources` and `count_resources`) restricts results to resources whose `name` starts with the given string using an exact-case prefix match backed by the name prefix index. SQL wildcards (`%` and `_`) are matched as literal characters rather than wildcards: `name_prefix = "/foo/100%_a/"` matches `"/foo/100%_a/file.jpg"` and excludes `"/foo/1000Xa/file.jpg"` as well as `"/FOO/100%_a/file.jpg"`. Indexed prefix-range seeks require UTF-8 encoding on both SQLite and PostgreSQL (UTF-16 SQLite databases and non-UTF-8 PostgreSQL encodings such as `LATIN1`, `WIN1252`, or `SQL_ASCII` fall back to exact non-indexed substring matching; UTF-8 is recommended for large libraries).
 
 `limit` takes effect only when it is positive. `limit = 0` selects the default of 20 rather than lifting the cap, and there is no way to ask for an unbounded result: use the count functions when you need a total.
 

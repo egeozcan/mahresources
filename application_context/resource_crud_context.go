@@ -373,12 +373,15 @@ func (ctx *MahresourcesContext) buildPostgresNamePrefixPageQuery(offset, resLimi
 		return nil, err
 	}
 	vis := ctx.listVisibility()
+	preparedIDs := database_scopes.PrepareResourceIDFilter(query.Ids)
+	branchIDs := preparedIDs.WithCTE("requested_ids")
 
 	applyFilters := func(db *gorm.DB, q *query_models.ResourceSearchQuery) (*gorm.DB, error) {
-		// Invoke ResourceQuery eagerly (not via lazy db.Scopes) so validation
-		// errors such as ErrInvalidDateFilter surface before Raw() expands the
-		// subquery into the parent statement.
-		db = database_scopes.ResourceQuery(q, true, ctx.db, vis)(db)
+		// Invoke ResourceQueryWithIDFilter eagerly (not via lazy db.Scopes) so
+		// validation errors such as ErrInvalidDateFilter surface before Raw()
+		// expands the subquery into the parent statement, while reusing the
+		// single pre-deduplicated/pre-serialized ID filter across branches.
+		db = database_scopes.ResourceQueryWithIDFilter(q, true, ctx.db, vis, branchIDs)(db)
 		if db.Error != nil {
 			return nil, db.Error
 		}
@@ -404,6 +407,22 @@ func (ctx *MahresourcesContext) buildPostgresNamePrefixPageQuery(offset, resLimi
 	if err != nil {
 		return nil, err
 	}
+	if preparedIDs.Empty() {
+		// All supplied IDs exceed math.MaxInt64; applyFilters above already
+		// validated date and MRQL filters, so short-circuit cleanly.
+		return ctx.db.Model(&models.Resource{}).Where("1 = 0"), nil
+	}
+
+	requestedIDsCTE := ""
+	var requestedIDsArgs []any
+	if preparedIDs.UseJSON() {
+		requestedIDsCTE = `requested_ids AS MATERIALIZED (
+				SELECT (value)::bigint AS id
+				FROM jsonb_array_elements_text(?::jsonb) AS value
+			),
+			`
+		requestedIDsArgs = []any{preparedIDs.EncodedJSON()}
+	}
 
 	effectiveOffset := offset
 	if effectiveOffset < 0 {
@@ -427,8 +446,9 @@ func (ctx *MahresourcesContext) buildPostgresNamePrefixPageQuery(offset, resLimi
 		}
 	}
 	if !useRecentWindow {
+		singleArgs := append(append([]any(nil), requestedIDsArgs...), fallbackSub, resLimit, effectiveOffset)
 		rawDB := ctx.db.Model(&models.Resource{}).Raw(`
-			WITH page_ids AS (
+			WITH `+requestedIDsCTE+`page_ids AS (
 				SELECT fenced.id, fenced.created_at FROM (
 					? OFFSET 0
 				) AS fenced
@@ -439,9 +459,7 @@ func (ctx *MahresourcesContext) buildPostgresNamePrefixPageQuery(offset, resLimi
 			FROM page_ids
 			JOIN resources ON resources.id = page_ids.id
 			ORDER BY page_ids.created_at DESC, page_ids.id DESC`,
-			fallbackSub,
-			resLimit,
-			effectiveOffset,
+			singleArgs...,
 		)
 		if fallbackSub.Error != nil {
 			return nil, fallbackSub.Error
@@ -498,8 +516,14 @@ func (ctx *MahresourcesContext) buildPostgresNamePrefixPageQuery(offset, resLimi
 		Order("resources.created_at DESC, resources.id DESC").
 		Limit(need)
 
+	dualArgs := append(append([]any(nil), requestedIDsArgs...),
+		recentHitsSub,
+		need, resLimit, effectiveOffset,
+		fallbackSub,
+		need, resLimit, effectiveOffset,
+	)
 	rawDB := ctx.db.Model(&models.Resource{}).Raw(`
-		WITH recent_hits AS MATERIALIZED (
+		WITH `+requestedIDsCTE+`recent_hits AS MATERIALIZED (
 			?
 		),
 		page_ids AS (
@@ -523,10 +547,7 @@ func (ctx *MahresourcesContext) buildPostgresNamePrefixPageQuery(offset, resLimi
 		FROM page_ids
 		JOIN resources ON resources.id = page_ids.id
 		ORDER BY page_ids.created_at DESC, page_ids.id DESC`,
-		recentHitsSub,
-		need, resLimit, effectiveOffset,
-		fallbackSub,
-		need, resLimit, effectiveOffset,
+		dualArgs...,
 	)
 	if recentHitsSub.Error != nil {
 		return nil, recentHitsSub.Error
@@ -587,9 +608,11 @@ func (ctx *MahresourcesContext) buildSQLiteNamePrefixPageQuery(offset, resLimit 
 		return nil, err
 	}
 	vis := ctx.listVisibility()
+	preparedIDs := database_scopes.PrepareResourceIDFilter(query.Ids)
+	branchIDs := preparedIDs.WithCTE("requested_ids")
 
 	applyFilters := func(db *gorm.DB, q *query_models.ResourceSearchQuery) (*gorm.DB, error) {
-		db = database_scopes.ResourceQuery(q, true, ctx.db, vis)(db)
+		db = database_scopes.ResourceQueryWithIDFilter(q, true, ctx.db, vis, branchIDs)(db)
 		if db.Error != nil {
 			return nil, db.Error
 		}
@@ -615,6 +638,22 @@ func (ctx *MahresourcesContext) buildSQLiteNamePrefixPageQuery(offset, resLimit 
 	if err != nil {
 		return nil, err
 	}
+	if preparedIDs.Empty() {
+		// All supplied IDs exceed math.MaxInt64; applyFilters above already
+		// validated date and MRQL filters, so short-circuit cleanly.
+		return ctx.db.Model(&models.Resource{}).Where("1 = 0"), nil
+	}
+
+	requestedIDsCTE := ""
+	var requestedIDsArgs []any
+	if preparedIDs.UseJSON() {
+		requestedIDsCTE = `requested_ids AS MATERIALIZED (
+				SELECT CAST(value AS INTEGER) AS id
+				FROM json_each(?)
+			),
+			`
+		requestedIDsArgs = []any{preparedIDs.EncodedJSON()}
+	}
 
 	effectiveOffset := offset
 	if effectiveOffset < 0 {
@@ -638,8 +677,9 @@ func (ctx *MahresourcesContext) buildSQLiteNamePrefixPageQuery(offset, resLimit 
 		}
 	}
 	if !useRecentWindow {
+		singleArgs := append(append([]any(nil), requestedIDsArgs...), baseSub, resLimit, effectiveOffset)
 		rawDB := ctx.db.Model(&models.Resource{}).Raw(`
-			WITH fallback_ids AS MATERIALIZED (
+			WITH `+requestedIDsCTE+`fallback_ids AS MATERIALIZED (
 				?
 				ORDER BY +resources.created_at DESC, +resources.id DESC
 				LIMIT ? OFFSET ?
@@ -648,9 +688,7 @@ func (ctx *MahresourcesContext) buildSQLiteNamePrefixPageQuery(offset, resLimit 
 			FROM fallback_ids
 			JOIN resources ON resources.id = fallback_ids.id
 			ORDER BY fallback_ids.created_at DESC, fallback_ids.id DESC`,
-			baseSub,
-			resLimit,
-			effectiveOffset,
+			singleArgs...,
 		)
 		if baseSub.Error != nil {
 			return nil, baseSub.Error
@@ -670,7 +708,7 @@ func (ctx *MahresourcesContext) buildSQLiteNamePrefixPageQuery(offset, resLimit 
 	// recentHitsSub and fallbackSub run scopeReadCallback unconditionally, so
 	// no out-of-subtree row can ever escape.
 	var recentWindowSQL string
-	var rawArgs []any
+	rawArgs := append([]any(nil), requestedIDsArgs...)
 	switch {
 	case directOwnerFilter:
 		recentWindowSQL = "SELECT id AS rw_id FROM resources WHERE owner_id = ? ORDER BY created_at DESC, id DESC LIMIT ?"
@@ -721,7 +759,7 @@ func (ctx *MahresourcesContext) buildSQLiteNamePrefixPageQuery(offset, resLimit 
 		need, recentWindow, resLimit, effectiveOffset,
 	)
 	rawDB := ctx.db.Model(&models.Resource{}).Raw(`
-		WITH recent_window AS MATERIALIZED (
+		WITH `+requestedIDsCTE+`recent_window AS MATERIALIZED (
 			`+recentWindowSQL+`
 		),
 		recent_hits AS MATERIALIZED (

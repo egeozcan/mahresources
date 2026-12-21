@@ -586,4 +586,293 @@ describe('editPanel updateName synchronization', () => {
     store.setPreviewRefresh(null);
     expect(store._previewRefresh).toBeNull();
   });
+
+  it('does not steal focus or auto-resubmit failed heading rename A when lightbox commits rename B (R9-1)', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const sentNames: string[] = [];
+    let resolveHeadingA!: (res: Response) => void;
+    let resolveLightboxB!: (res: Response) => void;
+    const fetchSpy = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+      const body = init?.body as FormData;
+      const value = String(body.get('Name') ?? body.get('name') ?? '');
+      sentNames.push(value);
+      if (sentNames.length === 1) {
+        return new Promise<Response>(r => { resolveHeadingA = r; });
+      }
+      return new Promise<Response>(r => { resolveLightboxB = r; });
+    });
+    vi.stubGlobal('fetch', fetchSpy);
+
+    document.title = 'orig.jpg - mahresources';
+    document.body.innerHTML = `
+      <h1 id="page-title">
+        <inline-edit name="name" post="/v1/resource/editName?id=61" data-raw-name="orig.jpg" data-raw-name-json="&quot;orig.jpg&quot;" data-resource-path-heading="true">
+          <span slot="display">orig.jpg</span>
+        </inline-edit>
+      </h1>
+      <span data-entity-field="name" data-resource-path-links="true" data-raw-name="orig.jpg" data-raw-name-json="&quot;orig.jpg&quot;">orig.jpg</span>
+      <a data-lightbox-item data-testid="resource-main-preview" data-resource-id="61" data-resource-name="orig.jpg">
+        <img data-resource-preview-img alt="Preview of orig.jpg" src="/preview" />
+        <span class="sr-only" data-resource-preview-sr-label> Preview of orig.jpg</span>
+      </a>
+      <a data-testid="resource-open-original" aria-label="Open original file for orig.jpg">Open original</a>
+      <div id="lightbox-dialog" role="dialog" aria-modal="true" hidden>
+        <input id="lightbox-edit-name" type="text" value="orig.jpg" />
+      </div>
+    `;
+
+    const { store } = makeStore(61, 'orig.jpg');
+    const lightboxState = { isOpen: false };
+    (window as unknown as { Alpine?: unknown }).Alpine = {
+      store: (name: string) => (name === 'lightbox' ? lightboxState : undefined),
+    };
+
+    // Simulate x-trap pulling focus back into the lightbox dialog whenever it is open.
+    const lightboxDialog = document.querySelector<HTMLElement>('#lightbox-dialog')!;
+    const lightboxInput = document.querySelector<HTMLInputElement>('#lightbox-edit-name')!;
+    const onFocusIn = (e: Event) => {
+      if (!lightboxState.isOpen) return;
+      const target = e.target as Node | null;
+      if (target && !lightboxDialog.contains(target)) {
+        lightboxInput.focus();
+      }
+    };
+    document.addEventListener('focusin', onFocusIn);
+
+    try {
+      const editor = document.querySelector('inline-edit') as HTMLElement & { isEditing: boolean; _value: string };
+      const root = editor.shadowRoot!;
+      const pencil = root.querySelector('button')!;
+      const display = editor.querySelector('[slot="display"]')!;
+      const meta = document.querySelector<HTMLElement>('[data-entity-field="name"]')!;
+      const preview = document.querySelector<HTMLElement>('[data-testid="resource-main-preview"]')!;
+
+      // 1. User submits heading rename A (pending).
+      pencil.click();
+      const headingInput = root.querySelector('input')!;
+      headingInput.value = '/failed/a.jpg';
+      headingInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+      await vi.waitFor(() => expect(sentNames).toEqual(['/failed/a.jpg']));
+
+      // 2. User opens lightbox with focus inside and submits rename B (queued behind A).
+      lightboxState.isOpen = true;
+      lightboxDialog.hidden = false;
+      lightboxInput.focus();
+      expect(document.activeElement).toBe(lightboxInput);
+      const lightboxSaveB = store.updateName('/committed/b.jpg');
+      await Promise.resolve();
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+      // 3. Heading rename A fails -> must NOT steal focus from lightbox and must NOT auto-resubmit A on blur.
+      resolveHeadingA(new Response(JSON.stringify({ error: 'rejected A' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      }));
+      await vi.waitFor(() => expect(sentNames).toEqual(['/failed/a.jpg', '/committed/b.jpg']));
+      expect(document.activeElement).toBe(lightboxInput);
+
+      // Even if a stray blur fires on the heading input, it must NOT queue A again.
+      headingInput.dispatchEvent(new Event('blur'));
+      await Promise.resolve();
+
+      // 4. Lightbox rename B succeeds -> final server requests are ONLY [A, B], and everything settles at B.
+      resolveLightboxB(new Response('{}', { status: 200 }));
+      await lightboxSaveB;
+      await vi.waitFor(() => expect(pencil.hasAttribute('aria-disabled')).toBe(false));
+
+      expect(sentNames).toEqual(['/failed/a.jpg', '/committed/b.jpg']);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(editor.isEditing).toBe(false);
+      expect(root.querySelector('[data-inline-edit-error]')).toBeNull();
+      expect(editor._value).toBe('/committed/b.jpg');
+      expect(editor.dataset.rawName).toBe('/committed/b.jpg');
+      expect(JSON.parse(editor.dataset.rawNameJson!)).toBe('/committed/b.jpg');
+      expect([...display.querySelectorAll('a.resource-name-path-link')].map(a => a.getAttribute('href'))).toEqual([
+        '/resources?NamePrefix=%2Fcommitted%2F',
+      ]);
+      expect(meta.dataset.rawName).toBe('/committed/b.jpg');
+      expect(JSON.parse(meta.dataset.rawNameJson!)).toBe('/committed/b.jpg');
+      expect([...meta.querySelectorAll('a.resource-name-path-link')].map(a => a.getAttribute('href'))).toEqual([
+        '/resources?NamePrefix=%2Fcommitted%2F',
+      ]);
+      expect(preview.dataset.resourceName).toBe('/committed/b.jpg');
+      expect(document.title).toBe('/committed/b.jpg - mahresources');
+      expect(document.activeElement).toBe(lightboxInput);
+    } finally {
+      document.removeEventListener('focusin', onFocusIn);
+      delete (window as unknown as { Alpine?: unknown }).Alpine;
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('preserves a focused unsaved draft across overlapping queued lightbox renames and saves it on blur (R9-2)', async () => {
+    const sentNames: string[] = [];
+    const resolvers: Array<(res: Response) => void> = [];
+    const fetchSpy = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+      const value = String((init?.body as FormData).get('Name') ?? '');
+      sentNames.push(value);
+      return new Promise<Response>(resolve => { resolvers.push(resolve); });
+    });
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const { store, details, item } = makeStore(62, '/orig/a.jpg');
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.id = 'lightbox-edit-name';
+    input.addEventListener('focus', () => store.beginNameEdit(input.value));
+    input.addEventListener('input', () => store.markNameDraftDirty());
+    input.addEventListener('blur', () => {
+      void store.updateName(input.value);
+      store.syncNameInput(input);
+    });
+    document.body.appendChild(input);
+
+    // Initial mount sync (mirrors Alpine x-effect="$store.lightbox.syncNameInput($el)").
+    store.syncNameInput(input);
+    expect(input.value).toBe('/orig/a.jpg');
+
+    // 1. Queue /first/a.jpg (#1) and /second/a.jpg (#2).
+    const first = store.updateName('/first/a.jpg');
+    store.syncNameInput(input);
+    const second = store.updateName('/second/a.jpg');
+    store.syncNameInput(input);
+    expect(details.Name).toBe('/second/a.jpg');
+    expect(item.name).toBe('/second/a.jpg');
+    expect(input.value).toBe('/second/a.jpg');
+
+    // 2. User focuses #lightbox-edit-name and types /third/a.jpg while #1 is in flight.
+    input.focus();
+    input.value = '/third/a.jpg';
+    input.dispatchEvent(new Event('input'));
+    expect(store._nameDraftDirty).toBe(true);
+    expect(document.activeElement).toBe(input);
+
+    // 3. /first/a.jpg resolves (200) -> focused input stays /third/a.jpg, details.Name stays /second/a.jpg.
+    await vi.waitFor(() => expect(sentNames).toEqual(['/first/a.jpg']));
+    resolvers[0](new Response('{}', { status: 200 }));
+    await first;
+    store.syncNameInput(input);
+
+    expect(input.value).toBe('/third/a.jpg');
+    expect(details.Name).toBe('/second/a.jpg');
+    expect(item.name).toBe('/second/a.jpg');
+
+    // 4. /second/a.jpg resolves (200) -> focused input STILL stays /third/a.jpg, details.Name is /second/a.jpg.
+    await vi.waitFor(() => expect(sentNames).toEqual(['/first/a.jpg', '/second/a.jpg']));
+    resolvers[1](new Response('{}', { status: 200 }));
+    await second;
+    store.syncNameInput(input);
+
+    expect(input.value).toBe('/third/a.jpg');
+    expect(details.Name).toBe('/second/a.jpg');
+    expect(item.name).toBe('/second/a.jpg');
+
+    // 5. User blurs -> submits /third/a.jpg cleanly.
+    input.blur();
+    await vi.waitFor(() => expect(sentNames).toEqual(['/first/a.jpg', '/second/a.jpg', '/third/a.jpg']));
+    expect(store._nameDraftDirty).toBe(false);
+    resolvers[2](new Response('{}', { status: 200 }));
+    await vi.waitFor(() => expect(store.announce).toHaveBeenLastCalledWith('Name updated'));
+    store.syncNameInput(input);
+
+    expect(details.Name).toBe('/third/a.jpg');
+    expect(item.name).toBe('/third/a.jpg');
+    expect(input.value).toBe('/third/a.jpg');
+  });
+
+  it('keeps focused unsaved draft intact and rolls details.Name back to /first/a.jpg when #1 succeeds and #2 fails (R9-2)', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const sentNames: string[] = [];
+    const resolvers: Array<(res: Response) => void> = [];
+    const fetchSpy = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+      const value = String((init?.body as FormData).get('Name') ?? '');
+      sentNames.push(value);
+      return new Promise<Response>(resolve => { resolvers.push(resolve); });
+    });
+    vi.stubGlobal('fetch', fetchSpy);
+
+    try {
+      const { store, details, item } = makeStore(63, '/orig/a.jpg');
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.id = 'lightbox-edit-name';
+      input.addEventListener('focus', () => store.beginNameEdit(input.value));
+      input.addEventListener('input', () => store.markNameDraftDirty());
+      input.addEventListener('blur', () => {
+        void store.updateName(input.value);
+        store.syncNameInput(input);
+      });
+      document.body.appendChild(input);
+      store.syncNameInput(input);
+
+      // Queue #1 and #2.
+      const first = store.updateName('/first/a.jpg');
+      store.syncNameInput(input);
+      const second = store.updateName('/second/a.jpg');
+      store.syncNameInput(input);
+
+      // User focuses and types /third/a.jpg.
+      input.focus();
+      input.value = '/third/a.jpg';
+      input.dispatchEvent(new Event('input'));
+
+      // #1 succeeds (200).
+      await vi.waitFor(() => expect(sentNames).toEqual(['/first/a.jpg']));
+      resolvers[0](new Response('{}', { status: 200 }));
+      await first;
+      store.syncNameInput(input);
+      expect(input.value).toBe('/third/a.jpg');
+      expect(details.Name).toBe('/second/a.jpg');
+
+      // #2 fails (500) -> details.Name rolls back to /first/a.jpg (NOT /orig/a.jpg), focused draft stays /third/a.jpg!
+      await vi.waitFor(() => expect(sentNames).toEqual(['/first/a.jpg', '/second/a.jpg']));
+      resolvers[1](new Response('err', { status: 500 }));
+      await second;
+      store.syncNameInput(input);
+
+      expect(input.value).toBe('/third/a.jpg');
+      expect(details.Name).toBe('/first/a.jpg');
+      expect(item.name).toBe('/first/a.jpg');
+      expect(store.writeError('name')).toBe('Could not save the name "/second/a.jpg". The previous name is back.');
+
+      // Submitting /third/a.jpg on blur succeeds and clears the earlier error.
+      input.blur();
+      await vi.waitFor(() => expect(sentNames).toEqual(['/first/a.jpg', '/second/a.jpg', '/third/a.jpg']));
+      resolvers[2](new Response('{}', { status: 200 }));
+      await vi.waitFor(() => expect(store.writeError('name')).toBe(''));
+      store.syncNameInput(input);
+
+      expect(details.Name).toBe('/third/a.jpg');
+      expect(item.name).toBe('/third/a.jpg');
+      expect(input.value).toBe('/third/a.jpg');
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('clears dirty draft flag on resource change and updates #lightbox-edit-name for the newly viewed resource (R9-2)', async () => {
+    const { store } = makeStore(64, '/img1/a.jpg');
+    store.items.push({ id: 65, name: '/img2/b.jpg' });
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.id = 'lightbox-edit-name';
+    document.body.appendChild(input);
+
+    store.syncNameInput(input);
+    expect(input.value).toBe('/img1/a.jpg');
+
+    input.focus();
+    input.value = '/img1/unsaved.jpg';
+    store.markNameDraftDirty();
+    expect(store._nameDraftDirty).toBe(true);
+
+    // Navigating to resource 65 clears _nameDraftDirty and updates the input even if focused.
+    store.currentIndex = 1;
+    store.resourceDetails = { ID: 65, Name: '/img2/b.jpg' };
+    await store.onResourceChange();
+    expect(store._nameDraftDirty).toBe(false);
+
+    store.syncNameInput(input);
+    expect(input.value).toBe('/img2/b.jpg');
+  });
 });

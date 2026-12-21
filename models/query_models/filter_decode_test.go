@@ -398,36 +398,47 @@ func TestRejectConflictingScalarParams(t *testing.T) {
 	t.Run("dotted paths that do not resolve on dst are ignored while valid nested paths still reject", func(t *testing.T) {
 		rsqType := reflect.TypeOf(ResourceSearchQuery{})
 		for _, tc := range []struct {
-			key  string
-			want bool
+			key        string
+			wantOK     bool
+			wantScalar bool
+			wantBool   bool
+			wantCanon  string
 		}{
-			{"NamePrefix", true},
-			{"NamePrefix.extra", false},
-			{"NamePrefix.", false},
-			{"Tags", true},
-			{"Tags.0", true},
-			{"Tags.00", true},
-			{"Tags.+0", true},
-			{"Tags.-0", true},
-			{"Tags.-1", false},
-			{"Tags.foo", false},
-			{"Tags.0.extra", false},
-			{"MetaQuery", true},
-			{"MetaQuery.0", true},
-			{"MetaQuery.0.Key", true},
-			{"MetaQuery.00.Key", true},
-			{"MetaQuery.0.Value", true},
-			{"MetaQuery.0.Value.extra", false},
-			{"MetaQuery.0.Key.extra", false},
-			{"MetaQuery.0.NoSuchField", false},
-			{"MetaQuery.foo.Key", false},
-			{"MetaQuery..Key", false},
-			{".NamePrefix", false},
+			{"NamePrefix", true, true, false, "NamePrefix"},
+			{"Untagged", true, true, true, "Untagged"},
+			{"NamePrefix.extra", false, false, false, ""},
+			{"NamePrefix.", false, false, false, ""},
+			{"Tags", true, false, false, "Tags"},
+			{"Tags.0", true, true, false, "Tags.0"},
+			{"Tags.00", true, true, false, "Tags.0"},
+			{"Tags.+0", true, true, false, "Tags.0"},
+			{"Tags.-0", true, true, false, "Tags.0"},
+			{"Tags.-1", false, false, false, ""},
+			{"Tags.foo", false, false, false, ""},
+			{"Tags.0.extra", false, false, false, ""},
+			{"MetaQuery", true, false, false, "MetaQuery"},
+			{"MetaQuery.0", true, false, false, "MetaQuery.0"},
+			{"MetaQuery.0.Key", true, true, false, "MetaQuery.0.Key"},
+			{"MetaQuery.00.Key", true, true, false, "MetaQuery.0.Key"},
+			{"metaquery.00.key", true, true, false, "MetaQuery.0.Key"},
+			{"MetaQuery.0.Value", true, false, false, "MetaQuery.0.Value"},
+			{"MetaQuery.0.Value.extra", false, false, false, ""},
+			{"MetaQuery.0.Key.extra", false, false, false, ""},
+			{"MetaQuery.0.NoSuchField", false, false, false, ""},
+			{"MetaQuery.foo.Key", false, false, false, ""},
+			{"MetaQuery..Key", false, false, false, ""},
+			{".NamePrefix", false, false, false, ""},
 		} {
-			assert.Equal(t, tc.want, resolvesToDecodedPath(rsqType, tc.key), "key=%q", tc.key)
+			info, ok := resolvesToDecodedPath(rsqType, tc.key)
+			assert.Equal(t, tc.wantOK, ok, "key=%q", tc.key)
+			if tc.wantOK {
+				assert.Equal(t, tc.wantScalar, info.isScalar, "isScalar key=%q", tc.key)
+				assert.Equal(t, tc.wantBool, info.isBool, "isBool key=%q", tc.key)
+				assert.Equal(t, tc.wantCanon, info.canonicalName, "canonicalName key=%q", tc.key)
+			}
 		}
 
-		// Maps, arrays, and pointer elements are traversed accurately.
+		// Maps, arrays, pointer elements, and bool slices are traversed accurately.
 		type nestedChild struct {
 			Label string
 		}
@@ -435,15 +446,48 @@ func TestRejectConflictingScalarParams(t *testing.T) {
 			MapField   map[string]*nestedChild
 			ArrayField [2]string
 			PtrSlice   []*nestedChild
+			BoolSlice  []bool
 		}
 		compType := reflect.TypeOf(compositeDTO{})
-		assert.True(t, resolvesToDecodedPath(compType, "MapField.anyKey.Label"))
-		assert.False(t, resolvesToDecodedPath(compType, "MapField.anyKey.Missing"))
-		assert.True(t, resolvesToDecodedPath(compType, "ArrayField.0"))
-		assert.True(t, resolvesToDecodedPath(compType, "ArrayField.1"))
-		assert.False(t, resolvesToDecodedPath(compType, "ArrayField.2"))
-		assert.True(t, resolvesToDecodedPath(compType, "PtrSlice.0.Label"))
-		assert.False(t, resolvesToDecodedPath(compType, "PtrSlice.0.Label.extra"))
+		info, ok := resolvesToDecodedPath(compType, "MapField.anyKey.Label")
+		assert.True(t, ok)
+		assert.True(t, info.isScalar)
+		assert.False(t, info.isBool)
+		assert.Equal(t, "MapField.anyKey.Label", info.canonicalName)
+
+		_, ok = resolvesToDecodedPath(compType, "MapField.anyKey.Missing")
+		assert.False(t, ok)
+
+		info, ok = resolvesToDecodedPath(compType, "ArrayField.0")
+		assert.True(t, ok)
+		assert.True(t, info.isScalar)
+		assert.False(t, info.isBool)
+		assert.Equal(t, "ArrayField.0", info.canonicalName)
+
+		_, ok = resolvesToDecodedPath(compType, "ArrayField.1")
+		assert.True(t, ok)
+		_, ok = resolvesToDecodedPath(compType, "ArrayField.2")
+		assert.False(t, ok)
+
+		info, ok = resolvesToDecodedPath(compType, "PtrSlice.0.Label")
+		assert.True(t, ok)
+		assert.True(t, info.isScalar)
+		assert.False(t, info.isBool)
+		assert.Equal(t, "PtrSlice.0.Label", info.canonicalName)
+
+		_, ok = resolvesToDecodedPath(compType, "PtrSlice.0.Label.extra")
+		assert.False(t, ok)
+
+		info, ok = resolvesToDecodedPath(compType, "BoolSlice.0")
+		assert.True(t, ok)
+		assert.True(t, info.isScalar)
+		assert.True(t, info.isBool)
+		assert.Equal(t, "BoolSlice.0", info.canonicalName)
+
+		// Same-key repeated bool on an indexed bool slice element is allowed.
+		assert.NoError(t, RejectConflictingQueryParams(&compositeDTO{}, url.Values{
+			"BoolSlice.0": {"false", "true"},
+		}))
 
 		// Unresolved dotted keys on real roots must be ignored (no conflict error).
 		for _, tc := range []struct {
@@ -492,10 +536,13 @@ func TestRejectConflictingScalarParams(t *testing.T) {
 			})
 		}
 
-		// Valid nested/indexed paths continue to reject collisions.
+		// Valid nested/indexed paths continue to reject collisions, including
+		// same-spelling repeated conflicting values on nested scalar fields
+		// and indexed scalar slice elements.
 		for _, tc := range []struct {
-			name string
-			vals url.Values
+			name        string
+			vals        url.Values
+			wantContain string
 		}{
 			{
 				name: "Tags.0 vs Tags.00",
@@ -503,6 +550,7 @@ func TestRejectConflictingScalarParams(t *testing.T) {
 					"Tags.0":  {"1"},
 					"Tags.00": {"2"},
 				},
+				wantContain: "Tags.0",
 			},
 			{
 				name: "MetaQuery.0.Key vs MetaQuery.00.Key",
@@ -510,14 +558,44 @@ func TestRejectConflictingScalarParams(t *testing.T) {
 					"MetaQuery.0.Key":  {"a"},
 					"MetaQuery.00.Key": {"b"},
 				},
+				wantContain: "MetaQuery.0",
+			},
+			{
+				name: "same-spelling MetaQuery.0.Key conflict",
+				vals: url.Values{
+					"MetaQuery.0.Key": {"rating", "status"},
+				},
+				wantContain: "MetaQuery.0.Key",
+			},
+			{
+				name: "same-spelling lowercase metaquery.00.key conflict",
+				vals: url.Values{
+					"metaquery.00.key": {"rating", "status"},
+				},
+				wantContain: "MetaQuery.0.Key",
+			},
+			{
+				name: "same-spelling Tags.0 conflict",
+				vals: url.Values{
+					"Tags.0": {"1", "2"},
+				},
+				wantContain: "Tags.0",
 			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				err := RejectConflictingQueryParams(&ResourceSearchQuery{}, tc.vals)
 				require.Error(t, err)
 				assert.True(t, errors.Is(err, ErrConflictingQueryParam))
+				assert.Contains(t, err.Error(), tc.wantContain)
 			})
 		}
+
+		// Identical repeated values on nested scalar fields / indexed scalar
+		// elements are deterministic and allowed.
+		assert.NoError(t, RejectConflictingQueryParams(&ResourceSearchQuery{}, url.Values{
+			"MetaQuery.0.Key": {"rating", "rating"},
+			"Tags.0":          {"1", "1"},
+		}))
 	})
 }
 
@@ -532,6 +610,8 @@ func TestDecodeFiltersRejectConflictingScalarParams(t *testing.T) {
 			"NamePrefix=/foo/&MetaQuery.0.Key=a&metaquery.00.key=b",
 			"NamePrefix=/foo/&MetaQuery.%2B0.Key=a&MetaQuery.0.Key=b",
 			"NamePrefix=/foo/&MetaQuery.-0.Key=a&MetaQuery.0.Key=b",
+			"MetaQuery.0.Key=rating&MetaQuery.0.Key=status",
+			"Tags.0=1&Tags.0=2",
 		} {
 			_, err := DecodeResourceFilter(raw)
 			require.Error(t, err, raw)
@@ -539,11 +619,13 @@ func TestDecodeFiltersRejectConflictingScalarParams(t *testing.T) {
 		}
 	})
 
-	t.Run("DecodeResourceFilter allows identical duplicate NamePrefix and single-spelling repeated Tags", func(t *testing.T) {
-		q, err := DecodeResourceFilter("NamePrefix=/foo/&namePrefix=/foo/&Tags=1&Tags=2")
+	t.Run("DecodeResourceFilter allows identical duplicate NamePrefix, nested scalar duplicates, and single-spelling repeated Tags", func(t *testing.T) {
+		q, err := DecodeResourceFilter("NamePrefix=/foo/&namePrefix=/foo/&Tags=1&Tags=2&MetaQuery.0.Key=rating&MetaQuery.0.Key=rating")
 		require.NoError(t, err)
 		assert.Equal(t, "/foo/", q.NamePrefix)
 		assert.Equal(t, []uint{1, 2}, q.Tags)
+		require.Len(t, q.MetaQuery, 1)
+		assert.Equal(t, "rating", q.MetaQuery[0].Key)
 	})
 
 	t.Run("DecodeNoteFilter rejects conflicting Name", func(t *testing.T) {
@@ -565,6 +647,8 @@ func TestDecodeFiltersRejectConflictingScalarParams(t *testing.T) {
 			"SeriesId=1&ſeriesId=2",
 			"MetaQuery.0.Key=abc&metaquery.0.key=xyz",
 			"NamePrefix=/foo/&MetaQuery.0.Key=a&MetaQuery.00.Key=b",
+			"MetaQuery.0.Key=rating&MetaQuery.0.Key=status",
+			"Tags.0=1&Tags.0=2",
 		} {
 			_, err := DecodeEntityPickerFilter("resource", raw)
 			require.Error(t, err, raw)

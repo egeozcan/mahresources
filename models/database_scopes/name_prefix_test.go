@@ -370,3 +370,84 @@ func TestResourceScope_IdsOverflowMaxInt64(t *testing.T) {
 		}
 	}
 }
+
+// R9-10: PrepareResourceIDFilter deduplicates, filters out >math.MaxInt64 IDs,
+// and pre-serializes JSON once, and WithCTE lets multi-branch callers reference
+// a shared CTE without duplicating the JSON bind parameter.
+func TestPrepareResourceIDFilter_AndCTE(t *testing.T) {
+	if p := PrepareResourceIDFilter(nil); p.Active() || p.Empty() || p.UseJSON() {
+		t.Fatalf("nil IDs prepared = %+v, want inactive", p)
+	}
+
+	if strconv.IntSize >= 64 {
+		overflow := uint(math.MaxInt64) + 1
+		p := PrepareResourceIDFilter([]uint{overflow, overflow + 5})
+		if !p.Active() || !p.Empty() || p.UseJSON() {
+			t.Fatalf("all-overflow prepared = %+v, want active+empty", p)
+		}
+	}
+
+	inline := PrepareResourceIDFilter([]uint{10, 20, 10, 30})
+	if !inline.Active() || inline.Empty() || inline.UseJSON() {
+		t.Fatalf("small IDs prepared = %+v, want active inline", inline)
+	}
+	if !slices.Equal(inline.ValidIDs(), []int64{10, 20, 30}) {
+		t.Fatalf("inline ValidIDs = %v, want [10 20 30]", inline.ValidIDs())
+	}
+
+	large := make([]uint, 5000)
+	for i := range large {
+		large[i] = uint(i + 1)
+	}
+	// Append duplicates to confirm deduplication happens once inside PrepareResourceIDFilter.
+	large = append(large, 1, 2, 3)
+
+	prepared := PrepareResourceIDFilter(large)
+	if !prepared.Active() || prepared.Empty() || !prepared.UseJSON() {
+		t.Fatalf("5000 IDs prepared = %+v, want active+useJSON", prepared)
+	}
+	if len(prepared.ValidIDs()) != 5000 {
+		t.Fatalf("len(ValidIDs) = %d, want 5000", len(prepared.ValidIDs()))
+	}
+	if !strings.HasPrefix(prepared.EncodedJSON(), "[1,2,3,") || !strings.HasSuffix(prepared.EncodedJSON(), ",5000]") {
+		t.Fatalf("unexpected EncodedJSON prefix/suffix: %q..%q", prepared.EncodedJSON()[:16], prepared.EncodedJSON()[len(prepared.EncodedJSON())-16:])
+	}
+
+	db := newResourceTestDB(t)
+	// WithCTE("requested_ids") emits a CTE reference with zero JSON vars bound.
+	stmtCTE := db.Session(&gorm.Session{DryRun: true}).Model(&models.Resource{}).
+		Scopes(ResourceQueryWithIDFilter(
+			&query_models.ResourceSearchQuery{Ids: large},
+			true, db, Visibility{}, prepared.WithCTE("requested_ids"),
+		)).Find(&[]models.Resource{}).Statement
+	if !strings.Contains(stmtCTE.SQL.String(), "resources.id IN (SELECT id FROM requested_ids)") {
+		t.Fatalf("expected requested_ids CTE reference, got SQL: %s", stmtCTE.SQL.String())
+	}
+	if len(stmtCTE.Vars) != 0 {
+		t.Fatalf("expected 0 bound vars when using CTE reference, got %d", len(stmtCTE.Vars))
+	}
+
+	// Unsafe CTE names are rejected and fall back safely to inline json_each(?).
+	stmtBadCTE := db.Session(&gorm.Session{DryRun: true}).Model(&models.Resource{}).
+		Scopes(ResourceQueryWithIDFilter(
+			&query_models.ResourceSearchQuery{Ids: large},
+			true, db, Visibility{}, prepared.WithCTE("requested_ids; DROP TABLE resources"),
+		)).Find(&[]models.Resource{}).Statement
+	if !strings.Contains(stmtBadCTE.SQL.String(), "json_each(?)") {
+		t.Fatalf("unsafe CTE name should fall back to json_each(?), got SQL: %s", stmtBadCTE.SQL.String())
+	}
+}
+
+func BenchmarkPrepareResourceIDFilter5000(b *testing.B) {
+	ids := make([]uint, 5000)
+	for i := range ids {
+		ids[i] = uint(i + 1)
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		p := PrepareResourceIDFilter(ids)
+		if !p.UseJSON() {
+			b.Fatal("expected UseJSON")
+		}
+	}
+}

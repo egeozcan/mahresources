@@ -3,6 +3,7 @@ package models
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -1218,4 +1219,148 @@ func TestSQLiteOwnerNamePrefixIndexRequiresBinaryOwnerID(t *testing.T) {
 	if !strings.Contains(countPlan, "COVERING INDEX idx_resources_owner_name_prefix (owner_id=? AND name>? AND name<?)") {
 		t.Fatalf("owner-filtered prefix count did not seek covering idx_resources_owner_name_prefix with both owner_id and name range:\n%s", countPlan)
 	}
+}
+
+// R9-8: retrySQLiteOnBusy must bound each attempt with the shared deadline
+// context and never sleep up to the deadline only to launch another full
+// busy_timeout transaction past it.
+func TestSQLiteIndexRepairDeadlineBoundsBusyTimeout(t *testing.T) {
+	registerSQLiteDriver()
+
+	openConn := func(t *testing.T, dbPath string, busyTimeoutMs int) *gorm.DB {
+		t.Helper()
+		db, err := gorm.Open(sqlite.Dialector{
+			DriverName: SQLiteDriverName,
+			DSN:        dbPath,
+		}, &gorm.Config{Logger: logger.Discard})
+		if err != nil {
+			t.Fatalf("open sqlite: %v", err)
+		}
+		sqlDB, err := db.DB()
+		if err != nil {
+			t.Fatalf("db.DB: %v", err)
+		}
+		sqlDB.SetMaxOpenConns(1)
+		t.Cleanup(func() { _ = sqlDB.Close() })
+		if err := db.Exec(fmt.Sprintf("PRAGMA busy_timeout = %d", busyTimeoutMs)).Error; err != nil {
+			t.Fatalf("set busy_timeout=%d: %v", busyTimeoutMs, err)
+		}
+		return db
+	}
+
+	t.Run("long_busy_timeout_canceled_promptly_at_deadline", func(t *testing.T) {
+		origMaxWait := sqliteIndexRepairMaxWait
+		sqliteIndexRepairMaxWait = 150 * time.Millisecond
+		t.Cleanup(func() { sqliteIndexRepairMaxWait = origMaxWait })
+
+		dbPath := filepath.Join(t.TempDir(), "r9_8_long_busy_timeout.db")
+		conn1 := openConn(t, dbPath, 5000) // 5s busy_timeout >> 150ms deadline
+		conn2 := openConn(t, dbPath, 5000)
+
+		if err := conn1.Exec("CREATE TABLE resources (id integer primary key, name text, owner_id integer, resource_category_id integer, created_at datetime)").Error; err != nil {
+			t.Fatalf("create table: %v", err)
+		}
+		if err := EnsureResourceListIndexes(conn1); err != nil {
+			t.Fatalf("initial EnsureResourceListIndexes: %v", err)
+		}
+		if err := conn1.Exec("DROP INDEX idx_resources_name_prefix").Error; err != nil {
+			t.Fatalf("drop index: %v", err)
+		}
+
+		sqlDB2, err := conn2.DB()
+		if err != nil {
+			t.Fatalf("conn2.DB: %v", err)
+		}
+		tx2, err := sqlDB2.BeginTx(context.Background(), nil)
+		if err != nil {
+			t.Fatalf("conn2 BEGIN IMMEDIATE: %v", err)
+		}
+		stopHold := make(chan struct{})
+		releaseDone := make(chan error, 1)
+		go func() {
+			timer := time.NewTimer(2 * time.Second)
+			defer timer.Stop()
+			select {
+			case <-timer.C:
+			case <-stopHold:
+			}
+			releaseDone <- tx2.Rollback()
+		}()
+		t.Cleanup(func() {
+			select {
+			case <-stopHold:
+			default:
+				close(stopHold)
+			}
+			<-releaseDone
+		})
+
+		start := time.Now()
+		err = EnsureResourceListIndexes(conn1)
+		elapsed := time.Since(start)
+		close(stopHold)
+
+		if err == nil || !isSQLiteBusyError(err) {
+			t.Fatalf("EnsureResourceListIndexes err = %v, want SQLite busy error", err)
+		}
+		if elapsed > 600*time.Millisecond {
+			t.Fatalf("EnsureResourceListIndexes waited %v (exceeded 150ms deadline; likely waited past deadline in 5s busy_timeout)", elapsed)
+		}
+		if elapsed < 100*time.Millisecond {
+			t.Fatalf("EnsureResourceListIndexes returned too early (%v); expected wait near 150ms deadline", elapsed)
+		}
+		var restoredTimeout int
+		if err := conn1.Raw("PRAGMA busy_timeout").Scan(&restoredTimeout).Error; err != nil {
+			t.Fatalf("read restored busy_timeout: %v", err)
+		}
+		if restoredTimeout != 5000 {
+			t.Fatalf("conn1 busy_timeout after EnsureResourceListIndexes = %d, want restored 5000", restoredTimeout)
+		}
+	})
+
+	t.Run("backoff_returns_immediately_instead_of_sleeping_to_deadline_and_retrying", func(t *testing.T) {
+		origMaxWait := sqliteIndexRepairMaxWait
+		origMinBackoff := sqliteIndexRepairMinBackoff
+		sqliteIndexRepairMaxWait = 150 * time.Millisecond
+		sqliteIndexRepairMinBackoff = 120 * time.Millisecond
+		t.Cleanup(func() {
+			sqliteIndexRepairMaxWait = origMaxWait
+			sqliteIndexRepairMinBackoff = origMinBackoff
+		})
+
+		dbPath := filepath.Join(t.TempDir(), "r9_8_no_post_deadline_retry.db")
+		conn1 := openConn(t, dbPath, 50) // returns SQLITE_BUSY in ~50ms; remaining (~100ms) < 120ms backoff
+		conn2 := openConn(t, dbPath, 5000)
+
+		if err := conn1.Exec("CREATE TABLE resources (id integer primary key, name text, owner_id integer, resource_category_id integer, created_at datetime)").Error; err != nil {
+			t.Fatalf("create table: %v", err)
+		}
+		if err := EnsureResourceListIndexes(conn1); err != nil {
+			t.Fatalf("initial EnsureResourceListIndexes: %v", err)
+		}
+		if err := conn1.Exec("DROP INDEX idx_resources_name_prefix").Error; err != nil {
+			t.Fatalf("drop index: %v", err)
+		}
+
+		sqlDB2, err := conn2.DB()
+		if err != nil {
+			t.Fatalf("conn2.DB: %v", err)
+		}
+		tx2, err := sqlDB2.BeginTx(context.Background(), nil)
+		if err != nil {
+			t.Fatalf("conn2 BEGIN IMMEDIATE: %v", err)
+		}
+		defer func() { _ = tx2.Rollback() }()
+
+		start := time.Now()
+		err = EnsureResourceListIndexes(conn1)
+		elapsed := time.Since(start)
+
+		if err == nil || !isSQLiteBusyError(err) {
+			t.Fatalf("EnsureResourceListIndexes err = %v, want SQLite busy error", err)
+		}
+		if elapsed > 350*time.Millisecond {
+			t.Fatalf("EnsureResourceListIndexes waited %v, expected prompt return once backoff >= remaining", elapsed)
+		}
+	})
 }

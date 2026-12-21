@@ -5,7 +5,9 @@ import (
 	"encoding/hex"
 	"fmt"
 	"mahresources/listviews"
+	"mahresources/models/query_models"
 	"os"
+	"sort"
 
 	"github.com/flosch/pongo2/v8"
 	"mahresources/server/http_utils"
@@ -377,15 +379,20 @@ func getHasQuery(request *http.Request) func(name string, value string) bool {
 	q := request.URL.Query()
 
 	return func(name, value string) bool {
-		if q.Get(name) == "" {
+		if value == "" {
 			return false
 		}
-
-		if existingValue, ok := q[name]; ok {
-			return contains(existingValue, value)
+		targetFold := query_models.CanonicalFoldKey(name)
+		for k, existingValue := range q {
+			if query_models.CanonicalFoldKey(k) != targetFold {
+				continue
+			}
+			if contains(existingValue, value) {
+				return true
+			}
 		}
 
-		return true
+		return false
 	}
 }
 
@@ -447,15 +454,42 @@ func getWithQuery(request *http.Request) func(name, value string, resetPage bool
 		q := parsedBaseUrl.Query()
 
 		if resetPage {
-			q.Del("page")
+			pageFold := query_models.CanonicalFoldKey("page")
+			for k := range q {
+				if query_models.CanonicalFoldKey(k) == pageFold {
+					delete(q, k)
+				}
+			}
 		}
 
-		if q.Get(name) == "" {
+		targetFold := query_models.CanonicalFoldKey(name)
+		var matchedKeys []string
+		for k := range q {
+			if query_models.CanonicalFoldKey(k) == targetFold {
+				matchedKeys = append(matchedKeys, k)
+			}
+		}
+		sort.Strings(matchedKeys)
+
+		var merged []string
+		for _, k := range matchedKeys {
+			for _, v := range q[k] {
+				if v == "" {
+					continue
+				}
+				if !contains(merged, v) {
+					merged = append(merged, v)
+				}
+			}
+			delete(q, k)
+		}
+
+		if len(merged) == 0 {
 			q.Set(name, value)
-		} else if existingValue, ok := q[name]; ok && !contains(existingValue, value) {
-			q[name] = append(existingValue, value)
-		} else {
-			q[name] = http_utils.RemoveValue(q[name], value)
+		} else if !contains(merged, value) {
+			q[name] = append(merged, value)
+		} else if remaining := http_utils.RemoveValue(merged, value); len(remaining) > 0 {
+			q[name] = remaining
 		}
 
 		parsedBaseUrl.RawQuery = q.Encode()

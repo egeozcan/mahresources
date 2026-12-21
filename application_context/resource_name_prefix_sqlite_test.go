@@ -3,7 +3,9 @@ package application_context
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1416,4 +1418,201 @@ func TestNamePrefixHighCardinalityFallbackBoundedTopN_SQLite(t *testing.T) {
 			t.Fatalf("single-branch deep GetResources returned %d rows, want 0", len(got))
 		}
 	})
+}
+
+// R9-10: For large query.Ids (>500 IDs, e.g. 5,000 IDs),
+// buildSQLiteNamePrefixPageQuery must deduplicate and marshal JSON once and
+// bind the JSON array payload AT MOST ONCE in a shared `requested_ids` CTE
+// (never duplicating the payload across dual branches), while short-circuiting
+// all-overflow (>math.MaxInt64) ID lists cleanly without skipping validation.
+func TestNamePrefixLargeIDsSingleJSONBind_SQLite(t *testing.T) {
+	ctx := newNamePrefixSQLiteContext(t)
+	db := ctx.db
+
+	// Seed 2,500 recent noise rows so /old/ exercises fallback_ids while
+	// /recent/ exercises recent_hits.
+	if err := db.Exec(`
+		WITH RECURSIVE cnt(x) AS (
+			SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 2500
+		)
+		INSERT INTO resources (name, resource_category_id, created_at, updated_at, hash)
+		SELECT printf('/noise/%04d.jpg', x), 1,
+		       datetime('2025-06-01 00:00:00', '+' || x || ' seconds'),
+		       datetime('2025-06-01 00:00:00'),
+		       'r910-n-' || x
+		FROM cnt`).Error; err != nil {
+		t.Fatalf("seed noise: %v", err)
+	}
+
+	oldMatch := &models.Resource{
+		Name:               "/old/r910-target.jpg",
+		ResourceCategoryId: 1,
+		CreatedAt:          time.Date(2019, 1, 1, 0, 0, 0, 0, time.UTC),
+	}
+	recentMatch := &models.Resource{
+		Name:               "/recent/r910-target.jpg",
+		ResourceCategoryId: 1,
+		CreatedAt:          time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+	}
+	otherExcluded := &models.Resource{
+		Name:               "/old/r910-excluded.jpg",
+		ResourceCategoryId: 1,
+		CreatedAt:          time.Date(2019, 1, 2, 0, 0, 0, 0, time.UTC),
+	}
+	for _, r := range []*models.Resource{oldMatch, recentMatch, otherExcluded} {
+		if err := db.Create(r).Error; err != nil {
+			t.Fatalf("seed %q: %v", r.Name, err)
+		}
+	}
+
+	const numIDs = 5000
+	ids := make([]uint, numIDs)
+	ids[0] = oldMatch.ID
+	ids[1] = recentMatch.ID
+	for i := 2; i < numIDs; i++ {
+		ids[i] = uint(5_000_000 + i)
+	}
+	prepared := database_scopes.PrepareResourceIDFilter(ids)
+	wantPayload := prepared.EncodedJSON()
+
+	countJSONBindings := func(vars []any) int {
+		n := 0
+		for _, v := range vars {
+			if s, ok := v.(string); ok && s == wantPayload {
+				n++
+			}
+		}
+		return n
+	}
+
+	// 1. Dual-branch query (offset=0, limit=50) binds the 5,000-ID JSON payload ONCE.
+	for _, tc := range []struct {
+		name   string
+		prefix string
+		wantID uint
+	}{
+		{"dual_branch_fallback_old", "/old/", oldMatch.ID},
+		{"dual_branch_recent_hit", "/recent/", recentMatch.ID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := &query_models.ResourceSearchQuery{NamePrefix: tc.prefix, Ids: ids}
+			prodSQL, prodVars, _, _ := inspectSQLiteProductionListQuery(t, ctx, 0, 50, q)
+			if got := strings.Count(prodSQL, "json_each("); got != 1 {
+				t.Fatalf("json_each count = %d, want 1\nSQL:\n%s", got, prodSQL)
+			}
+			if !strings.Contains(prodSQL, "requested_ids AS MATERIALIZED") {
+				t.Fatalf("expected shared requested_ids CTE\nSQL:\n%s", prodSQL)
+			}
+			if got := countJSONBindings(prodVars); got != 1 {
+				t.Fatalf("5,000-ID JSON payload bound %d times in SQL vars, want exactly 1", got)
+			}
+
+			got, err := ctx.GetResources(0, 50, q)
+			if err != nil {
+				t.Fatalf("GetResources: %v", err)
+			}
+			if len(got) != 1 || got[0].ID != tc.wantID {
+				t.Fatalf("GetResources returned %+v, want [%d]", got, tc.wantID)
+			}
+		})
+	}
+
+	// 2. Single-branch deep-offset query (> namePrefixMaxRecentWindow) also binds ONCE.
+	t.Run("single_branch_deep_offset", func(t *testing.T) {
+		q := &query_models.ResourceSearchQuery{NamePrefix: "/old/", Ids: ids}
+		prodSQL, prodVars, _, _ := inspectSQLiteProductionListQuery(t, ctx, namePrefixMaxRecentWindow+10, 50, q)
+		if strings.Contains(prodSQL, "recent_window") {
+			t.Fatalf("expected single-branch query without recent_window")
+		}
+		if got := strings.Count(prodSQL, "json_each("); got != 1 {
+			t.Fatalf("single-branch json_each count = %d, want 1", got)
+		}
+		if got := countJSONBindings(prodVars); got != 1 {
+			t.Fatalf("single-branch 5,000-ID JSON payload bound %d times, want 1", got)
+		}
+		got, err := ctx.GetResources(namePrefixMaxRecentWindow+10, 50, q)
+		if err != nil {
+			t.Fatalf("single-branch GetResources: %v", err)
+		}
+		if len(got) != 0 {
+			t.Fatalf("single-branch deep offset returned %d rows, want 0", len(got))
+		}
+	})
+
+	// 3. All-overflow IDs (> math.MaxInt64) short-circuit cleanly with 1 = 0
+	// without skipping date/MRQL validation.
+	if strconv.IntSize >= 64 {
+		t.Run("all_overflow_ids_short_circuit_and_keep_validation", func(t *testing.T) {
+			overflowIDs := make([]uint, 600)
+			for i := range overflowIDs {
+				overflowIDs[i] = uint(math.MaxInt64) + 1 + uint(i)
+			}
+			q := &query_models.ResourceSearchQuery{NamePrefix: "/old/", Ids: overflowIDs}
+			prodSQL, _, _, _ := inspectSQLiteProductionListQuery(t, ctx, 0, 50, q)
+			if strings.Contains(prodSQL, "recent_window") || strings.Contains(prodSQL, "json_each") {
+				t.Fatalf("expected all-overflow IDs to short-circuit cleanly, got SQL:\n%s", prodSQL)
+			}
+			if !strings.Contains(prodSQL, "1 = 0") {
+				t.Fatalf("expected 1 = 0 short-circuit, got SQL:\n%s", prodSQL)
+			}
+			got, err := ctx.GetResources(0, 50, q)
+			if err != nil {
+				t.Fatalf("GetResources with all-overflow IDs: %v", err)
+			}
+			if len(got) != 0 {
+				t.Fatalf("all-overflow IDs returned %d rows, want 0", len(got))
+			}
+
+			// Validation errors must still surface.
+			qBadDate := &query_models.ResourceSearchQuery{
+				NamePrefix:   "/old/",
+				Ids:          overflowIDs,
+				CreatedAfter: "not-a-date",
+			}
+			if _, err := ctx.GetResources(0, 50, qBadDate); !errors.Is(err, database_scopes.ErrInvalidDateFilter) {
+				t.Fatalf("all-overflow IDs + invalid date err = %v, want ErrInvalidDateFilter", err)
+			}
+		})
+	}
+}
+
+func BenchmarkBuildSQLiteNamePrefixPageQuery_5000IDs(b *testing.B) {
+	dsn := fmt.Sprintf("file:bench_np_5000_%d?mode=memory&cache=private", time.Now().UnixNano())
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+	if err != nil {
+		b.Fatalf("open sqlite: %v", err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		b.Fatalf("sql.DB: %v", err)
+	}
+	b.Cleanup(func() { _ = sqlDB.Close() })
+	if err := db.AutoMigrate(&models.Resource{}); err != nil {
+		b.Fatalf("automigrate: %v", err)
+	}
+	ctx := NewMahresourcesContext(
+		afero.NewMemMapFs(),
+		db,
+		sqlx.NewDb(sqlDB, "sqlite3"),
+		&MahresourcesConfig{DbType: constants.DbTypeSqlite},
+	)
+
+	ids := make([]uint, 5000)
+	for i := range ids {
+		ids[i] = uint(i + 1)
+	}
+	q := &query_models.ResourceSearchQuery{NamePrefix: "/foo/", Ids: ids}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		built, err := ctx.buildSQLiteNamePrefixPageQuery(0, 50, q)
+		if err != nil {
+			b.Fatalf("buildSQLiteNamePrefixPageQuery: %v", err)
+		}
+		stmt := built.Session(&gorm.Session{DryRun: true}).Find(&[]models.Resource{}).Statement
+		if stmt.Error != nil {
+			b.Fatalf("DryRun: %v", stmt.Error)
+		}
+	}
 }

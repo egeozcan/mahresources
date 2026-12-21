@@ -77,6 +77,7 @@ export const editPanelState = {
   _nameEditInitialValue: null,
   _nameEditResourceId: null,
   _nameEditCancelled: false,
+  _nameDraftDirty: false,
 };
 
 export const editPanelMethods = {
@@ -294,6 +295,10 @@ export const editPanelMethods = {
     const panel = document.querySelector('[data-edit-panel]');
     const hadFocus = !!panel?.contains(document.activeElement);
     this.editPanelOpen = false;
+    this._nameEditInitialValue = null;
+    this._nameEditResourceId = null;
+    this._nameEditCancelled = false;
+    this._nameDraftDirty = false;
     // Two frames: x-show reveals the toggle in a frame of its own, queued after this one, so a
     // single frame tried to focus a still-hidden button and focus fell to <body>. Only when
     // focus was in the panel and is still lost by then: opening the Tags panel closes this one
@@ -673,6 +678,7 @@ export const editPanelMethods = {
     this._nameEditInitialValue = null;
     this._nameEditResourceId = null;
     this._nameEditCancelled = false;
+    this._nameDraftDirty = false;
     this.resetDisplayedVersion?.();
     // An open tag collection belongs to the image it was opened on. Closed now, not after the
     // details load below, so a digit pressed in that window opens the slot on the new image
@@ -737,10 +743,32 @@ export const editPanelMethods = {
     this._nameEditCancelled = false;
   },
 
+  markNameDraftDirty() {
+    this._nameDraftDirty = true;
+  },
+
+  syncNameInput(el) {
+    const details = this.displayDetails();
+    const next = details?.Name || '';
+    const nextId = details ? String(details.ID) : '';
+    const dirty = this._nameDraftDirty;
+    if (!el) return;
+    const resourceChanged = el.dataset?.boundResourceId !== nextId;
+    if (resourceChanged || (document.activeElement !== el && !dirty)) {
+      if (el.value !== next) {
+        el.value = next;
+      }
+      if (el.dataset) {
+        el.dataset.boundResourceId = nextId;
+      }
+    }
+  },
+
   cancelNameEdit(inputEl) {
     this._nameEditCancelled = true;
     this._nameEditInitialValue = null;
     this._nameEditResourceId = null;
+    this._nameDraftDirty = false;
     if (inputEl) {
       inputEl.value = this.displayDetails()?.Name || '';
       if (typeof inputEl.blur === 'function') {
@@ -760,6 +788,7 @@ export const editPanelMethods = {
     this._nameEditCancelled = false;
     this._nameEditInitialValue = null;
     this._nameEditResourceId = null;
+    this._nameDraftDirty = false;
     if (cancelled) return;
 
     const resourceId = this.getCurrentItem()?.id;
@@ -782,6 +811,8 @@ export const editPanelMethods = {
     const writeGeneration = this._beginDetailsWrite(resourceId);
     const session = this._session;
     const seq = ++this._writeSeq;
+    this._latestNameSeqById ??= new Map();
+    this._latestNameSeqById.set(resourceId, seq);
     seedCommittedResourceName(resourceId, oldName);
     details.Name = newName;
     if (item) {
@@ -806,9 +837,11 @@ export const editPanelMethods = {
           }
 
           recordCommittedResourceName(resourceId, newName);
-          details.Name = newName;
-          if (item) {
-            item.name = newName;
+          if (this._latestNameSeqById?.get(resourceId) === seq) {
+            details.Name = newName;
+            if (item) {
+              item.name = newName;
+            }
           }
           this._settleDetailsCache(resourceId, writeGeneration, { ...details });
           this._refreshOnClose(session);
@@ -832,9 +865,11 @@ export const editPanelMethods = {
           // the server no longer has, and with no panel open nothing would refetch to correct it.
           if (this._isSuperseded('name', resourceId, seq)) return;
           const revertName = getCommittedResourceName(resourceId, oldName);
-          details.Name = revertName;
-          if (item) {
-            item.name = revertName;
+          if (this._latestNameSeqById?.get(resourceId) === seq) {
+            details.Name = revertName;
+            if (item) {
+              item.name = revertName;
+            }
           }
           // The cached copy for this resource is now uncertain — drop it so a later view refetches.
           this.detailsCache.delete(resourceId);

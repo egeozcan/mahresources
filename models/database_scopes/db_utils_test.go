@@ -2,11 +2,14 @@ package database_scopes
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+	"weak"
 
 	"gorm.io/driver/postgres"
 	"gorm.io/driver/sqlite"
@@ -576,6 +579,91 @@ func TestPostgresSupportsBinaryUTF8Prefix_FailsClosedOnProbeError(t *testing.T) 
 		sqliteDB := openTestDB(t)
 		if PostgresSupportsBinaryUTF8Prefix(sqliteDB) {
 			t.Fatal("PostgresSupportsBinaryUTF8Prefix(sqlite) = true, want false")
+		}
+	})
+}
+
+// R9-9: sqliteUTF8Cache and postgresUTF8Cache must NOT retain strong pointers
+// to closed *sql.DB pools. Once a *sql.DB is closed and unreachable, GC +
+// runtime.AddCleanup must automatically evict its weak cache entry.
+func TestDBBoolCache_EvictsClosedSQLDBOnGC(t *testing.T) {
+	waitEvicted := func(t *testing.T, cache *dbBoolCache, wk weak.Pointer[sql.DB], label string) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			runtime.GC()
+			if _, exists := cache.m.Load(wk); !exists {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s entry was not evicted after *sql.DB was closed and garbage-collected", label)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+
+	t.Run("sqliteUTF8Cache_evicts_on_gc", func(t *testing.T) {
+		var wk weak.Pointer[sql.DB]
+		func() {
+			dsn := fmt.Sprintf("file:r9_9_sqlite_weak_%d?mode=memory&cache=private", time.Now().UnixNano())
+			db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+			if err != nil {
+				t.Fatalf("open sqlite: %v", err)
+			}
+			sqlDB, err := db.DB()
+			if err != nil {
+				t.Fatalf("db.DB: %v", err)
+			}
+			if !SQLiteSupportsBinaryUTF8Prefix(db) {
+				t.Fatal("expected UTF-8 SQLite DB to return true")
+			}
+			if v, ok := sqliteUTF8Cache.Load(sqlDB); !ok || !v {
+				t.Fatalf("sqliteUTF8Cache.Load = (%v, %v), want (true, true)", v, ok)
+			}
+			wk = weak.Make(sqlDB)
+			if err := sqlDB.Close(); err != nil {
+				t.Fatalf("close sqlDB: %v", err)
+			}
+			runtime.KeepAlive(sqlDB)
+		}()
+
+		waitEvicted(t, &sqliteUTF8Cache, wk, "sqliteUTF8Cache")
+		if wk.Value() != nil {
+			t.Fatal("weak.Pointer[sql.DB] still non-nil after eviction")
+		}
+	})
+
+	t.Run("postgresUTF8Cache_evicts_on_gc", func(t *testing.T) {
+		var wk weak.Pointer[sql.DB]
+		func() {
+			dsn := fmt.Sprintf("file:r9_9_pg_weak_%d?mode=memory&cache=private", time.Now().UnixNano())
+			db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+			if err != nil {
+				t.Fatalf("open sqlite handle: %v", err)
+			}
+			sqlDB, err := db.DB()
+			if err != nil {
+				t.Fatalf("db.DB: %v", err)
+			}
+			postgresUTF8Cache.Store(sqlDB, true)
+			if v, ok := postgresUTF8Cache.Load(sqlDB); !ok || !v {
+				t.Fatalf("postgresUTF8Cache.Load = (%v, %v), want (true, true)", v, ok)
+			}
+			// Overwriting an existing entry must keep working without leaking.
+			postgresUTF8Cache.Store(sqlDB, false)
+			if v, ok := postgresUTF8Cache.Load(sqlDB); !ok || v {
+				t.Fatalf("postgresUTF8Cache.Load after overwrite = (%v, %v), want (false, true)", v, ok)
+			}
+			wk = weak.Make(sqlDB)
+			if err := sqlDB.Close(); err != nil {
+				t.Fatalf("close sqlDB: %v", err)
+			}
+			runtime.KeepAlive(sqlDB)
+		}()
+
+		waitEvicted(t, &postgresUTF8Cache, wk, "postgresUTF8Cache")
+		if wk.Value() != nil {
+			t.Fatal("weak.Pointer[sql.DB] still non-nil after eviction")
 		}
 	})
 }

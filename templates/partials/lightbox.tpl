@@ -1846,9 +1846,10 @@
                         <input
                             type="text"
                             id="lightbox-edit-name"
-                            :value="$store.lightbox.displayDetails()?.Name || ''"
+                            x-effect="$store.lightbox.syncNameInput($el)"
                             @focus="$store.lightbox.beginNameEdit($event.target.value)"
-                            @blur="$store.lightbox.updateName($event.target.value)"
+                            @input="$store.lightbox.markNameDraftDirty()"
+                            @blur="$store.lightbox.updateName($event.target.value); $store.lightbox.syncNameInput($event.target)"
                             {# .stop: blurring hands focus to the body, where the window Enter #}
                             {# handler would toggle fullscreen. Escape cancels the edit before #}
                             {# reverting and blurring, so @blur never saves (including when    #}

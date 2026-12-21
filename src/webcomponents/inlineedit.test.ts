@@ -728,3 +728,148 @@ it.each([
   expect(editor._value).toBe('  album/old.jpg');
   expect(root.activeElement).toBe(pencil);
 });
+
+it('does not auto-resubmit a rejected draft on repeated blur, while explicit Enter or user edits submit again (R9-1)', async () => {
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const announceSpy = vi.fn();
+  const sentNames: string[] = [];
+  const fetchSpy = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+    const val = String((init?.body as FormData).get('name') ?? '');
+    sentNames.push(val);
+    if (sentNames.length <= 2) {
+      return Promise.resolve(new Response(JSON.stringify({ error: 'name rejected' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      }));
+    }
+    return Promise.resolve(new Response('{}', { status: 200 }));
+  });
+  vi.stubGlobal('fetch', fetchSpy);
+  vi.stubGlobal('mahAnnounce', announceSpy);
+
+  try {
+    document.body.innerHTML = `
+      <h1 id="page-title">
+        <inline-edit name="name" post="/v1/resource/editName?id=71" data-raw-name="orig.jpg" data-raw-name-json="&quot;orig.jpg&quot;" data-resource-path-heading="true">
+          <span slot="display">orig.jpg</span>
+        </inline-edit>
+      </h1>
+    `;
+
+    const editor = document.querySelector('inline-edit') as HTMLElement & { isEditing: boolean; _value: string };
+    const root = editor.shadowRoot!;
+    const pencil = root.querySelector('button')!;
+
+    pencil.click();
+    const input = root.querySelector('input')!;
+    input.value = '/bad/attempt.jpg';
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+
+    await vi.waitFor(() => expect(root.querySelector('[data-inline-edit-error]')?.textContent).toBe('name rejected'));
+    expect(sentNames).toEqual(['/bad/attempt.jpg']);
+    expect(editor.isEditing).toBe(true);
+
+    // Repeated blur events on the unchanged rejected draft must send ZERO additional POSTs.
+    input.dispatchEvent(new Event('blur'));
+    input.dispatchEvent(new Event('blur'));
+    input.dispatchEvent(new Event('blur'));
+    await Promise.resolve();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(sentNames).toEqual(['/bad/attempt.jpg']);
+    expect(editor.isEditing).toBe(true);
+    expect(root.querySelector('[data-inline-edit-error]')?.textContent).toBe('name rejected');
+
+    // Explicit Enter intentionally retries the rejected draft.
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(editor.isEditing).toBe(true));
+    expect(sentNames).toEqual(['/bad/attempt.jpg', '/bad/attempt.jpg']);
+
+    // Blur again after the second rejection still must NOT auto-resubmit.
+    input.dispatchEvent(new Event('blur'));
+    await Promise.resolve();
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+    // Modifying the draft clears the rejected marker so blur submits the edited value.
+    input.value = '/good/fixed.jpg';
+    input.dispatchEvent(new Event('input'));
+    input.dispatchEvent(new Event('blur'));
+    await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() => expect(pencil.hasAttribute('aria-disabled')).toBe(false));
+
+    expect(sentNames).toEqual(['/bad/attempt.jpg', '/bad/attempt.jpg', '/good/fixed.jpg']);
+    expect(editor.isEditing).toBe(false);
+    expect(root.querySelector('[data-inline-edit-error]')).toBeNull();
+    expect(editor.dataset.rawName).toBe('/good/fixed.jpg');
+  } finally {
+    errorSpy.mockRestore();
+  }
+});
+
+it('does not steal focus from an open modal on failed save and clears rejected state on external commit (R9-1)', async () => {
+  const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  let rejectSave!: (res: Response) => void;
+  const fetchSpy = vi.fn().mockImplementationOnce(() => new Promise<Response>(r => { rejectSave = r; }));
+  vi.stubGlobal('fetch', fetchSpy);
+
+  try {
+    document.title = 'orig.jpg - mahresources';
+    document.body.innerHTML = `
+      <h1 id="page-title">
+        <inline-edit name="name" post="/v1/resource/editName?id=72" data-raw-name="orig.jpg" data-raw-name-json="&quot;orig.jpg&quot;" data-resource-path-heading="true">
+          <span slot="display">orig.jpg</span>
+        </inline-edit>
+      </h1>
+      <div id="modal" role="dialog" aria-modal="true">
+        <input id="modal-input" type="text" value="orig.jpg" />
+      </div>
+    `;
+
+    const editor = document.querySelector('inline-edit') as HTMLElement & { isEditing: boolean; _value: string };
+    const root = editor.shadowRoot!;
+    const pencil = root.querySelector('button')!;
+    const modalInput = document.querySelector<HTMLInputElement>('#modal-input')!;
+
+    pencil.click();
+    const input = root.querySelector('input')!;
+    input.value = '/failed/a.jpg';
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+
+    // Focus moves into the open modal while the heading POST is still in flight.
+    modalInput.focus();
+    expect(document.activeElement).toBe(modalInput);
+
+    // Heading POST fails while the modal is open: must NOT steal focus from modalInput.
+    rejectSave(new Response(JSON.stringify({ error: 'server rejected A' }), {
+      status: 400,
+      headers: { 'Content-Type': 'application/json' },
+    }));
+    await vi.waitFor(() => expect(root.querySelector('[data-inline-edit-error]')?.textContent).toBe('server rejected A'));
+    expect(document.activeElement).toBe(modalInput);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    // External commit B clears the rejected heading draft, error UI, and edit mode cleanly.
+    window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+      detail: {
+        entityType: 'resource',
+        entityId: '72',
+        field: 'name',
+        value: '/committed/b.jpg',
+        previous: 'orig.jpg',
+        source: 'lightbox',
+      },
+    }));
+
+    expect(editor.isEditing).toBe(false);
+    expect(root.querySelector('[data-inline-edit-error]')).toBeNull();
+    expect(root.querySelector('input')).toBeNull();
+    expect(editor._value).toBe('/committed/b.jpg');
+    expect(editor.dataset.rawName).toBe('/committed/b.jpg');
+    expect(JSON.parse(editor.dataset.rawNameJson!)).toBe('/committed/b.jpg');
+    expect(document.title).toBe('/committed/b.jpg - mahresources');
+    expect(document.activeElement).toBe(modalInput);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  } finally {
+    errorSpy.mockRestore();
+  }
+});

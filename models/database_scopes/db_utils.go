@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"fmt"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
+	"weak"
 
 	"gorm.io/gorm"
 	"mahresources/models"
@@ -176,15 +178,54 @@ func LikePattern(term string) (pattern string, escapeClause string) {
 	return "%" + escaped + "%", likeEscapeClause
 }
 
+// dbBoolCache caches an immutable boolean property per *sql.DB handle without
+// retaining a strong reference to the handle. Entries are automatically
+// evicted via runtime.AddCleanup when the *sql.DB is garbage-collected.
+type dbBoolCache struct {
+	m sync.Map // map[weak.Pointer[sql.DB]]bool
+}
+
+func (c *dbBoolCache) Load(db *sql.DB) (bool, bool) {
+	if db == nil {
+		return false, false
+	}
+	v, ok := c.m.Load(weak.Make(db))
+	if !ok {
+		return false, false
+	}
+	return v.(bool), true
+}
+
+func (c *dbBoolCache) Store(db *sql.DB, val bool) {
+	if db == nil {
+		return
+	}
+	wk := weak.Make(db)
+	if _, loaded := c.m.LoadOrStore(wk, val); !loaded {
+		runtime.AddCleanup(db, func(k weak.Pointer[sql.DB]) {
+			c.m.Delete(k)
+		}, wk)
+		return
+	}
+	c.m.Store(wk, val)
+}
+
+func (c *dbBoolCache) Delete(db *sql.DB) {
+	if db == nil {
+		return
+	}
+	c.m.Delete(weak.Make(db))
+}
+
 // sqliteUTF8Cache caches PRAGMA encoding == "UTF-8" per *sql.DB handle.
 // SQLite's database encoding is immutable once any table exists, so a single
 // check per *sql.DB avoids repeated PRAGMA round trips on hot list queries.
-var sqliteUTF8Cache sync.Map // map[*sql.DB]bool
+var sqliteUTF8Cache dbBoolCache
 
 // postgresUTF8Cache caches SHOW server_encoding == "UTF8" per *sql.DB handle.
 // A PostgreSQL database's server_encoding is immutable after CREATE DATABASE,
 // so a single check per *sql.DB avoids repeated round trips on hot list queries.
-var postgresUTF8Cache sync.Map // map[*sql.DB]bool
+var postgresUTF8Cache dbBoolCache
 
 func underlyingSQLDB(db *gorm.DB) *sql.DB {
 	if db == nil {
@@ -239,7 +280,7 @@ func SQLiteSupportsBinaryUTF8Prefix(db *gorm.DB) bool {
 	sqlDB := underlyingSQLDB(db)
 	if sqlDB != nil {
 		if v, ok := sqliteUTF8Cache.Load(sqlDB); ok {
-			return v.(bool)
+			return v
 		}
 	}
 	pool := activeConnPool(db, sqlDB)
@@ -282,7 +323,7 @@ func PostgresSupportsBinaryUTF8Prefix(db *gorm.DB) bool {
 	sqlDB := underlyingSQLDB(db)
 	if sqlDB != nil {
 		if v, ok := postgresUTF8Cache.Load(sqlDB); ok {
-			return v.(bool)
+			return v
 		}
 	}
 	pool := activeConnPool(db, sqlDB)

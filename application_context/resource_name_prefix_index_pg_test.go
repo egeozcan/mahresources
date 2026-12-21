@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"regexp"
 	"slices"
@@ -2083,4 +2084,190 @@ func TestNamePrefixIndex_FreshDBSkipsRedundantOwnerCreated_Postgres(t *testing.T
 			t.Fatalf("idx_resources_owner_created_id not created on upgrade DB: def=%q cols=%q", defNew, colsNew)
 		}
 	})
+}
+
+// R9-10: On PostgreSQL 16, buildPostgresNamePrefixPageQuery with 5,000 IDs must
+// deduplicate and JSON-marshal query.Ids once and bind the JSON payload AT MOST
+// ONCE in a shared `requested_ids AS MATERIALIZED` CTE, executing cleanly under
+// both auto and force_generic_plan, while all-overflow (>math.MaxInt64) IDs
+// short-circuit cleanly with 1 = 0 without losing validation errors.
+func TestNamePrefixLargeIDsSingleJSONBind_Postgres(t *testing.T) {
+	ctx := newMassEditPGContext(t)
+	db := ctx.db
+
+	if err := models.EnsureResourceListIndexes(db); err != nil {
+		t.Fatalf("EnsureResourceListIndexes: %v", err)
+	}
+
+	// Seed 2,500 recent noise rows so /old/ exercises slow_page while /recent/
+	// exercises recent_hits.
+	if err := db.Exec(`
+		INSERT INTO resources (name, resource_category_id, created_at, updated_at, hash)
+		SELECT '/noise/' || lpad(g::text, 4, '0') || '.jpg',
+		       1,
+		       '2025-06-01 00:00:00+00'::timestamptz + (g || ' seconds')::interval,
+		       now(),
+		       'pg-r910-n-' || g
+		FROM generate_series(1, 2500) g`).Error; err != nil {
+		t.Fatalf("seed noise: %v", err)
+	}
+
+	oldMatch := &models.Resource{
+		Name:               "/old/pg-r910-target.jpg",
+		ResourceCategoryId: 1,
+		CreatedAt:          time.Date(2019, 1, 1, 0, 0, 0, 0, time.UTC),
+	}
+	recentMatch := &models.Resource{
+		Name:               "/recent/pg-r910-target.jpg",
+		ResourceCategoryId: 1,
+		CreatedAt:          time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+	}
+	otherExcluded := &models.Resource{
+		Name:               "/old/pg-r910-excluded.jpg",
+		ResourceCategoryId: 1,
+		CreatedAt:          time.Date(2019, 1, 2, 0, 0, 0, 0, time.UTC),
+	}
+	for _, r := range []*models.Resource{oldMatch, recentMatch, otherExcluded} {
+		if err := db.Create(r).Error; err != nil {
+			t.Fatalf("seed %q: %v", r.Name, err)
+		}
+	}
+	if err := db.Exec(`ANALYZE resources`).Error; err != nil {
+		t.Fatalf("ANALYZE: %v", err)
+	}
+
+	const numIDs = 5000
+	ids := make([]uint, numIDs)
+	ids[0] = oldMatch.ID
+	ids[1] = recentMatch.ID
+	for i := 2; i < numIDs; i++ {
+		ids[i] = uint(5_000_000 + i)
+	}
+	prepared := database_scopes.PrepareResourceIDFilter(ids)
+	wantPayload := prepared.EncodedJSON()
+
+	countJSONBindings := func(vars []any) int {
+		n := 0
+		for _, v := range vars {
+			if s, ok := v.(string); ok && s == wantPayload {
+				n++
+			}
+		}
+		return n
+	}
+
+	inspectPGSQL := func(offset, limit int, q *query_models.ResourceSearchQuery) (string, []any) {
+		t.Helper()
+		listDB, err := ctx.buildResourceListQuery(offset, limit, q)
+		if err != nil {
+			t.Fatalf("buildResourceListQuery: %v", err)
+		}
+		stmt := listDB.Session(&gorm.Session{DryRun: true}).Find(&[]models.Resource{}).Statement
+		if stmt.Error != nil {
+			t.Fatalf("DryRun: %v", stmt.Error)
+		}
+		return stmt.SQL.String(), stmt.Vars
+	}
+
+	for _, tc := range []struct {
+		name   string
+		prefix string
+		wantID uint
+	}{
+		{"dual_branch_fallback_old", "/old/", oldMatch.ID},
+		{"dual_branch_recent_hit", "/recent/", recentMatch.ID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := &query_models.ResourceSearchQuery{NamePrefix: tc.prefix, Ids: ids}
+			prodSQL, prodVars := inspectPGSQL(0, 50, q)
+			if got := strings.Count(prodSQL, "jsonb_array_elements_text("); got != 1 {
+				t.Fatalf("jsonb_array_elements_text count = %d, want 1\nSQL:\n%s", got, prodSQL)
+			}
+			if !strings.Contains(prodSQL, "requested_ids AS MATERIALIZED") {
+				t.Fatalf("expected shared requested_ids CTE\nSQL:\n%s", prodSQL)
+			}
+			if got := countJSONBindings(prodVars); got != 1 {
+				t.Fatalf("5,000-ID JSON payload bound %d times in Postgres SQL vars, want exactly 1", got)
+			}
+
+			for _, mode := range []string{"auto", "force_generic_plan"} {
+				err := db.Connection(func(conn *gorm.DB) error {
+					conn = conn.Session(&gorm.Session{})
+					if err := conn.Exec("SET plan_cache_mode = " + mode).Error; err != nil {
+						return err
+					}
+					defer conn.Exec("RESET plan_cache_mode")
+
+					pinned := *ctx
+					pinned.db = conn
+
+					got, err := pinned.GetResources(0, 50, q)
+					if err != nil {
+						return fmt.Errorf("[%s] GetResources: %w", mode, err)
+					}
+					if len(got) != 1 || got[0].ID != tc.wantID {
+						return fmt.Errorf("[%s] GetResources returned %+v, want [%d]", mode, got, tc.wantID)
+					}
+					return nil
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+
+	t.Run("single_branch_deep_offset", func(t *testing.T) {
+		q := &query_models.ResourceSearchQuery{NamePrefix: "/old/", Ids: ids}
+		prodSQL, prodVars := inspectPGSQL(namePrefixMaxRecentWindow+10, 50, q)
+		if strings.Contains(prodSQL, "recent_hits") {
+			t.Fatalf("expected single-branch query without recent_hits")
+		}
+		if got := strings.Count(prodSQL, "jsonb_array_elements_text("); got != 1 {
+			t.Fatalf("single-branch jsonb_array_elements_text count = %d, want 1", got)
+		}
+		if got := countJSONBindings(prodVars); got != 1 {
+			t.Fatalf("single-branch 5,000-ID JSON payload bound %d times, want 1", got)
+		}
+		got, err := ctx.GetResources(namePrefixMaxRecentWindow+10, 50, q)
+		if err != nil {
+			t.Fatalf("single-branch GetResources: %v", err)
+		}
+		if len(got) != 0 {
+			t.Fatalf("single-branch deep offset returned %d rows, want 0", len(got))
+		}
+	})
+
+	if strconv.IntSize >= 64 {
+		t.Run("all_overflow_ids_short_circuit_and_keep_validation", func(t *testing.T) {
+			overflowIDs := make([]uint, 600)
+			for i := range overflowIDs {
+				overflowIDs[i] = uint(math.MaxInt64) + 1 + uint(i)
+			}
+			q := &query_models.ResourceSearchQuery{NamePrefix: "/old/", Ids: overflowIDs}
+			prodSQL, _ := inspectPGSQL(0, 50, q)
+			if strings.Contains(prodSQL, "recent_hits") || strings.Contains(prodSQL, "jsonb_array_elements_text") {
+				t.Fatalf("expected all-overflow IDs to short-circuit cleanly, got SQL:\n%s", prodSQL)
+			}
+			if !strings.Contains(prodSQL, "1 = 0") {
+				t.Fatalf("expected 1 = 0 short-circuit, got SQL:\n%s", prodSQL)
+			}
+			got, err := ctx.GetResources(0, 50, q)
+			if err != nil {
+				t.Fatalf("GetResources with all-overflow IDs: %v", err)
+			}
+			if len(got) != 0 {
+				t.Fatalf("all-overflow IDs returned %d rows, want 0", len(got))
+			}
+
+			qBadDate := &query_models.ResourceSearchQuery{
+				NamePrefix:   "/old/",
+				Ids:          overflowIDs,
+				CreatedAfter: "not-a-date",
+			}
+			if _, err := ctx.GetResources(0, 50, qBadDate); !errors.Is(err, database_scopes.ErrInvalidDateFilter) {
+				t.Fatalf("all-overflow IDs + invalid date err = %v, want ErrInvalidDateFilter", err)
+			}
+		})
+	}
 }

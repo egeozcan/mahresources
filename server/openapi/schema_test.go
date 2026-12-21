@@ -534,3 +534,36 @@ func TestOpenAPI_MetaQueryPatternAllowsMultilineValues(t *testing.T) {
 		}
 	}
 }
+
+func TestGenerateQueryParams_NamePrefixDocumentsSQLiteAndPostgresUTF8(t *testing.T) {
+	g := NewSchemaGenerator()
+
+	params := g.GenerateQueryParams(reflect.TypeOf(query_models.ResourceSearchQuery{}))
+	var npParam *openapi3.Parameter
+	for _, p := range params {
+		if p != nil && p.Value != nil && p.Value.Name == "NamePrefix" {
+			npParam = p.Value
+			break
+		}
+	}
+	if npParam == nil {
+		t.Fatal("expected NamePrefix parameter on ResourceSearchQuery")
+	}
+	for _, token := range []string{"exact-case", "%", "_", "UTF-8", "SQLite", "PostgreSQL"} {
+		if !strings.Contains(npParam.Description, token) {
+			t.Errorf("NamePrefix query param description %q missing %q", npParam.Description, token)
+		}
+	}
+
+	g.GenerateSchema(reflect.TypeOf(query_models.ResourceSearchQuery{}))
+	comp := g.Schemas["ResourceSearchQuery"]
+	if comp == nil || comp.Value == nil || comp.Value.Properties["NamePrefix"] == nil || comp.Value.Properties["NamePrefix"].Value == nil {
+		t.Fatal("expected ResourceSearchQuery.NamePrefix in component schemas")
+	}
+	schemaDesc := comp.Value.Properties["NamePrefix"].Value.Description
+	for _, token := range []string{"exact-case", "%", "_", "UTF-8", "SQLite", "PostgreSQL"} {
+		if !strings.Contains(schemaDesc, token) {
+			t.Errorf("ResourceSearchQuery.NamePrefix schema description %q missing %q", schemaDesc, token)
+		}
+	}
+}

@@ -176,6 +176,11 @@ func TestResourceNamePrefixExposedInMCPToolSchemas(t *testing.T) {
 		if !containsFold(desc, "exact-case") || !strings.Contains(desc, "%") || !strings.Contains(desc, "_") {
 			t.Errorf("%s NamePrefix description = %q, want exact-case and literal %%/_ wildcard semantics", opID, desc)
 		}
+		for _, token := range []string{"UTF-8", "SQLite", "PostgreSQL"} {
+			if !strings.Contains(desc, token) {
+				t.Errorf("%s NamePrefix description = %q, missing %q", opID, desc, token)
+			}
+		}
 	}
 
 	viewOp, _ := c.Get("viewResource")
@@ -228,6 +233,11 @@ func TestViewResourceOpenAPIRedirectAndQueryContract(t *testing.T) {
 				sawNamePrefix = true
 				if !containsFold(p.Description, "exact-case") || !strings.Contains(p.Description, "%") || !strings.Contains(p.Description, "_") {
 					t.Errorf("%s: NamePrefix description = %q, want exact-case and literal %%/_ wildcard semantics", label, p.Description)
+				}
+				for _, token := range []string{"UTF-8", "SQLite", "PostgreSQL"} {
+					if !strings.Contains(p.Description, token) {
+						t.Errorf("%s: NamePrefix description = %q, missing %q", label, p.Description, token)
+					}
 				}
 			}
 		}

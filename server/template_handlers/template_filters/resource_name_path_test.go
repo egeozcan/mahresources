@@ -253,6 +253,50 @@ func TestRenderPathLinearSizeForDeepPaths(t *testing.T) {
 		}
 	}
 
+	// 10-directory path (6 hidden, below maxPathExpandChunk) advertises all 6.
+	ten := strings.Repeat("a/", 10) + "file.jpg"
+	gotTen := RenderResourceNamePathHTML(ten)
+	for _, want := range []string{
+		`aria-label="Show 6 more hidden path segments"`,
+		`>Show 6 more</button>`,
+	} {
+		if !strings.Contains(gotTen, want) {
+			t.Fatalf("10-segment collapsed HTML missing %q:\n%s", want, gotTen)
+		}
+	}
+
+	// 68-directory path (64 hidden, exact maxPathExpandChunk boundary) advertises 64 directly.
+	sixtyEight := strings.Repeat("a/", 68) + "file.jpg"
+	gotSixtyEight := RenderResourceNamePathHTML(sixtyEight)
+	for _, want := range []string{
+		`aria-label="Show 64 more hidden path segments"`,
+		`>Show 64 more</button>`,
+	} {
+		if !strings.Contains(gotSixtyEight, want) {
+			t.Fatalf("68-segment collapsed HTML missing %q:\n%s", want, gotSixtyEight)
+		}
+	}
+
+	// 104-directory path (100 hidden, exceeding maxPathExpandChunk) advertises the
+	// 64 segments revealed per activation with total hidden count in aria-label.
+	hundredFour := strings.Repeat("a/", 104) + "file.jpg"
+	gotHundredFour := RenderResourceNamePathHTML(hundredFour)
+	for _, want := range []string{
+		`data-path-start="2"`,
+		`data-path-end="102"`,
+		`aria-label="Show 64 more of 100 hidden path segments"`,
+		`>Show 64 more</button>`,
+	} {
+		if !strings.Contains(gotHundredFour, want) {
+			t.Fatalf("104-segment collapsed HTML missing %q:\n%s", want, gotHundredFour)
+		}
+	}
+
+	// Singular label for 1 remaining hidden segment.
+	if label, aria := formatExpandButtonLabels(1); label != "Show 1 more" || aria != "Show 1 more hidden path segment" {
+		t.Fatalf("formatExpandButtonLabels(1) = (%q, %q), want (%q, %q)", label, aria, "Show 1 more", "Show 1 more hidden path segment")
+	}
+
 	// 498-segment ~1,000-byte path stays strictly linear (< 8 KB instead of ~820 KB).
 	deepName := strings.Repeat("a/", 498) + "file"
 	deepPrefix := strings.Repeat("a/", 498)
@@ -261,8 +305,8 @@ func TestRenderPathLinearSizeForDeepPaths(t *testing.T) {
 	if len(detailHTML) >= 8192 {
 		t.Fatalf("RenderResourceNamePathHTML(498 segments) = %d bytes, want < 8192", len(detailHTML))
 	}
-	if !strings.Contains(detailHTML, `aria-label="Show 494 more hidden path segments"`) || !strings.Contains(detailHTML, `>Show 494 more</button>`) {
-		t.Fatalf("expected 494 hidden segments in expand button: %s", detailHTML)
+	if !strings.Contains(detailHTML, `aria-label="Show 64 more of 494 hidden path segments"`) || !strings.Contains(detailHTML, `>Show 64 more</button>`) {
+		t.Fatalf("expected 64 of 494 hidden segments in expand button: %s", detailHTML)
 	}
 
 	cardHTML := RenderResourceNamePathLinkHTML(deepName, 42)
@@ -277,8 +321,8 @@ func TestRenderPathLinearSizeForDeepPaths(t *testing.T) {
 	if len(activeHTML) >= 8192 {
 		t.Fatalf("RenderActiveNamePrefixHTML(498 segments) = %d bytes, want < 8192", len(activeHTML))
 	}
-	if !strings.Contains(activeHTML, `aria-label="Show 494 more hidden path segments"`) || !strings.Contains(activeHTML, `>Show 494 more</button>`) {
-		t.Fatalf("expected 494 hidden segments in active prefix expand button")
+	if !strings.Contains(activeHTML, `aria-label="Show 64 more of 494 hidden path segments"`) || !strings.Contains(activeHTML, `>Show 64 more</button>`) {
+		t.Fatalf("expected 64 of 494 hidden segments in active prefix expand button")
 	}
 }
 

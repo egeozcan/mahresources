@@ -157,21 +157,25 @@ func collectStructFields(t reflect.Type, out map[string]structFieldInfo, seen ma
 }
 
 // resolvesToDecodedPath reports whether gorilla/schema resolves key to a real
-// field/element path on structType. Walking every dotted segment ensures
+// field/element path on structType, and returns metadata describing the
+// terminal field or indexed element (canonical path name, element type, and
+// whether it is a scalar or boolean). Walking every dotted segment ensures
 // unknown dotted paths under scalar fields (e.g., NamePrefix.extra), invalid
 // slice indices (e.g., Tags.foo or Tags.-1), or unknown nested struct fields
 // (e.g., MetaQuery.0.NoSuchField) are treated as unknown keys rather than
 // triggering false-positive conflict errors.
-func resolvesToDecodedPath(structType reflect.Type, key string) bool {
+func resolvesToDecodedPath(structType reflect.Type, key string) (structFieldInfo, bool) {
 	if structType == nil || key == "" {
-		return false
+		return structFieldInfo{}, false
 	}
 	if !strings.Contains(key, ".") {
-		_, ok := structQueryFields(structType)[CanonicalFoldKey(key)]
-		return ok
+		info, ok := structQueryFields(structType)[CanonicalFoldKey(key)]
+		return info, ok
 	}
 	cur := structType
-	for _, seg := range strings.Split(key, ".") {
+	parts := strings.Split(key, ".")
+	canonicalParts := make([]string, 0, len(parts))
+	for _, seg := range parts {
 		for cur.Kind() == reflect.Ptr {
 			cur = cur.Elem()
 		}
@@ -179,25 +183,36 @@ func resolvesToDecodedPath(structType reflect.Type, key string) bool {
 		case reflect.Struct:
 			info, ok := structQueryFields(cur)[CanonicalFoldKey(seg)]
 			if !ok {
-				return false
+				return structFieldInfo{}, false
 			}
+			canonicalParts = append(canonicalParts, info.canonicalName)
 			cur = info.fieldType
 		case reflect.Slice, reflect.Array:
 			n, err := strconv.ParseInt(seg, 10, 0)
 			if err != nil || n < 0 {
-				return false
+				return structFieldInfo{}, false
 			}
 			if cur.Kind() == reflect.Array && n >= int64(cur.Len()) {
-				return false
+				return structFieldInfo{}, false
 			}
+			canonicalParts = append(canonicalParts, strconv.FormatInt(n, 10))
 			cur = cur.Elem()
 		case reflect.Map:
+			canonicalParts = append(canonicalParts, seg)
 			cur = cur.Elem()
 		default:
-			return false
+			return structFieldInfo{}, false
 		}
 	}
-	return true
+	for cur.Kind() == reflect.Ptr {
+		cur = cur.Elem()
+	}
+	return structFieldInfo{
+		canonicalName: strings.Join(canonicalParts, "."),
+		fieldType:     cur,
+		isScalar:      isScalarKind(cur.Kind()),
+		isBool:        cur.Kind() == reflect.Bool,
+	}, true
 }
 
 // RejectConflictingQueryParams rejects url.Values that carry conflicting
@@ -224,18 +239,20 @@ func resolvesToDecodedPath(structType reflect.Type, key string) bool {
 //     MetaQuery.0.Key=a&MetaQuery.00.Key=a) are deterministic and allowed, and
 //     repeated values under ONE spelling (e.g., Tags=1&Tags=2,
 //     SortBy=created_at desc&SortBy=id desc) work normally.
-//  2. For any non-boolean scalar field on dst's struct type (matched via
-//     CanonicalFoldKey), repeated conflicting values under the same key (e.g.,
-//     NamePrefix=/foo/&NamePrefix=/bar/) are rejected. Same-key repeated values
-//     for boolean fields (e.g., an HTML hidden value="false" paired with a
-//     checkbox value="true") are allowed.
+//  2. For any non-boolean scalar field or indexed scalar element on dst's
+//     struct type (resolved via resolvesToDecodedPath, including nested scalar
+//     fields like MetaQuery.0.Key and indexed scalar elements like Tags.0),
+//     repeated conflicting values under the same key (e.g.,
+//     NamePrefix=/foo/&NamePrefix=/bar/ or
+//     MetaQuery.0.Key=rating&MetaQuery.0.Key=status) are rejected. Same-key
+//     repeated values for boolean fields (e.g., an HTML hidden value="false"
+//     paired with a checkbox value="true") are allowed.
 func RejectConflictingQueryParams(dst any, values url.Values) error {
 	if len(values) == 0 {
 		return nil
 	}
 
 	var structType reflect.Type
-	var fields map[string]structFieldInfo
 	if dst != nil {
 		t := reflect.TypeOf(dst)
 		for t.Kind() == reflect.Ptr {
@@ -243,7 +260,6 @@ func RejectConflictingQueryParams(dst any, values url.Values) error {
 		}
 		if t.Kind() == reflect.Struct {
 			structType = t
-			fields = structQueryFields(t)
 		}
 	}
 
@@ -251,10 +267,18 @@ func RejectConflictingQueryParams(dst any, values url.Values) error {
 	// simple case-folding and gorilla/schema numeric index parsing) whose value
 	// slices differ, restricted to keys that resolve to decoded paths on dst
 	// when dst is a struct.
+	var resolved map[string]structFieldInfo
+	if structType != nil {
+		resolved = make(map[string]structFieldInfo, len(values))
+	}
 	foldedKeys := make(map[string][]string, len(values))
 	for k := range values {
-		if structType != nil && !resolvesToDecodedPath(structType, k) {
-			continue
+		if structType != nil {
+			terminal, ok := resolvesToDecodedPath(structType, k)
+			if !ok {
+				continue
+			}
+			resolved[k] = terminal
 		}
 		fold := canonicalPathKey(k)
 		foldedKeys[fold] = append(foldedKeys[fold], k)
@@ -280,8 +304,9 @@ func RejectConflictingQueryParams(dst any, values url.Values) error {
 	}
 
 	// Pass 2: Reject same-key repeated conflicting values on non-bool scalar
-	// fields of dst.
-	if len(fields) == 0 {
+	// fields (including nested scalar fields and indexed scalar slice elements
+	// like MetaQuery.0.Key or Tags.0) of dst.
+	if structType == nil {
 		return nil
 	}
 
@@ -290,14 +315,14 @@ func RejectConflictingQueryParams(dst any, values url.Values) error {
 		if len(vals) <= 1 {
 			continue
 		}
-		info, ok := fields[CanonicalFoldKey(k)]
-		if !ok || !info.isScalar || info.isBool {
+		terminal, ok := resolved[k]
+		if !ok || !terminal.isScalar || terminal.isBool {
 			continue
 		}
 		first := vals[0]
 		for _, v := range vals[1:] {
 			if v != first {
-				valueConflicts = append(valueConflicts, info.canonicalName)
+				valueConflicts = append(valueConflicts, terminal.canonicalName)
 				break
 			}
 		}

@@ -119,8 +119,9 @@ export function setupHoverCard() {
   let openTimer = null;
   let closeTimer = null;
   let aborter = null;
-  let currentTrigger = null; // the trigger the popover is (or is being) shown for
-  let currentKey = null;
+  let currentTrigger = null; // the trigger the popover is currently displayed for
+  let currentKey = null; // the "type:id" we are showing or pending to show
+  let displayedKey = null; // the "type:id" whose HTML is currently painted in the popover
 
   function ensurePopover() {
     if (popover) return popover;
@@ -176,10 +177,27 @@ export function setupHoverCard() {
     el.style.left = left + 'px';
   }
 
-  function show(trigger, html) {
+  function clearDisplayed() {
+    displayedKey = null;
+    if (currentTrigger) {
+      currentTrigger.removeAttribute('aria-describedby');
+      currentTrigger = null;
+    }
+    if (popover) {
+      popover.style.display = 'none';
+      popover.style.opacity = reducedMotion ? '1' : '0';
+      popover.innerHTML = '';
+    }
+  }
+
+  function show(trigger, key, html) {
     const el = ensurePopover();
+    if (currentTrigger && currentTrigger !== trigger) {
+      currentTrigger.removeAttribute('aria-describedby');
+    }
     el.innerHTML = html;
     el.style.display = 'block';
+    displayedKey = key;
     // Hydrate Alpine directives / custom elements in the injected fragment.
     if (window.Alpine && typeof window.Alpine.initTree === 'function') {
       try {
@@ -192,7 +210,9 @@ export function setupHoverCard() {
     // Fade in on the next frame so the transition applies.
     if (!reducedMotion) {
       requestAnimationFrame(() => {
-        el.style.opacity = '1';
+        if (displayedKey === key) {
+          el.style.opacity = '1';
+        }
       });
     }
     // A11y: associate the trigger with the tooltip while open.
@@ -202,7 +222,7 @@ export function setupHoverCard() {
 
   function fetchAndShow(trigger, key, type, id) {
     if (cache.has(key)) {
-      show(trigger, cache.get(key));
+      show(trigger, key, cache.get(key));
       return;
     }
     if (aborter) aborter();
@@ -221,7 +241,7 @@ export function setupHoverCard() {
         if ((versions.get(key) || 0) !== startVersion) return;
         cache.set(key, html);
         // Only show if this is still the intended trigger (no newer hover won).
-        if (currentKey === key) show(trigger, html);
+        if (currentKey === key) show(trigger, key, html);
       })
       .catch((err) => {
         if (err && err.name !== 'AbortError') {
@@ -235,9 +255,15 @@ export function setupHoverCard() {
     const info = parseTrigger(trigger);
     if (!info) return;
     const key = info.type + ':' + info.id;
-    // Already open for this trigger — keep it.
-    if (currentKey === key && popover && popover.style.display === 'block') {
+    // Already open for this trigger — keep it and cancel any pending switch.
+    if (displayedKey === key && popover && popover.style.display === 'block') {
+      cancelOpen();
       cancelClose();
+      if (aborter) {
+        aborter();
+        aborter = null;
+      }
+      currentKey = key;
       return;
     }
     cancelOpen();
@@ -271,15 +297,7 @@ export function setupHoverCard() {
       aborter = null;
     }
     currentKey = null;
-    if (currentTrigger) {
-      currentTrigger.removeAttribute('aria-describedby');
-      currentTrigger = null;
-    }
-    if (popover) {
-      popover.style.display = 'none';
-      popover.style.opacity = reducedMotion ? '1' : '0';
-      popover.innerHTML = '';
-    }
+    clearDisplayed();
   }
 
   function scheduleClose() {
@@ -324,11 +342,11 @@ export function setupHoverCard() {
   }
 
   function onKeyDown(e) {
-    if (e.key === 'Escape' && currentKey) close();
+    if (e.key === 'Escape' && (currentKey || displayedKey)) close();
   }
 
   function onScroll() {
-    if (currentKey) close();
+    if (currentKey || displayedKey) close();
   }
 
   function onClick(e) {
@@ -342,7 +360,13 @@ export function setupHoverCard() {
     const key = entity.type + ':' + entity.id;
     cache.delete(key);
     versions.set(key, (versions.get(key) || 0) + 1);
-    if (currentKey === key) close();
+    if (currentKey === key) {
+      close();
+    } else if (displayedKey === key) {
+      // Resource A is still painted on screen while another trigger B's hover
+      // is pending: immediately clear A's stale HTML without cancelling B.
+      clearDisplayed();
+    }
   }
 
   document.addEventListener('mouseover', onMouseOver);

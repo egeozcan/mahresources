@@ -230,7 +230,7 @@ func TestNamePrefixBodyFragmentsSuppressMRQLBar(t *testing.T) {
 	tc.CreateDummyResource(t, "/foo/bar/sample.jpg")
 
 	query := "?NamePrefix=" + url.QueryEscape("/foo/bar/")
-	for _, route := range []string{"/resources", "/resources/details", "/resources/simple"} {
+	for _, route := range []string{"/resources", "/resources/details", "/resources/simple", "/resources/timeline"} {
 		bodyResp := tc.MakeRequest(http.MethodGet, route+".body"+query, nil)
 		require.Equal(t, http.StatusOK, bodyResp.Code, "body route %s", route)
 		bodyHTML := bodyResp.Body.String()

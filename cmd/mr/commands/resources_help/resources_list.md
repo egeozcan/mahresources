@@ -19,10 +19,12 @@ size 50).
 
 `--name-prefix` restricts results to resources whose name starts with the
 given string (exact case, backed by the name prefix index). Useful for
-browsing path-like resource names such as `--name-prefix /foo/bar/`. On
-SQLite, indexed prefix-range seeks require UTF-8 encoding (UTF-16 SQLite
-databases fall back to an exact non-indexed `substr` scan; UTF-8 is
-recommended for large libraries).
+browsing path-like resource names such as `--name-prefix /foo/bar/`.
+Indexed prefix-range seeks require UTF-8 encoding on both SQLite and
+PostgreSQL (UTF-16 SQLite databases and non-UTF-8 PostgreSQL encodings
+such as `LATIN1`, `WIN1252`, or `SQL_ASCII` fall back to exact
+non-indexed substring matching; UTF-8 is recommended for large
+libraries).
 
 `--include-subgroups` widens `--owner-id` to the whole group subtree:
 resources owned by the given group or by any of its descendant

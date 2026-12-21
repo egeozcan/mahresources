@@ -522,3 +522,171 @@ func TestConflictingQueryParamsIgnoreUnknownPresentationKeysAndCanonicalizePagin
 		assert.Equal(t, http.StatusBadRequest, rrTagsConflict.Code, rrTagsConflict.Body.String())
 	})
 }
+
+func TestHTMLTagBadgeWithQueryMergesCaseVariantTagsAndMarksActive(t *testing.T) {
+	tc := SetupTestEnv(t)
+
+	tag1 := &models.Tag{Name: "badge-case-tag-one"}
+	tag2 := &models.Tag{Name: "badge-case-tag-two"}
+	require.NoError(t, tc.DB.Create(tag1).Error)
+	require.NoError(t, tc.DB.Create(tag2).Error)
+
+	res := &models.Resource{
+		Name:        "/badgecase/item.jpg",
+		Location:    "2026/badgecase-item.jpg",
+		ContentType: "image/jpeg",
+		FileSize:    10,
+	}
+	require.NoError(t, tc.DB.Create(res).Error)
+	require.NoError(t, tc.DB.Model(res).Association("Tags").Append(tag1, tag2))
+
+	// Request with uppercase Tags=<tag1.ID> and uppercase Page=1.
+	req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/resources?NamePrefix=/&Tags=%d&Page=1", tag1.ID), nil)
+	req.Header.Set("Accept", "text/html")
+	rr := httptest.NewRecorder()
+	tc.Router.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusOK, rr.Code)
+
+	body := rr.Body.String()
+
+	// Find both card badge anchors by their tag text.
+	badgeRe := regexp.MustCompile(`<a class="([^"]*card-badge[^"]*)" href='([^']+)'>\s*([^<\s]+)\s*</a>`)
+	matches := badgeRe.FindAllStringSubmatch(body, -1)
+
+	type badgeInfo struct {
+		class string
+		href  string
+	}
+	badges := make(map[string]badgeInfo)
+	for _, m := range matches {
+		badges[m[3]] = badgeInfo{
+			class: m[1],
+			href:  html.UnescapeString(m[2]),
+		}
+	}
+
+	b1, ok := badges[tag1.Name]
+	require.True(t, ok, "expected card badge for %s in HTML", tag1.Name)
+	b2, ok := badges[tag2.Name]
+	require.True(t, ok, "expected card badge for %s in HTML", tag2.Name)
+
+	// 1. Tag 1 must be marked active and its toggle link must remove Tags cleanly and return 200.
+	assert.Contains(t, b1.class, "card-badge--tag-active", "tag 1 should be marked active despite uppercase ?Tags=")
+	parsed1, err := url.Parse(b1.href)
+	require.NoError(t, err)
+	q1 := parsed1.Query()
+	for k := range q1 {
+		assert.False(t, strings.EqualFold(k, "tags"), "tag 1 toggle-off link must remove Tags/tags: %s", b1.href)
+		assert.False(t, strings.EqualFold(k, "page"), "tag 1 toggle-off link must strip Page/page: %s", b1.href)
+	}
+	assert.Equal(t, "/", q1.Get("NamePrefix"), "b1.href=%s", b1.href)
+
+	req1 := httptest.NewRequest(http.MethodGet, b1.href, nil)
+	req1.Header.Set("Accept", "text/html")
+	rr1 := httptest.NewRecorder()
+	tc.Router.ServeHTTP(rr1, req1)
+	assert.Equal(t, http.StatusOK, rr1.Code, "following tag 1 toggle-off link %s must return 200", b1.href)
+
+	// 2. Tag 2 must NOT be marked active, its rendered href must merge existing Tags=<tag1>
+	//    and new <tag2> under ONE canonical `tags` key (no Tags=1&tags=2), and following it
+	//    must return HTTP 200.
+	assert.NotContains(t, b2.class, "card-badge--tag-active", "tag 2 should not be marked active")
+	parsed2, err := url.Parse(b2.href)
+	require.NoError(t, err)
+	q2 := parsed2.Query()
+	var tagKeyCount int
+	for k := range q2 {
+		if strings.EqualFold(k, "tags") {
+			assert.Equal(t, "tags", k, "tag 2 link must not retain non-canonical Tags key: %s", b2.href)
+			tagKeyCount++
+		}
+		assert.False(t, strings.EqualFold(k, "page"), "tag 2 link must strip Page/page: %s", b2.href)
+	}
+	assert.Equal(t, 1, tagKeyCount, "tag 2 link must emit tags under one spelling only: %s", b2.href)
+	assert.Equal(t, []string{fmt.Sprintf("%d", tag1.ID), fmt.Sprintf("%d", tag2.ID)}, q2["tags"], "b2.href=%s", b2.href)
+	assert.Equal(t, "/", q2.Get("NamePrefix"), "b2.href=%s", b2.href)
+
+	req2 := httptest.NewRequest(http.MethodGet, b2.href, nil)
+	req2.Header.Set("Accept", "text/html")
+	rr2 := httptest.NewRecorder()
+	tc.Router.ServeHTTP(rr2, req2)
+	assert.Equal(t, http.StatusOK, rr2.Code, "following tag 2 link %s must return 200", b2.href)
+}
+
+func TestSameSpellingNestedScalarConflictsRejectedAcrossSurfaces(t *testing.T) {
+	tc := SetupTestEnv(t)
+
+	res := &models.Resource{
+		Name:        "/samenested/item.jpg",
+		Location:    "2026/samenested-item.jpg",
+		ContentType: "image/jpeg",
+		FileSize:    10,
+		Meta:        []byte(`{"rating": 5}`),
+	}
+	require.NoError(t, tc.DB.Create(res).Error)
+
+	tagWrite := &models.Tag{Name: "same-nested-write-tag"}
+	require.NoError(t, tc.DB.Create(tagWrite).Error)
+
+	conflictQuery := "NamePrefix=/samenested/&MetaQuery.0.Key=rating&MetaQuery.0.Key=status"
+	identicalQuery := "NamePrefix=/samenested/&MetaQuery.0.Key=rating&MetaQuery.0.Key=rating"
+
+	t.Run("API resource list", func(t *testing.T) {
+		rrConflict := tc.MakeRequest(http.MethodGet, "/v1/resources?"+conflictQuery, nil)
+		assert.Equal(t, http.StatusBadRequest, rrConflict.Code, rrConflict.Body.String())
+
+		rrOK := tc.MakeRequest(http.MethodGet, "/v1/resources?"+identicalQuery, nil)
+		assert.Equal(t, http.StatusOK, rrOK.Code, rrOK.Body.String())
+
+		rrTagsConflict := tc.MakeRequest(http.MethodGet, "/v1/resources?Tags.0=1&Tags.0=2", nil)
+		assert.Equal(t, http.StatusBadRequest, rrTagsConflict.Code, rrTagsConflict.Body.String())
+
+		rrTagsOK := tc.MakeRequest(http.MethodGet, "/v1/resources?Tags.0=1&Tags.0=1", nil)
+		assert.Equal(t, http.StatusOK, rrTagsOK.Code, rrTagsOK.Body.String())
+	})
+
+	t.Run("API resource view", func(t *testing.T) {
+		rrConflict := tc.MakeRequest(http.MethodGet, "/v1/resource/view?"+conflictQuery, nil)
+		assert.Equal(t, http.StatusBadRequest, rrConflict.Code, rrConflict.Body.String())
+
+		rrOK := tc.MakeRequest(http.MethodGet, "/v1/resource/view?"+identicalQuery, nil)
+		assert.NotEqual(t, http.StatusBadRequest, rrOK.Code, rrOK.Body.String())
+	})
+
+	t.Run("HTML resource list", func(t *testing.T) {
+		reqConflict := httptest.NewRequest(http.MethodGet, "/resources?"+conflictQuery, nil)
+		reqConflict.Header.Set("Accept", "text/html")
+		rrConflict := httptest.NewRecorder()
+		tc.Router.ServeHTTP(rrConflict, reqConflict)
+		assert.Equal(t, http.StatusBadRequest, rrConflict.Code)
+
+		reqOK := httptest.NewRequest(http.MethodGet, "/resources?"+identicalQuery, nil)
+		reqOK.Header.Set("Accept", "text/html")
+		rrOK := httptest.NewRecorder()
+		tc.Router.ServeHTTP(rrOK, reqOK)
+		assert.Equal(t, http.StatusOK, rrOK.Code)
+	})
+
+	t.Run("entity picker", func(t *testing.T) {
+		rrConflict := tc.MakeRequest(http.MethodGet, "/v1/entity-picker?entity=resource&filter="+url.QueryEscape(conflictQuery), nil)
+		assert.Equal(t, http.StatusBadRequest, rrConflict.Code, rrConflict.Body.String())
+
+		rrOK := tc.MakeRequest(http.MethodGet, "/v1/entity-picker?entity=resource&filter="+url.QueryEscape(identicalQuery), nil)
+		assert.Equal(t, http.StatusOK, rrOK.Code, rrOK.Body.String())
+	})
+
+	t.Run("massEdit resources refuses conflicting nested scalar and mutates nothing", func(t *testing.T) {
+		rrME := tc.MakeRequest(http.MethodPost, "/v1/resources/massEdit", map[string]any{
+			"Target":        "filter",
+			"Filter":        conflictQuery,
+			"ExpectedCount": 1,
+			"TagsOp":        "add",
+			"TagIds":        []uint{tagWrite.ID},
+		})
+		assert.Equal(t, http.StatusBadRequest, rrME.Code, rrME.Body.String())
+
+		var tagRows int64
+		require.NoError(t, tc.DB.Raw("SELECT COUNT(*) FROM resource_tags WHERE tag_id = ?", tagWrite.ID).Scan(&tagRows).Error)
+		assert.Equal(t, int64(0), tagRows)
+	})
+}

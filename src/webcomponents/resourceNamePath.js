@@ -296,6 +296,7 @@ function createSegmentLink(basePath, baseQuery, text, prefix) {
 
 function createExpandButton({ rawPath, basePath, baseQuery, start, end }) {
     const hiddenCount = end - start;
+    const revealCount = Math.min(hiddenCount, MAX_EXPAND_CHUNK);
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'resource-name-path-expand';
@@ -307,13 +308,16 @@ function createExpandButton({ rawPath, basePath, baseQuery, start, end }) {
     btn.dataset.pathStart = String(start);
     btn.dataset.pathEnd = String(end);
     btn.setAttribute('aria-expanded', 'false');
-    btn.setAttribute(
-        'aria-label',
-        hiddenCount === 1
-            ? 'Show 1 more hidden path segment'
-            : `Show ${hiddenCount} more hidden path segments`,
-    );
-    btn.textContent = `Show ${hiddenCount} more`;
+    let ariaLabel;
+    if (hiddenCount > revealCount) {
+        ariaLabel = `Show ${revealCount} more of ${hiddenCount} hidden path segments`;
+    } else if (revealCount === 1) {
+        ariaLabel = 'Show 1 more hidden path segment';
+    } else {
+        ariaLabel = `Show ${revealCount} more hidden path segments`;
+    }
+    btn.setAttribute('aria-label', ariaLabel);
+    btn.textContent = `Show ${revealCount} more`;
     return btn;
 }
 

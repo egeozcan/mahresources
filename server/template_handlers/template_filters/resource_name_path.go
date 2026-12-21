@@ -18,6 +18,8 @@ const (
 	headVisiblePathSegments = 2
 	tailVisiblePathSegments = 2
 	maxAriaPrefixRunes      = 160
+	// Must match MAX_EXPAND_CHUNK in src/webcomponents/resourceNamePath.js.
+	maxPathExpandChunk = 64
 )
 
 // ResourcePathToken is one contiguous slice of a path-like resource name.
@@ -435,6 +437,21 @@ type pathRenderOptions struct {
 	rawInput     string
 }
 
+func formatExpandButtonLabels(hiddenCount int) (label string, ariaLabel string) {
+	revealCount := hiddenCount
+	if revealCount > maxPathExpandChunk {
+		revealCount = maxPathExpandChunk
+	}
+	label = fmt.Sprintf("Show %d more", revealCount)
+	if hiddenCount > revealCount {
+		return label, fmt.Sprintf("Show %d more of %d hidden path segments", revealCount, hiddenCount)
+	}
+	if revealCount == 1 {
+		return label, "Show 1 more hidden path segment"
+	}
+	return label, fmt.Sprintf("Show %d more hidden path segments", revealCount)
+}
+
 func renderPathTokens(b *strings.Builder, tokens []ResourcePathToken, opts pathRenderOptions) {
 	basePath := canonicalResourceListPath(opts.basePath)
 	cleanedQuery := cleanNamePrefixQuery(opts.baseQuery)
@@ -465,8 +482,7 @@ func renderPathTokens(b *strings.Builder, tokens []ResourcePathToken, opts pathR
 	for i := 0; i < len(tokens); i++ {
 		if collapse && i == hideStartTok {
 			hiddenCount := hideEndClick - hideStartClick
-			btnLabel := fmt.Sprintf("Show %d more", hiddenCount)
-			btnAria := fmt.Sprintf("Show %d more hidden path segments", hiddenCount)
+			btnLabel, btnAria := formatExpandButtonLabels(hiddenCount)
 			fmt.Fprintf(b, `<button type="button" class="resource-name-path-expand" data-path-expand="%s" data-path-base="%s"`,
 				html.EscapeString(opts.rawInput),
 				html.EscapeString(basePath),

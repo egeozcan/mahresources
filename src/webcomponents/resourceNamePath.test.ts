@@ -115,25 +115,75 @@ describe('renderResourceNamePath, aria labels, and collapse expansion', () => {
     expect(cLink.getAttribute('href')).toBe('/resources/details?Name=x&NamePrefix=%2Fa%2Fb%2Fc%2F&OwnerId=7&Tags=1&pageSize=25');
   });
 
-  it('expands huge paths in bounded chunks without freezing', () => {
+  it('advertises exact reveal count for moderate paths (10 directories -> Show 6 more)', () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
-    const huge = 'a/'.repeat(100) + 'file.jpg';
+    const ten = 'a/'.repeat(10) + 'file.jpg';
+    renderResourceNamePath(host, ten);
+
+    const btn = host.querySelector<HTMLButtonElement>('button.resource-name-path-expand')!;
+    expect(btn).not.toBeNull();
+    expect(btn.textContent).toBe('Show 6 more');
+    expect(btn.getAttribute('aria-label')).toBe('Show 6 more hidden path segments');
+    expect(btn.getAttribute('aria-label')!.startsWith(btn.textContent!)).toBe(true);
+    btn.click();
+
+    expect(host.querySelector('button.resource-name-path-expand')).toBeNull();
+    expect(host.textContent).toBe(ten);
+  });
+
+  it('expands deep paths (104 directories) in bounded chunks and advertises per-click reveal count', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    // 104 clickable segments: 2 head + 100 hidden + 2 tail.
+    const huge = 'a/'.repeat(104) + 'file.jpg';
     renderResourceNamePath(host, huge);
 
     const firstBtn = host.querySelector<HTMLButtonElement>('button.resource-name-path-expand')!;
-    expect(firstBtn.textContent).toBe('Show 96 more');
-    expect(firstBtn.getAttribute('aria-label')).toBe('Show 96 more hidden path segments');
+    expect(firstBtn.textContent).toBe('Show 64 more');
+    expect(firstBtn.getAttribute('aria-label')).toBe('Show 64 more of 100 hidden path segments');
+    expect(firstBtn.getAttribute('aria-label')!.startsWith(firstBtn.textContent!)).toBe(true);
     firstBtn.click();
 
+    // First click reveals 64 segments, leaving 36 hidden.
+    expect(host.querySelectorAll('a')).toHaveLength(2 + 64 + 2);
     const remainingBtn = host.querySelector<HTMLButtonElement>('button.resource-name-path-expand')!;
     expect(remainingBtn).not.toBeNull();
-    expect(remainingBtn.textContent).toBe('Show 32 more');
-    expect(remainingBtn.getAttribute('aria-label')).toBe('Show 32 more hidden path segments');
+    expect(remainingBtn.textContent).toBe('Show 36 more');
+    expect(remainingBtn.getAttribute('aria-label')).toBe('Show 36 more hidden path segments');
+    expect(remainingBtn.getAttribute('aria-label')!.startsWith(remainingBtn.textContent!)).toBe(true);
     remainingBtn.click();
 
     expect(host.querySelector('button.resource-name-path-expand')).toBeNull();
+    expect(host.querySelectorAll('a')).toHaveLength(104);
     expect(host.textContent).toBe(huge);
+  });
+
+  it('caps continuation buttons at MAX_EXPAND_CHUNK when >64 segments still remain', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    // 138 clickable segments: 2 head + 134 hidden + 2 tail -> 64, then 64 of 70, then 6.
+    const deep = 'a/'.repeat(138) + 'file.jpg';
+    renderResourceNamePath(host, deep);
+
+    const btn1 = host.querySelector<HTMLButtonElement>('button.resource-name-path-expand')!;
+    expect(btn1.textContent).toBe('Show 64 more');
+    expect(btn1.getAttribute('aria-label')).toBe('Show 64 more of 134 hidden path segments');
+    btn1.click();
+
+    const btn2 = host.querySelector<HTMLButtonElement>('button.resource-name-path-expand')!;
+    expect(btn2.textContent).toBe('Show 64 more');
+    expect(btn2.getAttribute('aria-label')).toBe('Show 64 more of 70 hidden path segments');
+    expect(btn2.getAttribute('aria-label')!.startsWith(btn2.textContent!)).toBe(true);
+    btn2.click();
+
+    const btn3 = host.querySelector<HTMLButtonElement>('button.resource-name-path-expand')!;
+    expect(btn3.textContent).toBe('Show 6 more');
+    expect(btn3.getAttribute('aria-label')).toBe('Show 6 more hidden path segments');
+    btn3.click();
+
+    expect(host.querySelector('button.resource-name-path-expand')).toBeNull();
+    expect(host.textContent).toBe(deep);
   });
 
   it('uses singular aria-label when chunked expansion leaves exactly 1 hidden segment', () => {
@@ -144,13 +194,16 @@ describe('renderResourceNamePath, aria labels, and collapse expansion', () => {
     renderResourceNamePath(host, path69);
 
     const firstBtn = host.querySelector<HTMLButtonElement>('button.resource-name-path-expand')!;
-    expect(firstBtn.textContent).toBe('Show 65 more');
+    expect(firstBtn.textContent).toBe('Show 64 more');
+    expect(firstBtn.getAttribute('aria-label')).toBe('Show 64 more of 65 hidden path segments');
+    expect(firstBtn.getAttribute('aria-label')!.startsWith(firstBtn.textContent!)).toBe(true);
     firstBtn.click();
 
     const lastBtn = host.querySelector<HTMLButtonElement>('button.resource-name-path-expand')!;
     expect(lastBtn).not.toBeNull();
     expect(lastBtn.textContent).toBe('Show 1 more');
     expect(lastBtn.getAttribute('aria-label')).toBe('Show 1 more hidden path segment');
+    expect(lastBtn.getAttribute('aria-label')!.startsWith(lastBtn.textContent!)).toBe(true);
     lastBtn.click();
 
     expect(host.querySelector('button.resource-name-path-expand')).toBeNull();
