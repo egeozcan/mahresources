@@ -15231,6 +15231,18 @@ paths:
                   schema:
                     type: string
                 - in: query
+                  name: TimelineBucket
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucketStart
+                  schema:
+                    type: string
+                - in: query
+                  name: TimelineBucketEnd
+                  schema:
+                    type: string
+                - in: query
                   name: id
                   schema:
                     type: integer
