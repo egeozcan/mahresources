@@ -327,6 +327,9 @@ var StaticTemplateCtx = func(request *http.Request) pongo2.Context {
 		// URL, and every list template extends this context.
 		"hasActiveFilter": hasActiveFilter(request),
 		"clearFiltersUrl": clearFiltersURL(request),
+		// #242: the timeline bar a list was drilled down from, for
+		// partials/timelineBucketNotice.tpl.
+		"timelineBucket": timelineBucketNotice(request),
 		// WS10 findings 116/121: which nav entry the current URL belongs to. See
 		// activeNavURL — a detail page has to keep its section lit, so this is a
 		// section match and not `path`.

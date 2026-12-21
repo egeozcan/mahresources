@@ -147,7 +147,7 @@ func (ctx *MahresourcesContext) GetResourceTimelineCounts(
 		var createdCount int64
 		created := ctx.db.Scopes(database_scopes.ResourceQueryWithIDFilter(query, true, ctx.db, vis, preparedIDs)).
 			Model(&models.Resource{}).
-			Scopes(database_scopes.InstantRange("resources.created_at", b.Start, b.End))
+			Scopes(database_scopes.TimelineBucket("resources.", database_scopes.TimelineCreated, b.Start, b.End))
 		if mrqlFilter != nil {
 			created, err = ctx.applyPreparedMRQLFilter(created, mrqlFilter)
 			if err != nil {
@@ -162,8 +162,7 @@ func (ctx *MahresourcesContext) GetResourceTimelineCounts(
 		var updatedCount int64
 		updated := ctx.db.Scopes(database_scopes.ResourceQueryWithIDFilter(query, true, ctx.db, vis, preparedIDs)).
 			Model(&models.Resource{}).
-			Scopes(database_scopes.InstantRange("resources.updated_at", b.Start, b.End)).
-			Scopes(database_scopes.InstantAfter("resources.updated_at", "resources.created_at"))
+			Scopes(database_scopes.TimelineBucket("resources.", database_scopes.TimelineUpdated, b.Start, b.End))
 		if mrqlFilter != nil {
 			updated, err = ctx.applyPreparedMRQLFilter(updated, mrqlFilter)
 			if err != nil {
@@ -195,7 +194,7 @@ func (ctx *MahresourcesContext) GetNoteTimelineCounts(
 		var createdCount int64
 		created := ctx.db.Scopes(database_scopes.NoteQuery(query, true, ctx.db, ctx.listVisibility())).
 			Model(&models.Note{}).
-			Scopes(database_scopes.InstantRange("notes.created_at", b.Start, b.End))
+			Scopes(database_scopes.TimelineBucket("notes.", database_scopes.TimelineCreated, b.Start, b.End))
 		if mrqlFilter != nil {
 			created, err = ctx.applyPreparedMRQLFilter(created, mrqlFilter)
 			if err != nil {
@@ -210,8 +209,7 @@ func (ctx *MahresourcesContext) GetNoteTimelineCounts(
 		var updatedCount int64
 		updated := ctx.db.Scopes(database_scopes.NoteQuery(query, true, ctx.db, ctx.listVisibility())).
 			Model(&models.Note{}).
-			Scopes(database_scopes.InstantRange("notes.updated_at", b.Start, b.End)).
-			Scopes(database_scopes.InstantAfter("notes.updated_at", "notes.created_at"))
+			Scopes(database_scopes.TimelineBucket("notes.", database_scopes.TimelineUpdated, b.Start, b.End))
 		if mrqlFilter != nil {
 			updated, err = ctx.applyPreparedMRQLFilter(updated, mrqlFilter)
 			if err != nil {
@@ -243,7 +241,7 @@ func (ctx *MahresourcesContext) GetGroupTimelineCounts(
 		var createdCount int64
 		created := ctx.db.Scopes(database_scopes.GroupQuery(query, true, ctx.db, ctx.listVisibility())).
 			Model(&models.Group{}).
-			Scopes(database_scopes.InstantRange("groups.created_at", b.Start, b.End))
+			Scopes(database_scopes.TimelineBucket("groups.", database_scopes.TimelineCreated, b.Start, b.End))
 		if mrqlFilter != nil {
 			created, err = ctx.applyPreparedMRQLFilter(created, mrqlFilter)
 			if err != nil {
@@ -258,8 +256,7 @@ func (ctx *MahresourcesContext) GetGroupTimelineCounts(
 		var updatedCount int64
 		updated := ctx.db.Scopes(database_scopes.GroupQuery(query, true, ctx.db, ctx.listVisibility())).
 			Model(&models.Group{}).
-			Scopes(database_scopes.InstantRange("groups.updated_at", b.Start, b.End)).
-			Scopes(database_scopes.InstantAfter("groups.updated_at", "groups.created_at"))
+			Scopes(database_scopes.TimelineBucket("groups.", database_scopes.TimelineUpdated, b.Start, b.End))
 		if mrqlFilter != nil {
 			updated, err = ctx.applyPreparedMRQLFilter(updated, mrqlFilter)
 			if err != nil {
@@ -286,7 +283,7 @@ func (ctx *MahresourcesContext) GetTagTimelineCounts(
 		var createdCount int64
 		err := ctx.db.Scopes(database_scopes.TagQuery(query, true, ctx.listVisibility())).
 			Model(&models.Tag{}).
-			Scopes(database_scopes.InstantRange("created_at", b.Start, b.End)).
+			Scopes(database_scopes.TimelineBucket("", database_scopes.TimelineCreated, b.Start, b.End)).
 			Count(&createdCount).Error
 		if err != nil {
 			return nil, fmt.Errorf("counting created tags for bucket %q: %w", b.Label, err)
@@ -296,8 +293,7 @@ func (ctx *MahresourcesContext) GetTagTimelineCounts(
 		var updatedCount int64
 		err = ctx.db.Scopes(database_scopes.TagQuery(query, true, ctx.listVisibility())).
 			Model(&models.Tag{}).
-			Scopes(database_scopes.InstantRange("updated_at", b.Start, b.End)).
-			Scopes(database_scopes.InstantAfter("updated_at", "created_at")).
+			Scopes(database_scopes.TimelineBucket("", database_scopes.TimelineUpdated, b.Start, b.End)).
 			Count(&updatedCount).Error
 		if err != nil {
 			return nil, fmt.Errorf("counting updated tags for bucket %q: %w", b.Label, err)
@@ -319,7 +315,7 @@ func (ctx *MahresourcesContext) GetCategoryTimelineCounts(
 		var createdCount int64
 		err := ctx.db.Scopes(database_scopes.CategoryQuery(query, true)).
 			Model(&models.Category{}).
-			Scopes(database_scopes.InstantRange("created_at", b.Start, b.End)).
+			Scopes(database_scopes.TimelineBucket("", database_scopes.TimelineCreated, b.Start, b.End)).
 			Count(&createdCount).Error
 		if err != nil {
 			return nil, fmt.Errorf("counting created categories for bucket %q: %w", b.Label, err)
@@ -329,8 +325,7 @@ func (ctx *MahresourcesContext) GetCategoryTimelineCounts(
 		var updatedCount int64
 		err = ctx.db.Scopes(database_scopes.CategoryQuery(query, true)).
 			Model(&models.Category{}).
-			Scopes(database_scopes.InstantRange("updated_at", b.Start, b.End)).
-			Scopes(database_scopes.InstantAfter("updated_at", "created_at")).
+			Scopes(database_scopes.TimelineBucket("", database_scopes.TimelineUpdated, b.Start, b.End)).
 			Count(&updatedCount).Error
 		if err != nil {
 			return nil, fmt.Errorf("counting updated categories for bucket %q: %w", b.Label, err)
@@ -352,7 +347,7 @@ func (ctx *MahresourcesContext) GetQueryTimelineCounts(
 		var createdCount int64
 		err := ctx.db.Scopes(database_scopes.QueryQuery(query, true)).
 			Model(&models.Query{}).
-			Scopes(database_scopes.InstantRange("created_at", b.Start, b.End)).
+			Scopes(database_scopes.TimelineBucket("", database_scopes.TimelineCreated, b.Start, b.End)).
 			Count(&createdCount).Error
 		if err != nil {
 			return nil, fmt.Errorf("counting created queries for bucket %q: %w", b.Label, err)
@@ -362,8 +357,7 @@ func (ctx *MahresourcesContext) GetQueryTimelineCounts(
 		var updatedCount int64
 		err = ctx.db.Scopes(database_scopes.QueryQuery(query, true)).
 			Model(&models.Query{}).
-			Scopes(database_scopes.InstantRange("updated_at", b.Start, b.End)).
-			Scopes(database_scopes.InstantAfter("updated_at", "created_at")).
+			Scopes(database_scopes.TimelineBucket("", database_scopes.TimelineUpdated, b.Start, b.End)).
 			Count(&updatedCount).Error
 		if err != nil {
 			return nil, fmt.Errorf("counting updated queries for bucket %q: %w", b.Label, err)

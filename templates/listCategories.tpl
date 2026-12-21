@@ -5,6 +5,7 @@
 {% endblock %}
 
 {% block body %}
+    {% include "/partials/timelineBucketNotice.tpl" %}
     <div class="list-container">
         {% for category in categories %}
             <article class="card category-card">

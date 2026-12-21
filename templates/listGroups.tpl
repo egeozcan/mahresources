@@ -8,6 +8,7 @@
 {% endblock %}
 
 {% block body %}
+    {% include "/partials/timelineBucketNotice.tpl" %}
     {% include "/partials/customListHeader.tpl" %}
     {% include "/partials/mrqlBar.tpl" with entity="group" %}
     {% plugin_slot "group_list_before" %}

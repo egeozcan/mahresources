@@ -761,6 +761,64 @@ func sqliteInstantOrderKey(column string) string {
 // milliseconds it resolves.
 const sqliteJulianFormat = "2006-01-02 15:04:05.000"
 
+// The two kinds of timeline bar: rows created in a bucket, and rows edited in it.
+const (
+	TimelineCreated = "created"
+	TimelineUpdated = "updated"
+)
+
+// TimelineBucket is a scope keeping the rows one timeline bar counts: those
+// whose prefix+created_at (TimelineCreated) or prefix+updated_at
+// (TimelineUpdated) instant is in [start, end), and for an updated bar only the
+// rows edited after they were created. The chart's counts and the list a bar
+// drills down to both go through it, so the two cannot disagree (#242).
+func TimelineBucket(prefix, mode string, start, end time.Time) func(db *gorm.DB) *gorm.DB {
+	return func(db *gorm.DB) *gorm.DB {
+		if mode == TimelineUpdated {
+			db = InstantRange(prefix+"updated_at", start, end)(db)
+			return InstantAfter(prefix+"updated_at", prefix+"created_at")(db)
+		}
+		return InstantRange(prefix+"created_at", start, end)(db)
+	}
+}
+
+// ApplyTimelineBucket applies the TimelineBucket, TimelineBucketStart and
+// TimelineBucketEnd filters, the bar a timeline drill-down names. A bucket is
+// all three or none of them: a partial or malformed one is refused rather than
+// ignored, since ignoring it would list every row under the bar's heading.
+func ApplyTimelineBucket(db *gorm.DB, prefix, mode, start, end string) *gorm.DB {
+	if mode == "" && start == "" && end == "" {
+		return db
+	}
+	if mode != TimelineCreated && mode != TimelineUpdated {
+		_ = db.AddError(fmt.Errorf("%w: TimelineBucket=%q must be %q or %q", ErrInvalidDateFilter, mode, TimelineCreated, TimelineUpdated))
+		return db
+	}
+	from, ok := parseTimelineBucketBound(start)
+	if !ok {
+		_ = db.AddError(fmt.Errorf("%w: TimelineBucketStart=%q is not a valid date (expected YYYY-MM-DD or RFC 3339)", ErrInvalidDateFilter, start))
+		return db
+	}
+	to, ok := parseTimelineBucketBound(end)
+	if !ok {
+		_ = db.AddError(fmt.Errorf("%w: TimelineBucketEnd=%q is not a valid date (expected YYYY-MM-DD or RFC 3339)", ErrInvalidDateFilter, end))
+		return db
+	}
+	return TimelineBucket(prefix, mode, from, to)(db)
+}
+
+// parseTimelineBucketBound reads one end of a bucket. A bare date is its UTC
+// midnight, as bucket boundaries are. A year outside the ones both engines can
+// store is refused: Postgres rejects year zero with SQLSTATE 22008, and no
+// bucket the server generates names one.
+func parseTimelineBucketBound(s string) (time.Time, bool) {
+	at, _, ok := parseDateBound(s)
+	if !ok || outOfStorableRange(s) != within {
+		return time.Time{}, false
+	}
+	return at.UTC(), true
+}
+
 // ApplyDateRange adds created_at filters for the given column prefix if provided.
 // The prefix should be empty string for simple table queries, or "tablename." for joined queries.
 func ApplyDateRange(db *gorm.DB, prefix, before, after string) *gorm.DB {

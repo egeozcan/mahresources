@@ -5,6 +5,7 @@
 {% endblock %}
 
 {% block body %}
+    {% include "/partials/timelineBucketNotice.tpl" %}
     {% include "/partials/savedSQLWarning.tpl" %}
     <div class="flex flex-col gap-4 items-container">
         {% for entity in queries %}

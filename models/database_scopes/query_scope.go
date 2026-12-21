@@ -22,6 +22,7 @@ func QueryQuery(query *query_models.QueryQuery, ignoreSort bool) func(db *gorm.D
 
 		dbQuery = ApplyDateRange(dbQuery, "", query.CreatedBefore, query.CreatedAfter)
 		dbQuery = ApplyUpdatedDateRange(dbQuery, "", query.UpdatedBefore, query.UpdatedAfter)
+		dbQuery = ApplyTimelineBucket(dbQuery, "", query.TimelineBucket, query.TimelineBucketStart, query.TimelineBucketEnd)
 
 		if !ignoreSort {
 			dbQuery = ApplySortColumns(dbQuery, query.SortBy, "", "created_at desc")

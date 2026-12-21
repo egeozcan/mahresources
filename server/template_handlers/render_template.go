@@ -80,6 +80,7 @@ func RenderTemplate(templateName string, templateContextGenerator func(request *
 				"title":               true,
 				"assetVersion":        true,
 				"queryValues":         true,
+				"timelineBucket":      true, // the drill-down notice; the bucket is in the request
 				"savedSearchView":     true,
 				"url":                 true,
 				"hasPluginManager":    true,

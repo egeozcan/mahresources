@@ -6,6 +6,7 @@
 {% endblock %}
 
 {% block body %}
+    {% include "/partials/timelineBucketNotice.tpl" %}
     <div class="list-container">
         {% for tag in tags %}
             <article class="card tag-card card--selectable" x-data="selectableItem({ itemId: {{ tag.ID }} })">
