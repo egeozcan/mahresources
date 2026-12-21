@@ -48,13 +48,13 @@
         <div class="sidebar-group">
             {% include "/partials/sideTitle.tpl" with title="Filter" %}
             {% include "/partials/form/textInput.tpl" with name='Name' label='Name' value=queryValues.Name.0 %}
-            {% include "/partials/form/checkboxInput.tpl" with name='SearchParentsForName' label='Search Parents For Name' value=queryValues.SearchParentsForName.0 id=getNextId("SearchParentsForName") %}
-            {% include "/partials/form/checkboxInput.tpl" with name='SearchChildrenForName' label='Search Children For Name' value=queryValues.SearchChildrenForName.0 id=getNextId("SearchChildrenForName") %}
+            {% include "/partials/form/checkboxInput.tpl" with name='SearchParentsForName' label='Search Parents For Name' value=parsedQuery.SearchParentsForName id=getNextId("SearchParentsForName") %}
+            {% include "/partials/form/checkboxInput.tpl" with name='SearchChildrenForName' label='Search Children For Name' value=parsedQuery.SearchChildrenForName id=getNextId("SearchChildrenForName") %}
             {% include "/partials/form/textInput.tpl" with name='Description' label='Description' value=queryValues.Description.0 %}
             {% include "/partials/form/textInput.tpl" with name='URL' label='URL' value=queryValues.URL.0 %}
             {% include "/partials/form/autocompleter.tpl" with profile='multi' entity='tag' usage='group' elName='tags' title='Tags' selectedItems=tags id=getNextId("autocompleter") %}
-            {% include "/partials/form/checkboxInput.tpl" with name='SearchParentsForTags' label='Search Parents For Tags' value=queryValues.SearchParentsForTags.0 id=getNextId("SearchParentsForTags") %}
-            {% include "/partials/form/checkboxInput.tpl" with name='SearchChildrenForTags' label='Search Children For Tags' value=queryValues.SearchChildrenForTags.0 id=getNextId("SearchChildrenForTags") %}
+            {% include "/partials/form/checkboxInput.tpl" with name='SearchParentsForTags' label='Search Parents For Tags' value=parsedQuery.SearchParentsForTags id=getNextId("SearchParentsForTags") %}
+            {% include "/partials/form/checkboxInput.tpl" with name='SearchChildrenForTags' label='Search Children For Tags' value=parsedQuery.SearchChildrenForTags id=getNextId("SearchChildrenForTags") %}
             {% include "/partials/form/autocompleter.tpl" with profile='multi' entity='category' elName='categories' title='Categories' selectedItems=categories id=getNextId("autocompleter") %}
             {% include "/partials/form/schemaSearchFields.tpl" with elName='categories' existingMetaQuery=parsedQuery.MetaQuery initialCategories=categories id=getNextId("schemaSearch") %}
             {% include "/partials/form/autocompleter.tpl" with profile='multi' entity='note' elName='notes' title='Notes' selectedItems=notes id=getNextId("autocompleter") %}

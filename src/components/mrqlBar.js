@@ -343,6 +343,16 @@ function combineMRQL(query, formQuery) {
     return filter + (order ? `${filter ? ' ' : ''}ORDER BY ${order}` : '');
 }
 
+// withCarriedClauses ANDs clauses the sidebar cannot show onto the page's
+// query, wrapping a filter with a top-level OR so the clauses bind to all of
+// it, as the server applies them, and keeping any ORDER BY last.
+export function withCarriedClauses(query, clauses) {
+    if (!clauses.length) return query;
+    const { filter, order } = splitOrderBy(query.trim());
+    const kept = filter && splitLogical(filter, 'OR')?.length !== 1 ? `(${filter})` : filter;
+    return [kept, ...clauses].filter(Boolean).join(' AND ') + (order ? ` ORDER BY ${order}` : '');
+}
+
 function removeTagFromMRQL(query, name) {
     const queryParts = splitOrderBy(query);
     const clauses = queryParts.filter ? splitAnd(queryParts.filter) : [];
@@ -725,6 +735,14 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
                 : null;
             this._namePrefixEdited = false;
             this.syncNamePrefixFromForm();
+            // A filter the server applied but the sidebar cannot show arrives as
+            // a nameless hidden input carrying its MRQL clause: notes' Shared=false
+            // lists only unshared notes, and a "Shared Only" checkbox has no such
+            // state (#240). It joins the query once. Having no name, it is never a
+            // form value, so "Use form values" drops it like any MRQL-only filter.
+            const carried = [...(this.filterForm.querySelectorAll?.('input[data-mrql-clause]') || [])]
+                .map((input) => input.dataset.mrqlClause);
+            this.query = withCarriedClauses(this.query, carried);
             this._formChangeHandler = (event) => {
                 this.syncNamePrefixFromForm(event);
                 if (this._applyingMRQL || !this.formCompatible) return;
@@ -849,7 +867,7 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
                 this.entity, new FormData(this.filterForm), relations.values);
             this._formQuerySnapshot = formQuery;
             if (!formMetadataIsRepresentable(this.entity, new FormData(this.filterForm))) {
-                this.query = formQuery;
+                this.query = withCarriedClauses(formQuery, carried);
                 this.formCompatible = false;
                 this.setFormDisabled(true);
                 this.updateHiddenMRQL();

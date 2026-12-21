@@ -32,7 +32,7 @@
         {% include "/partials/form/autocompleter.tpl" with profile='multi' entity='note' elName='notes' title='Notes' selectedItems=notes id=getNextId("autocompleter") %}
         {% include "/partials/form/autocompleter.tpl" with profile='multi' entity='group' categoryDecoration=true elName='groups' title='Groups' selectedItems=groups id=getNextId("autocompleter") %}
         {% include "/partials/form/autocompleter.tpl" with profile='single' entity='group' categoryDecoration=true max=1 elName='ownerId' title='Owner' selectedItems=owner id=getNextId("autocompleter") %}
-        {% include "/partials/form/checkboxInput.tpl" with name='IncludeSubgroups' label='Include subgroups' value=queryValues.IncludeSubgroups.0 id=getNextId("IncludeSubgroups") %}
+        {% include "/partials/form/checkboxInput.tpl" with name='IncludeSubgroups' label='Include subgroups' value=parsedQuery.IncludeSubgroups id=getNextId("IncludeSubgroups") %}
         {% include "/partials/form/autocompleter.tpl" with profile='single' entity='resourceCategory' max=1 elName='ResourceCategoryId' title='Resource Category' selectedItems=selectedResourceCategory id=getNextId("autocompleter") %}
         {% include "/partials/form/schemaSearchFields.tpl" with elName='ResourceCategoryId' existingMetaQuery=parsedQuery.MetaQuery initialCategories=selectedResourceCategory id=getNextId("schemaSearch") %}
         {% include "/partials/form/freeFields.tpl" with name="MetaQuery" url='/v1/resources/meta/keys' fields=parsedQuery.MetaQuery id=getNextId("freeField") %}
@@ -42,8 +42,8 @@
         {% include "/partials/form/textInput.tpl" with name='MaxWidth' label='Max Width' value=queryValues.MaxWidth.0 %}
         {% include "/partials/form/textInput.tpl" with name='MinHeight' label='Min Height' value=queryValues.MinHeight.0 %}
         {% include "/partials/form/textInput.tpl" with name='MaxHeight' label='Max Height' value=queryValues.MaxHeight.0 %}
-        {% include "/partials/form/checkboxInput.tpl" with name='ShowWithSimilar' label='Show Only With Existing Similar Images' value=queryValues.ShowWithSimilar.0 id=getNextId("ShowWithSimilar") %}
-        {% include "/partials/form/checkboxInput.tpl" with name='Untagged' label='Only Untagged' value=queryValues.Untagged.0 id=getNextId("Untagged") %}
+        {% include "/partials/form/checkboxInput.tpl" with name='ShowWithSimilar' label='Show Only With Existing Similar Images' value=parsedQuery.ShowWithSimilar id=getNextId("ShowWithSimilar") %}
+        {% include "/partials/form/checkboxInput.tpl" with name='Untagged' label='Only Untagged' value=parsedQuery.Untagged id=getNextId("Untagged") %}
     </div>
     </div>
     {% include "/partials/form/searchButton.tpl" %}
