@@ -8,6 +8,7 @@ import {
     metadataRowsForFreeForm,
     toggleQuickTagInMRQL,
     mrqlToFormValues,
+    withCarriedClauses,
     mrqlBar,
 } from './mrqlBar.js';
 
@@ -239,13 +240,26 @@ describe('MRQL list form synchronization', () => {
         expect(mrqlToFormValues('note', 'shared = false').compatible).toBe(false);
     });
 
-    // Issue #240: /notes?Shared=false lists only unshared notes. The server
-    // renders that state as a hidden Shared=false input (the checkbox cannot
-    // show it), and the bar must keep it rather than invert or drop it.
-    test('keeps an explicit unshared-only filter from the hidden Shared input', () => {
-        const values = new FormData();
-        values.set('Shared', 'false');
-        expect(formValuesToMRQL('note', values)).toBe('shared = false');
+    // Issue #240: /notes?Shared=false lists only unshared notes, which the
+    // "Shared Only" checkbox cannot show, so the page carries the clause to
+    // the bar. It must bind to the whole query, as the server applies it.
+    test('ANDs carried clauses onto the whole query', () => {
+        const carried = ['shared = false'];
+        expect(withCarriedClauses('name ~ "*a*"', [])).toBe('name ~ "*a*"');
+        expect(withCarriedClauses('', carried)).toBe('shared = false');
+        expect(withCarriedClauses('name ~ "*a*" AND tags = 1', carried))
+            .toBe('name ~ "*a*" AND tags = 1 AND shared = false');
+        expect(withCarriedClauses('name = "a" OR name = "b"', carried))
+            .toBe('(name = "a" OR name = "b") AND shared = false');
+        expect(withCarriedClauses('(name = "a" OR name = "b")', carried))
+            .toBe('(name = "a" OR name = "b") AND shared = false');
+        expect(withCarriedClauses('name = "a" OR name = "b" ORDER BY name ASC', carried))
+            .toBe('(name = "a" OR name = "b") AND shared = false ORDER BY name ASC');
+        expect(withCarriedClauses('ORDER BY name ASC', carried))
+            .toBe('shared = false ORDER BY name ASC');
+        // Unbalanced input is wrapped too, so the server reports it as invalid
+        // rather than the clause attaching to part of it.
+        expect(withCarriedClauses('(name = "a"', carried)).toBe('((name = "a") AND shared = false');
     });
 
     test('deduplicates repeated schema-bootstrap predicates', () => {

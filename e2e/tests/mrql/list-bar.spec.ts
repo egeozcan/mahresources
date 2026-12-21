@@ -140,6 +140,73 @@ test.describe('MRQL list-page filter bar', () => {
     await expect(form.getByLabel('Sort column 2')).toHaveValue('name');
   });
 
+  // Issue #240: an explicit false boolean filter rendered its checkbox checked,
+  // so the bar read the predicate back and an unchanged submit inverted it.
+  test('explicit false boolean filters stay off in the form and the bar', async ({ page }) => {
+    await withoutSuggestions(page);
+    await page.goto(
+      `/resources?ShowWithSimilar=false&Untagged=0&IncludeSubgroups=false&mrql=${encodeURIComponent(`name = "${vacName}"`)}`,
+    );
+    const sidebar = page.locator('form[aria-label="Filter resources"]');
+    const bar = page.locator('.mrql-bar input[role="combobox"]');
+
+    for (const name of ['ShowWithSimilar', 'Untagged', 'IncludeSubgroups']) {
+      await expect(sidebar.locator(`input[name="${name}"]`)).not.toBeChecked();
+    }
+    await expect(bar).toHaveValue(`name = "${vacName}"`);
+    // The resource is tagged: an inverted Untagged would hide it.
+    await expect(page.locator(`a[title="${vacName}"]`)).toBeVisible();
+
+    await Promise.all([
+      page.waitForURL((url) => !url.searchParams.has('Untagged')),
+      bar.press('Enter'),
+    ]);
+    await expect(bar).toHaveValue(`name = "${vacName}"`);
+    await expect(page.locator(`a[title="${vacName}"]`)).toBeVisible();
+  });
+
+  // Shared=false lists only unshared notes, a state the "Shared Only" checkbox
+  // cannot show. The bar carries it as `shared = false`; resetting to the form
+  // values drops it, and it never sticks to the checkbox.
+  test('keeps an unshared-only Shared=false filter in the bar', async ({ page, apiClient }) => {
+    await withoutSuggestions(page);
+    const sharedName = `bar-shared-${runId}`;
+    const plainName = `bar-plain-${runId}`;
+    const shared = await apiClient.createNote({ name: sharedName });
+    await apiClient.createNote({ name: plainName });
+    await apiClient.shareNote(shared.ID);
+    const names = `name = "${sharedName}" OR name = "${plainName}"`;
+    const expected = `(${names}) AND shared = false`;
+
+    await page.goto(`/notes?Shared=false&mrql=${encodeURIComponent(names)}`);
+    const sidebar = page.locator('form[aria-label="Filter notes"]');
+    const bar = page.locator('.mrql-bar input[role="combobox"]');
+    const box = sidebar.locator('input[name="Shared"]');
+    await expect(bar).toHaveValue(expected);
+    await expect(page.locator('.note-card', { hasText: plainName })).toBeVisible();
+    await expect(page.locator('.note-card', { hasText: sharedName })).toHaveCount(0);
+
+    await Promise.all([
+      page.waitForURL((url) => url.searchParams.get('mrql') === expected && !url.searchParams.has('Shared')),
+      bar.press('Enter'),
+    ]);
+    await expect(page.locator('.note-card', { hasText: plainName })).toBeVisible();
+    await expect(page.locator('.note-card', { hasText: sharedName })).toHaveCount(0);
+
+    await page.goto('/notes?Shared=0');
+    await expect(bar).toHaveValue('shared = false');
+    await expect(sidebar).toHaveAttribute('aria-disabled', 'true');
+    await page.locator('.mrql-bar button', { hasText: 'Use form values' }).click();
+    await expect(bar).toHaveValue('');
+    await expect(box).toBeEnabled();
+    await expect(box).not.toBeChecked();
+
+    await bar.fill('shared = true');
+    await expect(box).toBeChecked();
+    await box.uncheck();
+    await expect(bar).toHaveValue('');
+  });
+
   test('preserves null metadata when another metadata row changes', async ({ page }) => {
     await page.goto('/resources');
     const bar = page.locator('.mrql-bar input[role="combobox"]');

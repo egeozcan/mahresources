@@ -15,17 +15,16 @@ import (
 // the filter. A checkbox must be checked exactly when the server applied the
 // filter.
 
-// filterInputs returns the type and checked state of every <input> named
-// name, in document order.
-func filterInputs(t *testing.T, body, name string) []struct {
-	typ, value string
-	checked    bool
-} {
+// formInput is one rendered <input>: the attributes these tests read.
+type formInput struct {
+	name, typ, mrqlClause string
+	checked               bool
+}
+
+// pageInputs returns every <input> on the page, in document order.
+func pageInputs(t *testing.T, body string) []formInput {
 	t.Helper()
-	var out []struct {
-		typ, value string
-		checked    bool
-	}
+	var out []formInput
 	z := html.NewTokenizer(strings.NewReader(body))
 	for {
 		switch z.Next() {
@@ -36,26 +35,20 @@ func filterInputs(t *testing.T, body, name string) []struct {
 			if tok.Data != "input" {
 				continue
 			}
-			var n, typ, value string
-			checked := false
+			var in formInput
 			for _, a := range tok.Attr {
 				switch a.Key {
 				case "name":
-					n = a.Val
+					in.name = a.Val
 				case "type":
-					typ = a.Val
-				case "value":
-					value = a.Val
+					in.typ = a.Val
+				case "data-mrql-clause":
+					in.mrqlClause = a.Val
 				case "checked":
-					checked = true
+					in.checked = true
 				}
 			}
-			if n == name {
-				out = append(out, struct {
-					typ, value string
-					checked    bool
-				}{typ, value, checked})
-			}
+			out = append(out, in)
 		}
 	}
 }
@@ -65,8 +58,8 @@ func filterInputs(t *testing.T, body, name string) []struct {
 func checkboxChecked(t *testing.T, body, name string) bool {
 	t.Helper()
 	var boxes []bool
-	for _, in := range filterInputs(t, body, name) {
-		if in.typ == "checkbox" {
+	for _, in := range pageInputs(t, body) {
+		if in.name == name && in.typ == "checkbox" {
 			boxes = append(boxes, in.checked)
 		}
 	}
@@ -76,7 +69,7 @@ func checkboxChecked(t *testing.T, body, name string) bool {
 	return boxes[0]
 }
 
-// spellings pairs a query value with the bool gorilla/schema decodes from it.
+// boolFilterSpellings pairs a query value with the bool gorilla/schema decodes from it.
 // The repeated key decodes its last value, while the old template read the
 // first one.
 var boolFilterSpellings = []struct {
@@ -136,45 +129,42 @@ func TestBooleanFilterCheckboxesFollowTheDecodedQuery(t *testing.T) {
 
 // Shared is tri-state: omitted lists every note, true only shared ones, false
 // only unshared ones. A "Shared Only" checkbox cannot show the third state, so
-// the form carries it in a hidden Shared=false input, which the MRQL bar turns
-// into `shared = false`. Without it an unchanged MRQL submit would drop the
-// filter and list shared notes too. The hidden input comes before the checkbox
-// so a plain (no-JS) submit with the box checked decodes the checkbox's value,
-// the last one.
-func TestNotesSharedFalseFilterSurvivesInTheForm(t *testing.T) {
+// the page hands it to the MRQL bar as a hidden input carrying the clause
+// `shared = false`. Without it an unchanged MRQL submit would drop the filter
+// and list shared notes too. The input has no name: it must never be a form
+// value, or the bar's form sync and a plain submit would read it back.
+func TestNotesSharedFalseFilterReachesTheMRQLBar(t *testing.T) {
 	tc := SetupTestEnv(t)
+	carried := func(url string) []string {
+		t.Helper()
+		code, body := tc.getHTML(t, url)
+		if code != http.StatusOK {
+			t.Fatalf("%s: status %d", url, code)
+		}
+		var clauses []string
+		for _, in := range pageInputs(t, body) {
+			if in.mrqlClause == "" {
+				continue
+			}
+			clauses = append(clauses, in.mrqlClause)
+			if in.name != "" || in.typ != "hidden" {
+				t.Errorf("%s: MRQL clause carrier is name=%q type=%q, want a nameless hidden input", url, in.name, in.typ)
+			}
+		}
+		return clauses
+	}
 	for _, path := range []string{"/notes", "/notes/timeline"} {
+		if got := carried(path); len(got) != 0 {
+			t.Errorf("%s: carried MRQL clauses %v, want none", path, got)
+		}
 		for _, s := range boolFilterSpellings {
 			url := path + "?Shared=" + strings.ReplaceAll(s.query, "{name}", "Shared")
-			code, body := tc.getHTML(t, url)
-			if code != http.StatusOK {
-				t.Fatalf("%s: status %d", url, code)
+			got := carried(url)
+			if s.want && len(got) != 0 {
+				t.Errorf("%s: carried MRQL clauses %v, want none", url, got)
 			}
-			inputs := filterInputs(t, body, "Shared")
-			var hidden []string
-			for i, in := range inputs {
-				if in.typ == "hidden" {
-					hidden = append(hidden, in.value)
-					if i != 0 {
-						t.Errorf("%s: hidden Shared input is not before the checkbox", url)
-					}
-				}
-			}
-			if s.want {
-				if len(hidden) != 0 {
-					t.Errorf("%s: hidden Shared inputs %v, want none", url, hidden)
-				}
-			} else if len(hidden) != 1 || hidden[0] != "false" {
-				t.Errorf("%s: hidden Shared inputs %v, want [false]", url, hidden)
-			}
-		}
-		code, body := tc.getHTML(t, path)
-		if code != http.StatusOK {
-			t.Fatalf("%s: status %d", path, code)
-		}
-		for _, in := range filterInputs(t, body, "Shared") {
-			if in.typ == "hidden" {
-				t.Errorf("%s without Shared: unexpected hidden Shared input", path)
+			if !s.want && (len(got) != 1 || got[0] != "shared = false") {
+				t.Errorf("%s: carried MRQL clauses %v, want [shared = false]", url, got)
 			}
 		}
 	}
