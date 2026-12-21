@@ -287,8 +287,9 @@ describe('timeline component', () => {
 
         const bodyUrl = new URL(bodyReq!, 'http://localhost');
         expect(bodyUrl.searchParams.get('NamePrefix')).toBe('/a/');
-        expect(bodyUrl.searchParams.get('CreatedAfter')).toBe('2026-03-01');
-        expect(bodyUrl.searchParams.get('CreatedBefore')).toBe('2026-04-01');
+        expect(bodyUrl.searchParams.get('TimelineBucket')).toBe('created');
+        expect(bodyUrl.searchParams.get('TimelineBucketStart')).toBe('2026-03-01T00:00:00Z');
+        expect(bodyUrl.searchParams.get('TimelineBucketEnd')).toBe('2026-04-01T00:00:00Z');
         expect(bodyUrl.searchParams.get('pageSize')).toBe('20');
 
         expect(component.previewHtml).toContain('/a/remaining.jpg');
