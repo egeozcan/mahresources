@@ -742,3 +742,132 @@ func TestSameSpellingNestedScalarConflictsRejectedAcrossSurfaces(t *testing.T) {
 		assert.Equal(t, int64(0), tagRows)
 	})
 }
+
+func TestStrictEntityIDRejectsConflictingAndMalformedParams(t *testing.T) {
+	tc := SetupTestEnv(t)
+
+	sendForm := func(path, formBody string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(formBody))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Accept", "application/json")
+		rr := httptest.NewRecorder()
+		tc.Router.ServeHTTP(rr, req)
+		return rr
+	}
+
+	sendJSON := func(path, jsonBody string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(jsonBody))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json")
+		rr := httptest.NewRecorder()
+		tc.Router.ServeHTTP(rr, req)
+		return rr
+	}
+
+	t.Run("note delete rejects conflicting form IDs, conflicting URL IDs, and malformed bodies without deleting URL target", func(t *testing.T) {
+		n1 := tc.CreateDummyNote("strict-id-note-1")
+		n2 := tc.CreateDummyNote("strict-id-note-2")
+		n3 := tc.CreateDummyNote("strict-id-note-3")
+		ids := []uint{n1.ID, n2.ID, n3.ID}
+
+		assertAllNotesExist := func(msg string) {
+			var count int64
+			require.NoError(t, tc.DB.Model(&models.Note{}).Where("id IN ?", ids).Count(&count).Error)
+			assert.Equal(t, int64(3), count, msg)
+		}
+
+		// Conflicting form IDs alongside URL ?id=n3 must return 400 and delete nothing.
+		rrSameCase := sendForm(fmt.Sprintf("/v1/note/delete?id=%d", n3.ID), fmt.Sprintf("id=%d&id=%d", n1.ID, n2.ID))
+		assert.Equal(t, http.StatusBadRequest, rrSameCase.Code, rrSameCase.Body.String())
+		assertAllNotesExist("same-case conflicting form IDs must not delete any note")
+
+		rrMixedCase := sendForm(fmt.Sprintf("/v1/note/delete?id=%d", n3.ID), fmt.Sprintf("id=%d&ID=%d", n1.ID, n2.ID))
+		assert.Equal(t, http.StatusBadRequest, rrMixedCase.Code, rrMixedCase.Body.String())
+		assertAllNotesExist("mixed-case conflicting form IDs must not delete any note")
+
+		// Malformed JSON body alongside URL ?id=n3 must return 400 and delete nothing.
+		rrBadJSON := sendJSON(fmt.Sprintf("/v1/note/delete?id=%d", n3.ID), "{malformed")
+		assert.Equal(t, http.StatusBadRequest, rrBadJSON.Code, rrBadJSON.Body.String())
+		assertAllNotesExist("malformed JSON body must not fall back to URL id")
+
+		// Conflicting URL IDs with empty or {} JSON body must return 400 and delete nothing.
+		for _, body := range []string{"", "{}"} {
+			rrURLConflict := sendJSON(fmt.Sprintf("/v1/note/delete?id=%d&ID=%d", n1.ID, n2.ID), body)
+			assert.Equal(t, http.StatusBadRequest, rrURLConflict.Code, "body=%q: %s", body, rrURLConflict.Body.String())
+			assertAllNotesExist("conflicting URL IDs must not delete any note")
+		}
+
+		// Malformed URL ID with empty body must return 400.
+		rrBadURL := sendJSON("/v1/note/delete?id=abc", "")
+		assert.Equal(t, http.StatusBadRequest, rrBadURL.Code, rrBadURL.Body.String())
+		assertAllNotesExist("malformed URL id must not delete any note")
+
+		// Empty JSON body and {} with valid URL ?id= still succeed cleanly.
+		rrEmptyOK := sendJSON(fmt.Sprintf("/v1/note/delete?id=%d", n3.ID), "")
+		assert.Equal(t, http.StatusOK, rrEmptyOK.Code, rrEmptyOK.Body.String())
+
+		rrObjOK := sendJSON(fmt.Sprintf("/v1/note/delete?id=%d", n2.ID), "{}")
+		assert.Equal(t, http.StatusOK, rrObjOK.Code, rrObjOK.Body.String())
+
+		var remaining []uint
+		require.NoError(t, tc.DB.Model(&models.Note{}).Where("id IN ?", ids).Pluck("id", &remaining).Error)
+		assert.Equal(t, []uint{n1.ID}, remaining)
+	})
+
+	t.Run("group delete rejects conflicting form IDs with 400 and zero deletions", func(t *testing.T) {
+		g1 := tc.CreateDummyGroup("strict-id-group-1")
+		g2 := tc.CreateDummyGroup("strict-id-group-2")
+		g3 := tc.CreateDummyGroup("strict-id-group-3")
+		ids := []uint{g1.ID, g2.ID, g3.ID}
+
+		rr := sendForm(fmt.Sprintf("/v1/group/delete?id=%d", g3.ID), fmt.Sprintf("id=%d&id=%d", g1.ID, g2.ID))
+		assert.Equal(t, http.StatusBadRequest, rr.Code, rr.Body.String())
+
+		var count int64
+		require.NoError(t, tc.DB.Model(&models.Group{}).Where("id IN ?", ids).Count(&count).Error)
+		assert.Equal(t, int64(3), count, "all 3 groups must survive conflicting form IDs")
+	})
+
+	t.Run("category delete rejects conflicting form IDs with 400 and zero deletions", func(t *testing.T) {
+		c1 := &models.Category{Name: "strict-id-cat-1"}
+		c2 := &models.Category{Name: "strict-id-cat-2"}
+		c3 := &models.Category{Name: "strict-id-cat-3"}
+		require.NoError(t, tc.DB.Create(c1).Error)
+		require.NoError(t, tc.DB.Create(c2).Error)
+		require.NoError(t, tc.DB.Create(c3).Error)
+		ids := []uint{c1.ID, c2.ID, c3.ID}
+
+		rr := sendForm(fmt.Sprintf("/v1/category/delete?id=%d", c3.ID), fmt.Sprintf("id=%d&id=%d", c1.ID, c2.ID))
+		assert.Equal(t, http.StatusBadRequest, rr.Code, rr.Body.String())
+
+		var count int64
+		require.NoError(t, tc.DB.Model(&models.Category{}).Where("id IN ?", ids).Count(&count).Error)
+		assert.Equal(t, int64(3), count, "all 3 categories must survive conflicting form IDs")
+	})
+
+	t.Run("series delete and get reject conflicting or malformed IDs with 400 and zero deletions", func(t *testing.T) {
+		s1 := &models.Series{Name: "Strict ID Series 1", Slug: "strict-id-series-1"}
+		s2 := &models.Series{Name: "Strict ID Series 2", Slug: "strict-id-series-2"}
+		s3 := &models.Series{Name: "Strict ID Series 3", Slug: "strict-id-series-3"}
+		require.NoError(t, tc.DB.Create(s1).Error)
+		require.NoError(t, tc.DB.Create(s2).Error)
+		require.NoError(t, tc.DB.Create(s3).Error)
+		ids := []uint{s1.ID, s2.ID, s3.ID}
+
+		rrDel := sendForm(fmt.Sprintf("/v1/series/delete?id=%d", s3.ID), fmt.Sprintf("id=%d&id=%d", s1.ID, s2.ID))
+		assert.Equal(t, http.StatusBadRequest, rrDel.Code, rrDel.Body.String())
+
+		var count int64
+		require.NoError(t, tc.DB.Model(&models.Series{}).Where("id IN ?", ids).Count(&count).Error)
+		assert.Equal(t, int64(3), count, "all 3 series must survive conflicting form IDs")
+
+		rrGetConflict := tc.MakeRequest(http.MethodGet, fmt.Sprintf("/v1/series?id=%d&ID=%d", s1.ID, s2.ID), nil)
+		assert.Equal(t, http.StatusBadRequest, rrGetConflict.Code, rrGetConflict.Body.String())
+
+		rrGetBad := tc.MakeRequest(http.MethodGet, "/v1/series?id=abc", nil)
+		assert.Equal(t, http.StatusBadRequest, rrGetBad.Code, rrGetBad.Body.String())
+
+		rrGetOK := tc.MakeRequest(http.MethodGet, fmt.Sprintf("/v1/series?id=%d", s1.ID), nil)
+		assert.Equal(t, http.StatusOK, rrGetOK.Code, rrGetOK.Body.String())
+	})
+}

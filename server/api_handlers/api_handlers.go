@@ -76,17 +76,11 @@ func formHasField(request *http.Request, field string) bool {
 	return false
 }
 
-// requestHasParamFold reports whether the request supplied the named parameter
-// in any casing via URL query parameters or (for form-encoded requests)
-// PostForm, and whether any supplied value is non-empty. It parses the raw URL
-// query strictly so malformed or over-limit query strings fail closed rather
-// than being silently discarded.
-func requestHasParamFold(request *http.Request, name string) (present bool, anyNonEmpty bool, err error) {
-	values, err := query_models.ParseQueryStrict(request.URL.RawQuery)
-	if err != nil {
-		return false, false, err
-	}
-	for k, vals := range values {
+// valuesHaveParamFold reports whether urlValues or (for form-encoded requests)
+// request.PostForm supplied the named parameter in any casing, and whether any
+// supplied value is non-empty.
+func valuesHaveParamFold(urlValues url.Values, request *http.Request, name string) (present bool, anyNonEmpty bool) {
+	for k, vals := range urlValues {
 		if strings.EqualFold(k, name) {
 			present = true
 			for _, v := range vals {
@@ -109,7 +103,22 @@ func requestHasParamFold(request *http.Request, name string) (present bool, anyN
 			}
 		}
 	}
-	return present, anyNonEmpty, nil
+	return present, anyNonEmpty
+}
+
+// jsonObjectHasKeyFold reports whether data is a JSON object containing a
+// top-level key matching name case-insensitively (e.g. "id", "ID", "Id").
+func jsonObjectHasKeyFold(data []byte, name string) bool {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return false
+	}
+	for k := range raw {
+		if strings.EqualFold(k, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // tryFillStructValuesFromRequestWithLimit wraps request.Body in
@@ -275,128 +284,113 @@ func urlValuesTargetStruct(dst any, values url.Values) bool {
 	return false
 }
 
-// rejectGETBodyWithURLParams rejects GET/HEAD requests that carry a decoded
-// request body (JSON, urlencoded form, or multipart form) while also supplying
-// URL query parameters targeting dst. Used by handlers such as /v1/resource/view
-// that conditionally decode a second struct.
-func rejectGETBodyWithURLParams(request *http.Request, dst any) error {
-	if request.Method != http.MethodGet && request.Method != http.MethodHead {
-		return nil
-	}
-	baseCT := baseContentType(request.Header.Get("Content-type"))
-	if baseCT != constants.JSON && baseCT != constants.UrlEncodedForm && baseCT != constants.MultiPartForm {
-		return nil
-	}
-	bodyBytes, err := readAndRestoreBody(request)
-	if err != nil {
-		return err
-	}
-	if len(bytes.TrimSpace(bodyBytes)) == 0 {
-		return nil
-	}
-	switch baseCT {
-	case constants.UrlEncodedForm:
-		formValues, err := query_models.ParseQueryStrict(string(bodyBytes))
-		if err != nil {
-			return err
-		}
-		if len(formValues) == 0 {
-			return nil
-		}
-	case constants.MultiPartForm:
-		if request.MultipartForm == nil || len(request.MultipartForm.Value) == 0 {
-			return nil
-		}
-	}
-	urlValues, err := query_models.ParseQueryStrict(request.URL.RawQuery)
-	if err != nil {
-		return err
-	}
-	if urlValuesTargetStruct(dst, urlValues) {
-		return fmt.Errorf("%w: cannot combine parameters in both URL query and request body", query_models.ErrInvalidQueryString)
-	}
-	return nil
-}
-
-// tryFillStructValuesFromGETRequest enforces strict, fail-closed decoding for
-// GET/HEAD requests:
+// decodeGETRequest enforces strict, fail-closed decoding for GET/HEAD requests:
 //  1. URL query syntax/limits are always validated first, regardless of Content-Type.
-//  2. Bodyless GET/HEAD requests always decode URL query parameters even when a
+//  2. Content-Type is checked before reading request.Body so ignored content types
+//     are never buffered (draining only when bodyIsBounded).
+//  3. Bodyless GET/HEAD requests always decode URL query parameters even when a
 //     client sends a JSON, urlencoded, or multipart Content-Type header.
-//  3. GET/HEAD requests with a non-empty JSON or form body reject URL query
+//  4. GET/HEAD requests with a non-empty JSON or form body reject URL query
 //     parameters that target dst (preventing silent bypass of URL filters such
 //     as ?NamePrefix=/other/ by a {} body), while still allowing non-DTO
 //     pagination/cache parameters (e.g. ?page=1, ?offset=0&limit=10, ?v=...).
-func tryFillStructValuesFromGETRequest(dst any, request *http.Request) error {
-	urlValues, err := query_models.ParseQueryStrict(request.URL.RawQuery)
+//
+// It returns the decoded JSON body bytes (when a non-empty JSON body was used)
+// and the strictly parsed URL query values so callers can inspect them in one pass.
+func decodeGETRequest(dst any, request *http.Request) (jsonBody []byte, urlValues url.Values, err error) {
+	urlValues, err = query_models.ParseQueryStrict(request.URL.RawQuery)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 
-	bodyBytes, err := readAndRestoreBody(request)
-	if err != nil {
-		return err
-	}
-
-	hasBody := len(bytes.TrimSpace(bodyBytes)) > 0
 	baseCT := baseContentType(request.Header.Get("Content-type"))
-
-	if hasBody {
-		switch baseCT {
-		case constants.JSON:
+	switch baseCT {
+	case constants.JSON:
+		bodyBytes, err := readAndRestoreBody(request)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(bytes.TrimSpace(bodyBytes)) > 0 {
 			if urlValuesTargetStruct(dst, urlValues) {
-				return fmt.Errorf("%w: cannot combine parameters in both URL query and request body", query_models.ErrInvalidQueryString)
+				return nil, nil, fmt.Errorf("%w: cannot combine parameters in both URL query and request body", query_models.ErrInvalidQueryString)
 			}
 			// KAN-22: No JSON body size limit is by design. Mahresources is a personal information
 			// management application designed to run on private/internal networks with no authentication
 			// layer. All users are trusted, and large JSON payloads are expected for bulk operations.
-			return json.Unmarshal(bodyBytes, dst)
+			if err := json.Unmarshal(bodyBytes, dst); err != nil {
+				return nil, nil, err
+			}
+			return bodyBytes, urlValues, nil
+		}
 
-		case constants.UrlEncodedForm:
+	case constants.UrlEncodedForm:
+		bodyBytes, err := readAndRestoreBody(request)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(bytes.TrimSpace(bodyBytes)) > 0 {
 			formValues, err := query_models.ParseQueryStrict(string(bodyBytes))
 			if err != nil {
-				return err
+				return nil, nil, err
 			}
 			if len(formValues) > 0 {
 				if urlValuesTargetStruct(dst, urlValues) {
-					return fmt.Errorf("%w: cannot combine parameters in both URL query and request body", query_models.ErrInvalidQueryString)
+					return nil, nil, fmt.Errorf("%w: cannot combine parameters in both URL query and request body", query_models.ErrInvalidQueryString)
 				}
 				request.PostForm = formValues
 				if err := decoder.Decode(dst, formValues); err != nil {
-					return err
+					return nil, nil, err
 				}
 				query_models.FillMetaQueryFromValues(formValues, dst)
-				return nil
+				return nil, urlValues, nil
 			}
+		}
 
-		case constants.MultiPartForm:
+	case constants.MultiPartForm:
+		bodyBytes, err := readAndRestoreBody(request)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(bytes.TrimSpace(bodyBytes)) > 0 {
 			if request.MultipartForm == nil {
 				if err := request.ParseMultipartForm(int64(32) << 20); err != nil {
-					return err
+					return nil, nil, err
 				}
 				request.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 			}
 			formValues := url.Values(request.MultipartForm.Value)
 			if len(formValues) > 0 {
 				if urlValuesTargetStruct(dst, urlValues) {
-					return fmt.Errorf("%w: cannot combine parameters in both URL query and request body", query_models.ErrInvalidQueryString)
+					return nil, nil, fmt.Errorf("%w: cannot combine parameters in both URL query and request body", query_models.ErrInvalidQueryString)
 				}
 				request.PostForm = formValues
 				if err := decoder.Decode(dst, formValues); err != nil {
-					return err
+					return nil, nil, err
 				}
 				query_models.FillMetaQueryFromValues(formValues, dst)
-				return nil
+				return nil, urlValues, nil
+			}
+		}
+
+	default:
+		if bodyIsBounded(request) && request.Body != nil {
+			if _, err := io.Copy(io.Discard, request.Body); err != nil {
+				return nil, nil, err
 			}
 		}
 	}
 
 	if err := decoder.Decode(dst, urlValues); err != nil {
-		return err
+		return nil, nil, err
 	}
 	// gorilla/schema converter doesn't work for slice fields; parse manually
 	query_models.FillMetaQueryFromValues(urlValues, dst)
-	return nil
+	return nil, urlValues, nil
+}
+
+func tryFillStructValuesFromGETRequest(dst any, request *http.Request) error {
+	_, _, err := decodeGETRequest(dst, request)
+	return err
 }
 
 func tryFillStructValuesFromRequest(dst any, request *http.Request) error {

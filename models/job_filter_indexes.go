@@ -26,6 +26,25 @@ type plannedIndex struct {
 	columns string
 }
 
+// plannedIndexSpec pairs a plannedIndex with opt-in safety and deduplication
+// policies:
+//   - refuseOtherTable: when true, an existing index with the same name on
+//     another table is rejected as a conflict instead of dropped and recreated
+//     on table (used for newly introduced resource name-prefix indexes; legacy
+//     index families keep false so stale backup-table copies such as
+//     jobs_backup are repaired onto the live table).
+//   - allowEquivalent: when true on PostgreSQL, an existing valid non-partial
+//     B-tree index covering the same leading keys/collation satisfies the spec
+//     without creating the canonical name (used only for
+//     idx_resources_name_prefix and PostgreSQL idx_resources_owner_created;
+//     other index families such as similarityDistanceIndexes require their
+//     exact canonical names to exist).
+type plannedIndexSpec struct {
+	plannedIndex
+	refuseOtherTable bool
+	allowEquivalent  bool
+}
+
 // definitionMatches reports whether a database's spelling of an index (a
 // pg_get_indexdef line or sqlite_master's sql) has exactly this index's key
 // list: no extra leading or trailing column, no INCLUDE and no WHERE. The two
@@ -424,45 +443,54 @@ func EnsureJobFilterIndexes(db *gorm.DB) error {
 	return ensurePlannedIndexes(db, "job filter indexes", jobFilterIndexLockKey, jobFilterIndexes)
 }
 
-func ensurePostgresPlannedIndexes(db *gorm.DB, what string, lockKey int64, resolve func(conn *gorm.DB) []plannedIndex) error {
+func ensurePostgresPlannedIndexSpecs(db *gorm.DB, what string, lockKey int64, resolve func(conn *gorm.DB) []plannedIndexSpec) error {
 	return db.Connection(func(conn *gorm.DB) error {
 		conn = conn.Session(&gorm.Session{})
 		if err := pollAdvisoryLock(conn, lockKey); err != nil {
 			return fmt.Errorf("lock %s: %w", what, err)
 		}
 		defer conn.Exec("SELECT pg_advisory_unlock(?)", lockKey)
-		indexes := resolve(conn)
-		plannedNames := make(map[string]bool, len(indexes))
-		for _, index := range indexes {
-			plannedNames[index.name] = true
+		specs := resolve(conn)
+		plannedNames := make(map[string]bool, len(specs))
+		for _, spec := range specs {
+			plannedNames[spec.name] = true
 		}
-		verified := make(map[string]bool, len(indexes))
-		for _, index := range indexes {
-			if err := ensurePostgresPlannedIndex(conn, index, plannedNames, verified); err != nil {
+		verified := make(map[string]bool, len(specs))
+		for _, spec := range specs {
+			if err := ensurePostgresPlannedIndex(conn, spec, plannedNames, verified); err != nil {
 				return err
 			}
-			verified[index.name] = true
+			verified[spec.name] = true
 		}
 		return nil
 	})
 }
 
-// ensurePlannedIndexes is EnsureJobFilterIndexes for any set of planned
-// indexes; each set takes its own advisory lock.
-func ensurePlannedIndexes(db *gorm.DB, what string, lockKey int64, indexes []plannedIndex) error {
+// ensurePlannedIndexSpecs is ensurePlannedIndexes with explicit per-index policies.
+func ensurePlannedIndexSpecs(db *gorm.DB, what string, lockKey int64, specs []plannedIndexSpec) error {
 	switch db.Dialector.Name() {
 	case "postgres":
-		return ensurePostgresPlannedIndexes(db, what, lockKey, func(*gorm.DB) []plannedIndex {
-			return indexes
+		return ensurePostgresPlannedIndexSpecs(db, what, lockKey, func(*gorm.DB) []plannedIndexSpec {
+			return specs
 		})
 	default:
-		for _, index := range indexes {
-			if err := ensureSQLitePlannedIndex(db, index); err != nil {
+		for _, spec := range specs {
+			if err := ensureSQLitePlannedIndex(db, spec); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
+}
+
+// ensurePlannedIndexes is EnsureJobFilterIndexes for any set of planned
+// indexes; each set takes its own advisory lock.
+func ensurePlannedIndexes(db *gorm.DB, what string, lockKey int64, indexes []plannedIndex) error {
+	specs := make([]plannedIndexSpec, len(indexes))
+	for i, index := range indexes {
+		specs[i] = plannedIndexSpec{plannedIndex: index}
+	}
+	return ensurePlannedIndexSpecs(db, what, lockKey, specs)
 }
 
 type sqliteIndexKeyInfo struct {
@@ -619,51 +647,56 @@ func retrySQLiteOnBusy(baseCtx context.Context, deadline time.Time, fn func(rema
 	}
 }
 
-// inspectSQLitePlannedIndex checks whether index already exists with the
-// planned shape on index.table. It returns a conflict error if an index with
-// the same name belongs to another table or enforces uniqueness (UNIQUE / PK).
-func inspectSQLitePlannedIndex(tx *gorm.DB, index plannedIndex) (sqliteIndexStatus, error) {
+// inspectSQLitePlannedIndex checks whether spec already exists with the
+// planned shape on spec.table. It returns a conflict error if an index with
+// the same name enforces uniqueness (UNIQUE / PK), or belongs to another table
+// when spec.refuseOtherTable is set.
+func inspectSQLitePlannedIndex(tx *gorm.DB, spec plannedIndexSpec) (sqliteIndexStatus, error) {
 	var table []string
-	if err := tx.Raw("SELECT tbl_name FROM sqlite_master WHERE type = 'index' AND name = ? COLLATE NOCASE", index.name).Scan(&table).Error; err != nil {
-		return sqliteIndexMissing, fmt.Errorf("inspect %s: %w", index.name, err)
+	if err := tx.Raw("SELECT tbl_name FROM sqlite_master WHERE type = 'index' AND name = ? COLLATE NOCASE", spec.name).Scan(&table).Error; err != nil {
+		return sqliteIndexMissing, fmt.Errorf("inspect %s: %w", spec.name, err)
 	}
 	if len(table) == 0 {
 		return sqliteIndexMissing, nil
 	}
-	if !asciiEqualFold(table[0], index.table) {
-		return sqliteIndexNeedsRepair, fmt.Errorf("index %s already exists on table %s (expected %s); refusing to drop", index.name, table[0], index.table)
+	onExpectedTable := asciiEqualFold(table[0], spec.table)
+	if !onExpectedTable && spec.refuseOtherTable {
+		return sqliteIndexNeedsRepair, fmt.Errorf("index %s already exists on table %s (expected %s); refusing to drop", spec.name, table[0], spec.table)
 	}
 	var listInfo []struct {
 		Unique  int    `gorm:"column:unique"`
 		Partial int    `gorm:"column:partial"`
 		Origin  string `gorm:"column:origin"`
 	}
-	if err := tx.Raw(`SELECT "unique" AS "unique", partial, origin FROM pragma_index_list(?) WHERE name = ? COLLATE NOCASE`, table[0], index.name).Scan(&listInfo).Error; err != nil {
-		return sqliteIndexNeedsRepair, fmt.Errorf("inspect %s: %w", index.name, err)
+	if err := tx.Raw(`SELECT "unique" AS "unique", partial, origin FROM pragma_index_list(?) WHERE name = ? COLLATE NOCASE`, table[0], spec.name).Scan(&listInfo).Error; err != nil {
+		return sqliteIndexNeedsRepair, fmt.Errorf("inspect %s: %w", spec.name, err)
 	}
 	if len(listInfo) != 1 {
-		return sqliteIndexNeedsRepair, fmt.Errorf("inspect %s: expected 1 pragma_index_list row on %s, got %d", index.name, table[0], len(listInfo))
+		return sqliteIndexNeedsRepair, fmt.Errorf("inspect %s: expected 1 pragma_index_list row on %s, got %d", spec.name, table[0], len(listInfo))
 	}
 	if listInfo[0].Unique != 0 || listInfo[0].Origin == "u" || listInfo[0].Origin == "pk" {
-		return sqliteIndexNeedsRepair, fmt.Errorf("index %s on %s is unique; refusing to replace with non-unique index", index.name, index.table)
+		return sqliteIndexNeedsRepair, fmt.Errorf("index %s on %s is unique; refusing to replace with non-unique index", spec.name, table[0])
+	}
+	if !onExpectedTable {
+		return sqliteIndexNeedsRepair, nil
 	}
 	isPlain := listInfo[0].Partial == 0
-	if index.isExpression() {
+	if spec.isExpression() {
 		var sqls []string
-		if err := tx.Raw("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ? COLLATE NOCASE", index.name).Scan(&sqls).Error; err != nil {
-			return sqliteIndexNeedsRepair, fmt.Errorf("inspect %s: %w", index.name, err)
+		if err := tx.Raw("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ? COLLATE NOCASE", spec.name).Scan(&sqls).Error; err != nil {
+			return sqliteIndexNeedsRepair, fmt.Errorf("inspect %s: %w", spec.name, err)
 		}
-		if isPlain && len(sqls) == 1 && index.definitionMatches(sqls[0]) {
+		if isPlain && len(sqls) == 1 && spec.definitionMatches(sqls[0]) {
 			return sqliteIndexHealthy, nil
 		}
 	} else {
 		// Inspect key columns, sort direction, and collations via
 		// pragma_index_xinfo (key = 1 excludes the implicit rowid column).
 		var xinfo []sqliteIndexKeyInfo
-		if err := tx.Raw(`SELECT COALESCE(name, '') AS name, "desc" AS "desc", coll FROM pragma_index_xinfo(?) WHERE key = 1 ORDER BY seqno`, index.name).Scan(&xinfo).Error; err != nil {
-			return sqliteIndexNeedsRepair, fmt.Errorf("inspect %s: %w", index.name, err)
+		if err := tx.Raw(`SELECT COALESCE(name, '') AS name, "desc" AS "desc", coll FROM pragma_index_xinfo(?) WHERE key = 1 ORDER BY seqno`, spec.name).Scan(&xinfo).Error; err != nil {
+			return sqliteIndexNeedsRepair, fmt.Errorf("inspect %s: %w", spec.name, err)
 		}
-		if isPlain && sqliteIndexKeysMatch(index, xinfo) {
+		if isPlain && sqliteIndexKeysMatch(spec.plannedIndex, xinfo) {
 			return sqliteIndexHealthy, nil
 		}
 	}
@@ -712,7 +745,7 @@ func withSQLitePinnedConn(db *gorm.DB, baseCtx context.Context, deadline time.Ti
 	})
 }
 
-func ensureSQLitePlannedIndex(db *gorm.DB, index plannedIndex) error {
+func ensureSQLitePlannedIndex(db *gorm.DB, spec plannedIndexSpec) error {
 	baseCtx := context.Background()
 	if db.Statement != nil && db.Statement.Context != nil {
 		baseCtx = db.Statement.Context
@@ -727,7 +760,7 @@ func ensureSQLitePlannedIndex(db *gorm.DB, index plannedIndex) error {
 			defer cancel()
 			return conn.WithContext(attemptCtx).Transaction(func(tx *gorm.DB) error {
 				var err error
-				status, err = inspectSQLitePlannedIndex(tx, index)
+				status, err = inspectSQLitePlannedIndex(tx, spec)
 				return err
 			}, ReadOnlyTxOptions(conn)...)
 		}); err != nil {
@@ -747,7 +780,7 @@ func ensureSQLitePlannedIndex(db *gorm.DB, index plannedIndex) error {
 			return conn.WithContext(baseCtx).Transaction(func(tx *gorm.DB) error {
 				// Re-inspect inside the writer transaction: a concurrent startup
 				// may have already created or repaired the index while we waited.
-				curStatus, err := inspectSQLitePlannedIndex(tx, index)
+				curStatus, err := inspectSQLitePlannedIndex(tx, spec)
 				if err != nil {
 					return err
 				}
@@ -755,13 +788,13 @@ func ensureSQLitePlannedIndex(db *gorm.DB, index plannedIndex) error {
 					return nil
 				}
 				if curStatus == sqliteIndexNeedsRepair {
-					if err := tx.Exec("DROP INDEX IF EXISTS " + index.name).Error; err != nil {
-						return fmt.Errorf("drop %s: %w", index.name, err)
+					if err := tx.Exec("DROP INDEX IF EXISTS " + spec.name).Error; err != nil {
+						return fmt.Errorf("drop %s: %w", spec.name, err)
 					}
 				}
-				statement := fmt.Sprintf("CREATE INDEX %s ON %s (%s)", index.name, index.table, index.columns)
+				statement := fmt.Sprintf("CREATE INDEX %s ON %s (%s)", spec.name, spec.table, spec.columns)
 				if err := tx.Exec(statement).Error; err != nil {
-					return fmt.Errorf("create %s: %w", index.name, err)
+					return fmt.Errorf("create %s: %w", spec.name, err)
 				}
 				return nil
 			})
@@ -875,9 +908,10 @@ const PostgresOwnerNamePrefixKeyRunes = 256
 //     unsupported — owner+prefix intersections seek one composite B-tree
 //     instead of intersecting two large bitmaps, and long names near the
 //     single-column B-tree limit (~2,692 bytes) never trip the 2,704-byte
-//     B-tree v4 tuple ceiling. PostgreSQL skips creating either index when an
-//     equivalent valid non-partial B-tree index (such as idx_resources_name on
-//     a COLLATE "C" column) already exists.
+//     B-tree v4 tuple ceiling. PostgreSQL skips creating
+//     idx_resources_name_prefix when an equivalent valid non-partial B-tree
+//     index (such as idx_resources_name on a COLLATE "C" column) already
+//     exists.
 //   - idx_resources_owner_created_id (PostgreSQL) extends (owner_id, created_at)
 //     with id so ORDER BY created_at DESC, id DESC LIMIT N on an owner with
 //     thousands of tied created_at timestamps reads backward in index order with
@@ -894,31 +928,53 @@ var resourceListIndexes = []plannedIndex{
 }
 
 var (
-	resourceNamePrefixIndexesSQLite = []plannedIndex{
-		{"idx_resources_name_prefix", "resources", "name COLLATE BINARY, created_at, id"},
-		{"idx_resources_owner_name_prefix", "resources", "owner_id COLLATE BINARY, name COLLATE BINARY, created_at, id"},
+	resourceNamePrefixIndexesSQLite = []plannedIndexSpec{
+		{
+			plannedIndex:     plannedIndex{"idx_resources_name_prefix", "resources", "name COLLATE BINARY, created_at, id"},
+			refuseOtherTable: true,
+		},
+		{
+			plannedIndex:     plannedIndex{"idx_resources_owner_name_prefix", "resources", "owner_id COLLATE BINARY, name COLLATE BINARY, created_at, id"},
+			refuseOtherTable: true,
+		},
 	}
-	resourceOwnerCreatedIDPostgres       = plannedIndex{"idx_resources_owner_created_id", "resources", "owner_id, created_at, id"}
-	resourceNamePrefixIndexPostgres      = plannedIndex{"idx_resources_name_prefix", "resources", `name COLLATE pg_catalog."C"`}
-	resourceOwnerNamePrefixIndexPostgres = plannedIndex{
-		"idx_resources_owner_name_prefix",
-		"resources",
-		fmt.Sprintf(`owner_id, left(name, %d) COLLATE pg_catalog."C"`, PostgresOwnerNamePrefixKeyRunes),
+	resourceOwnerCreatedIDPostgres = plannedIndexSpec{
+		plannedIndex: plannedIndex{"idx_resources_owner_created_id", "resources", "owner_id, created_at, id"},
+	}
+	resourceNamePrefixIndexPostgres = plannedIndexSpec{
+		plannedIndex:     plannedIndex{"idx_resources_name_prefix", "resources", `name COLLATE pg_catalog."C"`},
+		refuseOtherTable: true,
+		allowEquivalent:  true,
+	}
+	resourceOwnerNamePrefixIndexPostgres = plannedIndexSpec{
+		plannedIndex: plannedIndex{
+			"idx_resources_owner_name_prefix",
+			"resources",
+			fmt.Sprintf(`owner_id, left(name, %d) COLLATE pg_catalog."C"`, PostgresOwnerNamePrefixKeyRunes),
+		},
+		refuseOtherTable: true,
 	}
 )
 
-func resourceListIndexesFor(dialect string, includePrefix bool) []plannedIndex {
+func resourceListIndexesFor(dialect string, includePrefix bool) []plannedIndexSpec {
 	if dialect == "postgres" {
-		out := make([]plannedIndex, 0, len(resourceListIndexes)+3)
+		out := make([]plannedIndexSpec, 0, len(resourceListIndexes)+3)
 		out = append(out, resourceOwnerCreatedIDPostgres)
-		out = append(out, resourceListIndexes...)
+		for _, idx := range resourceListIndexes {
+			out = append(out, plannedIndexSpec{
+				plannedIndex:    idx,
+				allowEquivalent: idx.name == "idx_resources_owner_created",
+			})
+		}
 		if includePrefix {
 			out = append(out, resourceNamePrefixIndexPostgres, resourceOwnerNamePrefixIndexPostgres)
 		}
 		return out
 	}
-	out := make([]plannedIndex, 0, len(resourceListIndexes)+len(resourceNamePrefixIndexesSQLite))
-	out = append(out, resourceListIndexes...)
+	out := make([]plannedIndexSpec, 0, len(resourceListIndexes)+len(resourceNamePrefixIndexesSQLite))
+	for _, idx := range resourceListIndexes {
+		out = append(out, plannedIndexSpec{plannedIndex: idx})
+	}
 	if includePrefix {
 		out = append(out, resourceNamePrefixIndexesSQLite...)
 	}
@@ -976,17 +1032,17 @@ const resourceListIndexLockKey = constants.ResourceTableIndexBuildLockKey
 // a large resources table does not block uploads, and before serving on SQLite.
 func EnsureResourceListIndexes(db *gorm.DB) error {
 	if db.Dialector.Name() == "postgres" {
-		return ensurePostgresPlannedIndexes(db, "resource list indexes", resourceListIndexLockKey, func(conn *gorm.DB) []plannedIndex {
+		return ensurePostgresPlannedIndexSpecs(db, "resource list indexes", resourceListIndexLockKey, func(conn *gorm.DB) []plannedIndexSpec {
 			return resourceListIndexesFor("postgres", !postgresShouldSkipPrefixIndexes(conn))
 		})
 	}
-	if err := ensurePlannedIndexes(db, "resource list indexes", resourceListIndexLockKey, resourceListIndexesFor("sqlite", false)); err != nil {
+	if err := ensurePlannedIndexSpecs(db, "resource list indexes", resourceListIndexLockKey, resourceListIndexesFor("sqlite", false)); err != nil {
 		return err
 	}
 	if sqliteShouldSkipPrefixIndexes(db) {
 		return nil
 	}
-	return ensurePlannedIndexes(db, "resource list prefix indexes", resourceListIndexLockKey, resourceNamePrefixIndexesSQLite)
+	return ensurePlannedIndexSpecs(db, "resource list prefix indexes", resourceListIndexLockKey, resourceNamePrefixIndexesSQLite)
 }
 
 // EnsureResourceListIndexesOnOwnConnection is EnsureResourceListIndexes on
@@ -1341,7 +1397,7 @@ func postgresEquivalentIndexExists(conn *gorm.DB, index plannedIndex, plannedNam
 	return false, nil
 }
 
-func ensurePostgresPlannedIndex(conn *gorm.DB, index plannedIndex, plannedNames, verified map[string]bool) error {
+func ensurePostgresPlannedIndex(conn *gorm.DB, spec plannedIndexSpec, plannedNames, verified map[string]bool) error {
 	var found []struct {
 		RelKind    string
 		Valid      bool
@@ -1390,43 +1446,50 @@ func ensurePostgresPlannedIndex(conn *gorm.DB, index plannedIndex, plannedNames,
 		LEFT JOIN pg_index i ON i.indexrelid = c.oid
 		LEFT JOIN pg_class rel ON rel.oid = i.indrelid
 		JOIN pg_class t ON t.oid = ?::regclass
-		WHERE c.relname = ? AND c.relnamespace = t.relnamespace`, index.table, index.name).Scan(&found).Error; err != nil {
-		return fmt.Errorf("inspect %s: %w", index.name, err)
+		WHERE c.relname = ? AND c.relnamespace = t.relnamespace`, spec.table, spec.name).Scan(&found).Error; err != nil {
+		return fmt.Errorf("inspect %s: %w", spec.name, err)
 	}
 	if len(found) == 1 {
 		if found[0].RelKind != "i" && found[0].RelKind != "I" {
-			return fmt.Errorf("relation %s already exists in schema as relkind %q; refusing to skip index %s", found[0].Qualified, found[0].RelKind, index.name)
+			return fmt.Errorf("relation %s already exists in schema as relkind %q; refusing to skip index %s", found[0].Qualified, found[0].RelKind, spec.name)
 		}
-		if !found[0].OnTable {
-			return fmt.Errorf("index %s already exists on table %s (expected %s); refusing to drop", index.name, found[0].TableName, index.table)
+		if !found[0].OnTable && spec.refuseOtherTable {
+			return fmt.Errorf("index %s already exists on table %s (expected %s); refusing to drop", spec.name, found[0].TableName, spec.table)
 		}
 		if found[0].Valid && found[0].Unique {
-			return fmt.Errorf("index %s on %s is unique; refusing to replace with non-unique index", index.name, index.table)
+			targetTable := spec.table
+			if !found[0].OnTable && found[0].TableName != "" {
+				targetTable = found[0].TableName
+			}
+			return fmt.Errorf("index %s on %s is unique; refusing to replace with non-unique index", spec.name, targetTable)
 		}
-		if found[0].Valid && !found[0].Unique && !found[0].Partial && !found[0].HasInclude {
+		if found[0].OnTable && found[0].Valid && !found[0].Unique && !found[0].Partial && !found[0].HasInclude {
 			var keyCols, collations []string
 			if err := json.Unmarshal([]byte(found[0].KeyColumns), &keyCols); err == nil {
 				if err := json.Unmarshal([]byte(found[0].Collations), &collations); err == nil &&
-					postgresPlannedIndexMatches(index, found[0].Def, collations, keyCols) {
+					postgresPlannedIndexMatches(spec.plannedIndex, found[0].Def, collations, keyCols) {
 					return nil
 				}
 			}
 		}
 		// Invalid — left behind by a concurrent build that failed, and this
 		// server holds the lock, so nothing else is building it — or a valid
-		// non-unique index on other columns/collation/options on index.table.
+		// non-unique index on other columns/collation/options (or on a backup
+		// table when !spec.refuseOtherTable).
 		if err := conn.Exec("DROP INDEX CONCURRENTLY IF EXISTS " + found[0].Qualified).Error; err != nil {
-			return fmt.Errorf("drop %s: %w", index.name, err)
+			return fmt.Errorf("drop %s: %w", spec.name, err)
 		}
 	}
-	if exists, err := postgresEquivalentIndexExists(conn, index, plannedNames, verified); err != nil {
-		return err
-	} else if exists {
-		return nil
+	if spec.allowEquivalent {
+		if exists, err := postgresEquivalentIndexExists(conn, spec.plannedIndex, plannedNames, verified); err != nil {
+			return err
+		} else if exists {
+			return nil
+		}
 	}
-	statement := fmt.Sprintf("CREATE INDEX CONCURRENTLY IF NOT EXISTS %s ON %s (%s)", index.name, index.table, index.columns)
+	statement := fmt.Sprintf("CREATE INDEX CONCURRENTLY IF NOT EXISTS %s ON %s (%s)", spec.name, spec.table, spec.columns)
 	if err := conn.Exec(statement).Error; err != nil {
-		return fmt.Errorf("create %s: %w", index.name, err)
+		return fmt.Errorf("create %s: %w", spec.name, err)
 	}
 	return nil
 }

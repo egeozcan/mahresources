@@ -3,9 +3,11 @@ package api_tests
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -461,4 +463,120 @@ func TestResourceViewSearchInternalErrorReturns500AndZeroesMaxResults(t *testing
 	assert.Equal(t, 0, stub.lastOffset)
 	assert.Equal(t, 1, stub.lastMaxResults)
 	assert.Equal(t, uint(0), stub.lastQuery.MaxResults, "MaxResults must be zeroed before calling GetResources")
+}
+
+type trackingReadCloser struct {
+	r      io.Reader
+	reads  int
+	closes int
+}
+
+func (tr *trackingReadCloser) Read(p []byte) (int, error) {
+	tr.reads++
+	return tr.r.Read(p)
+}
+
+func (tr *trackingReadCloser) Close() error {
+	tr.closes++
+	return nil
+}
+
+func TestResourceViewJSONBodyIDValidationAndSinglePassBuffering(t *testing.T) {
+	tc := SetupTestEnv(t)
+
+	rFoo := &models.Resource{
+		Name:        "/foo/target.jpg",
+		Location:    "2026/json-foo-target.jpg",
+		ContentType: "image/jpeg",
+		FileSize:    10,
+	}
+	rBar := &models.Resource{
+		Name:        "/bar/other.jpg",
+		Location:    "2026/json-bar-other.jpg",
+		ContentType: "image/jpeg",
+		FileSize:    10,
+	}
+	require.NoError(t, tc.DB.Create(rFoo).Error)
+	require.NoError(t, tc.DB.Create(rBar).Error)
+
+	doJSONView := func(path, body string) (*httptest.ResponseRecorder, *trackingReadCloser) {
+		tracker := &trackingReadCloser{r: strings.NewReader(body)}
+		req := httptest.NewRequest(http.MethodGet, path, tracker)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json")
+		rr := httptest.NewRecorder()
+		tc.Router.ServeHTTP(rr, req)
+		return rr, tracker
+	}
+
+	t.Run("omitted id in JSON body searches by NamePrefix and returns 302 in one body read pass", func(t *testing.T) {
+		rr, tracker := doJSONView("/v1/resource/view", `{"NamePrefix":"/foo/"}`)
+		require.Equal(t, http.StatusFound, rr.Code, rr.Body.String())
+		assert.Equal(t, "/files/2026/json-foo-target.jpg", rr.Header().Get("Location"))
+		assert.Equal(t, 1, tracker.closes, "JSON body should be read and closed only once")
+	})
+
+	t.Run("explicit zero, null, or malformed id in JSON body returns 400", func(t *testing.T) {
+		badBodies := []struct {
+			name string
+			body string
+		}{
+			{"lowercase id zero", `{"id":0,"NamePrefix":"/foo/"}`},
+			{"uppercase ID zero", `{"ID":0,"NamePrefix":"/foo/"}`},
+			{"mixed-case Id zero", `{"Id":0,"NamePrefix":"/foo/"}`},
+			{"lowercase id null", `{"id":null,"NamePrefix":"/foo/"}`},
+			{"uppercase ID null", `{"ID":null,"NamePrefix":"/foo/"}`},
+			{"malformed string id", `{"id":"abc","NamePrefix":"/foo/"}`},
+		}
+		for _, tcCase := range badBodies {
+			t.Run(tcCase.name, func(t *testing.T) {
+				rr, tracker := doJSONView("/v1/resource/view", tcCase.body)
+				assert.Equal(t, http.StatusBadRequest, rr.Code, "expected 400 for %s, got %d (%s)", tcCase.body, rr.Code, rr.Body.String())
+				assert.Equal(t, 1, tracker.closes, "JSON body should be read only once")
+			})
+		}
+	})
+
+	t.Run("positive id in JSON body resolves that resource directly in one body read pass", func(t *testing.T) {
+		rr, tracker := doJSONView("/v1/resource/view", fmt.Sprintf(`{"id":%d}`, rBar.ID))
+		require.Equal(t, http.StatusFound, rr.Code, rr.Body.String())
+		assert.Equal(t, "/files/2026/json-bar-other.jpg", rr.Header().Get("Location"))
+		assert.Equal(t, 1, tracker.closes, "JSON body should be read only once")
+	})
+
+	t.Run("unrecognized Content-Type on GET does not buffer request body", func(t *testing.T) {
+		for _, tcCase := range []struct {
+			name       string
+			path       string
+			wantStatus int
+		}{
+			{"resource view", "/v1/resource/view?NamePrefix=" + url.QueryEscape("/foo/"), http.StatusFound},
+			{"resource list", "/v1/resources?NamePrefix=" + url.QueryEscape("/foo/"), http.StatusOK},
+		} {
+			t.Run(tcCase.name, func(t *testing.T) {
+				tracker := &trackingReadCloser{r: strings.NewReader("ignored payload that should not be buffered")}
+				req := httptest.NewRequest(http.MethodGet, tcCase.path, tracker)
+				req.Header.Set("Content-Type", "text/plain")
+				req.Header.Set("Accept", "application/json")
+				rr := httptest.NewRecorder()
+				tc.Router.ServeHTTP(rr, req)
+
+				assert.Equal(t, tcCase.wantStatus, rr.Code, rr.Body.String())
+				assert.Equal(t, 0, tracker.reads, "unrecognized Content-Type GET body must not be read/buffered")
+			})
+		}
+	})
+
+	t.Run("malformed URL query fails before reading GET JSON body", func(t *testing.T) {
+		tracker := &trackingReadCloser{r: strings.NewReader(`{"NamePrefix":"/foo/"}`)}
+		req := httptest.NewRequest(http.MethodGet, "/v1/resource/view", tracker)
+		req.URL.RawQuery = "NamePrefix=%ZZ"
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json")
+		rr := httptest.NewRecorder()
+		tc.Router.ServeHTTP(rr, req)
+
+		assert.Equal(t, http.StatusBadRequest, rr.Code, rr.Body.String())
+		assert.Equal(t, 0, tracker.reads, "URL query must be validated before reading request body")
+	})
 }

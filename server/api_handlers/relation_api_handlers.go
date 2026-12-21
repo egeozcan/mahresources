@@ -240,14 +240,18 @@ func GetRemoveRelationHandler(ctx contracts.RelationshipDeleter) func(writer htt
 		// Enable request-aware logging if the context supports it
 		effectiveCtx := withRequestContext(ctx, request).(contracts.RelationshipDeleter)
 
-		id := getEntityID(request)
+		id, err := getEntityIDStrict(request)
+		if err != nil {
+			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+			return
+		}
 
 		if id == 0 {
 			http_utils.HandleError(fmt.Errorf("missing or invalid relation ID"), writer, request, http.StatusBadRequest)
 			return
 		}
 
-		err := effectiveCtx.DeleteRelationship(id)
+		err = effectiveCtx.DeleteRelationship(id)
 		if err != nil {
 			http_utils.HandleError(err, writer, request, errorStatusCode(err))
 			return
@@ -271,14 +275,18 @@ func GetRemoveRelationTypeHandler(ctx contracts.RelationshipDeleter) func(writer
 		// Enable request-aware logging if the context supports it
 		effectiveCtx := withRequestContext(ctx, request).(contracts.RelationshipDeleter)
 
-		id := getEntityID(request)
+		id, err := getEntityIDStrict(request)
+		if err != nil {
+			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+			return
+		}
 
 		if id == 0 {
 			http_utils.HandleError(fmt.Errorf("missing or invalid relation type ID"), writer, request, http.StatusBadRequest)
 			return
 		}
 
-		err := effectiveCtx.DeleteRelationshipType(id)
+		err = effectiveCtx.DeleteRelationshipType(id)
 		if err != nil {
 			http_utils.HandleError(err, writer, request, errorStatusCode(err))
 			return

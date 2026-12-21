@@ -14,6 +14,7 @@ import (
 	"mahresources/models/query_models"
 	"mahresources/server/http_utils"
 	"net/http"
+	"net/url"
 	"path"
 	"strconv"
 	"strings"
@@ -136,46 +137,44 @@ func GetSuggestedTagsHandler(ctx contracts.ResourceSuggestionReader) func(writer
 	}
 }
 
+type resourceViewQuery struct {
+	query_models.EntityIdQuery
+	query_models.ResourceSearchQuery
+}
+
 func GetResourceContentHandler(ctx contracts.ResourceReader) func(writer http.ResponseWriter, request *http.Request) {
 	return func(writer http.ResponseWriter, request *http.Request) {
-		var query query_models.EntityIdQuery
-		var detailsQuery query_models.ResourceSearchQuery
+		var viewQuery resourceViewQuery
+		var jsonBody []byte
+		var urlValues url.Values
 		var resource *models.Resource
+		var err error
 
-		if err := tryFillStructValuesFromRequest(&query, request); err != nil {
-			if errors.Is(err, query_models.ErrConflictingQueryParam) || errors.Is(err, query_models.ErrInvalidQueryString) {
-				http_utils.HandleError(err, writer, request, http.StatusBadRequest)
-				return
+		if request.Method == http.MethodGet || request.Method == http.MethodHead {
+			jsonBody, urlValues, err = decodeGETRequest(&viewQuery, request)
+		} else {
+			err = tryFillStructValuesFromRequest(&viewQuery, request)
+			if err == nil {
+				urlValues, err = query_models.ParseQueryStrict(request.URL.RawQuery)
 			}
-			// If an ID was explicitly provided (in any casing) but failed to parse, it's a Bad Request.
-			idPresent, _, qErr := requestHasParamFold(request, "id")
-			if qErr != nil {
-				http_utils.HandleError(qErr, writer, request, http.StatusBadRequest)
-				return
-			}
-			if idPresent {
-				http_utils.HandleError(fmt.Errorf("invalid value for \"id\": must be a valid number"), writer, request, http.StatusBadRequest)
-				return
-			}
+		}
+		if err != nil {
 			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
 			return
 		}
 
-		if query.ID == 0 {
-			idPresent, idNonEmpty, qErr := requestHasParamFold(request, "id")
-			if qErr != nil {
-				http_utils.HandleError(qErr, writer, request, http.StatusBadRequest)
-				return
-			}
-			if idPresent && idNonEmpty {
+		if viewQuery.ID == 0 {
+			if len(jsonBody) > 0 {
+				if jsonObjectHasKeyFold(jsonBody, "id") {
+					http_utils.HandleError(fmt.Errorf("invalid value for \"id\": must be a positive number"), writer, request, http.StatusBadRequest)
+					return
+				}
+			} else if idPresent, idNonEmpty := valuesHaveParamFold(urlValues, request, "id"); idPresent && idNonEmpty {
 				http_utils.HandleError(fmt.Errorf("invalid value for \"id\": must be a positive number"), writer, request, http.StatusBadRequest)
 				return
 			}
-			if err := tryFillStructValuesFromRequest(&detailsQuery, request); err != nil {
-				http_utils.HandleError(err, writer, request, http.StatusBadRequest)
-				return
-			}
 
+			detailsQuery := viewQuery.ResourceSearchQuery
 			if isEmptyResourceSearchQuery(&detailsQuery) {
 				http_utils.HandleError(errors.New("resource ID or search criteria required"), writer, request, http.StatusBadRequest)
 				return
@@ -213,12 +212,7 @@ func GetResourceContentHandler(ctx contracts.ResourceReader) func(writer http.Re
 
 			resource = &resources[0]
 		} else {
-			if err := rejectGETBodyWithURLParams(request, &detailsQuery); err != nil {
-				http_utils.HandleError(err, writer, request, http.StatusBadRequest)
-				return
-			}
-			var err error
-			resource, err = ctx.GetResource(query.ID)
+			resource, err = ctx.GetResource(viewQuery.ID)
 
 			if err != nil {
 				http_utils.HandleError(err, writer, request, http.StatusNotFound)
@@ -244,11 +238,9 @@ func GetResourceContentHandler(ctx contracts.ResourceReader) func(writer http.Re
 		// this resource above on every later open by whoever is signed in on
 		// that browser, leaving the raw file guard, which knows a path and not
 		// a resource, as the only check.
-		if vals, err := query_models.ParseQueryStrict(request.URL.RawQuery); err == nil {
-			if v := vals.Get("v"); v != "" && v == resource.Hash {
-				if p := auth.PrincipalFromContext(request.Context()); p != nil && p.SuperUser {
-					writer.Header().Set("Cache-Control", "private, max-age=86400")
-				}
+		if v := urlValues.Get("v"); v != "" && v == resource.Hash {
+			if p := auth.PrincipalFromContext(request.Context()); p != nil && p.SuperUser {
+				writer.Header().Set("Cache-Control", "private, max-age=86400")
 			}
 		}
 		http.Redirect(writer, request, path.Join("/", storage, resource.GetCleanLocation()), http.StatusFound)

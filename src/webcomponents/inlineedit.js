@@ -170,6 +170,59 @@ function buildResourceNamePathLinkNode(name, resourceId, href) {
     return wrapper;
 }
 
+function formatSimpleTriggerAriaLabel(name) {
+    return `Path segments for ${truncateMiddleRunes(name, MAX_ARIA_PREFIX_RUNES)}`;
+}
+
+function buildResourceNamePathSimpleTrigger(name, resourceId) {
+    const idStr = String(resourceId);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.setAttribute('popovertarget', `resource-path-popover-${idStr}`);
+    btn.className = 'resource-name-path-simple-trigger';
+    btn.setAttribute('aria-label', formatSimpleTriggerAriaLabel(name));
+    btn.textContent = 'Path';
+    return btn;
+}
+
+function buildResourceNamePathSimplePopover(name, resourceId, href) {
+    const idStr = String(resourceId);
+    const popoverId = `resource-path-popover-${idStr}`;
+    const titleId = `resource-path-popover-title-${idStr}`;
+
+    const popover = document.createElement('div');
+    popover.id = popoverId;
+    popover.setAttribute('popover', 'auto');
+    popover.className = 'resource-name-path-popover';
+    popover.setAttribute('role', 'region');
+    popover.setAttribute('aria-labelledby', titleId);
+
+    const header = document.createElement('div');
+    header.className = 'resource-name-path-popover-header';
+
+    const title = document.createElement('span');
+    title.id = titleId;
+    title.className = 'resource-name-path-popover-title';
+    title.textContent = 'Path segments';
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.setAttribute('popovertarget', popoverId);
+    closeBtn.setAttribute('popovertargetaction', 'hide');
+    closeBtn.className = 'resource-name-path-popover-close';
+    closeBtn.setAttribute('aria-label', 'Close path segments');
+    closeBtn.textContent = 'Close';
+
+    header.append(title, closeBtn);
+
+    const body = document.createElement('div');
+    body.className = 'resource-name-path-popover-body';
+    body.appendChild(buildResourceNamePathLinkNode(name, idStr, href));
+
+    popover.append(header, body);
+    return popover;
+}
+
 function replacePathLinkElementPreservingFocus(el, replacement) {
     const active = document.activeElement;
     const hadFocus = Boolean(active && (active === el || el.contains(active)));
@@ -457,18 +510,92 @@ function handleInlineEditSaved(event) {
 
     if (field === 'name' && (!entityType || entityType === 'resource') && entityId) {
         const escapedId = CSS.escape(entityId);
+        const popoverId = `resource-path-popover-${entityId}`;
+        const escapedPopoverId = CSS.escape(popoverId);
+        const isPath = Boolean(parseResourceNamePath(value));
+        const createdPopovers = new Set();
+
         document.querySelectorAll(`[data-lightbox-item][data-resource-id="${escapedId}"]`).forEach((el) => {
             el.dataset.resourceName = value;
         });
+
+        document.querySelectorAll(`[data-resource-simple-caption="true"][data-resource-id="${escapedId}"]`).forEach((caption) => {
+            caption.textContent = value;
+            if (caption.hasAttribute('title')) {
+                caption.setAttribute('title', value);
+            }
+            const card = caption.closest('article.resource-card, .card') || caption.parentElement;
+            const existingTrigger = card?.querySelector(`button.resource-name-path-simple-trigger[popovertarget="${escapedPopoverId}"]`) || null;
+            const existingPopover = card?.querySelector(`#${escapedPopoverId}`) || null;
+
+            if (isPath) {
+                const href = caption.getAttribute('href') || `/resource?id=${encodeURIComponent(entityId)}`;
+                const trigger = existingTrigger || buildResourceNamePathSimpleTrigger(value, entityId);
+                if (existingTrigger) {
+                    trigger.setAttribute('aria-label', formatSimpleTriggerAriaLabel(value));
+                }
+
+                let popover = existingPopover;
+                if (popover) {
+                    const body = popover.querySelector('.resource-name-path-popover-body');
+                    if (body && !body.querySelector(`[data-resource-path-links="true"][data-resource-id="${escapedId}"]`)) {
+                        body.replaceChildren(buildResourceNamePathLinkNode(value, entityId, href));
+                        createdPopovers.add(popover);
+                    }
+                } else {
+                    popover = buildResourceNamePathSimplePopover(value, entityId, href);
+                    createdPopovers.add(popover);
+                }
+
+                if (!existingTrigger && !existingPopover) {
+                    const header = card?.querySelector('header.card-header') || null;
+                    if (header) {
+                        header.after(trigger, popover);
+                    } else if (card) {
+                        card.append(trigger, popover);
+                    }
+                } else if (!existingTrigger && existingPopover) {
+                    existingPopover.before(trigger);
+                } else if (existingTrigger && !existingPopover) {
+                    existingTrigger.after(popover);
+                }
+            } else {
+                const active = document.activeElement;
+                const hadFocus = Boolean(
+                    active && (
+                        (existingTrigger && (active === existingTrigger || existingTrigger.contains(active))) ||
+                        (existingPopover && (active === existingPopover || existingPopover.contains(active)))
+                    ),
+                );
+                if (existingPopover && typeof existingPopover.hidePopover === 'function') {
+                    try {
+                        existingPopover.hidePopover();
+                    } catch {
+                        // Ignore if popover is not open.
+                    }
+                }
+                if (hadFocus && caption.isConnected && typeof caption.focus === 'function') {
+                    caption.focus();
+                }
+                existingTrigger?.remove();
+                existingPopover?.remove();
+            }
+        });
+
         document.querySelectorAll(`[data-resource-path-links="true"][data-resource-id="${escapedId}"]`).forEach((el) => {
             if (el.closest('inline-edit') || el.hasAttribute('data-entity-field')) return;
+            const popoverParent = el.closest('.resource-name-path-popover');
+            if (popoverParent && createdPopovers.has(popoverParent)) return;
             const href = el.dataset.resourceHref || `/resource?id=${encodeURIComponent(entityId)}`;
             const replacement = buildResourceNamePathLinkNode(value, entityId, href);
             replacePathLinkElementPreservingFocus(el, replacement);
         });
-        document.querySelectorAll(`button.resource-name-path-simple-trigger[popovertarget="resource-path-popover-${escapedId}"]`).forEach((trigger) => {
-            trigger.setAttribute('aria-label', `Path segments for ${truncateMiddleRunes(value, MAX_ARIA_PREFIX_RUNES)}`);
-        });
+
+        if (isPath) {
+            document.querySelectorAll(`button.resource-name-path-simple-trigger[popovertarget="${escapedPopoverId}"]`).forEach((trigger) => {
+                trigger.setAttribute('aria-label', formatSimpleTriggerAriaLabel(value));
+            });
+        }
     }
 
     if (!matchesMainEntity(entityType, entityId)) return;
@@ -808,15 +935,39 @@ class InlineEdit extends HTMLElement {
         }
     }
 
+    _isResourceNameEditor() {
+        const field = String(this.dataset?.field || this.name || this.getAttribute('name') || '').toLowerCase();
+        if (field !== 'name') return false;
+        const attrType = this.dataset?.entityType || this.getAttribute('entity-type');
+        if (attrType) return String(attrType).toLowerCase() === 'resource';
+        const entity = parseInlineEditEntity(this);
+        if (entity) return entity.entityType === 'resource';
+        const post = this.getAttribute('post') || this.postUrl || '';
+        if (post) {
+            try {
+                const url = new URL(post, 'http://localhost');
+                return /^\/v1\/resource\//i.test(url.pathname);
+            } catch {
+                // Ignore malformed post URLs.
+            }
+        }
+        return false;
+    }
+
     // A name can affect any shortcode in the heading. Refresh only its
     // display slot, preserving pencil focus and unsaved edits elsewhere.
     async refreshTitle(name) {
         this.dataset.rawName = name;
         this.dataset.rawNameJson = JSON.stringify(name);
         const label = this.querySelector('[slot="display"]');
+        const isResourceName = this._isResourceNameEditor();
         if (label) {
             replaceContainerPreservingFocus(label, () => {
-                label.textContent = name;
+                if (isResourceName && name) {
+                    renderResourceNamePath(label, name);
+                } else {
+                    label.textContent = name;
+                }
             }, this.editButton);
         }
         this._syncDisplayPlaceholder();
@@ -840,7 +991,8 @@ class InlineEdit extends HTMLElement {
                 }, this.editButton);
             }
         } catch {
-            // The save succeeded. Keep the saved name if the page read failed.
+            // The save succeeded. Keep the saved name (and clickable path
+            // segments for resources) if the page read failed.
         }
     }
 

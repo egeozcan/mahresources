@@ -120,7 +120,11 @@ func GetRemoveTemplatePartialHandler(ctx contracts.TemplatePartialDeleter) func(
 	return func(writer http.ResponseWriter, request *http.Request) {
 		effectiveCtx := withRequestContext(ctx, request).(contracts.TemplatePartialDeleter)
 
-		id := getEntityID(request)
+		id, err := getEntityIDStrict(request)
+		if err != nil {
+			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+			return
+		}
 		if id == 0 {
 			http_utils.HandleError(fmt.Errorf("missing or invalid template partial ID"), writer, request, http.StatusBadRequest)
 			return

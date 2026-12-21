@@ -1381,4 +1381,124 @@ describe('MRQL editor handoff and NamePrefix handling', () => {
         expect(cleared.searchParams.has('sortBy')).toBe(false);
         expect(cleared.searchParams.get('NamePrefix')).toBe('/');
     });
+
+    function mountWithoutSidebarForm(bar: ReturnType<typeof mrqlBar>) {
+        vi.stubGlobal('document', {
+            body: {
+                appendChild: vi.fn((node: { parentNode?: unknown }) => {
+                    node.parentNode = { removeChild: vi.fn() };
+                    return node;
+                }),
+            },
+            querySelector: vi.fn(() => null),
+            createElement: vi.fn(() => ({
+                type: '',
+                name: '',
+                value: '',
+                style: {},
+                setAttribute: vi.fn(),
+                parentNode: null,
+            })),
+        });
+        (bar as unknown as { $nextTick: (cb: () => void) => void }).$nextTick = (cb) => cb();
+        bar.init();
+        mountedBars.push(bar);
+    }
+
+    test('contact-sheet (/resources/simple) untouched submit preserves NamePrefix and metaquery when no sidebar form exists (R12-6)', () => {
+        const assign = vi.fn();
+        window.location.pathname = '/resources/simple';
+        window.location.search = '?NamePrefix=%2Ffoo%2F&metaquery=color:EQ:red&page=2';
+        window.location.assign = assign;
+
+        const bar = mrqlBar({ entity: 'resource', value: '', namePrefix: '/foo/' });
+        mountWithoutSidebarForm(bar);
+
+        expect(bar._formSyncAttached).toBe(false);
+
+        bar.submit();
+
+        expect(assign).toHaveBeenCalledOnce();
+        const target = new URL(assign.mock.calls[0][0], 'http://localhost');
+        expect(target.pathname).toBe('/resources/simple');
+        expect(target.searchParams.get('NamePrefix')).toBe('/foo/');
+        expect(target.searchParams.get('metaquery')).toBe('color:EQ:red');
+        expect(target.searchParams.has('page')).toBe(false);
+        expect(target.searchParams.has('mrql')).toBe(false);
+    });
+
+    test('contact-sheet (/resources/simple) untouched submit preserves NamePrefix and resourceCategoryId when no sidebar form exists (R12-6)', () => {
+        const assign = vi.fn();
+        window.location.pathname = '/resources/simple';
+        window.location.search = '?NamePrefix=%2Ffoo%2F&resourceCategoryId=44';
+        window.location.assign = assign;
+
+        const bar = mrqlBar({ entity: 'resource', value: '', namePrefix: '/foo/' });
+        mountWithoutSidebarForm(bar);
+
+        expect(bar._formSyncAttached).toBe(false);
+
+        bar.submit();
+
+        expect(assign).toHaveBeenCalledOnce();
+        const target = new URL(assign.mock.calls[0][0], 'http://localhost');
+        expect(target.pathname).toBe('/resources/simple');
+        expect(target.searchParams.get('NamePrefix')).toBe('/foo/');
+        expect(target.searchParams.get('resourceCategoryId')).toBe('44');
+        expect(target.searchParams.has('mrql')).toBe(false);
+    });
+
+    test('contact-sheet (/resources/simple) ORDER BY submit preserves metaquery and adds canonical SortBy (R12-6)', () => {
+        const assign = vi.fn();
+        window.location.pathname = '/resources/simple';
+        window.location.search = '?NamePrefix=%2Ffoo%2F&metaquery=color:EQ:red&sortBy=name+asc';
+        window.location.assign = assign;
+
+        const bar = mrqlBar({ entity: 'resource', value: '', namePrefix: '/foo/' });
+        mountWithoutSidebarForm(bar);
+
+        bar.query = 'ORDER BY created DESC';
+        bar.submit();
+
+        expect(assign).toHaveBeenCalledOnce();
+        const target = new URL(assign.mock.calls[0][0], 'http://localhost');
+        expect(target.pathname).toBe('/resources/simple');
+        expect(target.searchParams.get('NamePrefix')).toBe('/foo/');
+        expect(target.searchParams.get('metaquery')).toBe('color:EQ:red');
+        expect(target.searchParams.has('sortBy')).toBe(false);
+        expect(target.searchParams.getAll('SortBy')).toEqual(['created_at desc']);
+        expect(target.searchParams.has('mrql')).toBe(false);
+    });
+
+    test('contact-sheet (/resources/simple) MRQL filter preserves unrelated URL filters while replacing only matching predicates (R12-6)', () => {
+        const assign = vi.fn();
+        window.location.pathname = '/resources/simple';
+        window.location.search = '?NamePrefix=%2Ffoo%2F&metaquery=color:EQ:red&resourceCategoryId=44';
+        window.location.assign = assign;
+
+        const bar = mrqlBar({ entity: 'resource', value: '', namePrefix: '/foo/' });
+        mountWithoutSidebarForm(bar);
+
+        bar.query = 'tags = "vacation"';
+        bar.submit();
+
+        expect(assign).toHaveBeenCalledOnce();
+        const withTags = new URL(assign.mock.calls[0][0], 'http://localhost');
+        expect(withTags.searchParams.get('NamePrefix')).toBe('/foo/');
+        expect(withTags.searchParams.get('metaquery')).toBe('color:EQ:red');
+        expect(withTags.searchParams.get('resourceCategoryId')).toBe('44');
+        expect(withTags.searchParams.get('mrql')).toBe('tags = "vacation"');
+
+        assign.mockClear();
+        bar.query = 'category = 7';
+        bar.submit();
+
+        expect(assign).toHaveBeenCalledOnce();
+        const withCategory = new URL(assign.mock.calls[0][0], 'http://localhost');
+        expect(withCategory.searchParams.get('NamePrefix')).toBe('/foo/');
+        expect(withCategory.searchParams.get('metaquery')).toBe('color:EQ:red');
+        expect(withCategory.searchParams.has('resourceCategoryId')).toBe(false);
+        expect(withCategory.searchParams.getAll('ResourceCategoryId')).toEqual(['7']);
+        expect(withCategory.searchParams.get('mrql')).toBe('category = 7');
+    });
 });

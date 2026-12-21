@@ -1274,3 +1274,236 @@ it('submits an explicitly edited rename back to original value A after an interv
   await Promise.resolve();
   expect(fetchSpy).toHaveBeenCalledTimes(2);
 });
+
+it('reconciles contact-sheet card caption, Path trigger, popover, and focus across path<->plain transitions (R12-8)', () => {
+  document.body.innerHTML = `
+    <section class="list-container">
+      <article id="simple-path-card" class="card resource-card">
+        <div data-entity='{}'>
+          <header class="card-header card-header--compact">
+            <div class="card-title-section">
+              <h2 class="card-title">
+                <a href="/resource?id=51" title="/foo/bar/x.jpg" data-resource-simple-caption="true" data-resource-id="51">/foo/bar/x.jpg</a>
+              </h2>
+            </div>
+          </header>
+          <button type="button" popovertarget="resource-path-popover-51" class="resource-name-path-simple-trigger" aria-label="Path segments for /foo/bar/x.jpg">Path</button>
+          <div id="resource-path-popover-51" popover="auto" class="resource-name-path-popover" role="region" aria-labelledby="resource-path-popover-title-51">
+            <div class="resource-name-path-popover-header">
+              <span id="resource-path-popover-title-51" class="resource-name-path-popover-title">Path segments</span>
+              <button type="button" popovertarget="resource-path-popover-51" popovertargetaction="hide" class="resource-name-path-popover-close" aria-label="Close path segments">Close</button>
+            </div>
+            <div class="resource-name-path-popover-body">
+              <span class="resource-name-path resource-name-path--card" data-resource-path-links="true" data-resource-id="51" data-resource-href="/resource?id=51">
+                <span class="resource-name-path-dirs">
+                  <span class="resource-name-path-sep">/</span><a href="/resources?NamePrefix=%2Ffoo%2F" class="resource-name-path-link">foo</a><span class="resource-name-path-sep">/</span><a href="/resources?NamePrefix=%2Ffoo%2Fbar%2F" class="resource-name-path-link">bar</a><span class="resource-name-path-sep">/</span>
+                </span>
+                <span class="resource-name-path-target">
+                  <a href="/resource?id=51" class="resource-name-path-leaf-link">x.jpg</a>
+                </span>
+              </span>
+            </div>
+          </div>
+        </div>
+      </article>
+      <article id="simple-plain-card" class="card resource-card">
+        <div data-entity='{}'>
+          <header class="card-header card-header--compact">
+            <div class="card-title-section">
+              <h2 class="card-title">
+                <a href="/resource?id=52" title="plain.jpg" data-resource-simple-caption="true" data-resource-id="52">plain.jpg</a>
+              </h2>
+            </div>
+          </header>
+        </div>
+      </article>
+      <article id="simple-custom-card" class="card resource-card">
+        <div data-entity='{}'>
+          <header class="card-header card-header--compact">
+            <div class="card-title-section">
+              <h2 class="card-title">
+                <a href="/resource?id=51" title="/foo/bar/x.jpg"><strong>Custom Title 51</strong></a>
+              </h2>
+            </div>
+          </header>
+        </div>
+      </article>
+    </section>
+  `;
+
+  const pathCard = document.querySelector<HTMLElement>('#simple-path-card')!;
+  const pathCaption = pathCard.querySelector<HTMLAnchorElement>('[data-resource-simple-caption="true"]')!;
+  const plainCard = document.querySelector<HTMLElement>('#simple-plain-card')!;
+  const plainCaption = plainCard.querySelector<HTMLAnchorElement>('[data-resource-simple-caption="true"]')!;
+  const customCard = document.querySelector<HTMLElement>('#simple-custom-card')!;
+
+  // 1. Path -> plain: focus inside popover restores to caption, trigger + popover removed, custom card untouched.
+  const popoverLink = pathCard.querySelector<HTMLAnchorElement>('#resource-path-popover-51 a.resource-name-path-link')!;
+  popoverLink.focus();
+  expect(document.activeElement).toBe(popoverLink);
+
+  window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+    detail: {
+      entityType: 'resource',
+      entityId: '51',
+      field: 'name',
+      value: 'plain.jpg',
+      previous: '/foo/bar/x.jpg',
+      source: 'lightbox',
+    },
+  }));
+
+  expect(pathCaption.textContent).toBe('plain.jpg');
+  expect(pathCaption.getAttribute('title')).toBe('plain.jpg');
+  expect(pathCard.querySelector('button.resource-name-path-simple-trigger')).toBeNull();
+  expect(pathCard.querySelector('#resource-path-popover-51')).toBeNull();
+  expect(document.activeElement).toBe(pathCaption);
+  expect(customCard.querySelector('.card-title')!.innerHTML).toContain('<strong>Custom Title 51</strong>');
+  expect(customCard.querySelector('button.resource-name-path-simple-trigger')).toBeNull();
+
+  // 2. Plain -> path: caption updated, Path trigger and popover created after .card-header with clickable segments.
+  window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+    detail: {
+      entityType: 'resource',
+      entityId: '52',
+      field: 'name',
+      value: '/foo/bar/x.jpg',
+      previous: 'plain.jpg',
+      source: 'lightbox',
+    },
+  }));
+
+  expect(plainCaption.textContent).toBe('/foo/bar/x.jpg');
+  expect(plainCaption.getAttribute('title')).toBe('/foo/bar/x.jpg');
+  const header52 = plainCard.querySelector('header.card-header')!;
+  const trigger52 = plainCard.querySelector<HTMLButtonElement>('button.resource-name-path-simple-trigger')!;
+  const popover52 = plainCard.querySelector<HTMLElement>('#resource-path-popover-52')!;
+  expect(trigger52).not.toBeNull();
+  expect(popover52).not.toBeNull();
+  expect(header52.nextElementSibling).toBe(trigger52);
+  expect(trigger52.nextElementSibling).toBe(popover52);
+  expect(trigger52.getAttribute('popovertarget')).toBe('resource-path-popover-52');
+  expect(trigger52.getAttribute('aria-label')).toBe('Path segments for /foo/bar/x.jpg');
+  expect(trigger52.textContent).toBe('Path');
+  expect(popover52.getAttribute('popover')).toBe('auto');
+  expect(popover52.getAttribute('role')).toBe('region');
+  expect(popover52.getAttribute('aria-labelledby')).toBe('resource-path-popover-title-52');
+  expect(popover52.querySelector('#resource-path-popover-title-52')?.textContent).toBe('Path segments');
+  expect(popover52.querySelector('button.resource-name-path-popover-close')?.getAttribute('popovertarget')).toBe('resource-path-popover-52');
+  expect([...popover52.querySelectorAll('a.resource-name-path-link')].map(a => [a.textContent, a.getAttribute('href')])).toEqual([
+    ['foo', '/resources?NamePrefix=%2Ffoo%2F'],
+    ['bar', '/resources?NamePrefix=%2Ffoo%2Fbar%2F'],
+  ]);
+  const leaf52 = popover52.querySelector<HTMLAnchorElement>('a.resource-name-path-leaf-link')!;
+  expect(leaf52.getAttribute('href')).toBe('/resource?id=52');
+  expect(leaf52.textContent).toBe('x.jpg');
+
+  // 3. Focusing the newly created trigger then downgrading back to plain moves focus to caption and removes trigger + popover.
+  trigger52.focus();
+  expect(document.activeElement).toBe(trigger52);
+  window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+    detail: {
+      entityType: 'resource',
+      entityId: '52',
+      field: 'name',
+      value: 'back-to-plain.jpg',
+      previous: '/foo/bar/x.jpg',
+      source: 'lightbox',
+    },
+  }));
+  expect(plainCaption.textContent).toBe('back-to-plain.jpg');
+  expect(plainCaption.getAttribute('title')).toBe('back-to-plain.jpg');
+  expect(plainCard.querySelector('button.resource-name-path-simple-trigger')).toBeNull();
+  expect(plainCard.querySelector('#resource-path-popover-52')).toBeNull();
+  expect(document.activeElement).toBe(plainCaption);
+});
+
+it('keeps clickable path links in resource custom-title heading when refreshTitle GET fails with 500 or rejects (R12-9)', async () => {
+  const fetchSpy = vi.fn()
+    // 1st rename POST succeeds, refresh GET returns 500
+    .mockResolvedValueOnce(new Response('{}', { status: 200 }))
+    .mockResolvedValueOnce(new Response('server error', { status: 500 }))
+    // 2nd rename POST succeeds, refresh GET rejects with network error
+    .mockResolvedValueOnce(new Response('{}', { status: 200 }))
+    .mockRejectedValueOnce(new TypeError('network down'))
+    // 3rd rename POST succeeds, refresh GET succeeds with custom title HTML
+    .mockResolvedValueOnce(new Response('{}', { status: 200 }))
+    .mockResolvedValueOnce(new Response(
+      '<html><body><h1 id="page-title"><inline-edit post="/v1/resource/editName?id=61" name="name" data-raw-name="/ok/dir/z.jpg" data-raw-name-json="&quot;/ok/dir/z.jpg&quot;"><span slot="display"><em>Custom /ok/dir/z.jpg</em></span></inline-edit></h1></body></html>',
+      { status: 200, headers: { 'Content-Type': 'text/html' } },
+    ));
+  vi.stubGlobal('fetch', fetchSpy);
+
+  document.body.innerHTML = `
+    <h1 id="page-title">
+      <inline-edit post="/v1/resource/editName?id=61" name="name" data-refresh-title="true" data-entity-type="resource" data-field="name" data-raw-name="old.jpg" data-raw-name-json="&quot;old.jpg&quot;">
+        <span slot="display"><em>Custom old.jpg</em></span>
+      </inline-edit>
+    </h1>
+  `;
+
+  const editor = document.querySelector<HTMLElement>('inline-edit')!;
+  const root = editor.shadowRoot!;
+  const pencil = root.querySelector('button')!;
+  const display = editor.querySelector('[slot="display"]')!;
+
+  async function renameTo(nextName: string, expectedFetchCalls: number) {
+    pencil.click();
+    const input = root.querySelector('input')!;
+    input.value = nextName;
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(expectedFetchCalls));
+    // Flush microtasks so refreshTitle's catch/return settles.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  // 1. Refresh GET returns 500 -> heading keeps clickable path links for foo and bar.
+  await renameTo('/foo/bar/x.jpg', 2);
+  expect([...display.querySelectorAll('a.resource-name-path-link')].map(a => [a.textContent, a.getAttribute('href')])).toEqual([
+    ['foo', '/resources?NamePrefix=%2Ffoo%2F'],
+    ['bar', '/resources?NamePrefix=%2Ffoo%2Fbar%2F'],
+  ]);
+  expect(display.textContent).toBe('/foo/bar/x.jpg');
+
+  // 2. Refresh GET rejects -> heading keeps clickable path links for baz and qux.
+  await renameTo('/baz/qux/y.jpg', 4);
+  expect([...display.querySelectorAll('a.resource-name-path-link')].map(a => [a.textContent, a.getAttribute('href')])).toEqual([
+    ['baz', '/resources?NamePrefix=%2Fbaz%2F'],
+    ['qux', '/resources?NamePrefix=%2Fbaz%2Fqux%2F'],
+  ]);
+  expect(display.textContent).toBe('/baz/qux/y.jpg');
+
+  // 3. Refresh GET succeeds with valid custom title -> replaces fallback with refreshed custom title HTML.
+  await renameTo('/ok/dir/z.jpg', 6);
+  await vi.waitFor(() => expect(display.innerHTML).toBe('<em>Custom /ok/dir/z.jpg</em>'));
+});
+
+it('keeps plain text fallback on refreshTitle failure for non-resource custom-title headings (R12-9)', async () => {
+  const fetchSpy = vi.fn()
+    .mockResolvedValueOnce(new Response('{}', { status: 200 }))
+    .mockResolvedValueOnce(new Response('server error', { status: 500 }));
+  vi.stubGlobal('fetch', fetchSpy);
+
+  document.body.innerHTML = `
+    <h1 id="page-title">
+      <inline-edit post="/v1/group/editName?id=7" name="name" data-raw-name="old" data-raw-name-json="&quot;old&quot;">
+        <span slot="display"><em>Custom old</em></span>
+      </inline-edit>
+    </h1>
+  `;
+
+  const editor = document.querySelector<HTMLElement>('inline-edit')!;
+  const root = editor.shadowRoot!;
+  const pencil = root.querySelector('button')!;
+  const display = editor.querySelector('[slot="display"]')!;
+
+  pencil.click();
+  const input = root.querySelector('input')!;
+  input.value = '/foo/bar/x.jpg';
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+  await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  expect(display.querySelectorAll('a')).toHaveLength(0);
+  expect(display.textContent).toBe('/foo/bar/x.jpg');
+});

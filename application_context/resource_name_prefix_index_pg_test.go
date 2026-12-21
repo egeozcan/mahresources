@@ -2881,3 +2881,144 @@ func TestNamePrefixShowWithoutOwnerRecentWindow_Postgres(t *testing.T) {
 		t.Fatalf("scoped ShowWithoutOwner returned %d rows, want 0", len(gotScoped))
 	}
 }
+
+// R12-3: PostgreSQL equivalent-index deduplication is opt-in (only for
+// idx_resources_name_prefix and idx_resources_owner_created). When an
+// equivalent index under a custom name already exists on resource_similarities,
+// EnsureSimilarityDistanceIndexes MUST still create the canonical
+// idx_sim_r1_eff_dist and idx_sim_r2_eff_dist indexes so
+// SimilarityDistanceIndexesValid returns true instead of permanently blocking
+// reduction computation.
+func TestSimilarityDistanceIndexes_CustomEquivalentDoesNotBlockCanonical_Postgres(t *testing.T) {
+	ctx := newMassEditPGContext(t)
+	db := ctx.db
+
+	for _, stmt := range []string{
+		`DROP INDEX IF EXISTS idx_sim_r1_eff_dist`,
+		`DROP INDEX IF EXISTS idx_sim_r2_eff_dist`,
+		`CREATE INDEX idx_custom_sim_r1_equiv ON resource_similarities (resource_id1, (COALESCE(p_distance, hamming_distance)), resource_id2)`,
+		`CREATE INDEX idx_custom_sim_r2_equiv ON resource_similarities (resource_id2, (COALESCE(p_distance, hamming_distance)), resource_id1)`,
+	} {
+		if err := db.Exec(stmt).Error; err != nil {
+			t.Fatalf("setup %q: %v", stmt, err)
+		}
+	}
+
+	validBefore, err := models.SimilarityDistanceIndexesValid(db)
+	if err != nil {
+		t.Fatalf("SimilarityDistanceIndexesValid before: %v", err)
+	}
+	if validBefore {
+		t.Fatal("expected SimilarityDistanceIndexesValid = false before canonical indexes exist")
+	}
+
+	if err := models.EnsureSimilarityDistanceIndexes(db); err != nil {
+		t.Fatalf("EnsureSimilarityDistanceIndexes: %v", err)
+	}
+
+	validAfter, err := models.SimilarityDistanceIndexesValid(db)
+	if err != nil {
+		t.Fatalf("SimilarityDistanceIndexesValid after: %v", err)
+	}
+	if !validAfter {
+		t.Fatal("SimilarityDistanceIndexesValid = false after EnsureSimilarityDistanceIndexes; custom equivalent index blocked canonical creation")
+	}
+
+	def1, _, _, node1 := inspectPostgresIndexInfo(t, db, "idx_sim_r1_eff_dist")
+	def2, _, _, node2 := inspectPostgresIndexInfo(t, db, "idx_sim_r2_eff_dist")
+	if !strings.Contains(def1, "ON public.resource_similarities USING btree") || node1 == 0 {
+		t.Fatalf("idx_sim_r1_eff_dist not created properly: def=%q node=%d", def1, node1)
+	}
+	if !strings.Contains(def2, "ON public.resource_similarities USING btree") || node2 == 0 {
+		t.Fatalf("idx_sim_r2_eff_dist not created properly: def=%q node=%d", def2, node2)
+	}
+
+	// Second pass is idempotent: canonical indexes are kept without rebuild.
+	if err := models.EnsureSimilarityDistanceIndexes(db); err != nil {
+		t.Fatalf("second EnsureSimilarityDistanceIndexes: %v", err)
+	}
+	_, _, _, node1After := inspectPostgresIndexInfo(t, db, "idx_sim_r1_eff_dist")
+	_, _, _, node2After := inspectPostgresIndexInfo(t, db, "idx_sim_r2_eff_dist")
+	if node1 != node1After || node2 != node2After {
+		t.Fatalf("second EnsureSimilarityDistanceIndexes rebuilt canonical indexes (%d->%d, %d->%d)", node1, node1After, node2, node2After)
+	}
+	validAgain, err := models.SimilarityDistanceIndexesValid(db)
+	if err != nil || !validAgain {
+		t.Fatalf("SimilarityDistanceIndexesValid after second pass = %v (%v), want true", validAgain, err)
+	}
+}
+
+// R12-2: On PostgreSQL, refuseOtherTable is opt-in only for the new resource
+// name-prefix indexes (idx_resources_name_prefix and
+// idx_resources_owner_name_prefix). Legacy index families such as
+// EnsureJobFilterIndexes repair a stale non-unique index on a backup table
+// (jobs_backup) back onto jobs, while still refusing to drop a valid UNIQUE
+// index on another table.
+func TestPlannedIndexOtherTablePolicy_Postgres(t *testing.T) {
+	t.Run("job_filter_repairs_non_unique_backup_table_index_and_refuses_unique", func(t *testing.T) {
+		ctx := newMassEditPGContext(t)
+		db := ctx.db
+		if err := db.AutoMigrate(&models.JobLink{}); err != nil {
+			t.Fatalf("AutoMigrate JobLink: %v", err)
+		}
+		for _, stmt := range []string{
+			`DROP INDEX IF EXISTS idx_jobs_state_phase`,
+			`CREATE TABLE jobs_backup AS SELECT * FROM jobs`,
+			`CREATE INDEX idx_jobs_state_phase ON jobs_backup (state, phase, accepted_at, id)`,
+		} {
+			if err := db.Exec(stmt).Error; err != nil {
+				t.Fatalf("setup %q: %v", stmt, err)
+			}
+		}
+
+		if err := models.EnsureJobFilterIndexes(db); err != nil {
+			t.Fatalf("EnsureJobFilterIndexes over non-unique jobs_backup index: %v", err)
+		}
+		def, _, _, _ := inspectPostgresIndexInfo(t, db, "idx_jobs_state_phase")
+		if !strings.Contains(def, "ON public.jobs USING btree (state, phase, accepted_at, id)") {
+			t.Fatalf("idx_jobs_state_phase not moved onto jobs: def=%q", def)
+		}
+
+		// Valid UNIQUE index on jobs_backup is still refused.
+		for _, stmt := range []string{
+			`DROP INDEX idx_jobs_state_phase`,
+			`CREATE UNIQUE INDEX idx_jobs_state_phase ON jobs_backup (state, phase, accepted_at, id)`,
+		} {
+			if err := db.Exec(stmt).Error; err != nil {
+				t.Fatalf("setup unique backup %q: %v", stmt, err)
+			}
+		}
+		_, _, _, uniqueNode := inspectPostgresIndexInfo(t, db, "idx_jobs_state_phase")
+		err := models.EnsureJobFilterIndexes(db)
+		if err == nil || !strings.Contains(err.Error(), "unique") {
+			t.Fatalf("EnsureJobFilterIndexes over unique jobs_backup index err = %v, want unique conflict", err)
+		}
+		afterDef, _, _, afterNode := inspectPostgresIndexInfo(t, db, "idx_jobs_state_phase")
+		if !strings.Contains(afterDef, "ON public.jobs_backup") || afterNode != uniqueNode {
+			t.Fatalf("unique jobs_backup index was dropped or modified: def=%q node %d->%d", afterDef, uniqueNode, afterNode)
+		}
+	})
+
+	t.Run("owner_name_prefix_refuses_other_table", func(t *testing.T) {
+		ctx := newMassEditPGContext(t)
+		db := ctx.db
+		for _, stmt := range []string{
+			`DROP INDEX IF EXISTS idx_resources_owner_name_prefix`,
+			`CREATE TABLE other_owner_prefix_tbl (id serial primary key, val text)`,
+			`CREATE INDEX idx_resources_owner_name_prefix ON other_owner_prefix_tbl (val)`,
+		} {
+			if err := db.Exec(stmt).Error; err != nil {
+				t.Fatalf("setup %q: %v", stmt, err)
+			}
+		}
+		_, _, _, beforeNode := inspectPostgresIndexInfo(t, db, "idx_resources_owner_name_prefix")
+		err := models.EnsureResourceListIndexes(db)
+		if err == nil || !strings.Contains(err.Error(), "other_owner_prefix_tbl") {
+			t.Fatalf("EnsureResourceListIndexes err = %v, want other_owner_prefix_tbl conflict", err)
+		}
+		afterDef, _, _, afterNode := inspectPostgresIndexInfo(t, db, "idx_resources_owner_name_prefix")
+		if !strings.Contains(afterDef, "ON public.other_owner_prefix_tbl") || afterNode != beforeNode {
+			t.Fatalf("other-table idx_resources_owner_name_prefix was dropped or modified: def=%q node %d->%d", afterDef, beforeNode, afterNode)
+		}
+	})
+}

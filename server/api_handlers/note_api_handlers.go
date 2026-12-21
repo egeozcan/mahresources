@@ -195,14 +195,18 @@ func GetRemoveNoteHandler(ctx contracts.NoteDeleter) func(writer http.ResponseWr
 		// Enable request-aware logging if the context supports it
 		effectiveCtx := withRequestContext(ctx, request).(contracts.NoteDeleter)
 
-		id := getEntityID(request)
+		id, err := getEntityIDStrict(request)
+		if err != nil {
+			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+			return
+		}
 
 		if id == 0 {
 			http_utils.HandleError(fmt.Errorf("missing or invalid note ID"), writer, request, http.StatusBadRequest)
 			return
 		}
 
-		err := effectiveCtx.DeleteNote(id)
+		err = effectiveCtx.DeleteNote(id)
 		if err != nil {
 			http_utils.HandleError(err, writer, request, errorStatusCode(err))
 			return
@@ -528,14 +532,18 @@ func GetRemoveNoteTypeHandler(ctx contracts.NoteTypeDeleter) func(writer http.Re
 		// Enable request-aware logging if the context supports it
 		effectiveCtx := withRequestContext(ctx, request).(contracts.NoteTypeDeleter)
 
-		id := getEntityID(request)
+		id, err := getEntityIDStrict(request)
+		if err != nil {
+			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+			return
+		}
 
 		if id == 0 {
 			http_utils.HandleError(fmt.Errorf("missing or invalid note type ID"), writer, request, http.StatusBadRequest)
 			return
 		}
 
-		err := effectiveCtx.DeleteNoteType(id)
+		err = effectiveCtx.DeleteNoteType(id)
 		if err != nil {
 			http_utils.HandleError(err, writer, request, errorStatusCode(err))
 			return

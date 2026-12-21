@@ -656,6 +656,8 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
         _formSyncTimer: null,
         _liveRegion: null,
         filterForm: null,
+        _formSyncAttached: false,
+        _formSyncChecked: false,
         formCompatible: true,
         _formQuerySnapshot: '',
         _formMutationObserver: null,
@@ -709,7 +711,11 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
 
         initFormSync() {
             this.syncRawNamePrefixFromElement();
-            this.filterForm = document.querySelector(`form[aria-label="Filter ${this.entity}s"]`);
+            this._formSyncChecked = true;
+            this.filterForm = typeof document !== 'undefined'
+                ? document.querySelector(`form[aria-label="Filter ${this.entity}s"]`)
+                : null;
+            this._formSyncAttached = Boolean(this.filterForm);
             if (!this.filterForm) return;
             const namePrefixControl = this.entity === 'resource'
                 ? this.filterForm.querySelector?.('[name="NamePrefix"]')
@@ -1207,42 +1213,81 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
             this.suggestions = [];
         },
 
+        hasSidebarFormSync() {
+            if (this._formSyncChecked) return this._formSyncAttached;
+            if (typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+                return Boolean(document.querySelector(`form[aria-label="Filter ${this.entity}s"]`));
+            }
+            const pathname = typeof window !== 'undefined' ? String(window.location?.pathname || '') : '';
+            if (pathname === '/resources/simple') return false;
+            return true;
+        },
+
         // submit navigates the current list to ?mrql=<expr>, preserving every
         // existing sidebar parameter and resetting to page 1. Clearing the input
         // and submitting removes the parameter.
         submit() {
             const params = new URLSearchParams(window.location.search);
-            const queryParts = splitOrderBy(this.query.trim());
+            const trimmed = this.query.trim();
+            const queryParts = splitOrderBy(trimmed);
             const val = queryParts.filter;
-            const translated = mrqlToFormValues(this.entity, this.query.trim());
-            const schemaBootstrap = new Map(
-                (SCHEMA_BOOTSTRAP_FORM_FIELDS[this.entity] || [])
-                    .map((name) => [name, translated.compatible && !translated.nameLookups.has(name)
-                        ? (translated.values.get(name) || []).filter((value) => /^\d+$/.test(value))
-                        : []]),
-            );
-            // MRQL is now the single filter source of truth. Remove sidebar
-            // predicates so the same filter is not applied twice on navigation.
-            for (const name of this.synchronizedFormFields()) params.delete(name);
-            for (const name of [...params.keys()]) {
-                const lower = name.toLowerCase();
-                if (lower === 'metaquery' || lower.startsWith('metaquery.')) {
-                    params.delete(name);
+            const translated = mrqlToFormValues(this.entity, trimmed);
+            const sort = parseMRQLSort(this.entity, queryParts.order);
+            const hasSidebarForm = this.hasSidebarFormSync();
+
+            if (hasSidebarForm) {
+                const schemaBootstrap = new Map(
+                    (SCHEMA_BOOTSTRAP_FORM_FIELDS[this.entity] || [])
+                        .map((name) => [name, translated.compatible && !translated.nameLookups.has(name)
+                            ? (translated.values.get(name) || []).filter((value) => /^\d+$/.test(value))
+                            : []]),
+                );
+                // MRQL is now the single filter source of truth. Remove sidebar
+                // predicates so the same filter is not applied twice on navigation.
+                for (const name of this.synchronizedFormFields()) params.delete(name);
+                for (const name of [...params.keys()]) {
+                    const lower = name.toLowerCase();
+                    if (lower === 'metaquery' || lower.startsWith('metaquery.')) {
+                        params.delete(name);
+                    }
+                }
+                params.delete('Untagged');
+                // The server needs these IDs to render the matching schema-driven
+                // controls on the destination page. They mirror MRQL; they are not
+                // an additional source of filter state.
+                for (const [name, values] of schemaBootstrap) {
+                    deleteParamCaseInsensitive(params, name);
+                    for (const value of values) params.append(name, value);
+                }
+            } else if (trimmed !== '' && translated.compatible) {
+                // Without an attached sidebar form (e.g. /resources/simple),
+                // existing URL predicates were never imported into MRQL. Keep
+                // untouched filters intact and only replace parameters that the
+                // submitted MRQL expression explicitly specifies.
+                const schemaBootstrapFields = SCHEMA_BOOTSTRAP_FORM_FIELDS[this.entity] || [];
+                for (const [name, values] of translated.values) {
+                    if (!values || values.length === 0 || name === 'SortBy') continue;
+                    deleteParamCaseInsensitive(params, name);
+                    if (schemaBootstrapFields.includes(name) && !translated.nameLookups.has(name)) {
+                        for (const value of values.filter((v) => /^\d+$/.test(v))) {
+                            params.append(name, value);
+                        }
+                    }
+                }
+                if (translated.metadata && translated.metadata.length > 0) {
+                    for (const name of [...params.keys()]) {
+                        const lower = name.toLowerCase();
+                        if (lower === 'metaquery' || lower.startsWith('metaquery.')) {
+                            params.delete(name);
+                        }
+                    }
                 }
             }
-            params.delete('Untagged');
-            // The server needs these IDs to render the matching schema-driven
-            // controls on the destination page. They mirror MRQL; they are not
-            // an additional source of filter state.
-            for (const [name, values] of schemaBootstrap) {
-                deleteParamCaseInsensitive(params, name);
-                for (const value of values) params.append(name, value);
-            }
-            const sort = parseMRQLSort(this.entity, queryParts.order);
             // Exact-case SortBy was already removed with synchronizedFormFields()
-            // above (so clearing an imported ORDER BY removes SortBy). Only
-            // replace case-variant sortBy params when MRQL specifies an explicit
-            // ORDER BY, preserving unrepresented legacy sortBy on untouched submits.
+            // above when a sidebar form is attached (so clearing an imported
+            // ORDER BY removes SortBy). Only replace case-variant sortBy params
+            // when MRQL specifies an explicit ORDER BY, preserving unrepresented
+            // legacy sortBy on untouched submits.
             if (sort.compatible && sort.values.length > 0) {
                 deleteParamCaseInsensitive(params, 'SortBy');
                 for (const value of sort.values) params.append('SortBy', value);

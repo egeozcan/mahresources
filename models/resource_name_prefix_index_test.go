@@ -531,8 +531,8 @@ func TestEnsureResourceListIndexesRefusesUniqueAndOtherTableSQLite(t *testing.T)
 }
 
 func TestPostgresPlannedIndexMatchesCollationSpellings(t *testing.T) {
-	idx := resourceNamePrefixIndexPostgres
-	ownerPrefixIdx := resourceOwnerNamePrefixIndexPostgres
+	idx := resourceNamePrefixIndexPostgres.plannedIndex
+	ownerPrefixIdx := resourceOwnerNamePrefixIndexPostgres.plannedIndex
 	plainIdx := plannedIndex{"idx_resources_owner_created", "resources", "owner_id, created_at"}
 	cases := []struct {
 		name       string
@@ -770,8 +770,8 @@ func TestPostgresPlannedIndexMatchesCollationSpellings(t *testing.T) {
 }
 
 func TestPostgresEquivalentIndexMatches(t *testing.T) {
-	prefixIdx := resourceNamePrefixIndexPostgres
-	ownerPrefixIdx := resourceOwnerNamePrefixIndexPostgres
+	prefixIdx := resourceNamePrefixIndexPostgres.plannedIndex
+	ownerPrefixIdx := resourceOwnerNamePrefixIndexPostgres.plannedIndex
 	ownerCreatedIdx := plannedIndex{"idx_resources_owner_created", "resources", "owner_id, created_at"}
 
 	cases := []struct {
@@ -1682,4 +1682,124 @@ func TestEnsureResourceListIndexesSkipsPrefixIndexesOnUTF16SQLite(t *testing.T) 
 			}
 		})
 	}
+}
+
+// R12-2 & R12-3: Policy flags are strictly opt-in:
+//   - refuseOtherTable is true ONLY on idx_resources_name_prefix and
+//     idx_resources_owner_name_prefix (both SQLite and PostgreSQL), so legacy
+//     index families such as jobFilterIndexes and resourceListIndexes still
+//     repair stale non-unique indexes retained on backup tables while still
+//     refusing to drop any UNIQUE index.
+//   - allowEquivalent is true ONLY on PostgreSQL idx_resources_name_prefix and
+//     idx_resources_owner_created.
+func TestPlannedIndexPoliciesAndBackupTableRepairSQLite(t *testing.T) {
+	t.Run("policy_flags_opt_in_only", func(t *testing.T) {
+		type policy struct {
+			refuseOtherTable bool
+			allowEquivalent  bool
+		}
+		wantPG := map[string]policy{
+			"idx_resources_owner_created_id":  {refuseOtherTable: false, allowEquivalent: false},
+			"idx_resources_owner_created":     {refuseOtherTable: false, allowEquivalent: true},
+			"idx_resources_adjacent_created":  {refuseOtherTable: false, allowEquivalent: false},
+			"idx_resources_created_at_id":     {refuseOtherTable: false, allowEquivalent: false},
+			"idx_resources_name_prefix":       {refuseOtherTable: true, allowEquivalent: true},
+			"idx_resources_owner_name_prefix": {refuseOtherTable: true, allowEquivalent: false},
+		}
+		pgSpecs := resourceListIndexesFor("postgres", true)
+		if len(pgSpecs) != len(wantPG) {
+			t.Fatalf("postgres spec count = %d, want %d", len(pgSpecs), len(wantPG))
+		}
+		for _, spec := range pgSpecs {
+			want, ok := wantPG[spec.name]
+			if !ok {
+				t.Fatalf("unexpected postgres spec %q", spec.name)
+			}
+			if spec.refuseOtherTable != want.refuseOtherTable || spec.allowEquivalent != want.allowEquivalent {
+				t.Fatalf("postgres spec %q = {refuseOtherTable:%v, allowEquivalent:%v}, want %+v",
+					spec.name, spec.refuseOtherTable, spec.allowEquivalent, want)
+			}
+		}
+
+		wantSQLite := map[string]policy{
+			"idx_resources_owner_created":     {refuseOtherTable: false, allowEquivalent: false},
+			"idx_resources_adjacent_created":  {refuseOtherTable: false, allowEquivalent: false},
+			"idx_resources_created_at_id":     {refuseOtherTable: false, allowEquivalent: false},
+			"idx_resources_name_prefix":       {refuseOtherTable: true, allowEquivalent: false},
+			"idx_resources_owner_name_prefix": {refuseOtherTable: true, allowEquivalent: false},
+		}
+		sqliteSpecs := resourceListIndexesFor("sqlite", true)
+		if len(sqliteSpecs) != len(wantSQLite) {
+			t.Fatalf("sqlite spec count = %d, want %d", len(sqliteSpecs), len(wantSQLite))
+		}
+		for _, spec := range sqliteSpecs {
+			want, ok := wantSQLite[spec.name]
+			if !ok {
+				t.Fatalf("unexpected sqlite spec %q", spec.name)
+			}
+			if spec.refuseOtherTable != want.refuseOtherTable || spec.allowEquivalent != want.allowEquivalent {
+				t.Fatalf("sqlite spec %q = {refuseOtherTable:%v, allowEquivalent:%v}, want %+v",
+					spec.name, spec.refuseOtherTable, spec.allowEquivalent, want)
+			}
+		}
+	})
+
+	t.Run("sqlite_repairs_non_unique_backup_index_for_legacy_but_refuses_prefix_and_unique", func(t *testing.T) {
+		db, err := gorm.Open(sqlite.Open("file:r12_2_sqlite_backup_policy?mode=memory&cache=private"), &gorm.Config{
+			Logger: logger.Discard,
+		})
+		if err != nil {
+			t.Fatalf("open sqlite: %v", err)
+		}
+		if sqlDB, err := db.DB(); err == nil {
+			t.Cleanup(func() { _ = sqlDB.Close() })
+		}
+		for _, stmt := range []string{
+			"CREATE TABLE resources (id integer primary key, name text, owner_id integer, resource_category_id integer, created_at datetime)",
+			"CREATE TABLE resources_backup (id integer primary key, name text, owner_id integer, resource_category_id integer, created_at datetime)",
+			"CREATE INDEX idx_resources_owner_created ON resources_backup(owner_id, created_at)",
+		} {
+			if err := db.Exec(stmt).Error; err != nil {
+				t.Fatalf("setup %q: %v", stmt, err)
+			}
+		}
+
+		// Legacy resourceListIndexes index on a backup table is repaired onto resources.
+		if err := EnsureResourceListIndexes(db); err != nil {
+			t.Fatalf("EnsureResourceListIndexes over backup-table idx_resources_owner_created: %v", err)
+		}
+		var tbl string
+		if err := db.Raw("SELECT tbl_name FROM sqlite_master WHERE type = 'index' AND name = 'idx_resources_owner_created'").Scan(&tbl).Error; err != nil || tbl != "resources" {
+			t.Fatalf("idx_resources_owner_created tbl_name = %q (%v), want resources", tbl, err)
+		}
+
+		// Newly added idx_resources_owner_name_prefix on another table is refused.
+		if err := db.Exec("DROP INDEX idx_resources_owner_name_prefix").Error; err != nil {
+			t.Fatalf("drop owner_name_prefix: %v", err)
+		}
+		const ownerOtherDDL = "CREATE INDEX idx_resources_owner_name_prefix ON resources_backup(owner_id, name)"
+		if err := db.Exec(ownerOtherDDL).Error; err != nil {
+			t.Fatalf("create backup owner_name_prefix: %v", err)
+		}
+		if err := EnsureResourceListIndexes(db); err == nil || !strings.Contains(err.Error(), "resources_backup") {
+			t.Fatalf("EnsureResourceListIndexes err = %v, want resources_backup conflict for idx_resources_owner_name_prefix", err)
+		}
+		if err := db.Exec("DROP INDEX idx_resources_owner_name_prefix").Error; err != nil {
+			t.Fatalf("cleanup owner_name_prefix: %v", err)
+		}
+
+		// A UNIQUE index on a backup table is STILL refused even for legacy indexes.
+		if err := db.Exec("DROP INDEX idx_resources_owner_created").Error; err != nil {
+			t.Fatalf("drop owner_created: %v", err)
+		}
+		if err := db.Exec("CREATE UNIQUE INDEX idx_resources_owner_created ON resources_backup(owner_id, created_at)").Error; err != nil {
+			t.Fatalf("create unique backup index: %v", err)
+		}
+		if err := EnsureResourceListIndexes(db); err == nil || !strings.Contains(err.Error(), "unique") {
+			t.Fatalf("EnsureResourceListIndexes over unique backup index err = %v, want unique conflict", err)
+		}
+		if err := db.Raw("SELECT tbl_name FROM sqlite_master WHERE type = 'index' AND name = 'idx_resources_owner_created'").Scan(&tbl).Error; err != nil || tbl != "resources_backup" {
+			t.Fatalf("unique backup index was dropped or moved: tbl_name=%q (%v)", tbl, err)
+		}
+	})
 }
