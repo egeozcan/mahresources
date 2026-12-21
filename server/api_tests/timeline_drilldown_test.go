@@ -194,6 +194,7 @@ func TestTimelineDrillDownRefusesAMalformedBucket(t *testing.T) {
 		"TimelineBucket=created&TimelineBucketStart=March&TimelineBucketEnd=2026-04-01T00:00:00Z",
 		"TimelineBucketStart=2026-03-01T00:00:00Z&TimelineBucketEnd=2026-04-01T00:00:00Z",
 		"TimelineBucket=created&TimelineBucketStart=0000-12-31T00:00:00Z&TimelineBucketEnd=2026-04-01T00:00:00Z",
+		"TimelineBucket=created&TimelineBucketStart=2026-01-01T00:00:00Z&TimelineBucketEnd=9999-12-31T00:00:00Z",
 	} {
 		rr := tc.MakeRequest(http.MethodGet, "/v1/resources?"+q, nil)
 		if rr.Code != http.StatusBadRequest {
@@ -225,6 +226,8 @@ func TestTimelineDrillDownListSaysWhichBarItHolds(t *testing.T) {
 		`<input type="hidden" name="TimelineBucket" value="updated">`,
 		`<input type="hidden" name="TimelineBucketStart" value="2026-03-01T00:00:00Z">`,
 		`<input type="hidden" name="TimelineBucketEnd" value="2026-04-01T00:00:00Z">`,
+		// The view switcher leaves the bar behind on the way to the timeline.
+		`href="/notes/timeline?Name=x"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("list page lacks %q", want)

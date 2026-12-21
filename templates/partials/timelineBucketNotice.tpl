@@ -7,6 +7,6 @@
     Showing only the items {% if timelineBucket.updated %}updated{% else %}created{% endif %}
     from <time datetime="{{ timelineBucket.start }}">{{ timelineBucket.start }}</time>
     up to <time datetime="{{ timelineBucket.end }}">{{ timelineBucket.end }}</time> (UTC, end excluded), one timeline bar.
-    <a href="{{ timelineBucket.clearUrl }}" class="text-amber-700 hover:text-amber-900 underline">Show all dates</a>
+    <a href="{{ timelineBucket.clearUrl }}" class="text-amber-700 hover:text-amber-900 underline">Remove the timeline bar</a>
 </p>
 {% endif %}

@@ -536,6 +536,18 @@ func getPathExtensionOptions(url *url.URL, options *[]*SelectOption) *[]*SelectO
 			q.Del("page")
 			urlWithNewPath.RawQuery = q.Encode()
 		}
+		// A timeline view draws every bar, so a drill-down's bar (#242) does
+		// not follow the reader there to come back when they return to a list.
+		if strings.HasSuffix(option.Link, "/timeline") {
+			q := urlWithNewPath.Query()
+			for key := range q {
+				switch strings.ToLower(key) {
+				case "timelinebucket", "timelinebucketstart", "timelinebucketend":
+					q.Del(key)
+				}
+			}
+			urlWithNewPath.RawQuery = q.Encode()
+		}
 		(*option).Link = urlWithNewPath.String()
 	}
 

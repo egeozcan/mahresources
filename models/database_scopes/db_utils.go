@@ -810,13 +810,19 @@ func ApplyTimelineBucket(db *gorm.DB, prefix, mode, start, end string) *gorm.DB 
 // parseTimelineBucketBound reads one end of a bucket. A bare date is its UTC
 // midnight, as bucket boundaries are. A year outside the ones both engines can
 // store is refused: Postgres rejects year zero with SQLSTATE 22008, and no
-// bucket the server generates names one.
+// bucket the server generates names one. So is the last stretch of year 9999,
+// whose SQLite text window (instantWindowMargin past it) would be a five-digit
+// year that sorts below every stored timestamp and so match nothing.
 func parseTimelineBucketBound(s string) (time.Time, bool) {
 	at, _, ok := parseDateBound(s)
 	if !ok || outOfStorableRange(s) != within {
 		return time.Time{}, false
 	}
-	return at.UTC(), true
+	at = at.UTC()
+	if at.Add(instantWindowMargin).Year() > 9999 {
+		return time.Time{}, false
+	}
+	return at, true
 }
 
 // ApplyDateRange adds created_at filters for the given column prefix if provided.
