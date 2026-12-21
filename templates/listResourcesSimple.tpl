@@ -9,6 +9,7 @@
     <div class="my-4">{% include "/partials/boxSelect.tpl" with options=displayOptions %}</div>
     {% include "/partials/customListHeader.tpl" %}
     {% include "/partials/mrqlBar.tpl" with entity="resource" %}
+    {% include "/partials/namePrefixBar.tpl" %}
 {% endblock %}
 {% block bottom %}
     {% include "/partials/customListFooter.tpl" %}

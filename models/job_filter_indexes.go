@@ -323,11 +323,34 @@ func onOwnConnection(dsn, what string, ensure func(*gorm.DB) error) error {
 //     previous or next resource with the same owner (or none) and the same
 //     resource category, in created_at, id order. It sits in this set because a
 //     concurrent build on resources must take the resources table lock.
+//   - idx_resources_name (SQLite) / idx_resources_name_prefix (PostgreSQL)
+//     covers prefix searches (?NamePrefix=/foo/bar/). SQLite's plain BINARY
+//     B-tree on name serves `name >= ? AND name < ?` directly (and matches
+//     GORM's idx_resources_name tag when AutoMigrate already created it). On
+//     PostgreSQL a plain B-tree uses the database's default collation (often
+//     en_US.UTF-8), which cannot serve bytewise prefix ranges (`~>=~` / `~<~`)
+//     or `LIKE 'prefix%'`; `name text_pattern_ops` covers both in every locale.
 var resourceListIndexes = []plannedIndex{
 	{"idx_resources_owner_created", "resources", "owner_id, created_at"},
 	{"idx_resources_adjacent_created", "resources", "owner_id, resource_category_id, created_at, id"},
 	// The arrivals walk of the Reduction drift count seeks a (created_at, id) cursor.
 	{"idx_resources_created_at_id", "resources", "created_at, id"},
+}
+
+var (
+	resourceNamePrefixIndexSQLite   = plannedIndex{"idx_resources_name", "resources", "name"}
+	resourceNamePrefixIndexPostgres = plannedIndex{"idx_resources_name_prefix", "resources", "name text_pattern_ops"}
+)
+
+func resourceListIndexesFor(dialect string) []plannedIndex {
+	out := make([]plannedIndex, 0, len(resourceListIndexes)+1)
+	out = append(out, resourceListIndexes...)
+	if dialect == "postgres" {
+		out = append(out, resourceNamePrefixIndexPostgres)
+	} else {
+		out = append(out, resourceNamePrefixIndexSQLite)
+	}
+	return out
 }
 
 // resourceListIndexLockKey is the PostgreSQL advisory lock one server holds
@@ -341,7 +364,7 @@ const resourceListIndexLockKey = constants.ResourceTableIndexBuildLockKey
 // the way EnsureJobFilterIndexes does: CONCURRENTLY on PostgreSQL, so a build on
 // a large resources table does not block uploads, and before serving on SQLite.
 func EnsureResourceListIndexes(db *gorm.DB) error {
-	return ensurePlannedIndexes(db, "resource list indexes", resourceListIndexLockKey, resourceListIndexes)
+	return ensurePlannedIndexes(db, "resource list indexes", resourceListIndexLockKey, resourceListIndexesFor(db.Dialector.Name()))
 }
 
 // EnsureResourceListIndexesOnOwnConnection is EnsureResourceListIndexes on

@@ -17,6 +17,10 @@ database columns, and an entry the server does not recognise is
 ignored. Pagination via the global `--page` flag (default page
 size 50).
 
+`--name-prefix` restricts results to resources whose name starts with the
+given string (exact case, backed by the name prefix index). Useful for
+browsing path-like resource names such as `--name-prefix /foo/bar/`.
+
 `--include-subgroups` widens `--owner-id` to the whole group subtree:
 resources owned by the given group or by any of its descendant
 subgroups, recursively. It has no effect without `--owner-id`.
@@ -40,6 +44,12 @@ mr resources list
 
 ```bash
 mr resources list
+```
+
+**Filter by name prefix (path-like names)**
+
+```bash
+mr resources list --name-prefix /foo/bar/
 ```
 
 **Filter by content type**
@@ -66,6 +76,7 @@ mr resources list --mrql 'tags = "vacation" AND created > -30d'
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--name` | string | `` | Filter by name |
+| `--name-prefix` | string | `` | Filter by exact-case name prefix (indexed) |
 | `--description` | string | `` | Filter by description |
 | `--content-type` | string | `` | Filter by content type |
 | `--owner-id` | uint | `0` | Filter by owner group ID |

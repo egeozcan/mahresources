@@ -21,6 +21,7 @@
     <div class="sidebar-group">
         {% include "/partials/sideTitle.tpl" with title="Filter" %}
         {% include "/partials/form/textInput.tpl" with name='Name' label='Name' value=queryValues.Name.0 %}
+        {% include "/partials/form/textInput.tpl" with name='NamePrefix' label='Name Prefix' value=parsedQuery.NamePrefix %}
         {% include "/partials/form/textInput.tpl" with name='Description' label='Description' value=queryValues.Description.0 %}
         {% include "/partials/form/textInput.tpl" with name='OriginalName' label='Original Name' value=queryValues.OriginalName.0 %}
         {% include "/partials/form/textInput.tpl" with name='Hash' label='Hash' value=queryValues.Hash.0 %}

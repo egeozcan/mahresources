@@ -115,6 +115,10 @@ func ResourceQuery(query *query_models.ResourceSearchQuery, ignoreSort bool, ori
 			dbQuery = dbQuery.Where("resources.name "+likeOperator+" ?"+esc, p)
 		}
 
+		if query.NamePrefix != "" {
+			dbQuery = ApplyPrefixFilter(dbQuery, "resources.name", query.NamePrefix)
+		}
+
 		if query.ExactName != "" {
 			dbQuery = dbQuery.Where("LOWER(resources.name) = LOWER(?)", query.ExactName)
 		}

@@ -55,6 +55,7 @@ mr resources timeline --granularity yearly --tags 5 --json
 | `--anchor` | string | `` | Anchor date (YYYY-MM-DD); defaults to today |
 | `--columns` | int | `15` | Number of timeline buckets (max 60) |
 | `--name` | string | `` | Filter by name |
+| `--name-prefix` | string | `` | Filter by exact-case name prefix (indexed) |
 | `--description` | string | `` | Filter by description |
 | `--content-type` | string | `` | Filter by content type |
 | `--owner-id` | uint | `0` | Filter by owner group ID |

@@ -34,7 +34,7 @@
             <div class="card-title-section">
                 <h{{ cardHeadingLevel|default:2 }} class="card-title">
                     {% process_shortcodes entity.ResourceCategory.CustomCardTitle entity as cardTitle %}
-                    <a href="/resource?id={{ entity.ID }}" title="{{ entity.Name }}">{% if cardTitle|validReplacement:"title" %}{{ cardTitle|safe }}{% else %}{{ entity.Name }}{% endif %}</a>
+                    {% if cardTitle|validReplacement:"title" %}<a href="/resource?id={{ entity.ID }}" title="{{ entity.Name }}">{{ cardTitle|safe }}</a>{% else %}{{ entity.Name|resourceNamePathLink:entity.ID }}{% endif %}
                 </h{{ cardHeadingLevel|default:2 }}>
                 {% if cardSc.FileSize || (cardSc.Owner && entity.Owner) || (entity.ResourceCategory && (cardSc.CategoryLink || entity.ResourceCategory.CustomAvatar)) %}
                 <div class="card-meta">

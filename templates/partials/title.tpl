@@ -46,6 +46,8 @@
                 {% if titleSource|wordcount %}
                 {% process_shortcodes titleSource mainEntity as customTitle %}
                 <span class="wrap-anywhere w-full"><inline-edit post="/v1/{{ mainEntityType }}/editName?id={{ mainEntity.ID }}" name="name" data-raw-name="{{ mainEntity.Name }}"><span slot="display">{% if customTitle|validReplacement:"title" %}{{ customTitle|safe }}{% else %}{{ mainEntity.Name|default:pageTitle }}{% endif %}</span></inline-edit></span>
+                {% elif mainEntityType == "resource" && mainEntity.Name|isResourceNamePath %}
+                <span class="wrap-anywhere w-full"><inline-edit post="/v1/{{ mainEntityType }}/editName?id={{ mainEntity.ID }}" name="name" data-raw-name="{{ mainEntity.Name }}"><span slot="display">{{ mainEntity.Name|resourceNamePath }}</span></inline-edit></span>
                 {% else %}
                 <span class="break-words w-full"><inline-edit post="/v1/{{ mainEntityType }}/editName?id={{ mainEntity.ID }}" name="name"{% if mainEntity.Name %}{% else %} value-is-placeholder{% endif %}>{% if mainEntity.Name %}{{ mainEntity.Name }}{% else %}{{ pageTitle }}{% endif %}</inline-edit></span>
                 {% endif %}

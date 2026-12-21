@@ -3017,6 +3017,8 @@ components:
                     type: integer
                 Name:
                     type: string
+                NamePrefix:
+                    type: string
                 Notes:
                     items:
                         type: integer
@@ -15714,6 +15716,10 @@ paths:
                   schema:
                     type: string
                 - in: query
+                  name: NamePrefix
+                  schema:
+                    type: string
+                - in: query
                   name: ExactName
                   schema:
                     type: string
@@ -16205,6 +16211,10 @@ paths:
             parameters:
                 - in: query
                   name: Name
+                  schema:
+                    type: string
+                - in: query
+                  name: NamePrefix
                   schema:
                     type: string
                 - in: query

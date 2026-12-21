@@ -69,6 +69,10 @@ type ResourceEditor struct {
 
 type ResourceSearchQuery struct {
 	Name string
+	// NamePrefix keeps only rows whose name starts with it (exact case,
+	// byte/codepoint order), backed by a B-tree prefix index on both SQLite
+	// and Postgres. Powers clickable path segments on path-like resource names.
+	NamePrefix string
 	// ExactName keeps only rows whose whole name equals it, case-insensitively,
 	// as MRQL compares names. The list-page MRQL bar resolves a quoted name to
 	// its entity through it.

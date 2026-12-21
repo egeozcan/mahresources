@@ -123,6 +123,60 @@ func LikePattern(term string) (pattern string, escapeClause string) {
 	return "%" + escaped + "%", likeEscapeClause
 }
 
+// PrefixRangeBounds returns the inclusive lower bound and optional exclusive
+// upper bound for matching valid UTF-8 strings that start with prefix in
+// byte/codepoint order. Because UTF-8 preserves Unicode scalar order, a valid
+// UTF-8 string s starts with prefix iff s >= lower (and s < upper when
+// hasUpper is true) under SQLite BINARY collation or PostgreSQL text_pattern_ops
+// (~>=~ / ~<~).
+//
+// Stepping at the rune level (skipping the surrogate range U+D800..U+DFFF)
+// guarantees upper is always valid UTF-8, which PostgreSQL requires of text
+// parameters.
+func PrefixRangeBounds(prefix string) (lower, upper string, hasUpper bool) {
+	lower = prefix
+	for i := len(prefix); i > 0; {
+		r, size := utf8.DecodeLastRuneInString(prefix[:i])
+		i -= size
+		if r < utf8.MaxRune {
+			next := r + 1
+			if next == 0xD800 {
+				next = 0xE000
+			}
+			return lower, prefix[:i] + string(next), true
+		}
+	}
+	return lower, "", false
+}
+
+// ApplyPrefixFilter restricts column to rows starting with prefix using an
+// indexable byte/codepoint-order range predicate on both SQLite and PostgreSQL.
+//
+// SQLite uses >= / < on the BINARY B-tree index (avoiding LIKE's ESCAPE and
+// case-insensitivity de-optimizations). PostgreSQL uses text_pattern_ops's
+// ~>=~ / ~<~ operators so the query uses a (column text_pattern_ops) index
+// regardless of database locale (e.g. en_US.UTF-8) and even under generic
+// prepared-statement plans.
+func ApplyPrefixFilter(db *gorm.DB, column, prefix string) *gorm.DB {
+	if prefix == "" {
+		return db
+	}
+	if LikeTermIsUnmatchable(prefix) {
+		return db.Where("1 = 0")
+	}
+	lower, upper, hasUpper := PrefixRangeBounds(prefix)
+	if db.Config.Dialector.Name() == "postgres" {
+		if hasUpper {
+			return db.Where(column+" ~>=~ ? AND "+column+" ~<~ ?", lower, upper)
+		}
+		return db.Where(column+" ~>=~ ?", lower)
+	}
+	if hasUpper {
+		return db.Where(column+" >= ? AND "+column+" < ?", lower, upper)
+	}
+	return db.Where(column+" >= ?", lower)
+}
+
 // deduplicateUints returns a new slice with duplicate values removed, preserving order.
 func deduplicateUints(ids []uint) []uint {
 	seen := make(map[uint]bool, len(ids))

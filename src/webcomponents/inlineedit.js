@@ -1,3 +1,5 @@
+import { renderResourceNamePath } from './resourceNamePath.js';
+
 /** Prefer the API's own explanation over a generic client-side one. */
 async function readServerError(response, fallback) {
     try {
@@ -28,7 +30,11 @@ document.addEventListener('inline-edit:saved', (event) => {
     document.querySelectorAll(`[data-entity-field="${CSS.escape(field)}"]`).forEach((el) => {
         // The editor keeps its own text; rewriting it here would fight it.
         if (el.closest('inline-edit')) return;
-        el.textContent = value;
+        if (el.hasAttribute('data-resource-path-links')) {
+            renderResourceNamePath(el, value);
+        } else {
+            el.textContent = value;
+        }
     });
 });
 
@@ -84,6 +90,7 @@ class InlineEdit extends HTMLElement {
             cursor: 'pointer',
             display: 'inline-flex',
             alignItems: 'center',
+            flexShrink: '0',
             marginLeft: '4px',
         });
 

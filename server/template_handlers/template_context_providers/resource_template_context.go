@@ -11,6 +11,7 @@ import (
 	"mahresources/server/http_utils"
 	"mahresources/server/template_handlers/template_entities"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -119,6 +120,7 @@ func ResourceListContextProvider(context ResourcePageContext) func(request *http
 			"groups":                   groups,
 			"selectedResourceCategory": selectedResourceCategory,
 			"parsedQuery":              query,
+			"clearNamePrefixUrl":       clearNamePrefixURL(request),
 			"simpleMode":               simpleMode,
 			"action": template_entities.Entry{
 				Name: "Create",
@@ -192,6 +194,21 @@ func loadResourceList(context ResourcePageContext, query *query_models.ResourceS
 		}
 	}
 	return resources, count, popularTags, nil
+}
+
+// clearNamePrefixURL returns the current list URL with NamePrefix (in any
+// casing) and page removed while preserving all other active filters.
+func clearNamePrefixURL(request *http.Request) string {
+	q := url.Values{}
+	for key, vals := range request.URL.Query() {
+		if strings.EqualFold(key, "NamePrefix") || strings.EqualFold(key, "page") {
+			continue
+		}
+		q[key] = vals
+	}
+	out := &url.URL{Path: strings.TrimSuffix(request.URL.Path, ".body")}
+	out.RawQuery = q.Encode()
+	return out.String()
 }
 
 func ResourceCreateContextProvider(context ResourcePageContext) func(request *http.Request) pongo2.Context {
@@ -342,6 +359,7 @@ func ResourceTimelineContextProvider(context ResourcePageContext) func(request *
 			"selectedResourceCategory": selectedResourceCategory,
 			"listHeaderCarrier":        listHeaderCarrier,
 			"parsedQuery":              query,
+			"clearNamePrefixUrl":       clearNamePrefixURL(request),
 			"action": template_entities.Entry{
 				Name: "Create",
 				Url:  "/resource/new",

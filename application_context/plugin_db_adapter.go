@@ -587,6 +587,9 @@ func buildResourceQuery(filter map[string]any) *query_models.ResourceSearchQuery
 	if name, ok := filter["name"].(string); ok {
 		query.Name = name
 	}
+	if namePrefix, ok := filter["name_prefix"].(string); ok {
+		query.NamePrefix = namePrefix
+	}
 	if ct, ok := filter["content_type"].(string); ok {
 		query.ContentType = ct
 	}

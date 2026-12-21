@@ -158,7 +158,7 @@ func tryFillStructValuesFromRequest(dst any, request *http.Request) error {
 // fields are populated, which means the caller did not provide any criteria to
 // narrow down the result set.
 func isEmptyResourceSearchQuery(q *query_models.ResourceSearchQuery) bool {
-	return q.Name == "" && q.Description == "" && q.ContentType == "" &&
+	return q.Name == "" && q.NamePrefix == "" && q.ExactName == "" && q.Description == "" && q.ContentType == "" &&
 		q.OwnerId == 0 && q.ResourceCategoryId == 0 &&
 		len(q.Groups) == 0 && len(q.Tags) == 0 && len(q.Notes) == 0 && len(q.Ids) == 0 &&
 		q.OriginalName == "" && q.OriginalLocation == "" && q.Hash == "" &&
