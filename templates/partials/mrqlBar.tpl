@@ -2,6 +2,7 @@
 <div
     class="mrql-bar mb-3"
     x-id="['mrql-bar']"
+    {% if entity == "resource" %}data-raw-name-prefix-json="{{ parsedQuery.NamePrefix|json }}"{% endif %}
     x-data="mrqlBar({ entity: '{{ entity }}', value: '{{ parsedQuery.MRQL|escapejs }}', error: '{{ mrqlError|escapejs }}'{% if entity == "resource" %}, namePrefix: '{{ parsedQuery.NamePrefix|escapejs }}'{% endif %} })"
 >
     <div

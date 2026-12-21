@@ -87,6 +87,14 @@ function truncateMiddleRunes(s, maxLen) {
     return `${runes.slice(0, head).join('')}…${runes.slice(runes.length - tail).join('')}`;
 }
 
+function blankSegmentDisplayLabel(s) {
+    if (!s || s.trim() !== '') return null;
+    for (let i = 0; i < s.length; i++) {
+        if (s[i] !== ' ') return '(whitespace)';
+    }
+    return '(space)';
+}
+
 export function formatSegmentAriaLabel(segText, prefix) {
     return `${segText} — resources starting with ${truncateMiddleRunes(prefix, MAX_ARIA_PREFIX_RUNES)}`;
 }
@@ -136,25 +144,38 @@ export function parseResourceNamePath(name) {
         if (name.includes(' ' + sep) || name.includes(sep + ' ')) return null;
     }
 
+    let pathEnd = name.length;
+    if (isURL) {
+        for (let i = pos; i < name.length; i++) {
+            if (name[i] === '?' || name[i] === '#') {
+                pathEnd = i;
+                break;
+            }
+        }
+    }
+
     let clickableCount = 0;
-    while (pos < name.length) {
+    while (pos < pathEnd) {
         if (name[pos] === sep) {
             let sepEnd = pos;
-            while (sepEnd < name.length && name[sepEnd] === sep) sepEnd++;
+            while (sepEnd < pathEnd && name[sepEnd] === sep) sepEnd++;
             tokens.push({ text: name.slice(pos, sepEnd), prefix: '', isSep: true });
             pos = sepEnd;
             continue;
         }
         let end = pos;
-        while (end < name.length && name[end] !== sep) end++;
-        const seg = name.slice(pos, end);
-        if (end < name.length && name[end] === sep) {
+        while (end < pathEnd && name[end] !== sep) end++;
+        if (end < pathEnd && name[end] === sep) {
             clickableCount++;
-            tokens.push({ text: seg, prefix: name.slice(0, end + 1), isSep: false });
+            tokens.push({ text: name.slice(pos, end), prefix: name.slice(0, end + 1), isSep: false });
+            pos = end;
         } else {
-            tokens.push({ text: seg, prefix: '', isSep: false });
+            tokens.push({ text: name.slice(pos), prefix: '', isSep: false });
+            pos = name.length;
         }
-        pos = end;
+    }
+    if (pos < name.length) {
+        tokens.push({ text: name.slice(pos), prefix: '', isSep: false });
     }
 
     if (clickableCount === 0) return null;
@@ -210,9 +231,13 @@ function createSeparatorSpan(text) {
 function createSegmentLink(basePath, baseQuery, text, prefix) {
     const link = document.createElement('a');
     link.href = buildPrefixHref(basePath, baseQuery, prefix);
-    link.className = 'resource-name-path-link';
-    link.setAttribute('aria-label', formatSegmentAriaLabel(text, prefix));
-    link.textContent = text;
+    const blankLabel = blankSegmentDisplayLabel(text);
+    const displayText = blankLabel || text;
+    link.className = blankLabel
+        ? 'resource-name-path-link resource-name-path-blank-seg'
+        : 'resource-name-path-link';
+    link.setAttribute('aria-label', formatSegmentAriaLabel(displayText, prefix));
+    link.textContent = displayText;
     return link;
 }
 
@@ -232,10 +257,10 @@ function createExpandButton({ rawPath, basePath, baseQuery, start, end }) {
     btn.setAttribute(
         'aria-label',
         hiddenCount === 1
-            ? 'Show 1 hidden path segment'
-            : `Show ${hiddenCount} hidden path segments`,
+            ? 'Show 1 more hidden path segment'
+            : `Show ${hiddenCount} more hidden path segments`,
     );
-    btn.textContent = `… (+${hiddenCount})`;
+    btn.textContent = `Show ${hiddenCount} more`;
     return btn;
 }
 
@@ -279,8 +304,11 @@ export function renderResourceNamePath(container, name) {
             wrapper.appendChild(createSeparatorSpan(tok.text));
         } else {
             const leaf = document.createElement('span');
-            leaf.className = 'resource-name-path-leaf';
-            leaf.textContent = tok.text;
+            const blankLabel = blankSegmentDisplayLabel(tok.text);
+            leaf.className = blankLabel
+                ? 'resource-name-path-leaf resource-name-path-blank-seg'
+                : 'resource-name-path-leaf';
+            leaf.textContent = blankLabel || tok.text;
             wrapper.appendChild(leaf);
         }
     }

@@ -30,12 +30,14 @@
         </div>
         {% endif %}
 
+        {% process_shortcodes entity.ResourceCategory.CustomCardTitle entity as cardTitle %}
+        {% if cardTitle|validReplacement:"title" %}{% set hasCustomCardTitle = true %}{% else %}{% set hasCustomCardTitle = false %}{% endif %}
         <header class="card-header card-header--compact">
             <div class="card-title-section">
                 <h{{ cardHeadingLevel|default:2 }} class="card-title">
-                    {% process_shortcodes entity.ResourceCategory.CustomCardTitle entity as cardTitle %}
-                    {% if cardTitle|validReplacement:"title" %}<a href="/resource?id={{ entity.ID }}" title="{{ entity.Name }}">{{ cardTitle|safe }}</a>{% elif simpleMode %}<a href="/resource?id={{ entity.ID }}" title="{{ entity.Name }}">{{ entity.Name }}</a>{% else %}{{ entity.Name|resourceNamePathLink:entity.ID }}{% endif %}
+                    {% if hasCustomCardTitle %}<a href="/resource?id={{ entity.ID }}" title="{{ entity.Name }}">{{ cardTitle|safe }}</a>{% elif simpleMode %}<a href="/resource?id={{ entity.ID }}" title="{{ entity.Name }}">{{ entity.Name }}</a>{% else %}{{ entity.Name|resourceNamePathLink:entity.ID }}{% endif %}
                 </h{{ cardHeadingLevel|default:2 }}>
+                {% if simpleMode && !hasCustomCardTitle %}{{ entity.Name|resourceNamePathSimpleTrigger:entity.ID }}{% endif %}
                 {% if cardSc.FileSize || (cardSc.Owner && entity.Owner) || (entity.ResourceCategory && (cardSc.CategoryLink || entity.ResourceCategory.CustomAvatar)) %}
                 <div class="card-meta">
                     {% if cardSc.FileSize %}
@@ -59,6 +61,7 @@
                 {% endif %}
             </div>
         </header>
+        {% if simpleMode && !hasCustomCardTitle %}{{ entity.Name|resourceNamePathSimplePopover:entity.ID }}{% endif %}
 
         {# cardInDetailPanel is set by the detail-page panels (seeAll.tpl, the series and similar-resource panels); there CustomPanelSummary wins when set, everywhere else CustomSummary renders. #}
         {% if cardInDetailPanel && entity.ResourceCategory.CustomPanelSummary %}{% process_shortcodes entity.ResourceCategory.CustomPanelSummary entity %}{% else %}{% process_shortcodes entity.ResourceCategory.CustomSummary entity %}{% endif %}

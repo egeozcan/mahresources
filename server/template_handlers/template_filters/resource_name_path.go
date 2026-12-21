@@ -92,11 +92,18 @@ func ParseResourceNamePath(name string) ([]ResourcePathToken, bool) {
 		}
 	}
 
+	pathEnd := len(name)
+	if isURL {
+		if qIdx := strings.IndexAny(name[pos:], "?#"); qIdx >= 0 {
+			pathEnd = pos + qIdx
+		}
+	}
+
 	clickableCount := 0
-	for pos < len(name) {
+	for pos < pathEnd {
 		if name[pos] == sep {
 			sepEnd := pos
-			for sepEnd < len(name) && name[sepEnd] == sep {
+			for sepEnd < pathEnd && name[sepEnd] == sep {
 				sepEnd++
 			}
 			tokens = append(tokens, ResourcePathToken{
@@ -107,22 +114,27 @@ func ParseResourceNamePath(name string) ([]ResourcePathToken, bool) {
 			continue
 		}
 		end := pos
-		for end < len(name) && name[end] != sep {
+		for end < pathEnd && name[end] != sep {
 			end++
 		}
-		seg := name[pos:end]
-		if end < len(name) && name[end] == sep {
+		if end < pathEnd && name[end] == sep {
 			clickableCount++
 			tokens = append(tokens, ResourcePathToken{
-				Text:   seg,
+				Text:   name[pos:end],
 				Prefix: name[:end+1],
 			})
+			pos = end
 		} else {
 			tokens = append(tokens, ResourcePathToken{
-				Text: seg,
+				Text: name[pos:],
 			})
+			pos = len(name)
 		}
-		pos = end
+	}
+	if pos < len(name) {
+		tokens = append(tokens, ResourcePathToken{
+			Text: name[pos:],
+		})
 	}
 
 	if clickableCount == 0 {
@@ -286,6 +298,18 @@ func truncateMiddleRunes(s string, maxLen int) string {
 	return string(runes[:head]) + "…" + string(runes[len(runes)-tail:])
 }
 
+func blankSegmentDisplayLabel(s string) (string, bool) {
+	if s == "" || strings.TrimSpace(s) != "" {
+		return "", false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] != ' ' {
+			return "(whitespace)", true
+		}
+	}
+	return "(space)", true
+}
+
 func formatSegmentAriaLabel(segText, prefix string) string {
 	return segText + " — resources starting with " + truncateMiddleRunes(prefix, maxAriaPrefixRunes)
 }
@@ -296,6 +320,10 @@ func formatLeafAriaLabel(leafText, fullName string) string {
 
 func formatOpenAriaLabel(fullName string) string {
 	return "Open " + truncateMiddleRunes(fullName, maxAriaPrefixRunes)
+}
+
+func formatSimpleTriggerAriaLabel(fullName string) string {
+	return "Path segments for " + truncateMiddleRunes(fullName, maxAriaPrefixRunes)
 }
 
 func isRepeatedSeparatorRun(s string) bool {
@@ -327,12 +355,33 @@ func writePathSeparator(b *strings.Builder, text string) {
 
 func writePathSegmentLink(b *strings.Builder, basePath string, baseQuery url.Values, text, prefix string) {
 	href := resourcePrefixHref(basePath, baseQuery, prefix)
-	ariaLabel := formatSegmentAriaLabel(text, prefix)
-	fmt.Fprintf(b, `<a href="%s" class="resource-name-path-link" aria-label="%s">%s</a>`,
+	displayText := text
+	cls := "resource-name-path-link"
+	if blankLabel, isBlank := blankSegmentDisplayLabel(text); isBlank {
+		displayText = blankLabel
+		cls = "resource-name-path-link resource-name-path-blank-seg"
+	}
+	ariaLabel := formatSegmentAriaLabel(displayText, prefix)
+	fmt.Fprintf(b, `<a href="%s" class="%s" aria-label="%s">%s</a>`,
 		html.EscapeString(href),
+		cls,
 		html.EscapeString(ariaLabel),
-		html.EscapeString(text),
+		html.EscapeString(displayText),
 	)
+}
+
+func writePathSpan(b *strings.Builder, baseClass, text string, current bool) {
+	displayText := text
+	cls := baseClass
+	if blankLabel, isBlank := blankSegmentDisplayLabel(text); isBlank {
+		displayText = blankLabel
+		cls = baseClass + " resource-name-path-blank-seg"
+	}
+	if current {
+		fmt.Fprintf(b, `<span class="%s" aria-current="page">%s</span>`, cls, html.EscapeString(displayText))
+		return
+	}
+	fmt.Fprintf(b, `<span class="%s">%s</span>`, cls, html.EscapeString(displayText))
 }
 
 type pathRenderOptions struct {
@@ -372,9 +421,10 @@ func renderPathTokens(b *strings.Builder, tokens []ResourcePathToken, opts pathR
 	for i := 0; i < len(tokens); i++ {
 		if collapse && i == hideStartTok {
 			hiddenCount := hideEndClick - hideStartClick
-			btnAria := fmt.Sprintf("Show %d hidden path segments", hiddenCount)
+			btnLabel := fmt.Sprintf("Show %d more", hiddenCount)
+			btnAria := fmt.Sprintf("Show %d more hidden path segments", hiddenCount)
 			if hiddenCount == 1 {
-				btnAria = "Show 1 hidden path segment"
+				btnAria = "Show 1 more hidden path segment"
 			}
 			fmt.Fprintf(b, `<button type="button" class="resource-name-path-expand" data-path-expand="%s" data-path-base="%s"`,
 				html.EscapeString(opts.rawInput),
@@ -383,11 +433,11 @@ func renderPathTokens(b *strings.Builder, tokens []ResourcePathToken, opts pathR
 			if encodedQuery != "" {
 				fmt.Fprintf(b, ` data-path-query="%s"`, html.EscapeString(encodedQuery))
 			}
-			fmt.Fprintf(b, ` data-path-start="%d" data-path-end="%d" aria-expanded="false" aria-label="%s">… (+%d)</button>`,
+			fmt.Fprintf(b, ` data-path-start="%d" data-path-end="%d" aria-expanded="false" aria-label="%s">%s</button>`,
 				hideStartClick,
 				hideEndClick,
 				html.EscapeString(btnAria),
-				hiddenCount,
+				html.EscapeString(btnLabel),
 			)
 			i = hideEndTok
 			continue
@@ -396,15 +446,15 @@ func renderPathTokens(b *strings.Builder, tokens []ResourcePathToken, opts pathR
 		tok := tokens[i]
 		switch {
 		case tok.Prefix != "" && opts.activePrefix != "" && tok.Prefix == opts.activePrefix:
-			fmt.Fprintf(b, `<span class="resource-name-path-current" aria-current="page">%s</span>`, html.EscapeString(tok.Text))
+			writePathSpan(b, "resource-name-path-current", tok.Text, true)
 		case tok.Prefix != "":
 			writePathSegmentLink(b, basePath, cleanedQuery, tok.Text, tok.Prefix)
 		case tok.IsSep:
 			writePathSeparator(b, tok.Text)
 		case opts.activePrefix != "":
-			fmt.Fprintf(b, `<span class="resource-name-path-current" aria-current="page">%s</span>`, html.EscapeString(tok.Text))
+			writePathSpan(b, "resource-name-path-current", tok.Text, true)
 		default:
-			fmt.Fprintf(b, `<span class="resource-name-path-leaf">%s</span>`, html.EscapeString(tok.Text))
+			writePathSpan(b, "resource-name-path-leaf", tok.Text, false)
 		}
 	}
 }
@@ -460,7 +510,7 @@ func RenderResourceNamePathLinkHTML(name string, id uint) string {
 		rawInput: name,
 	})
 	b.WriteString(`</span><span class="resource-name-path-target">`)
-	if leafText != "" {
+	if strings.TrimSpace(leafText) != "" {
 		displayTitle := truncateMiddleRunes(name, maxAriaPrefixRunes)
 		fmt.Fprintf(&b, `<a href="/resource?id=%d" class="resource-name-path-leaf-link" aria-label="%s" title="%s">%s</a>`,
 			id,
@@ -478,6 +528,46 @@ func RenderResourceNamePathLinkHTML(name string, id uint) string {
 	}
 	b.WriteString(`</span></span>`)
 	return b.String()
+}
+
+// RenderResourceNamePathSimpleTriggerHTML renders the compact "Path" button
+// inside a contact-sheet (/resources/simple) card header to open the top-layer
+// path-segments popover. Returns an empty string for non-path names so ordinary
+// tiles emit no extra markup.
+func RenderResourceNamePathSimpleTriggerHTML(name string, id uint) string {
+	if id == 0 {
+		return ""
+	}
+	if _, ok := ParseResourceNamePath(name); !ok {
+		return ""
+	}
+	return fmt.Sprintf(
+		`<button type="button" popovertarget="resource-path-popover-%d" class="resource-name-path-simple-trigger" aria-label="%s">Path</button>`,
+		id,
+		html.EscapeString(formatSimpleTriggerAriaLabel(name)),
+	)
+}
+
+// RenderResourceNamePathSimplePopoverHTML renders the native HTML popover
+// (placed outside .card-header so opacity/overflow on the square tile never
+// clips or hides it) holding clickable directory segments and the direct
+// resource link for contact-sheet (/resources/simple) cards. Returns an empty
+// string for non-path names.
+func RenderResourceNamePathSimplePopoverHTML(name string, id uint) string {
+	if id == 0 {
+		return ""
+	}
+	if _, ok := ParseResourceNamePath(name); !ok {
+		return ""
+	}
+	return fmt.Sprintf(
+		`<div id="resource-path-popover-%d" popover="auto" class="resource-name-path-popover" role="region" aria-labelledby="resource-path-popover-title-%d"><div class="resource-name-path-popover-header"><span id="resource-path-popover-title-%d" class="resource-name-path-popover-title">Path segments</span><button type="button" popovertarget="resource-path-popover-%d" popovertargetaction="hide" class="resource-name-path-popover-close" aria-label="Close path segments">Close</button></div><div class="resource-name-path-popover-body">%s</div></div>`,
+		id,
+		id,
+		id,
+		id,
+		RenderResourceNamePathLinkHTML(name, id),
+	)
 }
 
 // RenderActiveNamePrefixHTML renders the active ?NamePrefix=... value on the
@@ -513,23 +603,35 @@ func resourceNamePathFilter(in *pongo2.Value, _ *pongo2.Value) (*pongo2.Value, e
 	return pongo2.AsSafeValue(RenderResourceNamePathHTML(in.String())), nil
 }
 
-func resourceNamePathLinkFilter(in *pongo2.Value, param *pongo2.Value) (*pongo2.Value, error) {
-	var id uint
-	if param != nil {
-		switch v := param.Interface().(type) {
-		case uint:
-			id = v
-		case int:
-			if v > 0 {
-				id = uint(v)
-			}
-		case int64:
-			if v > 0 {
-				id = uint(v)
-			}
-		case uint64:
-			id = uint(v)
-		}
+func pongo2Uint(param *pongo2.Value) uint {
+	if param == nil {
+		return 0
 	}
-	return pongo2.AsSafeValue(RenderResourceNamePathLinkHTML(in.String(), id)), nil
+	switch v := param.Interface().(type) {
+	case uint:
+		return v
+	case int:
+		if v > 0 {
+			return uint(v)
+		}
+	case int64:
+		if v > 0 {
+			return uint(v)
+		}
+	case uint64:
+		return uint(v)
+	}
+	return 0
+}
+
+func resourceNamePathLinkFilter(in *pongo2.Value, param *pongo2.Value) (*pongo2.Value, error) {
+	return pongo2.AsSafeValue(RenderResourceNamePathLinkHTML(in.String(), pongo2Uint(param))), nil
+}
+
+func resourceNamePathSimpleTriggerFilter(in *pongo2.Value, param *pongo2.Value) (*pongo2.Value, error) {
+	return pongo2.AsSafeValue(RenderResourceNamePathSimpleTriggerHTML(in.String(), pongo2Uint(param))), nil
+}
+
+func resourceNamePathSimplePopoverFilter(in *pongo2.Value, param *pongo2.Value) (*pongo2.Value, error) {
+	return pongo2.AsSafeValue(RenderResourceNamePathSimplePopoverHTML(in.String(), pongo2Uint(param))), nil
 }

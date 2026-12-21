@@ -80,8 +80,9 @@ describe('renderResourceNamePath, aria labels, and collapse expansion', () => {
 
     const expandBtn = host.querySelector<HTMLButtonElement>('button.resource-name-path-expand')!;
     expect(expandBtn).not.toBeNull();
-    expect(expandBtn.textContent).toBe('… (+3)');
-    expect(expandBtn.getAttribute('aria-label')).toBe('Show 3 hidden path segments');
+    expect(expandBtn.textContent).toBe('Show 3 more');
+    expect(expandBtn.getAttribute('aria-label')).toBe('Show 3 more hidden path segments');
+    expect(expandBtn.getAttribute('aria-label')!.startsWith(expandBtn.textContent!)).toBe(true);
     expect(expandBtn.getAttribute('aria-expanded')).toBe('false');
     expect([...host.querySelectorAll('a')].map(a => a.textContent)).toEqual(['a', 'b', 'f', 'g']);
 
@@ -98,7 +99,7 @@ describe('renderResourceNamePath, aria labels, and collapse expansion', () => {
     document.body.innerHTML = `
       <span class="resource-name-path">
         <span class="resource-name-path-dirs">
-          <span class="resource-name-path-sep">/</span><a href="/resources/details?Name=x&amp;NamePrefix=%2Fa%2F" class="resource-name-path-link">a</a><span class="resource-name-path-sep">/</span><a href="/resources/details?Name=x&amp;NamePrefix=%2Fa%2Fb%2F" class="resource-name-path-link">b</a><span class="resource-name-path-sep">/</span><button type="button" class="resource-name-path-expand" data-path-expand="/a/b/c/d/e/f/g/" data-path-base="/resources/details.body" data-path-query="Name=x&amp;OwnerId=7&amp;page=2" data-path-start="2" data-path-end="5" aria-expanded="false">… (+3)</button><span class="resource-name-path-sep">/</span><a href="/resources/details?Name=x&amp;NamePrefix=%2Fa%2Fb%2Fc%2Fd%2Fe%2Ff%2F" class="resource-name-path-link">f</a>
+          <span class="resource-name-path-sep">/</span><a href="/resources/details?Name=x&amp;NamePrefix=%2Fa%2F" class="resource-name-path-link">a</a><span class="resource-name-path-sep">/</span><a href="/resources/details?Name=x&amp;NamePrefix=%2Fa%2Fb%2F" class="resource-name-path-link">b</a><span class="resource-name-path-sep">/</span><button type="button" class="resource-name-path-expand" data-path-expand="/a/b/c/d/e/f/g/" data-path-base="/resources/details.body" data-path-query="Name=x&amp;OwnerId=7&amp;page=2" data-path-start="2" data-path-end="5" aria-expanded="false">Show 3 more</button><span class="resource-name-path-sep">/</span><a href="/resources/details?Name=x&amp;NamePrefix=%2Fa%2Fb%2Fc%2Fd%2Fe%2Ff%2F" class="resource-name-path-link">f</a>
         </span>
       </span>
     `;
@@ -117,16 +118,54 @@ describe('renderResourceNamePath, aria labels, and collapse expansion', () => {
     renderResourceNamePath(host, huge);
 
     const firstBtn = host.querySelector<HTMLButtonElement>('button.resource-name-path-expand')!;
-    expect(firstBtn.textContent).toBe('… (+96)');
+    expect(firstBtn.textContent).toBe('Show 96 more');
+    expect(firstBtn.getAttribute('aria-label')).toBe('Show 96 more hidden path segments');
     firstBtn.click();
 
     const remainingBtn = host.querySelector<HTMLButtonElement>('button.resource-name-path-expand')!;
     expect(remainingBtn).not.toBeNull();
-    expect(remainingBtn.textContent).toBe('… (+32)');
+    expect(remainingBtn.textContent).toBe('Show 32 more');
+    expect(remainingBtn.getAttribute('aria-label')).toBe('Show 32 more hidden path segments');
     remainingBtn.click();
 
     expect(host.querySelector('button.resource-name-path-expand')).toBeNull();
     expect(host.textContent).toBe(huge);
+  });
+
+  it('renders visible labels for whitespace-only segments and preserves URL queries/fragments in the leaf', () => {
+    const el = document.createElement('span');
+    renderResourceNamePath(el, '/foo/ /bar/ ');
+    const links = [...el.querySelectorAll('a')];
+    expect(links.map(a => [a.textContent, a.className, a.getAttribute('href'), a.getAttribute('aria-label')])).toEqual([
+      ['foo', 'resource-name-path-link', '/resources?NamePrefix=%2Ffoo%2F', 'foo — resources starting with /foo/'],
+      ['(space)', 'resource-name-path-link resource-name-path-blank-seg', '/resources?NamePrefix=%2Ffoo%2F%20%2F', '(space) — resources starting with /foo/ /'],
+      ['bar', 'resource-name-path-link', '/resources?NamePrefix=%2Ffoo%2F%20%2Fbar%2F', 'bar — resources starting with /foo/ /bar/'],
+    ]);
+    const leaf = el.querySelector('.resource-name-path-leaf')!;
+    expect(leaf.textContent).toBe('(space)');
+    expect(leaf.classList.contains('resource-name-path-blank-seg')).toBe(true);
+
+    // Unicode non-ASCII whitespace renders (whitespace).
+    renderResourceNamePath(el, '/foo/\u00a0/bar/\u2003');
+    const wsLink = el.querySelectorAll('a')[1]!;
+    expect(wsLink.textContent).toBe('(whitespace)');
+    expect(wsLink.classList.contains('resource-name-path-blank-seg')).toBe(true);
+    expect(wsLink.getAttribute('aria-label')).toBe('(whitespace) — resources starting with /foo/\u00a0/');
+    expect(el.querySelector('.resource-name-path-leaf')!.textContent).toBe('(whitespace)');
+
+    // URL query string and fragment slashes stay inside the leaf token.
+    renderResourceNamePath(el, 'https://example.org/a.jpg?next=/other/file');
+    expect([...el.querySelectorAll('a')].map(a => [a.textContent, a.getAttribute('href')])).toEqual([
+      ['example.org', '/resources?NamePrefix=https%3A%2F%2Fexample.org%2F'],
+    ]);
+    expect(el.querySelector('.resource-name-path-leaf')!.textContent).toBe('a.jpg?next=/other/file');
+
+    renderResourceNamePath(el, 'https://example.org/dir/page#a/b');
+    expect([...el.querySelectorAll('a')].map(a => [a.textContent, a.getAttribute('href')])).toEqual([
+      ['example.org', '/resources?NamePrefix=https%3A%2F%2Fexample.org%2F'],
+      ['dir', '/resources?NamePrefix=https%3A%2F%2Fexample.org%2Fdir%2F'],
+    ]);
+    expect(el.querySelector('.resource-name-path-leaf')!.textContent).toBe('page#a/b');
   });
 
   it('groups repeated separator runs into one bounded span while preserving exact prefixes', () => {
@@ -186,6 +225,7 @@ describe('inline-edit:saved synchronization across metadata, copy raw name, and 
     ]);
     expect(meta.textContent).toBe('/alpha/beta/pic.jpg');
     expect(meta.dataset.rawName).toBe('/alpha/beta/pic.jpg');
+    expect(meta.dataset.rawNameJson).toBe(JSON.stringify('/alpha/beta/pic.jpg'));
     expect(preview.dataset.resourceName).toBe('/alpha/beta/pic.jpg');
     expect(img.alt).toBe('Preview of /alpha/beta/pic.jpg');
     expect(srOnly.textContent).toBe(' Preview of /alpha/beta/pic.jpg');
@@ -197,6 +237,7 @@ describe('inline-edit:saved synchronization across metadata, copy raw name, and 
     expect(meta.querySelectorAll('a')).toHaveLength(0);
     expect(meta.textContent).toBe('plain.jpg');
     expect(meta.dataset.rawName).toBe('plain.jpg');
+    expect(meta.dataset.rawNameJson).toBe(JSON.stringify('plain.jpg'));
     expect(preview.dataset.resourceName).toBe('plain.jpg');
     expect(img.alt).toBe('Preview of plain.jpg');
     expect(srOnly.textContent).toBe(' Preview of plain.jpg');

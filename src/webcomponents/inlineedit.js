@@ -1,5 +1,23 @@
 import { renderResourceNamePath } from './resourceNamePath.js';
 
+function hasRawName(el) {
+    return el.hasAttribute('data-raw-name-json') || el.hasAttribute('data-raw-name');
+}
+
+function readRawName(el) {
+    if (el.hasAttribute('data-raw-name-json')) {
+        try {
+            const parsed = JSON.parse(el.dataset.rawNameJson);
+            if (typeof parsed === 'string') {
+                return parsed;
+            }
+        } catch {
+            // Fall through to data-raw-name if malformed.
+        }
+    }
+    return el.dataset.rawName ?? '';
+}
+
 /** Prefer the API's own explanation over a generic client-side one. */
 async function readServerError(response, fallback) {
     try {
@@ -32,6 +50,7 @@ document.addEventListener('inline-edit:saved', (event) => {
         if (el.closest('inline-edit')) return;
         if (field === 'name') {
             el.dataset.rawName = value;
+            el.dataset.rawNameJson = JSON.stringify(value);
         }
         if (el.hasAttribute('data-resource-path-links')) {
             renderResourceNamePath(el, value);
@@ -180,8 +199,8 @@ class InlineEdit extends HTMLElement {
         // JS disabled, and the editor must still open empty. See _renderValue.
         // The slotted title is formatted display content. Only the original
         // name belongs in the input, including when a template omits it.
-        if (this.hasAttribute('data-raw-name')) {
-            this._value = this.dataset.rawName;
+        if (hasRawName(this)) {
+            this._value = readRawName(this);
             const displayLabel = this.querySelector('[slot="display"]');
             if (this.hasAttribute('value-is-placeholder') && !this._value) {
                 this._placeholder = displayLabel ? displayLabel.textContent.trim() : '';
@@ -237,6 +256,7 @@ class InlineEdit extends HTMLElement {
 
     _updateResourcePathHeading(name) {
         this.dataset.rawName = name;
+        this.dataset.rawNameJson = JSON.stringify(name);
         const label = this.querySelector('[slot="display"]');
         if (label) {
             if (name) {
@@ -251,7 +271,7 @@ class InlineEdit extends HTMLElement {
     }
 
     _renderValue() {
-        if (this.hasAttribute('data-raw-name')) {
+        if (hasRawName(this)) {
             this._syncDisplayPlaceholder();
             return;
         }
@@ -277,6 +297,7 @@ class InlineEdit extends HTMLElement {
     // display slot, preserving pencil focus and unsaved edits elsewhere.
     async refreshTitle(name) {
         this.dataset.rawName = name;
+        this.dataset.rawNameJson = JSON.stringify(name);
         const label = this.querySelector('[slot="display"]');
         label.textContent = name;
         this._titleRequest?.abort();
@@ -289,9 +310,9 @@ class InlineEdit extends HTMLElement {
             });
             if (!response.ok) return;
             const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
-            const editor = doc.querySelector('#page-title inline-edit[data-raw-name]');
+            const editor = doc.querySelector('#page-title inline-edit[data-raw-name-json], #page-title inline-edit[data-raw-name]');
             const fresh = editor?.querySelector('[slot="display"]');
-            if (request === this._titleRequest && fresh && editor.dataset.rawName === name &&
+            if (request === this._titleRequest && fresh && readRawName(editor) === name &&
                 editor.getAttribute('post') === this.postUrl) {
                 label.replaceChildren(...fresh.childNodes);
             }
@@ -495,7 +516,7 @@ class InlineEdit extends HTMLElement {
             this.removeAttribute('value-is-placeholder');
         }
         this._renderValue();
-        if (!this.hasAttribute('data-raw-name')) this.textContent = newValue;
+        if (!hasRawName(this)) this.textContent = newValue;
         this.shadowRoot.replaceChild(this.displayContainer, this.inputElement);
         if (keyboardExit) this.editButton.focus();
 
@@ -505,7 +526,7 @@ class InlineEdit extends HTMLElement {
             formData.append(this.name, newValue);
 
             // Serialize heading saves without moving keyboard focus off the pencil.
-            const customTitle = this.hasAttribute('data-raw-name');
+            const customTitle = hasRawName(this);
             if (customTitle) this.editButton.setAttribute('aria-disabled', 'true');
             fetch(this.postUrl, {
                 method: 'POST',
@@ -559,7 +580,7 @@ class InlineEdit extends HTMLElement {
                 // The stored value is unchanged, so every *display* of it reverts…
                 this._value = this._originalValue;
                 this._renderValue();
-                if (!this.hasAttribute('data-raw-name')) this.textContent = this._originalValue;
+                if (!hasRawName(this)) this.textContent = this._originalValue;
                 this.displayText.style.transition = 'background-color 0.3s';
                 this.displayText.style.backgroundColor = '#fee2e2';
                 setTimeout(() => { this.displayText.style.backgroundColor = ''; }, 1000);

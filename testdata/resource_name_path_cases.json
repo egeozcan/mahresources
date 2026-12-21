@@ -162,6 +162,47 @@
         { "text": "foo", "prefix": "https://example.com/foo/" },
         { "text": "bar", "prefix": "https://example.com/foo/bar/" }
       ]
+    },
+    {
+      "name": "URL query string slashes stay in leaf",
+      "input": "https://example.org/a.jpg?next=/other/file",
+      "links": [
+        { "text": "example.org", "prefix": "https://example.org/" }
+      ]
+    },
+    {
+      "name": "URL fragment slashes stay in leaf",
+      "input": "https://example.org/dir/page#a/b",
+      "links": [
+        { "text": "example.org", "prefix": "https://example.org/" },
+        { "text": "dir", "prefix": "https://example.org/dir/" }
+      ]
+    },
+    {
+      "name": "URL trailing slash before query string",
+      "input": "https://example.org/dir/?next=/other/file",
+      "links": [
+        { "text": "example.org", "prefix": "https://example.org/" },
+        { "text": "dir", "prefix": "https://example.org/dir/" }
+      ]
+    },
+    {
+      "name": "whitespace-only directory and trailing whitespace leaf",
+      "input": "/foo/ /bar/ ",
+      "links": [
+        { "text": "foo", "prefix": "/foo/" },
+        { "text": " ", "prefix": "/foo/ /" },
+        { "text": "bar", "prefix": "/foo/ /bar/" }
+      ]
+    },
+    {
+      "name": "unicode whitespace-only directory and leaf",
+      "input": "/foo/\u00a0/bar/\u2003",
+      "links": [
+        { "text": "foo", "prefix": "/foo/" },
+        { "text": "\u00a0", "prefix": "/foo/\u00a0/" },
+        { "text": "bar", "prefix": "/foo/\u00a0/bar/" }
+      ]
     }
   ],
   "negative": [
@@ -181,7 +222,9 @@
     "1/2/3",
     "2026\\12\\21",
     "https://example.com",
+    "https://example.org?next=/other/file",
     "a/b\\c",
-    "/foo/bar\n/baz.jpg"
+    "/foo/bar\n/baz.jpg",
+    "/foo/\t/bar/\n"
   ]
 }

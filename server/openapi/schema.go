@@ -100,11 +100,15 @@ func (g *SchemaGenerator) GenerateQueryParams(t reflect.Type) openapi3.Parameter
 
 		name := getFieldName(field)
 		schema := g.generateFieldSchema(field.Type)
+		desc := getFieldDescription(field)
+		if isColumnMetaSlice(field.Type) && desc == "" {
+			desc = metaQueryDescription
+		}
 
 		param := &openapi3.Parameter{
 			Name:        name,
 			In:          "query",
-			Description: getFieldDescription(field),
+			Description: desc,
 			Schema:      schema,
 		}
 
@@ -154,6 +158,15 @@ func (g *SchemaGenerator) generateSchemaInternal(t reflect.Type, asPartial bool,
 			schema.Format = "uri"
 			return openapi3.NewSchemaRef("", schema)
 		}
+	}
+
+	// Handle query_models.ColumnMeta before basic/struct checks: on the wire,
+	// MetaQuery filters are repeated strings ("key:OP:value" or "key:value")
+	// parsed by query_models.ParseMeta, not JSON objects.
+	if isColumnMetaType(t) {
+		schema := openapi3.NewStringSchema()
+		schema.Pattern = "^[^:]+:.*$"
+		return openapi3.NewSchemaRef("", schema)
 	}
 
 	// Handle time.Time before basic types check
@@ -306,7 +319,11 @@ func (g *SchemaGenerator) collectStructFields(t reflect.Type, schema *openapi3.S
 
 		name := getFieldName(field)
 		fieldSchema := g.generateFieldSchema(field.Type)
-		if desc := getFieldDescription(field); desc != "" && fieldSchema != nil && fieldSchema.Value != nil {
+		desc := getFieldDescription(field)
+		if isColumnMetaSlice(field.Type) && desc == "" {
+			desc = metaQueryDescription
+		}
+		if desc != "" && fieldSchema != nil && fieldSchema.Value != nil {
 			fieldSchema.Value.Description = desc
 		}
 		if hasOpenAPIOption(field, "required") {
@@ -427,6 +444,16 @@ func getFieldName(field reflect.StructField) string {
 		}
 	}
 	return field.Name
+}
+
+const metaQueryDescription = `Meta filters, each a string in key:OP:value format (repeated query parameter, e.g. MetaQuery=color:EQ:red). Supported operators: EQ, LI (like, default when written as key:value), NE, NL (not like), GT, GE, LT, LE.`
+
+func isColumnMetaType(t reflect.Type) bool {
+	return t != nil && t.Kind() == reflect.Struct && t.Name() == "ColumnMeta" && strings.HasSuffix(t.PkgPath(), "models/query_models")
+}
+
+func isColumnMetaSlice(t reflect.Type) bool {
+	return t != nil && t.Kind() == reflect.Slice && isColumnMetaType(t.Elem())
 }
 
 func boolPtr(b bool) *bool {

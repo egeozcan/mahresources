@@ -210,6 +210,8 @@ func TestResourceViewSearchValidationErrorsAndNotFound(t *testing.T) {
 		{"InvalidUpdatedBefore", "NamePrefix=" + url.QueryEscape("/foo/") + "&UpdatedBefore=not-a-date"},
 		{"InvalidMRQL", "MRQL=" + url.QueryEscape("invalid===syntax")},
 		{"InvalidSortColumn", "NamePrefix=" + url.QueryEscape("/foo/") + "&SortBy=nonexistent_column_xyz"},
+		{"MalformedSortDirection", "NamePrefix=" + url.QueryEscape("/foo/") + "&SortBy=" + url.QueryEscape("name sideways")},
+		{"MixedValidAndInvalidSort", "NamePrefix=" + url.QueryEscape("/foo/") + "&SortBy=" + url.QueryEscape("created_at desc") + "&SortBy=" + url.QueryEscape("name sideways")},
 	}
 
 	for _, br := range badRequests {
@@ -234,6 +236,50 @@ func TestResourceViewSearchValidationErrorsAndNotFound(t *testing.T) {
 			assert.Equal(t, http.StatusNotFound, rr.Code, "expected 404 for %s, got %d (%s)", nf.name, rr.Code, rr.Body.String())
 		})
 	}
+}
+
+func TestResourceViewSearchSortByValidationAndOrdering(t *testing.T) {
+	tc := SetupTestEnv(t)
+
+	older := time.Now().Add(-2 * time.Hour).UTC()
+	newer := time.Now().Add(-1 * time.Hour).UTC()
+
+	// /a/first.jpg is older than /a/zeta.jpg, so default created_at desc picks
+	// /a/zeta.jpg while SortBy=name asc must pick /a/first.jpg.
+	rFirst := &models.Resource{
+		Name:        "/a/first.jpg",
+		Location:    "2026/first.jpg",
+		ContentType: "image/jpeg",
+		FileSize:    10,
+		CreatedAt:   older,
+	}
+	rZeta := &models.Resource{
+		Name:        "/a/zeta.jpg",
+		Location:    "2026/zeta.jpg",
+		ContentType: "image/jpeg",
+		FileSize:    10,
+		CreatedAt:   newer,
+	}
+	require.NoError(t, tc.DB.Create(rFirst).Error)
+	require.NoError(t, tc.DB.Create(rZeta).Error)
+
+	// Invalid SortBy must fail with 400 instead of silently falling back to default ordering.
+	rrBad := tc.MakeRequest(http.MethodGet, "/v1/resource/view?NamePrefix="+url.QueryEscape("/a/")+"&SortBy="+url.QueryEscape("name sideways"), nil)
+	assert.Equal(t, http.StatusBadRequest, rrBad.Code, rrBad.Body.String())
+
+	// Mixture of valid and invalid SortBy entries must also fail with 400.
+	rrMixed := tc.MakeRequest(http.MethodGet, "/v1/resource/view?NamePrefix="+url.QueryEscape("/a/")+"&SortBy="+url.QueryEscape("created_at desc")+"&SortBy="+url.QueryEscape("name sideways"), nil)
+	assert.Equal(t, http.StatusBadRequest, rrMixed.Code, rrMixed.Body.String())
+
+	// Empty SortBy parameter is ignored and falls back to default ordering (newest first).
+	rrEmpty := tc.MakeRequest(http.MethodGet, "/v1/resource/view?NamePrefix="+url.QueryEscape("/a/")+"&SortBy=", nil)
+	require.Equal(t, http.StatusFound, rrEmpty.Code, rrEmpty.Body.String())
+	assert.Equal(t, "/files/2026/zeta.jpg", rrEmpty.Header().Get("Location"))
+
+	// Valid SortBy=name asc selects the alphabetically first /a/ resource (not newest).
+	rrAsc := tc.MakeRequest(http.MethodGet, "/v1/resource/view?NamePrefix="+url.QueryEscape("/a/")+"&SortBy="+url.QueryEscape("name asc"), nil)
+	require.Equal(t, http.StatusFound, rrAsc.Code, rrAsc.Body.String())
+	assert.Equal(t, "/files/2026/first.jpg", rrAsc.Header().Get("Location"))
 }
 
 type stubViewResourceReader struct {

@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"mahresources/models"
@@ -69,7 +70,27 @@ func assertNamePrefixLookup(t *testing.T, tc *TestContext) {
 	assert.Contains(t, detailHTML, `href="/resources?NamePrefix=%2Ffoo%2Fbar%2Ffizz%2F"`)
 	assert.Contains(t, detailHTML, `href="/resources?NamePrefix=%2Ffoo%2Fbar%2Ffizz%2Fbuzz%2F"`)
 	assert.Contains(t, detailHTML, `data-raw-name="/foo/bar/fizz/buzz/1.jpg"`)
+	assert.Contains(t, detailHTML, `data-raw-name-json="&quot;/foo/bar/fizz/buzz/1.jpg&quot;"`)
 	assert.Contains(t, detailHTML, `data-resource-path-heading="true"`)
+
+	// CR, LF, CRLF, and valid U+FFFD names emit lossless JSON-escaped
+	// data-raw-name-json on both <inline-edit> and metadata [data-entity-field="name"].
+	for _, tcName := range []struct {
+		raw      string
+		wantAttr string
+	}{
+		{raw: "foo\r", wantAttr: `data-raw-name-json="&quot;foo\r&quot;"`},
+		{raw: "foo\n", wantAttr: `data-raw-name-json="&quot;foo\n&quot;"`},
+		{raw: "foo\r\n", wantAttr: `data-raw-name-json="&quot;foo\r\n&quot;"`},
+		{raw: "foo\uFFFD", wantAttr: `data-raw-name-json="&quot;foo` + "\uFFFD" + `&quot;"`},
+	} {
+		rSpecial := tc.CreateDummyResource(t, tcName.raw)
+		specialResp := tc.MakeRequest(http.MethodGet, "/resource?id="+strconv.FormatUint(uint64(rSpecial.ID), 10), nil)
+		require.Equal(t, http.StatusOK, specialResp.Code)
+		specialHTML := specialResp.Body.String()
+		assert.Contains(t, specialHTML, tcName.wantAttr, "missing exact JSON-escaped raw name for %q", tcName.raw)
+		assert.Equal(t, 2, strings.Count(specialHTML, tcName.wantAttr), "expected data-raw-name-json on both heading inline-edit and metadata card for %q", tcName.raw)
+	}
 
 	// Non-path resource detail page does not render path links, but still carries
 	// data-resource-path-heading so a plain->path inline rename renders links in place.
@@ -125,15 +146,25 @@ func assertNamePrefixLookup(t *testing.T, tc *TestContext) {
 	assert.Contains(t, detailsSimpleHTML, `href="/resources/details?NamePrefix=%2Ffoo%2F"`)
 	assert.Contains(t, detailsSimpleHTML, `href="/resources?NamePrefix=%2Ffoo%2Fbar%2Ffizz%2F"`)
 
-	// Contact-sheet (/resources/simple) renders a single direct link in card captions
-	// (no multi-link path breadcrumb inside the 160x160 tile) while keeping the top prefix bar.
+	// Contact-sheet (/resources/simple) keeps a single direct link in card captions
+	// while providing an accessible popover disclosure for path-like names (and zero
+	// popover markup for non-path names).
 	simpleResp := tc.MakeRequest(http.MethodGet, "/resources/simple?NamePrefix="+url.QueryEscape("/foo/bar/"), nil)
 	require.Equal(t, http.StatusOK, simpleResp.Code)
 	simpleHTML := simpleResp.Body.String()
 	assert.Contains(t, simpleHTML, `data-testid="name-prefix-bar"`)
 	assert.Contains(t, simpleHTML, `href="/resources/simple?NamePrefix=%2Ffoo%2F"`)
 	assert.Contains(t, simpleHTML, `<a href="/resource?id=`+r1ID+`" title="/foo/bar/fizz/buzz/1.jpg">/foo/bar/fizz/buzz/1.jpg</a>`)
-	assert.NotContains(t, simpleHTML, `resource-name-path--card`)
+	assert.Contains(t, simpleHTML, `popovertarget="resource-path-popover-`+r1ID+`" class="resource-name-path-simple-trigger"`)
+	assert.Contains(t, simpleHTML, `<div id="resource-path-popover-`+r1ID+`" popover="auto" class="resource-name-path-popover"`)
+	assert.Contains(t, simpleHTML, `href="/resources?NamePrefix=%2Ffoo%2Fbar%2Ffizz%2F"`)
+
+	simplePlainResp := tc.MakeRequest(http.MethodGet, "/resources/simple?Name="+url.QueryEscape("plain-file.jpg"), nil)
+	require.Equal(t, http.StatusOK, simplePlainResp.Code)
+	simplePlainHTML := simplePlainResp.Body.String()
+	assert.Contains(t, simplePlainHTML, `<a href="/resource?id=`+rPlainID+`" title="plain-file.jpg">plain-file.jpg</a>`)
+	assert.NotContains(t, simplePlainHTML, `resource-path-popover-`+rPlainID)
+	assert.NotContains(t, simplePlainHTML, `resource-name-path-simple-trigger`)
 
 	// Invalid CustomDetailTitle fallback on a resource still renders path links.
 	badCat := models.ResourceCategory{

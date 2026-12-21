@@ -10,6 +10,7 @@ import (
 	"mahresources/constants"
 	"mahresources/contracts"
 	"mahresources/models"
+	"mahresources/models/database_scopes"
 	"mahresources/models/query_models"
 	"mahresources/server/http_utils"
 	"net/http"
@@ -145,6 +146,17 @@ func GetResourceContentHandler(ctx contracts.ResourceReader) func(writer http.Re
 			if isEmptyResourceSearchQuery(&detailsQuery) {
 				http_utils.HandleError(errors.New("resource ID or search criteria required"), writer, request, http.StatusBadRequest)
 				return
+			}
+
+			for _, rawSort := range detailsQuery.SortBy {
+				trimmed := strings.TrimSpace(rawSort)
+				if trimmed == "" {
+					continue
+				}
+				if !database_scopes.ValidateSortColumn(trimmed) {
+					http_utils.HandleError(http_utils.ErrInvalidSortColumn, writer, request, http.StatusBadRequest)
+					return
+				}
 			}
 
 			detailsQuery.MaxResults = 0

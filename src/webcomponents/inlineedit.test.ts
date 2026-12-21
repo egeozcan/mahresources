@@ -156,4 +156,58 @@ it('transitions resource heading across plain -> path -> plain -> path without r
 
   // Zero page-reload fetches: only the 3 POST renames.
   expect(fetchSpy).toHaveBeenCalledTimes(3);
+  expect(editor.getAttribute('data-raw-name-json')).toBe(JSON.stringify('photos/summer/2.png'));
+});
+
+it.each([
+  ['CR', 'foo\r'],
+  ['LF', 'foo\n'],
+  ['CRLF', 'foo\r\n'],
+  ['U+FFFD', 'foo\uFFFD'],
+])('preserves exact %s name from data-raw-name-json even when HTML normalizes data-raw-name, no-ops on untouched blur, and updates both attributes on rename', async (_label, storedName) => {
+  const fetchSpy = vi.fn().mockImplementation(() => Promise.resolve(new Response('{}')));
+  vi.stubGlobal('fetch', fetchSpy);
+
+  // Simulate HTML attribute normalization of CR/CRLF -> LF in data-raw-name,
+  // while data-raw-name-json carries the exact JSON-escaped value.
+  const htmlNormalized = storedName.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const escapedJsonAttr = JSON.stringify(storedName).replace(/"/g, '&quot;');
+  document.body.innerHTML = `<inline-edit name="name" post="/v1/resource/editName?id=9" data-raw-name="${htmlNormalized}" data-raw-name-json="${escapedJsonAttr}" data-resource-path-heading="true"><span slot="display">${htmlNormalized}</span></inline-edit>`;
+
+  const editor = document.querySelector('inline-edit') as HTMLElement & { _value: string; inputElement: HTMLInputElement };
+  const root = editor.shadowRoot!;
+  const pencil = root.querySelector('button')!;
+
+  expect(editor._value).toBe(storedName);
+
+  // Mirror real-browser single-line <input> stripping of CR/LF.
+  const inputEl = editor.inputElement;
+  const nativeValueDesc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!;
+  Object.defineProperty(inputEl, 'value', {
+    configurable: true,
+    get() {
+      return nativeValueDesc.get!.call(this);
+    },
+    set(v: string) {
+      nativeValueDesc.set!.call(this, String(v).replace(/[\r\n]/g, ''));
+    },
+  });
+
+  // Untouched open + blur must NOT POST and must preserve exact stored value.
+  pencil.click();
+  const input = root.querySelector('input')!;
+  input.dispatchEvent(new Event('blur'));
+  expect(fetchSpy).not.toHaveBeenCalled();
+  expect(editor._value).toBe(storedName);
+  expect(JSON.parse(editor.dataset.rawNameJson!)).toBe(storedName);
+
+  // Rename updates both data-raw-name and data-raw-name-json.
+  pencil.click();
+  const input2 = root.querySelector('input')!;
+  input2.value = '/renamed/with-\uFFFD/file.jpg';
+  input2.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+  await vi.waitFor(() => expect(pencil.hasAttribute('aria-disabled')).toBe(false));
+  expect(fetchSpy).toHaveBeenCalledTimes(1);
+  expect(editor.dataset.rawName).toBe('/renamed/with-\uFFFD/file.jpg');
+  expect(JSON.parse(editor.dataset.rawNameJson!)).toBe('/renamed/with-\uFFFD/file.jpg');
 });

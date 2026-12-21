@@ -391,8 +391,6 @@ components:
                 - currentPassword
                 - newPassword
             type: object
-        ColumnMetaPartial:
-            type: object
         Counts:
             properties:
                 blobs:
@@ -763,8 +761,10 @@ components:
                 MRQL:
                     type: string
                 MetaQuery:
+                    description: 'Meta filters, each a string in key:OP:value format (repeated query parameter, e.g. MetaQuery=color:EQ:red). Supported operators: EQ, LI (like, default when written as key:value), NE, NL (not like), GT, GE, LT, LE.'
                     items:
-                        $ref: '#/components/schemas/ColumnMetaPartial'
+                        pattern: ^[^:]+:.*$
+                        type: string
                     type: array
                 Name:
                     type: string
@@ -2008,8 +2008,10 @@ components:
                 MRQL:
                     type: string
                 MetaQuery:
+                    description: 'Meta filters, each a string in key:OP:value format (repeated query parameter, e.g. MetaQuery=color:EQ:red). Supported operators: EQ, LI (like, default when written as key:value), NE, NL (not like), GT, GE, LT, LE.'
                     items:
-                        $ref: '#/components/schemas/ColumnMetaPartial'
+                        pattern: ^[^:]+:.*$
+                        type: string
                     type: array
                 Name:
                     type: string
@@ -3008,8 +3010,10 @@ components:
                 MaxWidth:
                     type: integer
                 MetaQuery:
+                    description: 'Meta filters, each a string in key:OP:value format (repeated query parameter, e.g. MetaQuery=color:EQ:red). Supported operators: EQ, LI (like, default when written as key:value), NE, NL (not like), GT, GE, LT, LE.'
                     items:
-                        $ref: '#/components/schemas/ColumnMetaPartial'
+                        pattern: ^[^:]+:.*$
+                        type: string
                     type: array
                 MinHeight:
                     type: integer
@@ -7180,12 +7184,14 @@ paths:
                   name: RelationSide
                   schema:
                     type: integer
-                - explode: true
+                - description: 'Meta filters, each a string in key:OP:value format (repeated query parameter, e.g. MetaQuery=color:EQ:red). Supported operators: EQ, LI (like, default when written as key:value), NE, NL (not like), GT, GE, LT, LE.'
+                  explode: true
                   in: query
                   name: MetaQuery
                   schema:
                     items:
-                        $ref: '#/components/schemas/ColumnMetaPartial'
+                        pattern: ^[^:]+:.*$
+                        type: string
                     type: array
                   style: form
                 - explode: true
@@ -7562,12 +7568,14 @@ paths:
                   name: RelationSide
                   schema:
                     type: integer
-                - explode: true
+                - description: 'Meta filters, each a string in key:OP:value format (repeated query parameter, e.g. MetaQuery=color:EQ:red). Supported operators: EQ, LI (like, default when written as key:value), NE, NL (not like), GT, GE, LT, LE.'
+                  explode: true
                   in: query
                   name: MetaQuery
                   schema:
                     items:
-                        $ref: '#/components/schemas/ColumnMetaPartial'
+                        pattern: ^[^:]+:.*$
+                        type: string
                     type: array
                   style: form
                 - explode: true
@@ -12100,12 +12108,14 @@ paths:
                         type: integer
                     type: array
                   style: form
-                - explode: true
+                - description: 'Meta filters, each a string in key:OP:value format (repeated query parameter, e.g. MetaQuery=color:EQ:red). Supported operators: EQ, LI (like, default when written as key:value), NE, NL (not like), GT, GE, LT, LE.'
+                  explode: true
                   in: query
                   name: MetaQuery
                   schema:
                     items:
-                        $ref: '#/components/schemas/ColumnMetaPartial'
+                        pattern: ^[^:]+:.*$
+                        type: string
                     type: array
                   style: form
                 - in: query
@@ -12387,12 +12397,14 @@ paths:
                         type: integer
                     type: array
                   style: form
-                - explode: true
+                - description: 'Meta filters, each a string in key:OP:value format (repeated query parameter, e.g. MetaQuery=color:EQ:red). Supported operators: EQ, LI (like, default when written as key:value), NE, NL (not like), GT, GE, LT, LE.'
+                  explode: true
                   in: query
                   name: MetaQuery
                   schema:
                     items:
-                        $ref: '#/components/schemas/ColumnMetaPartial'
+                        pattern: ^[^:]+:.*$
+                        type: string
                     type: array
                   style: form
                 - in: query
@@ -15016,12 +15028,14 @@ paths:
                   name: UpdatedAfter
                   schema:
                     type: string
-                - explode: true
+                - description: 'Meta filters, each a string in key:OP:value format (repeated query parameter, e.g. MetaQuery=color:EQ:red). Supported operators: EQ, LI (like, default when written as key:value), NE, NL (not like), GT, GE, LT, LE.'
+                  explode: true
                   in: query
                   name: MetaQuery
                   schema:
                     items:
-                        $ref: '#/components/schemas/ColumnMetaPartial'
+                        pattern: ^[^:]+:.*$
+                        type: string
                     type: array
                   style: form
                 - explode: true
@@ -15975,12 +15989,14 @@ paths:
                   name: UpdatedAfter
                   schema:
                     type: string
-                - explode: true
+                - description: 'Meta filters, each a string in key:OP:value format (repeated query parameter, e.g. MetaQuery=color:EQ:red). Supported operators: EQ, LI (like, default when written as key:value), NE, NL (not like), GT, GE, LT, LE.'
+                  explode: true
                   in: query
                   name: MetaQuery
                   schema:
                     items:
-                        $ref: '#/components/schemas/ColumnMetaPartial'
+                        pattern: ^[^:]+:.*$
+                        type: string
                     type: array
                   style: form
                 - explode: true
@@ -16474,12 +16490,14 @@ paths:
                   name: UpdatedAfter
                   schema:
                     type: string
-                - explode: true
+                - description: 'Meta filters, each a string in key:OP:value format (repeated query parameter, e.g. MetaQuery=color:EQ:red). Supported operators: EQ, LI (like, default when written as key:value), NE, NL (not like), GT, GE, LT, LE.'
+                  explode: true
                   in: query
                   name: MetaQuery
                   schema:
                     items:
-                        $ref: '#/components/schemas/ColumnMetaPartial'
+                        pattern: ^[^:]+:.*$
+                        type: string
                     type: array
                   style: form
                 - explode: true

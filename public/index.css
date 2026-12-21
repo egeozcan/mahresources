@@ -8452,12 +8452,12 @@ html.no-field-sizing .block-field {
 
 .resource-name-path-dirs {
     display: flex;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     align-items: center;
     gap: 2px;
     min-width: 0;
     max-width: 100%;
-    overflow: hidden;
+    overflow: visible;
     font-size: 0.8125rem;
     font-weight: 500;
     line-height: 20px;
@@ -8468,6 +8468,7 @@ html.no-field-sizing .block-field {
     flex: 0 1 auto;
     min-width: 24px;
     min-height: 24px;
+    max-width: 100%;
     line-height: 20px;
     padding: 2px 4px;
     box-sizing: border-box;
@@ -8477,12 +8478,24 @@ html.no-field-sizing .block-field {
     white-space: nowrap;
 }
 
-.resource-name-path-dirs .resource-name-path-sep,
-.resource-name-path-dirs .resource-name-path-expand {
-    flex-shrink: 0;
+.resource-name-path-dirs .resource-name-path-sep {
+    flex: 0 1 auto;
+    display: inline-block;
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: bottom;
+}
+
+.resource-name-path-dirs .resource-name-path-sep--run {
+    max-width: 3ch;
 }
 
 .resource-name-path-dirs .resource-name-path-expand {
+    flex-shrink: 0;
+    max-width: 100%;
     margin: 0;
 }
 
@@ -8496,10 +8509,9 @@ html.no-field-sizing .block-field {
     flex: 0 1 auto;
     max-width: 100%;
     min-width: 24px;
-    overflow: visible;
-    text-overflow: clip;
-    white-space: normal;
-    overflow-wrap: anywhere;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .resource-name-path-target {
@@ -8560,14 +8572,19 @@ html.no-field-sizing .block-field {
     text-underline-offset: 0.14em;
 }
 
+.resource-name-path-blank-seg {
+    font-style: italic;
+}
+
 .resource-name-path-expand {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     min-width: 24px;
     min-height: 24px;
+    max-width: 100%;
     line-height: 18px;
-    padding: 2px 4px;
+    padding: 2px 6px;
     margin: 0 0.06em;
     box-sizing: border-box;
     border: 1px solid currentColor;
@@ -8577,6 +8594,7 @@ html.no-field-sizing .block-field {
     font: inherit;
     font-size: 0.8125rem;
     text-align: center;
+    white-space: nowrap;
     cursor: pointer;
     vertical-align: middle;
 }
@@ -8636,6 +8654,149 @@ html.no-field-sizing .block-field {
 
 .simple .card-title .resource-name-path-leaf-link:hover {
     color: #fbbf24;
+}
+
+.simple .card-title-section:has(.resource-name-path-simple-trigger) {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    min-width: 0;
+}
+
+.simple .card-title-section:has(.resource-name-path-simple-trigger) .card-title {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.resource-name-path-simple-trigger {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    min-height: 24px;
+    padding: 2px 6px;
+    box-sizing: border-box;
+    border: 1px solid rgba(255, 255, 255, 0.45);
+    border-radius: 3px;
+    background: rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.resource-name-path-simple-trigger:hover {
+    background: rgba(28, 25, 23, 0.95);
+    border-color: #fbbf24;
+    color: #fbbf24;
+}
+
+.resource-name-path-simple-trigger:focus-visible {
+    outline: 2px solid #fbbf24;
+    outline-offset: -2px;
+}
+
+.resource-name-path-popover {
+    margin: auto;
+    padding: 0;
+    width: min(92vw, 32rem);
+    max-width: min(92vw, 32rem);
+    max-height: min(70vh, 24rem);
+    overflow: auto;
+    border: 1px solid #d6d3d1;
+    border-radius: var(--radius-md, 0.5rem);
+    background: var(--bg-surface, #ffffff);
+    color: var(--text-primary, #1c1917);
+    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.25);
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.875rem;
+    line-height: 1.4;
+    text-align: left;
+    white-space: normal;
+}
+
+.resource-name-path-popover:popover-open {
+    display: flex;
+    flex-direction: column;
+    pointer-events: auto;
+    opacity: 1;
+}
+
+.resource-name-path-popover::backdrop {
+    background: rgba(28, 25, 23, 0.35);
+}
+
+.resource-name-path-popover-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    border-bottom: 1px solid #e7e5e4;
+    background: #fafaf9;
+}
+
+.resource-name-path-popover-title {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: #57534e;
+}
+
+.resource-name-path-popover-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    min-height: 24px;
+    padding: 2px 8px;
+    box-sizing: border-box;
+    border: 1px solid #d6d3d1;
+    border-radius: var(--radius-sm, 0.25rem);
+    background: #ffffff;
+    color: #44403c;
+    font: inherit;
+    font-size: 0.75rem;
+    cursor: pointer;
+}
+
+.resource-name-path-popover-close:hover {
+    background: #f5f5f4;
+    color: #1c1917;
+}
+
+.resource-name-path-popover-close:focus-visible {
+    outline: 2px solid var(--nav-hover);
+    outline-offset: -2px;
+}
+
+.resource-name-path-popover-body {
+    padding: 0.75rem;
+    min-width: 0;
+}
+
+.resource-name-path-popover-body .resource-name-path-link {
+    color: #57534e;
+    text-decoration: underline;
+    text-decoration-color: rgba(87, 83, 78, 0.45);
+    text-underline-offset: 0.14em;
+}
+
+.resource-name-path-popover-body .resource-name-path-link:hover {
+    color: var(--nav-hover);
+    text-decoration-color: currentColor;
+}
+
+.resource-name-path-popover-body .resource-name-path-leaf-link {
+    color: #1c1917;
+    text-decoration: underline;
+    text-underline-offset: 0.14em;
+}
+
+.resource-name-path-popover-body .resource-name-path-leaf-link:hover {
+    color: var(--nav-hover);
 }
 
 .name-prefix-bar {
@@ -8768,5 +8929,40 @@ html.no-field-sizing .block-field {
         background-color: ButtonFace;
         color: LinkText;
         border-color: CanvasText;
+    }
+
+    .resource-name-path-simple-trigger,
+    .resource-name-path-popover-close {
+        background-color: ButtonFace;
+        color: ButtonText;
+        border-color: ButtonText;
+    }
+
+    .resource-name-path-popover {
+        background-color: Canvas;
+        color: CanvasText;
+        border-color: CanvasText;
+    }
+
+    .resource-name-path-popover-header {
+        background-color: Canvas;
+        border-color: CanvasText;
+    }
+
+    .resource-name-path-popover-title {
+        color: CanvasText;
+    }
+
+    .resource-name-path-popover-body .resource-name-path-link,
+    .resource-name-path-popover-body .resource-name-path-leaf-link {
+        color: LinkText;
+        text-decoration: underline;
+        text-decoration-color: LinkText;
+    }
+
+    .resource-name-path-simple-trigger:focus-visible,
+    .resource-name-path-popover-close:focus-visible {
+        outline: 2px solid Highlight;
+        outline-offset: -2px;
     }
 }

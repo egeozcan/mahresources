@@ -979,3 +979,149 @@ func TestNamePrefixWithIdsAndSubtreeScope_Postgres(t *testing.T) {
 		t.Fatalf("rolled-back row still visible: %+v", afterRollback)
 	}
 }
+
+// R3-1: PostgreSQL's extended query protocol caps bound parameters at 65,535.
+// When duplicating the filter branch into both recent_hits and fallbackSub
+// would exceed that limit (e.g., 33,000 Ids + NamePrefix, or 32,000 Ids +
+// 1,000 inline subtree-scope bindings + NamePrefix), buildPostgresNamePrefixPageQuery
+// must detect the actual single-branch parameter count via DryRun and fall back
+// to the single OFFSET 0-fenced query so the request stays <= 65,535 params and
+// succeeds on live PostgreSQL without mutating fallbackSub.
+func TestNamePrefixLargeBindBudget_Postgres(t *testing.T) {
+	ctx := newMassEditPGContext(t)
+	db := ctx.db
+	if err := models.EnsureResourceListIndexes(db); err != nil {
+		t.Fatalf("EnsureResourceListIndexes: %v", err)
+	}
+
+	rootGroup := &models.Group{Name: "bind-pg-root"}
+	if err := db.Create(rootGroup).Error; err != nil {
+		t.Fatalf("create rootGroup: %v", err)
+	}
+	hiddenGroup := &models.Group{Name: "bind-pg-hidden"}
+	if err := db.Create(hiddenGroup).Error; err != nil {
+		t.Fatalf("create hiddenGroup: %v", err)
+	}
+
+	// Seed 999 child groups under rootGroup so the scoped subtree has 1,000
+	// groups (well under postgresInlineIDBudget=16000, so scopeSetExpr binds
+	// them inline as 1,000 parameters).
+	if err := db.Exec(`
+		INSERT INTO groups (name, owner_id, created_at, updated_at)
+		SELECT 'bind-pg-child-' || g, ?, now(), now()
+		FROM generate_series(1, 999) g`, rootGroup.ID).Error; err != nil {
+		t.Fatalf("seed 999 child groups: %v", err)
+	}
+
+	target := &models.Resource{Name: "/a/target.jpg", OwnerId: &rootGroup.ID, ResourceCategoryId: 1}
+	otherPrefix := &models.Resource{Name: "/b/other.jpg", OwnerId: &rootGroup.ID, ResourceCategoryId: 1}
+	hiddenMatch := &models.Resource{Name: "/a/hidden.jpg", OwnerId: &hiddenGroup.ID, ResourceCategoryId: 1}
+	for _, r := range []*models.Resource{target, otherPrefix, hiddenMatch} {
+		if err := db.Create(r).Error; err != nil {
+			t.Fatalf("create resource %q: %v", r.Name, err)
+		}
+	}
+
+	dryRunInspect := func(c *MahresourcesContext, q *query_models.ResourceSearchQuery) (string, int) {
+		t.Helper()
+		listDB, err := c.buildResourceListQuery(0, 50, q)
+		if err != nil {
+			t.Fatalf("buildResourceListQuery: %v", err)
+		}
+		stmt := listDB.Session(&gorm.Session{DryRun: true}).Find(&[]models.Resource{}).Statement
+		if stmt.Error != nil {
+			t.Fatalf("DryRun: %v", stmt.Error)
+		}
+		return stmt.SQL.String(), len(stmt.Vars)
+	}
+
+	// 1. Moderate Ids (100) still uses the dual-branch CTE and binds the exact
+	// expected count (proving the DryRun budget check did not mutate fallbackSub).
+	smallIDs := make([]uint, 100)
+	smallIDs[0] = target.ID
+	for i := 1; i < len(smallIDs); i++ {
+		smallIDs[i] = uint(2_000_000 + i)
+	}
+	smallSQL, smallVars := dryRunInspect(ctx, &query_models.ResourceSearchQuery{
+		NamePrefix: "/a/",
+		Ids:        smallIDs,
+	})
+	if !strings.Contains(smallSQL, "recent_hits") {
+		t.Fatalf("expected 100-Ids query to keep dual-branch recent_hits CTE")
+	}
+	// Dual branch: 1 (recentWindow) + (100+2) + 1 (recentHits LIMIT) + 3 (fast page) + (100+2) + 3 (slow page) = 212.
+	if wantSmallVars := 2*(100+2) + 8; smallVars != wantSmallVars {
+		t.Fatalf("100-Ids dual-branch param count = %d, want %d", smallVars, wantSmallVars)
+	}
+
+	// 2. Unscoped 33,000 Ids + NamePrefix=/a/ (2x would be 66,011 > 65,535):
+	// drops to single fenced fallback (33,004 <= 65,535) and succeeds live.
+	const largeCount = 33000
+	largeIDs := make([]uint, largeCount)
+	largeIDs[0] = target.ID
+	largeIDs[1] = otherPrefix.ID
+	largeIDs[2] = hiddenMatch.ID
+	for i := 3; i < largeCount; i++ {
+		largeIDs[i] = uint(1_000_000 + i)
+	}
+	qLarge := &query_models.ResourceSearchQuery{
+		NamePrefix: "/a/",
+		Ids:        largeIDs,
+	}
+	largeSQL, largeVars := dryRunInspect(ctx, qLarge)
+	if strings.Contains(largeSQL, "recent_hits") {
+		t.Fatalf("expected 33,000-Ids query to skip dual-branch recent_hits")
+	}
+	if largeVars > 65535 {
+		t.Fatalf("33,000-Ids param count = %d, exceeds PostgreSQL 65,535 limit", largeVars)
+	}
+	// Single branch: 33000 (Ids) + 2 (NamePrefix) + 2 (LIMIT, OFFSET) = 33004.
+	if wantLargeVars := largeCount + 4; largeVars != wantLargeVars {
+		t.Fatalf("33,000-Ids single-branch param count = %d, want %d", largeVars, wantLargeVars)
+	}
+	gotLarge, err := ctx.GetResources(0, 50, qLarge)
+	if err != nil {
+		t.Fatalf("live Postgres GetResources with 33,000 Ids + NamePrefix: %v", err)
+	}
+	gotLargeIDs := make([]uint, len(gotLarge))
+	for i, r := range gotLarge {
+		gotLargeIDs[i] = r.ID
+	}
+	slices.Sort(gotLargeIDs)
+	wantLargeIDs := []uint{target.ID, hiddenMatch.ID}
+	slices.Sort(wantLargeIDs)
+	if !slices.Equal(gotLargeIDs, wantLargeIDs) {
+		t.Fatalf("live 33,000-Ids GetResources = %v, want %v", gotLargeIDs, wantLargeIDs)
+	}
+
+	// 3. Scoped principal (1,000 inline subtree group IDs) + 32,000 Ids + NamePrefix=/a/:
+	// 32,000 Ids alone would fit 2x, but 32,000 + 1,000 scope binds exceeds
+	// (65535-32)/2 = 32,751, so the DryRun check MUST count scope binds too.
+	scoped := ctx.WithPrincipal(&auth.Principal{
+		UserID:       99,
+		Role:         models.RoleUser,
+		ScopeGroupID: &rootGroup.ID,
+	})
+	qScoped := &query_models.ResourceSearchQuery{
+		NamePrefix: "/a/",
+		Ids:        largeIDs[:32000],
+	}
+	scopedSQL, scopedVars := dryRunInspect(scoped, qScoped)
+	if strings.Contains(scopedSQL, "recent_hits") {
+		t.Fatalf("expected scoped 32,000-Ids + 1,000-group query to skip dual-branch recent_hits")
+	}
+	if scopedVars > 65535 {
+		t.Fatalf("scoped param count = %d, exceeds PostgreSQL 65,535 limit", scopedVars)
+	}
+	// Single branch: 32000 (Ids) + 2 (NamePrefix) + 1000 (inline scope) + 2 (LIMIT, OFFSET) = 33004.
+	if wantScopedVars := 32000 + 2 + 1000 + 2; scopedVars != wantScopedVars {
+		t.Fatalf("scoped single-branch param count = %d, want %d", scopedVars, wantScopedVars)
+	}
+	gotScoped, err := scoped.GetResources(0, 50, qScoped)
+	if err != nil {
+		t.Fatalf("live scoped Postgres GetResources with 32,000 Ids + 1,000 scope groups: %v", err)
+	}
+	if len(gotScoped) != 1 || gotScoped[0].ID != target.ID {
+		t.Fatalf("live scoped GetResources returned %+v, want only [%d]", gotScoped, target.ID)
+	}
+}

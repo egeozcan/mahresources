@@ -225,8 +225,8 @@ func TestRenderPathLinearSizeForDeepPaths(t *testing.T) {
 		`data-path-start="2"`,
 		`data-path-end="5"`,
 		`aria-expanded="false"`,
-		`aria-label="Show 3 hidden path segments"`,
-		`>… (+3)</button>`,
+		`aria-label="Show 3 more hidden path segments"`,
+		`>Show 3 more</button>`,
 	} {
 		if !strings.Contains(gotSeven, want) {
 			t.Fatalf("7-segment collapsed HTML missing %q:\n%s", want, gotSeven)
@@ -241,7 +241,7 @@ func TestRenderPathLinearSizeForDeepPaths(t *testing.T) {
 	if len(detailHTML) >= 8192 {
 		t.Fatalf("RenderResourceNamePathHTML(498 segments) = %d bytes, want < 8192", len(detailHTML))
 	}
-	if !strings.Contains(detailHTML, `aria-label="Show 494 hidden path segments"`) {
+	if !strings.Contains(detailHTML, `aria-label="Show 494 more hidden path segments"`) || !strings.Contains(detailHTML, `>Show 494 more</button>`) {
 		t.Fatalf("expected 494 hidden segments in expand button: %s", detailHTML)
 	}
 
@@ -257,7 +257,7 @@ func TestRenderPathLinearSizeForDeepPaths(t *testing.T) {
 	if len(activeHTML) >= 8192 {
 		t.Fatalf("RenderActiveNamePrefixHTML(498 segments) = %d bytes, want < 8192", len(activeHTML))
 	}
-	if !strings.Contains(activeHTML, `aria-label="Show 494 hidden path segments"`) {
+	if !strings.Contains(activeHTML, `aria-label="Show 494 more hidden path segments"`) || !strings.Contains(activeHTML, `>Show 494 more</button>`) {
 		t.Fatalf("expected 494 hidden segments in active prefix expand button")
 	}
 }
@@ -324,7 +324,7 @@ func TestRepeatedSeparatorRunsGroupedAndBounded(t *testing.T) {
 }
 
 func TestResourceNamePathPongo2Filters(t *testing.T) {
-	tpl, err := pongo2.FromString(`DETAIL:{{ name|resourceNamePath }}|CARD:{{ name|resourceNamePathLink:id }}`)
+	tpl, err := pongo2.FromString(`DETAIL:{{ name|resourceNamePath }}|CARD:{{ name|resourceNamePathLink:id }}|TRIG:{{ name|resourceNamePathSimpleTrigger:id }}|POP:{{ name|resourceNamePathSimplePopover:id }}`)
 	if err != nil {
 		t.Fatalf("parse template: %v", err)
 	}
@@ -337,5 +337,91 @@ func TestResourceNamePathPongo2Filters(t *testing.T) {
 	}
 	if !strings.Contains(out, `href="/resource?id=9"`) {
 		t.Fatalf("expected resource link id=9, got: %s", out)
+	}
+	if !strings.Contains(out, `popovertarget="resource-path-popover-9" class="resource-name-path-simple-trigger" aria-label="Path segments for /foo/bar/1.jpg">Path</button>`) {
+		t.Fatalf("expected simple trigger button, got: %s", out)
+	}
+	if !strings.Contains(out, `<div id="resource-path-popover-9" popover="auto" class="resource-name-path-popover"`) {
+		t.Fatalf("expected simple popover div, got: %s", out)
+	}
+
+	// Non-path names emit empty trigger and popover markup.
+	plainOut, err := tpl.Execute(pongo2.Context{"name": "plain.jpg", "id": uint(9)})
+	if err != nil {
+		t.Fatalf("execute plain template: %v", err)
+	}
+	if !strings.HasSuffix(plainOut, `|TRIG:|POP:`) {
+		t.Fatalf("expected empty simple trigger/popover for non-path name, got: %s", plainOut)
+	}
+}
+
+func TestWhitespaceOnlySegmentsRenderVisibleLabels(t *testing.T) {
+	// ASCII space directory & leaf: /foo/ /bar/
+	spacePath := "/foo/ /bar/ "
+	detailSpace := RenderResourceNamePathHTML(spacePath)
+	for _, want := range []string{
+		`href="/resources?NamePrefix=%2Ffoo%2F+%2F" class="resource-name-path-link resource-name-path-blank-seg" aria-label="(space) — resources starting with /foo/ /">(space)</a>`,
+		`<span class="resource-name-path-leaf resource-name-path-blank-seg">(space)</span>`,
+	} {
+		if !strings.Contains(detailSpace, want) {
+			t.Fatalf("detail space path HTML missing %q:\n%s", want, detailSpace)
+		}
+	}
+
+	// Card/table mode: whitespace-only directory shows (space), whitespace-only leaf shows Open link.
+	cardSpace := RenderResourceNamePathLinkHTML(spacePath, 12)
+	for _, want := range []string{
+		`href="/resources?NamePrefix=%2Ffoo%2F+%2F" class="resource-name-path-link resource-name-path-blank-seg" aria-label="(space) — resources starting with /foo/ /">(space)</a>`,
+		`href="/resource?id=12" class="resource-name-path-leaf-link resource-name-path-open-link" aria-label="Open /foo/ /bar/ " title="Open /foo/ /bar/ ">Open</a>`,
+	} {
+		if !strings.Contains(cardSpace, want) {
+			t.Fatalf("card space path HTML missing %q:\n%s", want, cardSpace)
+		}
+	}
+
+	// Non-ASCII Unicode whitespace directory & leaf: /foo/\u00a0/bar/\u2003
+	wsPath := "/foo/\u00a0/bar/\u2003"
+	detailWS := RenderResourceNamePathHTML(wsPath)
+	for _, want := range []string{
+		`href="/resources?NamePrefix=%2Ffoo%2F%C2%A0%2F" class="resource-name-path-link resource-name-path-blank-seg" aria-label="(whitespace) — resources starting with /foo/` + "\u00a0" + `/">(whitespace)</a>`,
+		`<span class="resource-name-path-leaf resource-name-path-blank-seg">(whitespace)</span>`,
+	} {
+		if !strings.Contains(detailWS, want) {
+			t.Fatalf("detail unicode whitespace path HTML missing %q:\n%s", want, detailWS)
+		}
+	}
+
+	cardWS := RenderResourceNamePathLinkHTML(wsPath, 13)
+	if !strings.Contains(cardWS, `class="resource-name-path-leaf-link resource-name-path-open-link"`) {
+		t.Fatalf("card unicode whitespace leaf should render Open link:\n%s", cardWS)
+	}
+
+	// Active prefix bar renders (space) on current blank segment.
+	activeSpace := RenderActiveNamePrefixHTML("/foo/ /", "/resources")
+	if !strings.Contains(activeSpace, `<span class="resource-name-path-current resource-name-path-blank-seg" aria-current="page">(space)</span>`) {
+		t.Fatalf("active space prefix missing visible current label:\n%s", activeSpace)
+	}
+}
+
+func TestURLQueryAndFragmentSlashesStayInLeaf(t *testing.T) {
+	qURL := "https://example.org/a.jpg?next=/other/file"
+	gotQ := RenderResourceNamePathHTML(qURL)
+	if !strings.Contains(gotQ, `href="/resources?NamePrefix=https%3A%2F%2Fexample.org%2F"`) {
+		t.Fatalf("expected example.org link in %s", gotQ)
+	}
+	if !strings.Contains(gotQ, `<span class="resource-name-path-leaf">a.jpg?next=/other/file</span>`) {
+		t.Fatalf("expected query string verbatim in leaf: %s", gotQ)
+	}
+	if strings.Contains(gotQ, `NamePrefix=https%3A%2F%2Fexample.org%2Fa.jpg`) {
+		t.Fatalf("query string slashes must not create directory links: %s", gotQ)
+	}
+
+	fragURL := "https://example.org/dir/page#a/b"
+	gotFrag := RenderResourceNamePathHTML(fragURL)
+	if !strings.Contains(gotFrag, `href="/resources?NamePrefix=https%3A%2F%2Fexample.org%2Fdir%2F"`) {
+		t.Fatalf("expected dir link in %s", gotFrag)
+	}
+	if !strings.Contains(gotFrag, `<span class="resource-name-path-leaf">page#a/b</span>`) {
+		t.Fatalf("expected fragment verbatim in leaf: %s", gotFrag)
 	}
 }

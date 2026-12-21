@@ -37,12 +37,12 @@
                     <dt class="text-xs text-stone-500 font-mono">Name</dt>
                     {# data-entity-field lets an inline rename in the h1 update this #}
                     {# copy of the same field without a reload (finding 151). #}
-                    <dd class="text-sm mt-0.5 wrap-anywhere"><span data-entity-field="name" data-resource-path-links="true" data-raw-name="{{ resource.Name }}">{{ resource.Name|resourceNamePath }}</span>
+                    <dd class="text-sm mt-0.5 wrap-anywhere"><span data-entity-field="name" data-resource-path-links="true" data-raw-name="{{ resource.Name }}" data-raw-name-json="{{ resource.Name|json }}">{{ resource.Name|resourceNamePath }}</span>
                     <button
                         type="button"
                         class="absolute top-2 right-2 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity text-stone-400 hover:text-stone-600 p-0.5"
                         aria-label="Copy Name"
-                        @click="updateClipboard($el.closest('dd').querySelector('[data-entity-field=name]')?.dataset.rawName ?? ''); $el.textContent = '✓'; setTimeout(() => $el.textContent = '⧉', 1000)"
+                        @click="const el = $el.closest('dd').querySelector('[data-entity-field=name]'); updateClipboard(el?.dataset.rawNameJson ? JSON.parse(el.dataset.rawNameJson) : (el?.dataset.rawName ?? '')); $el.textContent = '✓'; setTimeout(() => $el.textContent = '⧉', 1000)"
                     >⧉</button></dd>
                 </div>
                 {% endif %}

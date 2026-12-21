@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
+
+	"mahresources/models/query_models"
 )
 
 // Test types for schema generation
@@ -412,5 +414,84 @@ func TestOpenAPIDescTag(t *testing.T) {
 	}
 	if got := comp.Value.Properties["Plain"].Value.Description; got != "" {
 		t.Errorf("Plain schema description = %q, want empty", got)
+	}
+}
+
+func TestGenerateQueryParams_MetaQueryIsStringArray(t *testing.T) {
+	g := NewSchemaGenerator()
+
+	params := g.GenerateQueryParams(reflect.TypeOf(query_models.ResourceSearchQuery{}))
+
+	var metaParam *openapi3.Parameter
+	for _, p := range params {
+		if p != nil && p.Value != nil && p.Value.Name == "MetaQuery" {
+			metaParam = p.Value
+			break
+		}
+	}
+	if metaParam == nil {
+		t.Fatal("expected MetaQuery parameter on ResourceSearchQuery")
+	}
+	if metaParam.In != "query" {
+		t.Errorf("MetaQuery In = %q, want query", metaParam.In)
+	}
+	if metaParam.Style != "form" {
+		t.Errorf("MetaQuery Style = %q, want form", metaParam.Style)
+	}
+	if metaParam.Explode == nil || !*metaParam.Explode {
+		t.Errorf("MetaQuery Explode = %v, want true", metaParam.Explode)
+	}
+	if metaParam.Schema == nil || metaParam.Schema.Value == nil {
+		t.Fatal("expected non-nil MetaQuery schema")
+	}
+	if got := metaParam.Schema.Value.Type.Slice(); len(got) != 1 || got[0] != "array" {
+		t.Errorf("MetaQuery schema type = %v, want [array]", got)
+	}
+	items := metaParam.Schema.Value.Items
+	if items == nil {
+		t.Fatal("expected non-nil MetaQuery items schema")
+	}
+	if items.Ref != "" {
+		t.Errorf("MetaQuery items Ref = %q, want empty (must not reference ColumnMetaPartial)", items.Ref)
+	}
+	if items.Value == nil {
+		t.Fatal("expected inline MetaQuery items schema value")
+	}
+	if got := items.Value.Type.Slice(); len(got) != 1 || got[0] != "string" {
+		t.Errorf("MetaQuery items type = %v, want [string]", got)
+	}
+	for _, token := range []string{"key:OP:value", "EQ", "LI", "NE", "NL", "GT", "GE", "LT", "LE"} {
+		if !strings.Contains(metaParam.Description, token) {
+			t.Errorf("MetaQuery description %q missing %q", metaParam.Description, token)
+		}
+	}
+	if _, exists := g.Schemas["ColumnMetaPartial"]; exists {
+		t.Error("expected ColumnMetaPartial not to be generated in component schemas")
+	}
+
+	// Custom openapi_desc on a []ColumnMeta field is preserved.
+	type customMetaQuery struct {
+		MetaQuery []query_models.ColumnMeta `openapi_desc:"Custom meta filter description."`
+	}
+	customParams := g.GenerateQueryParams(reflect.TypeOf(customMetaQuery{}))
+	if len(customParams) != 1 || customParams[0].Value.Description != "Custom meta filter description." {
+		t.Errorf("custom MetaQuery description not preserved: %+v", customParams)
+	}
+
+	// Component schema generation for ResourceSearchQuery also uses array of string.
+	g.GenerateSchema(reflect.TypeOf(query_models.ResourceSearchQuery{}))
+	comp := g.Schemas["ResourceSearchQuery"]
+	if comp == nil || comp.Value == nil || comp.Value.Properties["MetaQuery"] == nil {
+		t.Fatal("expected ResourceSearchQuery.MetaQuery in component schemas")
+	}
+	prop := comp.Value.Properties["MetaQuery"].Value
+	if prop == nil || len(prop.Type.Slice()) != 1 || prop.Type.Slice()[0] != "array" {
+		t.Fatalf("ResourceSearchQuery.MetaQuery schema = %+v, want array", prop)
+	}
+	if prop.Items == nil || prop.Items.Ref != "" || prop.Items.Value == nil || prop.Items.Value.Type.Slice()[0] != "string" {
+		t.Errorf("ResourceSearchQuery.MetaQuery items = %+v, want inline string", prop.Items)
+	}
+	if _, exists := g.Schemas["ColumnMetaPartial"]; exists {
+		t.Error("expected ColumnMetaPartial not to be generated after GenerateSchema")
 	}
 }

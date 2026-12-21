@@ -25,3 +25,28 @@ func TestTemplateSetExtensions(t *testing.T) {
 		})
 	}
 }
+
+func TestEscapeJsFilterPreservesValidUFFFDAndStripsInvalidUTF8(t *testing.T) {
+	cases := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{name: "valid U+FFFD preserved", input: "/a\uFFFD/", want: "/a\uFFFD/"},
+		{name: "invalid raw byte stripped", input: "/a\xff/", want: "/a/"},
+		{name: "valid U+FFFD kept alongside invalid byte", input: "/a\uFFFD\xffb/", want: "/a\uFFFDb/"},
+	}
+
+	tpl, err := pongo2.DefaultSet.FromString(`"{{ value|escapejs }}"`)
+	require.NoError(t, err)
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := tpl.Execute(pongo2.Context{"value": tc.input})
+			require.NoError(t, err)
+			var decoded string
+			require.NoError(t, json.Unmarshal([]byte(out), &decoded))
+			require.Equal(t, tc.want, decoded)
+		})
+	}
+}

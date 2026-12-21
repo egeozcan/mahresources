@@ -14,6 +14,11 @@ test.describe('Clickable path segments on path-like resource names', () => {
   let veryDeepId: number;
   let repeatedSepId: number;
   let shortSegId: number;
+  let sixDirsId: number;
+  let sixRepSepId: number;
+  let longSchemeUrlId: number;
+  let ufffdId: number;
+  let blankSegId: number;
   let trailingSlashId: number;
   let singleTrailingId: number;
   let trailingSpaceId: number;
@@ -57,6 +62,17 @@ test.describe('Clickable path segments on path-like resource names', () => {
 
     // Short 1-character segments (tests R2-18 >= 24x24px WCAG 2.2 target size).
     shortSegId = await create(`${prefixRoot}/short/a/b/c/d.jpg`);
+
+    // 6 directories & repeated separators & long URL scheme (tests R3-5 no clipping in narrow containers).
+    sixDirsId = await create(`/a/b/c/d/e/f/six-${runId}.jpg`);
+    sixRepSepId = await create(`/1///2///3///4///5///6///rep6-${runId}.jpg`);
+    longSchemeUrlId = await create(`custom-very-long-scheme-name-1234567890://example.org/dir-${runId}/item.jpg`);
+
+    // Valid U+FFFD replacement character in path (tests R3-6 MRQL + sidebar preservation).
+    ufffdId = await create(`${prefixRoot}/u\uFFFD/sub/photo.jpg`);
+
+    // Whitespace-only middle directory and whitespace-only trailing leaf (tests R3-9).
+    blankSegId = await create(`${prefixRoot}/ws-seg/ /bar/ `);
 
     trailingSlashId = await create(`${prefixRoot}/trailing-dir/sub-dir/`);
     singleTrailingId = await create(`/single-trailing-${runId}/`);
@@ -242,6 +258,11 @@ test.describe('Clickable path segments on path-like resource names', () => {
     });
     const expandBtn1 = deep75Card.locator('button.resource-name-path-expand');
     await expect(expandBtn1).toBeVisible();
+    // R3-12: WCAG 2.5.3 Label in Name — accessible name starts with visible "Show N more".
+    const btn1Text = (await expandBtn1.innerText()).trim();
+    const btn1Label = await expandBtn1.getAttribute('aria-label');
+    expect(btn1Text).toMatch(/^Show \d+ more$/);
+    expect(btn1Label?.startsWith(btn1Text)).toBe(true);
     await expandBtn1.click();
 
     // First revealed segment receives focus and sits inside card bounds with real hit-test match.
@@ -254,15 +275,139 @@ test.describe('Clickable path segments on path-like resource names', () => {
     });
     expect(hitMatches).toBe(true);
 
-    // Second chunk button remains for the tail segments (>64 revealed), then disappears once fully expanded.
+    // Second chunk button remains for the tail segments (>64 revealed), keeps Label in Name, then disappears once fully expanded.
     const expandBtn2 = deep75Card.locator('button.resource-name-path-expand');
     await expect(expandBtn2).toBeVisible();
+    const btn2Text = (await expandBtn2.innerText()).trim();
+    const btn2Label = await expandBtn2.getAttribute('aria-label');
+    expect(btn2Text).toMatch(/^Show \d+ more$/);
+    expect(btn2Label?.startsWith(btn2Text)).toBe(true);
     await expandBtn2.click();
     await expect(deep75Card.locator('button.resource-name-path-expand')).toHaveCount(0);
     await expect(deep75Card.locator('a.resource-name-path-link', { hasText: /^seg70$/ })).toBeVisible();
   });
 
-  test('contact sheet hides caption from pointer hit-testing and opens resource on click when revealed', async ({ page }) => {
+  test('unexpanded multi-segment paths, repeated separators, and long URL schemes stay inside narrow containers and pass hit-testing', async ({ page }) => {
+    const assertAllDirsContainedAndClickable = async (container: ReturnType<typeof page.locator>, expectedTexts: string[]) => {
+      const links = container.locator('a.resource-name-path-link');
+      await expect(links).toHaveCount(expectedTexts.length);
+      for (let i = 0; i < expectedTexts.length; i++) {
+        const link = links.nth(i);
+        await expect(link).toHaveText(expectedTexts[i]);
+        await link.scrollIntoViewIfNeeded();
+        const check = await link.evaluate((el) => {
+          const host = (el.closest('td.detail-table-name') || el.closest('article.resource-card'))!;
+          const hostRect = host.getBoundingClientRect();
+          const r = el.getBoundingClientRect();
+          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          return {
+            containedLeft: r.left >= hostRect.left - 1,
+            containedRight: r.right <= hostRect.right + 1.5,
+            width: r.width,
+            height: r.height,
+            hitMatches: hit === el || el.contains(hit),
+          };
+        });
+        expect(check.containedLeft, `segment ${expectedTexts[i]} left`).toBe(true);
+        expect(check.containedRight, `segment ${expectedTexts[i]} right`).toBe(true);
+        expect(check.width, `segment ${expectedTexts[i]} width`).toBeGreaterThanOrEqual(23.5);
+        expect(check.height, `segment ${expectedTexts[i]} height`).toBeGreaterThanOrEqual(23.5);
+        expect(check.hitMatches, `segment ${expectedTexts[i]} elementFromPoint`).toBe(true);
+      }
+    };
+
+    // 1. Details table: 6 directories (/a/b/c/d/e/f/...) and repeated separators (/1///2///...///6///...)
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`/resources/details?NamePrefix=${encodeURIComponent('/a/b/c/d/e/f/')}`);
+    await page.waitForLoadState('load');
+    const sixCell = page.locator('td.detail-table-name', { has: page.locator(`a[href="/resource?id=${sixDirsId}"]`) });
+    await assertAllDirsContainedAndClickable(sixCell, ['a', 'b', 'c', 'd', 'e', 'f']);
+
+    await page.goto(`/resources/details?NamePrefix=${encodeURIComponent('/1///2///3///4///5///6///')}`);
+    await page.waitForLoadState('load');
+    const rep6Cell = page.locator('td.detail-table-name', { has: page.locator(`a[href="/resource?id=${sixRepSepId}"]`) });
+    await assertAllDirsContainedAndClickable(rep6Cell, ['1', '2', '3', '4', '5', '6']);
+
+    // 2. Cards at 320px viewport: repeated separators and long URL scheme never overflow container.
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.goto(`/resources?NamePrefix=${encodeURIComponent('/1///2///3///4///5///6///')}`);
+    await page.waitForLoadState('load');
+    const rep6Card = page.locator('article.resource-card', { has: page.locator(`a[href="/resource?id=${sixRepSepId}"]`) });
+    await assertAllDirsContainedAndClickable(rep6Card, ['1', '2', '3', '4', '5', '6']);
+
+    await page.goto(`/resources?NamePrefix=${encodeURIComponent('custom-very-long-scheme-name-1234567890://')}`);
+    await page.waitForLoadState('load');
+    const schemeCard = page.locator('article.resource-card', { has: page.locator(`a[href="/resource?id=${longSchemeUrlId}"]`) });
+    const schemeOverflow = await schemeCard.evaluate((card) => {
+      const cardRect = card.getBoundingClientRect();
+      const links = Array.from(card.querySelectorAll('.card-title a'));
+      return links.every((a) => {
+        const r = a.getBoundingClientRect();
+        return r.left >= cardRect.left - 1 && r.right <= cardRect.right + 1.5;
+      });
+    });
+    expect(schemeOverflow).toBe(true);
+  });
+
+  test('MRQL bar and native sidebar submission preserve U+FFFD and CR/LF NamePrefix values', async ({ page }) => {
+    // 1. R3-6: U+FFFD prefix survives MRQL bar submit without corruption.
+    const ufffdPrefix = `${prefixRoot}/u\uFFFD/`;
+    await page.goto(`/resources?NamePrefix=${encodeURIComponent(ufffdPrefix)}`);
+    await page.waitForLoadState('load');
+    await expect(page.locator(`.card-title a[href="/resource?id=${ufffdId}"]`)).toBeVisible();
+
+    await page.locator('.mrql-bar button[type="submit"]').click();
+    await page.waitForLoadState('load');
+    expect(new URL(page.url()).searchParams.get('NamePrefix')).toBe(ufffdPrefix);
+    await expect(page.locator(`.card-title a[href="/resource?id=${ufffdId}"]`)).toBeVisible();
+
+    // 2. R3-7: Native sidebar form submission preserves exact CR/LF/CRLF bytes without HTML form CRLF normalization.
+    for (const rawPrefix of ['/a\nb/', '/a\rb/', '/a\r\nb/', '\n']) {
+      await page.goto(`/resources?NamePrefix=${encodeURIComponent(rawPrefix)}`);
+      await page.waitForLoadState('load');
+
+      // Submit the sidebar resource search form directly (without touching NamePrefix).
+      const sidebarForm = page.locator('form:has(input[name="NamePrefix"])').first();
+      await sidebarForm.locator('input[name="Name"]').fill('keep-filter');
+      await Promise.all([
+        page.waitForLoadState('load'),
+        sidebarForm.locator('button[type="submit"], input[type="submit"]').first().click(),
+      ]);
+
+      const submittedUrl = new URL(page.url());
+      expect(submittedUrl.searchParams.get('NamePrefix'), `sidebar submit for ${JSON.stringify(rawPrefix)}`).toBe(rawPrefix);
+      expect(
+        submittedUrl.searchParams.get('Name') === 'keep-filter' ||
+          (submittedUrl.searchParams.get('mrql') || '').includes('keep-filter'),
+      ).toBe(true);
+    }
+  });
+
+  test('whitespace-only path segments and leaves render explicit visible navigation targets', async ({ page }) => {
+    const query = `NamePrefix=${encodeURIComponent(`${prefixRoot}/ws-seg/`)}`;
+    await page.goto(`/resources/details?${query}`);
+    await page.waitForLoadState('load');
+
+    const cell = page.locator('td.detail-table-name', {
+      has: page.locator(`a[href="/resource?id=${blankSegId}"]`),
+    });
+    const spaceLink = cell.locator('a.resource-name-path-blank-seg');
+    await expect(spaceLink).toBeVisible();
+    await expect(spaceLink).toHaveText('(space)');
+    const spaceLabel = await spaceLink.getAttribute('aria-label');
+    expect(spaceLabel?.startsWith('(space)')).toBe(true);
+    const spaceHref = await spaceLink.getAttribute('href');
+    expect(spaceHref).toBeTruthy();
+    const parsedSpaceHref = new URL(spaceHref!, page.url());
+    expect(parsedSpaceHref.pathname).toBe('/resources');
+    expect(parsedSpaceHref.searchParams.get('NamePrefix')).toBe(`${prefixRoot}/ws-seg/ /`);
+
+    const openLink = cell.locator(`a.resource-name-path-open-link[href="/resource?id=${blankSegId}"]`);
+    await expect(openLink).toBeVisible();
+    expect((await openLink.innerText()).trim()).toBe('Open');
+  });
+
+  test('contact sheet hides caption from pointer hit-testing and exposes path popover outside the clipped card', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`/resources/simple?NamePrefix=${encodeURIComponent(`${prefixRoot}/bar/`)}`);
     await page.waitForLoadState('load');
@@ -287,15 +432,44 @@ test.describe('Clickable path segments on path-like resource names', () => {
     expect(hiddenCheck.pointerEvents).toBe('none');
     expect(hiddenCheck.hitInsideHeader).toBe(false);
 
-    // Contact-sheet tiles keep a single direct resource link (no multi-link directory overlay).
+    // Contact-sheet tiles keep a single direct resource link in .card-title plus a top-layer Path popover trigger.
     await expect(card.locator('.card-title a.resource-name-path-link')).toHaveCount(0);
-    const captionLink = card.locator(`.card-title a[href="/resource?id=${deepId}"]`);
+    const pathBtn = card.locator('button.resource-name-path-simple-trigger');
+    await pathBtn.focus();
+    await expect(pathBtn).toBeVisible();
+    const pathBtnLabel = await pathBtn.getAttribute('aria-label');
+    expect(pathBtnLabel?.startsWith('Path')).toBe(true);
+
+    // Clicking Path opens the native top-layer popover outside the clipped card.
+    await pathBtn.click();
+    const popover = page.locator(`#resource-path-popover-${deepId}`);
+    await expect(popover).toBeVisible();
+    await expectNoViolations(page, { include: [`#resource-path-popover-${deepId}`] });
+
+    const fizzLink = popover.locator('a.resource-name-path-link', { hasText: /^fizz$/ });
+    await expect(fizzLink).toBeVisible();
+    await fizzLink.click();
+    await page.waitForLoadState('load');
+    expect(new URL(page.url()).searchParams.get('NamePrefix')).toBe(`${prefixRoot}/bar/fizz/`);
+
+    // Direct resource link in the revealed caption still navigates to /resource?id=...
+    await page.goto(`/resources/simple?NamePrefix=${encodeURIComponent(`${prefixRoot}/bar/`)}`);
+    await page.waitForLoadState('load');
+    const captionLink = page.locator(`article.resource-card .card-title a[href="/resource?id=${deepId}"]`);
     await captionLink.focus();
     await expect(captionLink).toBeVisible();
     await captionLink.click();
     await page.waitForLoadState('load');
     expect(new URL(page.url()).pathname).toBe('/resource');
     expect(new URL(page.url()).searchParams.get('id')).toBe(String(deepId));
+
+    // Plain (non-path) card in simple mode emits no Path popover trigger.
+    await page.goto(`/resources/simple?Name=${encodeURIComponent(`plain-${prefixRoot.slice(6)}`)}`);
+    await page.waitForLoadState('load');
+    const plainCard = page.locator('article.resource-card', {
+      has: page.locator(`a[href="/resource?id=${plainId}"]`),
+    });
+    await expect(plainCard.locator('button.resource-name-path-simple-trigger')).toHaveCount(0);
   });
 
   test('trailing-slash names keep directory destinations consistent and expose a direct resource link', async ({ page }) => {
@@ -349,7 +523,21 @@ test.describe('Clickable path segments on path-like resource names', () => {
       }
     });
 
-    // 1. Opening and tabbing out of the editor must send zero POSTs for trailing space, LF, CR, and CRLF.
+    // Intercept clipboard writes before navigating so Copy Name can be verified deterministically in headless Chromium (R3-8).
+    await page.addInitScript(() => {
+      (window as any).__copiedText = '';
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: async (text: string) => {
+            (window as any).__copiedText = text;
+          },
+        },
+      });
+    });
+
+    // 1. Opening and tabbing out of the editor must send zero POSTs for trailing space, LF, CR, and CRLF,
+    // and clicking Copy Name BEFORE any editing must copy exact raw bytes (including CR and CRLF).
     for (const [id, expected] of [
       [trailingSpaceId, `${prefixRoot}/ws/keep-space.jpg `],
       [lfNameId, `${prefixRoot}/ws/keep-lf.jpg\n`],
@@ -358,6 +546,12 @@ test.describe('Clickable path segments on path-like resource names', () => {
     ] as const) {
       await page.goto(`/resource?id=${id}`);
       await page.waitForLoadState('load');
+      await page.locator('[aria-label="Resource metadata"] button[aria-label="Copy Name"]').click();
+      expect(
+        await page.evaluate(() => (window as any).__copiedText),
+        `Copy Name before edit for ${JSON.stringify(expected)}`,
+      ).toBe(expected);
+
       const editor = page.locator('h1 inline-edit').first();
       await editor.locator('button.edit-button').click();
       await editor.locator('input').press('Tab');
@@ -374,19 +568,6 @@ test.describe('Clickable path segments on path-like resource names', () => {
       name: `plain-start-${renameRun}.jpg`,
     });
     createdIds.push(created.ID);
-
-    // Intercept clipboard writes so Copy Name can be verified deterministically in headless Chromium.
-    await page.addInitScript(() => {
-      (window as any).__copiedText = '';
-      Object.defineProperty(navigator, 'clipboard', {
-        configurable: true,
-        value: {
-          writeText: async (text: string) => {
-            (window as any).__copiedText = text;
-          },
-        },
-      });
-    });
 
     await page.goto(`/resource?id=${created.ID}`);
     await page.waitForLoadState('load');

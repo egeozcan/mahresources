@@ -73,6 +73,17 @@ function readNamePrefixFromLocation() {
     return '';
 }
 
+function readRawNamePrefixFromElement(el) {
+    const rawJson = el?.dataset?.rawNamePrefixJson;
+    if (typeof rawJson !== 'string' || rawJson === '') return null;
+    try {
+        const parsed = JSON.parse(rawJson);
+        return typeof parsed === 'string' ? parsed : null;
+    } catch (_) {
+        return null;
+    }
+}
+
 function quoteMRQL(value) {
     return `"${String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
@@ -606,6 +617,10 @@ export function mrqlToFormValues(entity, query) {
 // server-driven autocomplete and validation in filter mode, wired as an ARIA
 // combobox. Submitting navigates the surrounding list to ?mrql=<expr>.
 export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefix = '' } = {}) {
+    const fallbackNamePrefix = entity === 'resource' ? String(namePrefix || '') : '';
+    const initialNamePrefix = entity === 'resource'
+        ? (fallbackNamePrefix || readNamePrefixFromLocation())
+        : '';
     return {
         entity,
         query: value,
@@ -615,9 +630,11 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
         // Exact-case resource NamePrefix cannot be expressed in MRQL (whose
         // string predicates are case-insensitive and treat * / ? as wildcards).
         // Track it live so the MRQL editor handoff refuses to broaden the set.
-        namePrefix: entity === 'resource' ? (String(namePrefix || '') || readNamePrefixFromLocation()) : '',
+        namePrefix: initialNamePrefix,
+        _rawNamePrefix: initialNamePrefix,
         _initialNamePrefixInputValue: null,
         _namePrefixEdited: false,
+        _onFormData: null,
         suggestions: [],
         selectedIndex: -1,
         open: false,
@@ -635,7 +652,18 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
         _formMutationObserver: null,
         _applyingMRQL: false,
 
+        syncRawNamePrefixFromElement() {
+            if (this.entity !== 'resource' || this._namePrefixEdited) return;
+            const fromEl = readRawNamePrefixFromElement(this.$el);
+            if (fromEl !== null) {
+                const resolved = fromEl || fallbackNamePrefix || readNamePrefixFromLocation();
+                this._rawNamePrefix = resolved;
+                this.namePrefix = resolved;
+            }
+        },
+
         init() {
+            this.syncRawNamePrefixFromElement();
             this._liveRegion = createLiveRegion();
             this.$nextTick(() => this.initFormSync());
         },
@@ -656,6 +684,10 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
                 this.filterForm.removeEventListener('click', this._formChangeHandler);
                 this.filterForm.removeEventListener('click', this._quickTagClickHandler);
                 this.filterForm.removeEventListener('submit', this._formSubmitHandler);
+                if (this._onFormData) {
+                    this.filterForm.removeEventListener('formdata', this._onFormData);
+                    this._onFormData = null;
+                }
             }
         },
 
@@ -667,6 +699,7 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
         },
 
         initFormSync() {
+            this.syncRawNamePrefixFromElement();
             this.filterForm = document.querySelector(`form[aria-label="Filter ${this.entity}s"]`);
             if (!this.filterForm) return;
             const namePrefixControl = this.entity === 'resource'
@@ -688,7 +721,7 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
             this.filterForm.addEventListener('input', this._formChangeHandler);
             this.filterForm.addEventListener('change', this._formChangeHandler);
             this.filterForm.addEventListener('click', this._formChangeHandler);
-            this._formSubmitHandler = () => {
+            this._formSubmitHandler = (event) => {
                 this.updateHiddenMRQL();
                 // The canonical MRQL already contains these predicates. Keep
                 // list-only controls (notably SortBy) and schema bootstrap
@@ -703,8 +736,76 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
                 for (const control of this.filterForm.querySelectorAll('[name="MetaQuery"], [name^="MetaQuery."]')) {
                     control.disabled = true;
                 }
+                // HTML GET form serialization normalizes lone LF/CR in FormData
+                // entries to CRLF (per WHATWG HTML) and <input type="search">
+                // strips CR/LF altogether. When an unedited resource NamePrefix
+                // contains CR/LF or differs from the input's sanitized value,
+                // serialize via URLSearchParams so exact raw bytes survive.
+                if (this.entity === 'resource' && !this._namePrefixEdited && !event?.defaultPrevented) {
+                    const control = this.filterForm.querySelector?.('[name="NamePrefix"]');
+                    const rawPrefix = this.activeNamePrefix();
+                    if (control && !control.disabled && rawPrefix !== '' &&
+                        (/[\r\n]/.test(rawPrefix) || String(control.value ?? '') !== rawPrefix)) {
+                        const submitter = event?.submitter || null;
+                        const method = String(
+                            submitter?.getAttribute?.('formmethod') ||
+                            this.filterForm.getAttribute?.('method') ||
+                            'get',
+                        ).toLowerCase();
+                        const target = String(
+                            submitter?.getAttribute?.('formtarget') ||
+                            this.filterForm.getAttribute?.('target') ||
+                            '',
+                        );
+                        if (method === 'get' && (!target || target === '_self')) {
+                            event?.preventDefault?.();
+                            const fd = submitter
+                                ? new FormData(this.filterForm, submitter)
+                                : new FormData(this.filterForm);
+                            const params = new URLSearchParams();
+                            let replaced = false;
+                            for (const [key, val] of fd.entries()) {
+                                if (typeof val !== 'string') continue;
+                                if (key === 'NamePrefix') {
+                                    if (!replaced) {
+                                        params.append('NamePrefix', rawPrefix);
+                                        replaced = true;
+                                    }
+                                    continue;
+                                }
+                                params.append(key, val);
+                            }
+                            if (!replaced) {
+                                params.append('NamePrefix', rawPrefix);
+                            }
+                            const rawAction =
+                                submitter?.getAttribute?.('formaction') ||
+                                this.filterForm.getAttribute?.('action') ||
+                                window.location.pathname ||
+                                '/';
+                            const baseHref = window.location.href || `http://localhost${window.location.pathname || '/'}`;
+                            const nextUrl = new URL(rawAction, baseHref);
+                            const qs = params.toString();
+                            window.location.assign(nextUrl.pathname + (qs ? '?' + qs : '') + nextUrl.hash);
+                        }
+                    }
+                }
             };
             this.filterForm.addEventListener('submit', this._formSubmitHandler);
+            if (this.entity === 'resource') {
+                this._onFormData = (event) => {
+                    if (this._namePrefixEdited) return;
+                    const control = this.filterForm?.querySelector?.('[name="NamePrefix"]');
+                    if (!control || control.disabled) return;
+                    const rawPrefix = this.activeNamePrefix();
+                    if (rawPrefix === '') return;
+                    const currentFormValue = event.formData?.get?.('NamePrefix');
+                    if (currentFormValue !== rawPrefix) {
+                        event.formData?.set?.('NamePrefix', rawPrefix);
+                    }
+                };
+                this.filterForm.addEventListener('formdata', this._onFormData);
+            }
             this._formMutationObserver = new MutationObserver(this._formChangeHandler);
             this._formMutationObserver.observe(this.filterForm, { childList: true, subtree: true });
 
@@ -1117,13 +1218,11 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
             // user explicitly edits the sidebar control.
             if (this.entity === 'resource') {
                 const namePrefixControl = this.filterForm?.querySelector?.('[name="NamePrefix"]');
-                if (namePrefixControl) {
+                const prefixValue = this.activeNamePrefix();
+                if (namePrefixControl || prefixValue !== '') {
                     for (const key of [...params.keys()]) {
                         if (key.toLowerCase() === 'nameprefix') params.delete(key);
                     }
-                    const prefixValue = this._namePrefixEdited
-                        ? String(namePrefixControl.value ?? '')
-                        : (this.namePrefix || readNamePrefixFromLocation());
                     if (prefixValue !== '') params.set('NamePrefix', prefixValue);
                 }
             }
@@ -1145,7 +1244,8 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
                 const control = this.filterForm?.querySelector?.('[name="NamePrefix"]');
                 return control ? String(control.value ?? '') : tracked;
             }
-            return tracked || readNamePrefixFromLocation();
+            const fromEl = readRawNamePrefixFromElement(this.$el);
+            return fromEl || this._rawNamePrefix || tracked || readNamePrefixFromLocation();
         },
 
         syncNamePrefixFromForm(event) {
@@ -1164,7 +1264,7 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
                 }
                 const baseline = this._initialNamePrefixInputValue !== null
                     ? this._initialNamePrefixInputValue
-                    : String(this.namePrefix || '').replace(/[\r\n]/g, '');
+                    : String(this._rawNamePrefix || this.namePrefix || '').replace(/[\r\n]/g, '');
                 if (currentValue === baseline) return;
                 this._namePrefixEdited = true;
             }

@@ -263,15 +263,34 @@ func (ctx *MahresourcesContext) GetResourceCount(query *query_models.ResourceSea
 
 const (
 	// pgNamePrefixMinRecentWindow and pgNamePrefixMaxRecentWindow bound the
-	// recent-chronological fast path of PostgreSQL NamePrefix page queries.
-	// Scanning at most this many newest rows in (created_at DESC, id DESC) order
-	// lets broad prefixes like "/" stop after ~O(offset+limit) rows while capping
-	// chronological work for selective or skewed prefixes (even when >5,000 old
-	// rows match) before falling through to the optimization-fenced prefix scan
-	// in the same single SQL statement.
+	// recent-chronological fast path of NamePrefix page queries on PostgreSQL
+	// and SQLite. Scanning at most this many newest rows in
+	// (created_at DESC, id DESC) order lets broad prefixes like "/" stop after
+	// ~O(offset+limit) rows while capping chronological work for selective or
+	// skewed prefixes (even when >5,000 old rows match) before falling through
+	// to the optimization-fenced prefix scan in the same single SQL statement.
 	pgNamePrefixMinRecentWindow = 2000
 	pgNamePrefixMaxRecentWindow = 10000
+
+	// namePrefixDualBranchBindHeadroom reserves bind-parameter slots for the
+	// dual-branch wrapper (recentWindow, need, resLimit, effectiveOffset, and
+	// fallback gates) so two copies of the filter subquery stay safely under
+	// the engine's parameter ceiling (65,535 on PostgreSQL, 32,766 on SQLite).
+	namePrefixDualBranchBindHeadroom = 32
 )
+
+// exceedsNamePrefixDualBranchBindBudget inspects the actual bound parameter
+// count of one filter branch (including GORM scope callbacks, MRQL, Ids, etc.)
+// via DryRun on a cloned session and reports whether duplicating that branch
+// in the dual-branch CTE query would exceed the engine's bind limit.
+func exceedsNamePrefixDualBranchBindBudget(db *gorm.DB, singleBranch *gorm.DB) (bool, error) {
+	dryRun := singleBranch.Session(&gorm.Session{DryRun: true}).Find(&[]models.Resource{})
+	if dryRun.Error != nil {
+		return false, dryRun.Error
+	}
+	maxSingleBranchVars := (scopeBindCeiling(db) - namePrefixDualBranchBindHeadroom) / 2
+	return len(dryRun.Statement.Vars) > maxSingleBranchVars, nil
+}
 
 // isDefaultResourceCreatedAtDescSort reports whether query.SortBy produces the
 // default (created_at DESC, id DESC) ordering served by idx_resources_created_at_id.
@@ -311,6 +330,10 @@ func isDefaultResourceCreatedAtDescSort(sortBy []string) bool {
 //     (using idx_resources_name_prefix or combined indexes) even under
 //     force_generic_plan or skewed distributions with >5,000 old matches, and
 //     is never executed when the fast path already filled the page.
+//
+// When duplicating the filter subquery would exceed PostgreSQL's 65,535 bind
+// parameter ceiling (for example, large Ids lists combined with scope binds),
+// it falls back to the single fenced query so the request still succeeds.
 func (ctx *MahresourcesContext) buildPostgresNamePrefixPageQuery(offset, resLimit int, query *query_models.ResourceSearchQuery) (*gorm.DB, error) {
 	if sf := ctx.groupScopeFilter(); sf != nil && sf.err != nil {
 		return nil, sf.err
@@ -358,6 +381,15 @@ func (ctx *MahresourcesContext) buildPostgresNamePrefixPageQuery(offset, resLimi
 	}
 
 	useRecentWindow := effectiveOffset <= math.MaxInt-resLimit && effectiveOffset+resLimit <= pgNamePrefixMaxRecentWindow
+	if useRecentWindow {
+		exceeds, err := exceedsNamePrefixDualBranchBindBudget(ctx.db, fallbackSub)
+		if err != nil {
+			return nil, err
+		}
+		if exceeds {
+			useRecentWindow = false
+		}
+	}
 	if !useRecentWindow {
 		rawDB := ctx.db.Model(&models.Resource{}).Raw(`
 			SELECT * FROM (
@@ -437,13 +469,252 @@ func (ctx *MahresourcesContext) buildPostgresNamePrefixPageQuery(offset, resLimi
 	return rawDB, nil
 }
 
+// buildSQLiteNamePrefixPageQuery builds a single-statement SQLite query for
+// NamePrefix-filtered resource pages ordered by (created_at DESC, id DESC).
+//
+// Without fencing, SQLite can choose idx_resources_owner_created (or
+// idx_resources_created_at_id) to satisfy ORDER BY created_at DESC LIMIT N —
+// and after ANALYZE on a multi-owner skewed table where one owner holds most
+// rows, sqlite_stat1's per-owner average can still favor idx_resources_owner_*
+// over a name range even without ORDER BY — walking hundreds of thousands of
+// non-matching rows for a selective prefix like /old/.
+//
+// This query combines:
+//  1. `recent_window AS MATERIALIZED`: reads at most recentWindow newest rows
+//     from idx_resources_owner_created (when a single OwnerId is requested, or
+//     when a scoped principal has a single allowed group) or
+//     idx_resources_created_at_id globally.
+//  2. `recent_hits AS MATERIALIZED`: applies all filters (including scope
+//     callbacks and MRQL) to recent_window and keeps the top need rows. When
+//     recent_hits fills the page OR recent_window saw fewer than recentWindow
+//     rows (meaning every candidate row was already checked), the fast branch
+//     answers the page directly.
+//  3. `need_fallback AS MATERIALIZED` + `fallback_rows AS MATERIALIZED`:
+//     `need_fallback` emits 1 row iff
+//     `(SELECT count(*) FROM recent_hits) < need AND (SELECT count(*) FROM recent_window) >= recentWindow`
+//     (0 rows otherwise). `fallback_rows` is fenced from outer ORDER BY/LIMIT
+//     and drives `resources` via `need_fallback CROSS JOIN resources`, so when
+//     `need_fallback` is empty SQLite exits on Rewind with zero seeks on
+//     idx_resources_name. When a direct OwnerId filter ran through
+//     recent_window and still fell through, we already know that owner has
+//     >= recentWindow rows with few recent prefix matches, so
+//     `+resources.owner_id = ?` suppresses the averaged owner index and steers
+//     SQLite onto idx_resources_name (while keeping primary-key / narrower
+//     indexes eligible).
+func (ctx *MahresourcesContext) buildSQLiteNamePrefixPageQuery(offset, resLimit int, query *query_models.ResourceSearchQuery) (*gorm.DB, error) {
+	sf := ctx.groupScopeFilter()
+	if sf != nil && sf.err != nil {
+		return nil, sf.err
+	}
+
+	parsedMRQL, err := ctx.prepareMRQLFilter(mrql.EntityResource, query.MRQL)
+	if err != nil {
+		return nil, err
+	}
+	vis := ctx.listVisibility()
+
+	applyFilters := func(db *gorm.DB, q *query_models.ResourceSearchQuery) (*gorm.DB, error) {
+		db = database_scopes.ResourceQuery(q, true, ctx.db, vis)(db)
+		if db.Error != nil {
+			return nil, db.Error
+		}
+		if parsedMRQL != nil {
+			var err error
+			db, err = ctx.applyPreparedMRQLFilter(db, parsedMRQL)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if db.Error != nil {
+			return nil, db.Error
+		}
+		return db, nil
+	}
+
+	baseSub, err := applyFilters(
+		ctx.db.Session(&gorm.Session{NewDB: true}).
+			Model(&models.Resource{}).
+			Select("resources.*"),
+		query,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	effectiveOffset := offset
+	if effectiveOffset < 0 {
+		effectiveOffset = 0
+	}
+
+	useRecentWindow := effectiveOffset <= math.MaxInt-resLimit && effectiveOffset+resLimit <= pgNamePrefixMaxRecentWindow
+	directOwnerFilter := query.OwnerId != 0 && !query.IncludeSubgroups
+	if sf != nil && (len(sf.allowed) == 0 || (directOwnerFilter && !sf.containsGroup(query.OwnerId))) {
+		// Deny-all scoped principal or requested owner outside the principal's
+		// subtree: skip recent_window and let fallbackSub short-circuit.
+		useRecentWindow = false
+	}
+	if useRecentWindow {
+		exceeds, err := exceedsNamePrefixDualBranchBindBudget(ctx.db, baseSub)
+		if err != nil {
+			return nil, err
+		}
+		if exceeds {
+			useRecentWindow = false
+		}
+	}
+	if !useRecentWindow {
+		rawDB := ctx.db.Model(&models.Resource{}).Raw(`
+			WITH fallback_rows AS MATERIALIZED (
+				?
+			)
+			SELECT * FROM fallback_rows
+			ORDER BY created_at DESC, id DESC
+			LIMIT ? OFFSET ?`,
+			baseSub,
+			resLimit,
+			effectiveOffset,
+		)
+		if baseSub.Error != nil {
+			return nil, baseSub.Error
+		}
+		if rawDB.Error != nil {
+			return nil, rawDB.Error
+		}
+		return rawDB, nil
+	}
+
+	need := effectiveOffset + resLimit
+	recentWindow := need * 4
+	if recentWindow < pgNamePrefixMinRecentWindow {
+		recentWindow = pgNamePrefixMinRecentWindow
+	}
+	if recentWindow > pgNamePrefixMaxRecentWindow {
+		recentWindow = pgNamePrefixMaxRecentWindow
+	}
+
+	// Build recent_window as raw SQL (not a GORM subquery) so scopeReadCallback
+	// does not attach a multi-group IN list here — which would prevent an
+	// index-order scan and duplicate scope binds. Both recentHitsSub and
+	// fallbackSub run scopeReadCallback unconditionally, so no out-of-subtree
+	// row can ever escape.
+	var recentWindowSQL string
+	var rawArgs []any
+	switch {
+	case directOwnerFilter:
+		recentWindowSQL = "SELECT resources.* FROM resources WHERE owner_id = ? ORDER BY created_at DESC, id DESC LIMIT ?"
+		rawArgs = append(rawArgs, query.OwnerId, recentWindow)
+	case query.OwnerId == 0 && sf != nil && len(sf.allowed) == 1:
+		recentWindowSQL = "SELECT resources.* FROM resources WHERE owner_id = ? ORDER BY created_at DESC, id DESC LIMIT ?"
+		rawArgs = append(rawArgs, sf.allowed[0], recentWindow)
+	default:
+		recentWindowSQL = "SELECT resources.* FROM resources ORDER BY created_at DESC, id DESC LIMIT ?"
+		rawArgs = append(rawArgs, recentWindow)
+	}
+
+	recentHitsSub, err := applyFilters(
+		ctx.db.Session(&gorm.Session{NewDB: true}).
+			Model(&models.Resource{}).
+			Table("recent_window AS resources").
+			Select("resources.*"),
+		query,
+	)
+	if err != nil {
+		return nil, err
+	}
+	recentHitsSub = recentHitsSub.
+		Order("resources.created_at DESC, resources.id DESC").
+		Limit(need)
+
+	fallbackQuery := query
+	if directOwnerFilter {
+		qCopy := *query
+		qCopy.OwnerId = 0
+		fallbackQuery = &qCopy
+	}
+	// Use `need_fallback CROSS JOIN resources` so SQLite is guaranteed to drive
+	// fallback_rows from the 0-or-1-row `need_fallback` CTE. When recent_hits
+	// already filled the page (or recent_window exhausted the table/owner),
+	// `need_fallback` has 0 rows and SQLite exits fallback_rows on Rewind with
+	// zero seeks on idx_resources_name.
+	fallbackSub, err := applyFilters(
+		ctx.db.Session(&gorm.Session{NewDB: true}).
+			Model(&models.Resource{}).
+			Table("need_fallback CROSS JOIN resources").
+			Select("resources.*"),
+		fallbackQuery,
+	)
+	if err != nil {
+		return nil, err
+	}
+	if directOwnerFilter {
+		// recent_window already proved this owner has >= recentWindow rows with
+		// fewer than need recent hits; suppress idx_resources_owner_* so SQLite
+		// does not follow sqlite_stat1's per-owner average into a huge owner's
+		// rows instead of seeking idx_resources_name (or PK id IN ...).
+		fallbackSub = fallbackSub.Where("+resources.owner_id = ?", query.OwnerId)
+	}
+
+	rawArgs = append(rawArgs,
+		recentHitsSub,
+		need, recentWindow,
+		fallbackSub,
+		need, recentWindow, resLimit, effectiveOffset,
+		resLimit, effectiveOffset,
+	)
+	rawDB := ctx.db.Model(&models.Resource{}).Raw(`
+		WITH recent_window AS MATERIALIZED (
+			`+recentWindowSQL+`
+		),
+		recent_hits AS MATERIALIZED (
+			?
+		),
+		need_fallback AS MATERIALIZED (
+			SELECT 1 AS flag
+			WHERE (SELECT count(*) FROM recent_hits) < ?
+			  AND (SELECT count(*) FROM recent_window) >= ?
+		),
+		fallback_rows AS MATERIALIZED (
+			?
+		)
+		SELECT * FROM (
+			SELECT * FROM recent_hits
+			WHERE (SELECT count(*) FROM recent_hits) >= ?
+			   OR (SELECT count(*) FROM recent_window) < ?
+			ORDER BY created_at DESC, id DESC
+			LIMIT ? OFFSET ?
+		)
+		UNION ALL
+		SELECT * FROM (
+			SELECT * FROM fallback_rows
+			ORDER BY created_at DESC, id DESC
+			LIMIT ? OFFSET ?
+		)
+		ORDER BY created_at DESC, id DESC`,
+		rawArgs...,
+	)
+	if recentHitsSub.Error != nil {
+		return nil, recentHitsSub.Error
+	}
+	if fallbackSub.Error != nil {
+		return nil, fallbackSub.Error
+	}
+	if rawDB.Error != nil {
+		return nil, rawDB.Error
+	}
+	return rawDB, nil
+}
+
 func (ctx *MahresourcesContext) buildResourceListQuery(offset, resLimit int, query *query_models.ResourceSearchQuery) (*gorm.DB, error) {
-	if ctx.db.Dialector.Name() == "postgres" &&
-		query.NamePrefix != "" &&
+	if query.NamePrefix != "" &&
 		!database_scopes.LikeTermIsUnmatchable(query.NamePrefix) &&
 		resLimit > 0 &&
 		isDefaultResourceCreatedAtDescSort(query.SortBy) {
-		return ctx.buildPostgresNamePrefixPageQuery(offset, resLimit, query)
+		switch ctx.db.Dialector.Name() {
+		case "postgres":
+			return ctx.buildPostgresNamePrefixPageQuery(offset, resLimit, query)
+		case "sqlite":
+			return ctx.buildSQLiteNamePrefixPageQuery(offset, resLimit, query)
+		}
 	}
 
 	db := ctx.db.Scopes(database_scopes.ResourceQuery(query, false, ctx.db, ctx.listVisibility()))
