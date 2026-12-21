@@ -89,7 +89,7 @@ Entity type (`type = "..."`) is optional; omitting it triggers **cross-entity mo
 
 | Operator | Meaning | Behavior | Example | Case-sensitive? |
 |----------|---------|----------|---------|---|
-| `~` | Contains / matches | Wraps with `*` unless wildcards present; regex-like | `name ~ "report"` (matches anywhere) | No |
+| `~` | Contains / matches | Wraps with `*` unless unescaped wildcards present; regex-like | `name ~ "report"` (matches anywhere) | No |
 | `!~` | Not contains / not matches | Negated `~` | `contentType !~ "image"` | No |
 | `~*` | Regex match (**PostgreSQL only**) | Case-insensitive POSIX regex; no wildcard shortcuts | `name ~* "^IMG_[0-9]{4}"` | No |
 | `!~*` | Negated regex match (**PostgreSQL only**) | Negated `~*` | `originalName !~* "\.(tmp\|bak)$"` | No |

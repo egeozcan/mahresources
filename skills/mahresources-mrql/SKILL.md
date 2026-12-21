@@ -175,7 +175,7 @@ merges resource, note and group IDs into one undifferentiated list. Use `--json`
   (`owner.category = 3`, `SCOPE "Photos"`). `owner` and `parent` are the exception: they
   take an ID *or* a group name, so `owner = "Project Alpha"` works.
 - **`~` is not a regex.** It is a case-insensitive substring/wildcard match (`*`, `?`),
-  auto-wrapped in `*…*` when the value contains no wildcard. Real POSIX regex is
+  auto-wrapped in `*…*` when the value contains no unescaped wildcard (`name ~ "\\*"` contains a literal `*`). Real POSIX regex is
   `~*` / `!~*`, and those are **PostgreSQL-only**: they error on SQLite.
 - **`ancestors.` / `descendants.` exclude the base entity.** A resource sitting directly
   in "Archive" does *not* match `ancestors.name = "Archive"`. Write
