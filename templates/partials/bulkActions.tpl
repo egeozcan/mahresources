@@ -21,14 +21,14 @@
         <template x-if="editorsShown"><div class="bulk-editors-items contents">
         {% for action in actions %}
         <div x-data='bulkAction({{ action|json }})' class="bulk-action" data-bulk-action="{{ action.ID }}" x-id="['bulk-action-reason']">
-            <fieldset :disabled="!!unavailableReason()" :aria-describedby="unavailableReason() ? $id('bulk-action-reason') : null">
+            <fieldset :disabled="!!unavailableReason()" :aria-describedby="unavailableReason() ? $id('bulk-action-reason') : null" :title="unavailableReason() || null">
             {% if action.Component %}
                 {% include action.Component %}
             {% else %}
                 {% include "/partials/bulkActions/form.tpl" %}
             {% endif %}
             </fieldset>
-            <p :id="$id('bulk-action-reason')" x-show="unavailableReason()" x-text="unavailableReason()" class="bulk-action-reason" role="status"></p>
+            <p :id="$id('bulk-action-reason')" x-show="unavailableReason()" x-text="unavailableReason()" class="bulk-action-reason" :class="reasonIsQuiet() && 'sr-only'" :role="reasonIsQuiet() ? null : 'status'"></p>
         </div>
         {% endfor %}
         </div></template>
