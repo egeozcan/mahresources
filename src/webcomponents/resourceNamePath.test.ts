@@ -557,7 +557,7 @@ describe('contact-sheet path popover dismissal on focus leave and lightbox open'
 });
 
 describe('contact-sheet hover overlay dismissal on Escape (WCAG 1.4.13)', () => {
-  it('adds path-trigger-dismissed to a hovered .simple .card on Escape and removes it on pointerleave', () => {
+  it('adds path-trigger-dismissed to a hovered .simple .card on Escape via real pointer/mouse events without scanning all cards (R10-12)', () => {
     document.body.innerHTML = `
       <div class="simple">
         <div id="card-1" class="card">
@@ -574,19 +574,35 @@ describe('contact-sheet hover overlay dismissal on Escape (WCAG 1.4.13)', () => 
 
     const card1 = document.getElementById('card-1')!;
     const card2 = document.getElementById('card-2')!;
-    const origMatches = card1.matches.bind(card1);
-    let isHovered = true;
-    card1.matches = (sel: string) => (sel === ':hover' ? isHovered : origMatches(sel));
+    const qsaSpy = vi.spyOn(document, 'querySelectorAll');
 
-    // Pressing Escape while pointer remains stationary over card-1 dismisses its hover overlay.
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    expect(card1.classList.contains('path-trigger-dismissed')).toBe(true);
-    expect(card2.classList.contains('path-trigger-dismissed')).toBe(false);
+    try {
+      // Hover card-1 via real pointerenter event.
+      card1.dispatchEvent(new Event('pointerenter'));
 
-    // Moving the pointer out of card-1 clears the dismissed class so the next hover reveals it normally.
-    isHovered = false;
-    card1.dispatchEvent(new Event('pointerleave'));
-    expect(card1.classList.contains('path-trigger-dismissed')).toBe(false);
+      // Pressing Escape while pointer remains stationary over card-1 dismisses its hover overlay
+      // without scanning every .simple .card on the page.
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(card1.classList.contains('path-trigger-dismissed')).toBe(true);
+      expect(card2.classList.contains('path-trigger-dismissed')).toBe(false);
+      expect(qsaSpy.mock.calls.map(([sel]) => sel)).not.toContain('.simple .card');
+
+      // Moving the pointer out of card-1 clears the dismissed class so the next hover reveals it normally.
+      card1.dispatchEvent(new Event('pointerleave'));
+      expect(card1.classList.contains('path-trigger-dismissed')).toBe(false);
+
+      // Verify mouseenter / mouseleave path as well.
+      card2.dispatchEvent(new Event('mouseenter'));
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(card2.classList.contains('path-trigger-dismissed')).toBe(true);
+      expect(card1.classList.contains('path-trigger-dismissed')).toBe(false);
+      expect(qsaSpy.mock.calls.map(([sel]) => sel)).not.toContain('.simple .card');
+
+      card2.dispatchEvent(new Event('mouseleave'));
+      expect(card2.classList.contains('path-trigger-dismissed')).toBe(false);
+    } finally {
+      qsaSpy.mockRestore();
+    }
   });
 
   it('does not dismiss hovered card when a path popover or visible dialog is open, but does when dialogs are hidden', () => {
@@ -604,8 +620,8 @@ describe('contact-sheet hover overlay dismissal on Escape (WCAG 1.4.13)', () => 
     const popover = document.getElementById('path-popover')!;
     const modal = document.getElementById('modal') as HTMLElement;
 
-    const origCardMatches = card1.matches.bind(card1);
-    card1.matches = (sel: string) => (sel === ':hover' ? true : origCardMatches(sel));
+    // Hover card-1 via real pointerover event.
+    card1.dispatchEvent(new Event('pointerover', { bubbles: true }));
 
     const origPopoverMatches = popover.matches.bind(popover);
     let popoverOpen = true;
@@ -630,7 +646,7 @@ describe('contact-sheet hover overlay dismissal on Escape (WCAG 1.4.13)', () => 
     expect(card1.classList.contains('path-trigger-dismissed')).toBe(false);
   });
 
-  it('dismisses keyboard-triggered (:focus-within) card overlays on Escape and clears only on genuine focusout', () => {
+  it('dismisses keyboard-triggered (:focus-within) card overlays on Escape via focus/focusin without scanning all cards and clears only on genuine focusout', () => {
     document.body.innerHTML = `
       <div class="simple">
         <div id="card-1" class="card">
@@ -650,24 +666,33 @@ describe('contact-sheet hover overlay dismissal on Escape (WCAG 1.4.13)', () => 
     const thumb1 = document.getElementById('thumb-1') as HTMLAnchorElement;
     const path1 = document.getElementById('path-1') as HTMLButtonElement;
     const thumb2 = document.getElementById('thumb-2') as HTMLAnchorElement;
+    const qsaSpy = vi.spyOn(document, 'querySelectorAll');
 
-    // Focus thumbnail inside card-1 (no hover).
-    thumb1.focus();
-    expect(document.activeElement).toBe(thumb1);
+    try {
+      // Focus thumbnail inside card-1 (no hover) and emit focusin.
+      thumb1.focus();
+      thumb1.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+      expect(document.activeElement).toBe(thumb1);
 
-    // Pressing Escape dismisses overlays on focused card-1 only.
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    expect(card1.classList.contains('path-trigger-dismissed')).toBe(true);
-    expect(card2.classList.contains('path-trigger-dismissed')).toBe(false);
+      // Pressing Escape dismisses overlays on focused card-1 only, without scanning every .simple .card.
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(card1.classList.contains('path-trigger-dismissed')).toBe(true);
+      expect(card2.classList.contains('path-trigger-dismissed')).toBe(false);
+      expect(qsaSpy.mock.calls.map(([sel]) => sel)).not.toContain('.simple .card');
 
-    // Moving focus to another control inside card-1 must NOT clear path-trigger-dismissed.
-    thumb1.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: path1 }));
-    path1.focus();
-    expect(card1.classList.contains('path-trigger-dismissed')).toBe(true);
+      // Moving focus to another control inside card-1 must NOT clear path-trigger-dismissed.
+      thumb1.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: path1 }));
+      path1.focus();
+      path1.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+      expect(card1.classList.contains('path-trigger-dismissed')).toBe(true);
 
-    // Genuine focusout leaving card-1 clears path-trigger-dismissed.
-    path1.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: thumb2 }));
-    thumb2.focus();
-    expect(card1.classList.contains('path-trigger-dismissed')).toBe(false);
+      // Genuine focusout leaving card-1 clears path-trigger-dismissed.
+      path1.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: thumb2 }));
+      thumb2.focus();
+      thumb2.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+      expect(card1.classList.contains('path-trigger-dismissed')).toBe(false);
+    } finally {
+      qsaSpy.mockRestore();
+    }
   });
 });

@@ -1,6 +1,7 @@
 import {
     enqueueResourceNameMutation,
     getCommittedResourceName,
+    nextResourceNameMutationSeq,
     recordCommittedResourceName,
     renderResourceNamePath,
     seedCommittedResourceName,
@@ -294,6 +295,7 @@ class InlineEdit extends HTMLElement {
         this.attachShadow({ mode: 'open' });
         this.isEditing = false;
         this._rejectedDraft = null;
+        this._inputDirty = false;
 
         // Add styles for focus indicator
         const style = document.createElement('style');
@@ -536,6 +538,7 @@ class InlineEdit extends HTMLElement {
         const hadRejectedDraft = this._rejectedDraft !== null;
         if (hadRejectedDraft) {
             this._rejectedDraft = null;
+            this._inputDirty = false;
             this.clearError();
             if (this.isEditing) {
                 this.isEditing = false;
@@ -546,7 +549,13 @@ class InlineEdit extends HTMLElement {
             }
         }
         this._value = value;
-        if (this.isEditing || hadRejectedDraft) {
+        if (this.isEditing && this.inputElement) {
+            this._originalValue = value;
+            if (!this._inputDirty && this.inputElement.value === this._initialInputValue) {
+                this.inputElement.value = value;
+                this._initialInputValue = this.inputElement.value;
+            }
+        } else if (hadRejectedDraft) {
             this._originalValue = value;
             this._initialInputValue = this.multiline ? String(value ?? '') : String(value ?? '').replace(/[\r\n]/g, '');
         }
@@ -609,6 +618,7 @@ class InlineEdit extends HTMLElement {
         if (this.isEditing) {
             this.isEditing = false;
             this._rejectedDraft = null;
+            this._inputDirty = false;
         }
     }
 
@@ -657,6 +667,7 @@ class InlineEdit extends HTMLElement {
             });
             this.inputElement.addEventListener('input', () => {
                 this._rejectedDraft = null;
+                this._inputDirty = true;
             });
             this.inputElement.addEventListener('blur', () => this.exitEditMode({ trigger: 'blur' }));
             this.inputElement.addEventListener('keydown', (e) => {
@@ -681,6 +692,7 @@ class InlineEdit extends HTMLElement {
         if (this.isEditing || this.editButton.hasAttribute('aria-disabled')) return;
         this.clearError();
         this.isEditing = true;
+        this._inputDirty = false;
         this._borrowHostLayout();
         this._originalValue = this._value ?? '';
         this.inputElement.value = this._originalValue;
@@ -710,6 +722,7 @@ class InlineEdit extends HTMLElement {
         this.inputElement.style.borderColor = '#b91c1c';
 
         this.isEditing = true;
+        this._inputDirty = false;
         // exitEditMode() has already restored the host's inline layout by the time a
         // rejection comes back, and this puts the reader into the input again — so the
         // borrowed block layout has to come back with it, or a retry after a failed
@@ -780,6 +793,7 @@ class InlineEdit extends HTMLElement {
         }
 
         this.isEditing = false;
+        this._inputDirty = false;
         this._restoreHostLayout();
 
         // Return focus to the edit button only when the edit was dismissed via
@@ -841,6 +855,7 @@ class InlineEdit extends HTMLElement {
             const isResourceNameSave = this.name.toLowerCase() === 'name'
                 && entity?.entityType === 'resource'
                 && Boolean(entity.entityId);
+            const mutationSeq = isResourceNameSave ? nextResourceNameMutationSeq() : null;
             if (isResourceNameSave) {
                 seedCommittedResourceName(entity.entityId, originalValue);
             }
@@ -900,6 +915,8 @@ class InlineEdit extends HTMLElement {
                             previous: previousValue,
                             post: this.postUrl,
                             ...(entity || {}),
+                            source: 'inline-edit',
+                            ...(mutationSeq !== null ? { seq: mutationSeq } : {}),
                             sourceElement: this,
                         },
                     }));

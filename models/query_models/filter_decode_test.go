@@ -2,10 +2,14 @@ package query_models
 
 import (
 	"errors"
+	"fmt"
 	"net/url"
 	"reflect"
+	"strconv"
+	"strings"
 	"testing"
 
+	"github.com/gorilla/schema"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -409,15 +413,18 @@ func TestRejectConflictingScalarParams(t *testing.T) {
 			{"NamePrefix.extra", false, false, false, ""},
 			{"NamePrefix.", false, false, false, ""},
 			{"Tags", true, false, false, "Tags"},
-			{"Tags.0", true, true, false, "Tags.0"},
-			{"Tags.00", true, true, false, "Tags.0"},
-			{"Tags.+0", true, true, false, "Tags.0"},
-			{"Tags.-0", true, true, false, "Tags.0"},
+			// gorilla/schema ignores indexed paths on scalar slices ([]uint, []string, etc.).
+			{"Tags.0", false, false, false, ""},
+			{"Tags.00", false, false, false, ""},
+			{"Tags.+0", false, false, false, ""},
+			{"Tags.-0", false, false, false, ""},
 			{"Tags.-1", false, false, false, ""},
 			{"Tags.foo", false, false, false, ""},
 			{"Tags.0.extra", false, false, false, ""},
+			{"SortBy.0", false, false, false, ""},
 			{"MetaQuery", true, false, false, "MetaQuery"},
 			{"MetaQuery.0", true, false, false, "MetaQuery.0"},
+			{"MetaQuery.00", true, false, false, "MetaQuery.0"},
 			{"MetaQuery.0.Key", true, true, false, "MetaQuery.0.Key"},
 			{"MetaQuery.00.Key", true, true, false, "MetaQuery.0.Key"},
 			{"metaquery.00.key", true, true, false, "MetaQuery.0.Key"},
@@ -426,6 +433,7 @@ func TestRejectConflictingScalarParams(t *testing.T) {
 			{"MetaQuery.0.Key.extra", false, false, false, ""},
 			{"MetaQuery.0.NoSuchField", false, false, false, ""},
 			{"MetaQuery.foo.Key", false, false, false, ""},
+			{"MetaQuery.-1.Key", false, false, false, ""},
 			{"MetaQuery..Key", false, false, false, ""},
 			{".NamePrefix", false, false, false, ""},
 		} {
@@ -438,7 +446,9 @@ func TestRejectConflictingScalarParams(t *testing.T) {
 			}
 		}
 
-		// Maps, arrays, pointer elements, and bool slices are traversed accurately.
+		// Verify resolvesToDecodedPath matches gorilla/schema's actual decoding:
+		// slices of structs (including []*struct) decode indexed paths, while
+		// scalar slices, arrays, and maps do not.
 		type nestedChild struct {
 			Label string
 		}
@@ -449,27 +459,16 @@ func TestRejectConflictingScalarParams(t *testing.T) {
 			BoolSlice  []bool
 		}
 		compType := reflect.TypeOf(compositeDTO{})
-		info, ok := resolvesToDecodedPath(compType, "MapField.anyKey.Label")
-		assert.True(t, ok)
-		assert.True(t, info.isScalar)
-		assert.False(t, info.isBool)
-		assert.Equal(t, "MapField.anyKey.Label", info.canonicalName)
+		_, ok := resolvesToDecodedPath(compType, "MapField.anyKey.Label")
+		assert.False(t, ok, "gorilla/schema does not decode maps")
 
-		_, ok = resolvesToDecodedPath(compType, "MapField.anyKey.Missing")
-		assert.False(t, ok)
+		_, ok = resolvesToDecodedPath(compType, "ArrayField.0")
+		assert.False(t, ok, "gorilla/schema does not decode indexed arrays")
 
-		info, ok = resolvesToDecodedPath(compType, "ArrayField.0")
-		assert.True(t, ok)
-		assert.True(t, info.isScalar)
-		assert.False(t, info.isBool)
-		assert.Equal(t, "ArrayField.0", info.canonicalName)
+		_, ok = resolvesToDecodedPath(compType, "BoolSlice.0")
+		assert.False(t, ok, "gorilla/schema does not decode indexed scalar slices")
 
-		_, ok = resolvesToDecodedPath(compType, "ArrayField.1")
-		assert.True(t, ok)
-		_, ok = resolvesToDecodedPath(compType, "ArrayField.2")
-		assert.False(t, ok)
-
-		info, ok = resolvesToDecodedPath(compType, "PtrSlice.0.Label")
+		info, ok := resolvesToDecodedPath(compType, "PtrSlice.0.Label")
 		assert.True(t, ok)
 		assert.True(t, info.isScalar)
 		assert.False(t, info.isBool)
@@ -478,18 +477,39 @@ func TestRejectConflictingScalarParams(t *testing.T) {
 		_, ok = resolvesToDecodedPath(compType, "PtrSlice.0.Label.extra")
 		assert.False(t, ok)
 
-		info, ok = resolvesToDecodedPath(compType, "BoolSlice.0")
-		assert.True(t, ok)
-		assert.True(t, info.isScalar)
-		assert.True(t, info.isBool)
-		assert.Equal(t, "BoolSlice.0", info.canonicalName)
-
-		// Same-key repeated bool on an indexed bool slice element is allowed.
-		assert.NoError(t, RejectConflictingQueryParams(&compositeDTO{}, url.Values{
-			"BoolSlice.0": {"false", "true"},
+		// Confirm directly with gorilla/schema.NewDecoder() that PtrSlice.0.Label
+		// decodes while Tags.0, SortBy.0, MapField.anyKey.Label, ArrayField.0,
+		// and BoolSlice.0 are all silently ignored.
+		dec := schema.NewDecoder()
+		dec.IgnoreUnknownKeys(true)
+		var comp compositeDTO
+		require.NoError(t, dec.Decode(&comp, url.Values{
+			"MapField.anyKey.Label": {"m"},
+			"ArrayField.0":          {"a"},
+			"BoolSlice.0":           {"true"},
+			"PtrSlice.0.Label":      {"hello"},
 		}))
+		assert.Nil(t, comp.MapField)
+		assert.Equal(t, [2]string{}, comp.ArrayField)
+		assert.Empty(t, comp.BoolSlice)
+		require.Len(t, comp.PtrSlice, 1)
+		assert.Equal(t, "hello", comp.PtrSlice[0].Label)
 
-		// Unresolved dotted keys on real roots must be ignored (no conflict error).
+		var rsq ResourceSearchQuery
+		require.NoError(t, filterDecoder.Decode(&rsq, url.Values{
+			"Tags.0":          {"1"},
+			"SortBy.0":        {"id asc"},
+			"MetaQuery.0.Key": {"rating"},
+			"MetaQuery.1":     {"status:EQ:ok"},
+		}))
+		assert.Empty(t, rsq.Tags, "gorilla/schema ignores indexed scalar slice Tags.0")
+		assert.Empty(t, rsq.SortBy, "gorilla/schema ignores indexed scalar slice SortBy.0")
+		require.Len(t, rsq.MetaQuery, 2)
+		assert.Equal(t, "rating", rsq.MetaQuery[0].Key)
+		assert.Equal(t, ColumnMeta{Key: "status", Operation: "EQ", Value: "ok"}, rsq.MetaQuery[1])
+
+		// Unresolved dotted keys (including indexed scalar slices ignored by
+		// gorilla/schema) must not trigger false-positive conflict errors.
 		for _, tc := range []struct {
 			name string
 			vals url.Values
@@ -500,6 +520,21 @@ func TestRejectConflictingScalarParams(t *testing.T) {
 					"NamePrefix":       {"/one/"},
 					"NamePrefix.extra": {"x"},
 					"nameprefix.extra": {"y"},
+				},
+			},
+			{
+				name: "indexed scalar slice Tags.0 vs tags.0 and Tags.00",
+				vals: url.Values{
+					"Tags.0":  {"1", "2"},
+					"tags.0":  {"3"},
+					"Tags.00": {"4"},
+				},
+			},
+			{
+				name: "indexed scalar slice SortBy.0 vs sortby.0",
+				vals: url.Values{
+					"SortBy.0": {"id asc"},
+					"sortby.0": {"id desc"},
 				},
 			},
 			{
@@ -536,21 +571,21 @@ func TestRejectConflictingScalarParams(t *testing.T) {
 			})
 		}
 
-		// Valid nested/indexed paths continue to reject collisions, including
-		// same-spelling repeated conflicting values on nested scalar fields
-		// and indexed scalar slice elements.
+		// Valid nested/indexed struct-slice paths continue to reject collisions,
+		// including same-spelling repeated conflicting values on nested scalar
+		// fields like MetaQuery.0.Key.
 		for _, tc := range []struct {
 			name        string
 			vals        url.Values
 			wantContain string
 		}{
 			{
-				name: "Tags.0 vs Tags.00",
+				name: "MetaQuery.0 vs MetaQuery.00",
 				vals: url.Values{
-					"Tags.0":  {"1"},
-					"Tags.00": {"2"},
+					"MetaQuery.0":  {"rating:EQ:5"},
+					"MetaQuery.00": {"status:EQ:ok"},
 				},
-				wantContain: "Tags.0",
+				wantContain: "MetaQuery.0",
 			},
 			{
 				name: "MetaQuery.0.Key vs MetaQuery.00.Key",
@@ -574,13 +609,6 @@ func TestRejectConflictingScalarParams(t *testing.T) {
 				},
 				wantContain: "MetaQuery.0.Key",
 			},
-			{
-				name: "same-spelling Tags.0 conflict",
-				vals: url.Values{
-					"Tags.0": {"1", "2"},
-				},
-				wantContain: "Tags.0",
-			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				err := RejectConflictingQueryParams(&ResourceSearchQuery{}, tc.vals)
@@ -590,11 +618,9 @@ func TestRejectConflictingScalarParams(t *testing.T) {
 			})
 		}
 
-		// Identical repeated values on nested scalar fields / indexed scalar
-		// elements are deterministic and allowed.
+		// Identical repeated values on nested scalar fields are deterministic and allowed.
 		assert.NoError(t, RejectConflictingQueryParams(&ResourceSearchQuery{}, url.Values{
 			"MetaQuery.0.Key": {"rating", "rating"},
-			"Tags.0":          {"1", "1"},
 		}))
 	})
 }
@@ -611,7 +637,7 @@ func TestDecodeFiltersRejectConflictingScalarParams(t *testing.T) {
 			"NamePrefix=/foo/&MetaQuery.%2B0.Key=a&MetaQuery.0.Key=b",
 			"NamePrefix=/foo/&MetaQuery.-0.Key=a&MetaQuery.0.Key=b",
 			"MetaQuery.0.Key=rating&MetaQuery.0.Key=status",
-			"Tags.0=1&Tags.0=2",
+			"MetaQuery.0=rating:EQ:5&MetaQuery.00=status:EQ:ok",
 		} {
 			_, err := DecodeResourceFilter(raw)
 			require.Error(t, err, raw)
@@ -648,13 +674,59 @@ func TestDecodeFiltersRejectConflictingScalarParams(t *testing.T) {
 			"MetaQuery.0.Key=abc&metaquery.0.key=xyz",
 			"NamePrefix=/foo/&MetaQuery.0.Key=a&MetaQuery.00.Key=b",
 			"MetaQuery.0.Key=rating&MetaQuery.0.Key=status",
-			"Tags.0=1&Tags.0=2",
+			"MetaQuery.0=rating:EQ:5&MetaQuery.00=status:EQ:ok",
 		} {
 			_, err := DecodeEntityPickerFilter("resource", raw)
 			require.Error(t, err, raw)
 			assert.True(t, errors.Is(err, ErrEntityPickerInput), raw)
 			assert.True(t, errors.Is(err, ErrConflictingQueryParam), raw)
 		}
+	})
+}
+
+func TestParseQueryStrictAndLargeCommaSeparatedIDs(t *testing.T) {
+	t.Run("valid query parses cleanly", func(t *testing.T) {
+		vals, err := ParseQueryStrict("NamePrefix=%2Ffoo%2F&Ids=1&Ids=2")
+		require.NoError(t, err)
+		assert.Equal(t, "/foo/", vals.Get("NamePrefix"))
+		assert.Equal(t, []string{"1", "2"}, vals["Ids"])
+	})
+
+	t.Run("malformed escape wraps ErrInvalidQueryString", func(t *testing.T) {
+		_, err := ParseQueryStrict("NamePrefix=%2Fother%2F&bad=%ZZ")
+		require.Error(t, err)
+		assert.True(t, errors.Is(err, ErrInvalidQueryString))
+	})
+
+	t.Run("over-limit query parameters wrap ErrInvalidQueryString", func(t *testing.T) {
+		var b strings.Builder
+		b.WriteString("NamePrefix=%2Fother%2F")
+		for i := 1; i <= 10005; i++ {
+			fmt.Fprintf(&b, "&Ids=%d", i)
+		}
+		raw := b.String()
+
+		_, err := ParseQueryStrict(raw)
+		require.Error(t, err)
+		assert.True(t, errors.Is(err, ErrInvalidQueryString))
+
+		_, err = DecodeResourceFilter(raw)
+		require.Error(t, err)
+		assert.True(t, errors.Is(err, ErrInvalidQueryString))
+	})
+
+	t.Run("comma-separated Ids decodes >10000 IDs as a single query parameter", func(t *testing.T) {
+		parts := make([]string, 10005)
+		for i := range parts {
+			parts[i] = strconv.Itoa(i + 1)
+		}
+		raw := "NamePrefix=%2Fother%2F&Ids=" + strings.Join(parts, ",")
+		q, err := DecodeResourceFilter(raw)
+		require.NoError(t, err)
+		assert.Equal(t, "/other/", q.NamePrefix)
+		require.Len(t, q.Ids, 10005)
+		assert.Equal(t, uint(1), q.Ids[0])
+		assert.Equal(t, uint(10005), q.Ids[10004])
 	})
 }
 

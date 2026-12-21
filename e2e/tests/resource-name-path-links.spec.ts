@@ -201,10 +201,73 @@ test.describe('Clickable path segments on path-like resource names', () => {
     expect(leafGeom.outlineWidth).toBeGreaterThanOrEqual(2);
     expect(leafGeom.outlineOffset).toBeLessThanOrEqual(0);
 
-    // Forced-colors mode: verify axe compliance on the resource card & prefix bar (at 390px) and full page (at desktop).
+    // Forced-colors mode (R10-11): verify keyboard focus indicators (computed
+    // outlineStyle/outlineWidth/outlineOffset + zero horizontal clipping) AFTER
+    // enabling forcedColors: 'active' at the narrow 390px viewport across a
+    // directory link, expansion button, leaf link, and contact-sheet trigger.
     await page.emulateMedia({ forcedColors: 'active' });
+
+    const measureForcedColorsFocus = async (
+      locator: ReturnType<typeof page.locator>,
+      containerSelector: string,
+      label: string,
+    ) => {
+      await expect(locator, `${label} visible`).toBeVisible();
+      // Trigger keyboard focus modality so :focus-visible matches.
+      await page.keyboard.press('Tab');
+      await locator.focus();
+      const geom = await locator.evaluate(
+        (el, sel) => {
+          const container = el.closest(sel);
+          const containerRect = container ? container.getBoundingClientRect() : null;
+          const rect = el.getBoundingClientRect();
+          const style = window.getComputedStyle(el);
+          return {
+            matchesFocusVisible: el.matches(':focus-visible'),
+            rect: { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, width: rect.width, height: rect.height },
+            containerRect: containerRect
+              ? { left: containerRect.left, right: containerRect.right, top: containerRect.top, bottom: containerRect.bottom, width: containerRect.width, height: containerRect.height }
+              : null,
+            outlineStyle: style.outlineStyle,
+            outlineWidth: parseFloat(style.outlineWidth),
+            outlineOffset: parseFloat(style.outlineOffset),
+          };
+        },
+        containerSelector,
+      );
+      expect(geom.matchesFocusVisible, `${label} :focus-visible`).toBe(true);
+      expect(geom.outlineStyle, `${label} outlineStyle in forced-colors`).not.toBe('none');
+      expect(geom.outlineWidth, `${label} outlineWidth in forced-colors`).toBeGreaterThanOrEqual(2);
+      expect(geom.outlineOffset, `${label} outlineOffset in forced-colors`).toBeLessThanOrEqual(0);
+      expect(geom.containerRect, `${label} container`).not.toBeNull();
+      expect(geom.rect.left, `${label} left bound`).toBeGreaterThanOrEqual(geom.containerRect!.left - 1);
+      expect(geom.rect.right, `${label} right bound`).toBeLessThanOrEqual(geom.containerRect!.right + 1);
+      expect(geom.rect.width, `${label} width`).toBeLessThanOrEqual(geom.containerRect!.width + 1);
+    };
+
+    const dirLink = card.locator('.card-title a.resource-name-path-link').first();
+    const expandBtn = card.locator('.card-title button.resource-name-path-expand').first();
+    await measureForcedColorsFocus(dirLink, 'article.resource-card', 'directory link');
+    await measureForcedColorsFocus(expandBtn, 'article.resource-card', 'expansion button');
+    await measureForcedColorsFocus(thumbLeaf, 'article.resource-card', 'leaf link');
+
     await expectNoViolations(page, { include: ['article.resource-card', '[data-testid="name-prefix-bar"]'] });
+
+    // Contact-sheet trigger at narrow 390px viewport under forced-colors.
+    await page.goto(`/resources/simple?${query}`);
+    await page.waitForLoadState('load');
+    const simpleCard = page.locator('article.resource-card', {
+      has: page.locator(`a[href="/resource?id=${longLeafId}"]`),
+    });
+    const simpleTrigger = simpleCard.locator('button.resource-name-path-simple-trigger');
+    await simpleTrigger.focus();
+    await measureForcedColorsFocus(simpleTrigger, 'article.resource-card', 'contact-sheet trigger');
+    await expectNoViolations(page, { include: ['article.resource-card', '[data-testid="name-prefix-bar"]'] });
+
+    // Return to desktop thumbnails view for full-page forced-colors axe check.
     await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`/resources?${query}`);
+    await page.waitForLoadState('load');
     await page.evaluate(() => window.scrollTo(0, 0));
     await expectNoViolations(page);
     await page.emulateMedia({ forcedColors: 'none' });

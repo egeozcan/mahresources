@@ -42,7 +42,7 @@
                         type="button"
                         class="absolute top-2 right-2 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity text-stone-400 hover:text-stone-600 p-0.5"
                         aria-label="Copy Name"
-                        @click="const el = $el.closest('dd').querySelector('[data-entity-field=name]'); updateClipboard(el?.dataset.rawNameJson ? JSON.parse(el.dataset.rawNameJson) : (el?.dataset.rawName ?? '')); $el.textContent = '✓'; setTimeout(() => $el.textContent = '⧉', 1000)"
+                        @click="const el = $el.closest('dd').querySelector('[data-entity-field=name]'); updateClipboard(el?.dataset.rawNameJson ? JSON.parse(el.dataset.rawNameJson) : '{{ resource.Name|escapejs }}'); $el.textContent = '✓'; setTimeout(() => $el.textContent = '⧉', 1000)"
                     >⧉</button></dd>
                 </div>
                 {% endif %}

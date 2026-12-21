@@ -72,6 +72,7 @@ func addErrContext(err error, ctx pongo2.Context) pongo2.Context {
 			errMsg = "That page doesn't exist, or it has been deleted."
 		}
 	} else if errors.Is(err, query_models.ErrConflictingQueryParam) ||
+		errors.Is(err, query_models.ErrInvalidQueryString) ||
 		errors.Is(err, http_utils.ErrInvalidSortColumn) {
 		statusCode = http.StatusBadRequest
 	} else if strings.Contains(errMsg, "schema: error converting value") ||

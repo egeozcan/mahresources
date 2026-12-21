@@ -2,8 +2,11 @@ package api_tests
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -266,4 +269,214 @@ func TestNamePrefixRespectsGroupSubtreeScope(t *testing.T) {
 	count, err := scoped.GetResourceCount(&query_models.ResourceSearchQuery{NamePrefix: "/shared/path/"})
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), count)
+}
+
+func TestNamePrefixLargeIDFiltersBoundary(t *testing.T) {
+	tc := SetupTestEnv(t)
+
+	rFoo1 := tc.CreateDummyResource(t, "/foo/one.jpg")
+	rFoo2 := tc.CreateDummyResource(t, "/foo/two.jpg")
+
+	// Build an over-limit query string with NamePrefix=/other/ + 10,000 Ids params
+	// (exceeds Go 1.27's default 10,000 query parameter limit in url.ParseQuery).
+	var overLimit strings.Builder
+	overLimit.WriteString("NamePrefix=" + url.QueryEscape("/other/"))
+	for i := 1; i <= 10000; i++ {
+		fmt.Fprintf(&overLimit, "&Ids=%d", i)
+	}
+	overLimitQuery := overLimit.String()
+	malformedQuery := "NamePrefix=" + url.QueryEscape("/other/") + "&bad=%ZZ"
+
+	t.Run("over-limit and malformed query strings fail closed with HTTP 400 across all resource endpoints", func(t *testing.T) {
+		for _, tcQuery := range []struct {
+			name string
+			raw  string
+		}{
+			{name: "10001 params", raw: overLimitQuery},
+			{name: "malformed escape", raw: malformedQuery},
+		} {
+			for _, endpoint := range []struct {
+				path   string
+				accept string
+			}{
+				{path: "/v1/resources", accept: "application/json"},
+				{path: "/resources.json", accept: "application/json"},
+				{path: "/resources", accept: "text/html"},
+				{path: "/resources/timeline", accept: "text/html"},
+				{path: "/v1/resource/view", accept: "application/json"},
+			} {
+				req := httptest.NewRequest(http.MethodGet, endpoint.path, nil)
+				req.URL.RawQuery = tcQuery.raw
+				req.Header.Set("Accept", endpoint.accept)
+				rr := httptest.NewRecorder()
+				tc.Router.ServeHTTP(rr, req)
+
+				assert.Equal(t, http.StatusBadRequest, rr.Code, "%s on %s must return 400, got %d (body snippet: %.200s)", tcQuery.name, endpoint.path, rr.Code, rr.Body.String())
+				assert.NotContains(t, rr.Body.String(), "/foo/one.jpg", "%s on %s must never leak unfiltered /foo/ resources", tcQuery.name, endpoint.path)
+			}
+		}
+	})
+
+	// Build a >10,000-ID slice containing rFoo1.ID plus 10,004 non-existent IDs (not rFoo2.ID).
+	largeIDs := make([]uint, 0, 10005)
+	largeIDs = append(largeIDs, rFoo1.ID)
+	idStrings := make([]string, 0, 10005)
+	idStrings = append(idStrings, strconv.FormatUint(uint64(rFoo1.ID), 10))
+	for i := uint(0); i < 10004; i++ {
+		id := uint(1000000) + i
+		largeIDs = append(largeIDs, id)
+		idStrings = append(idStrings, strconv.FormatUint(uint64(id), 10))
+	}
+	commaIDs := strings.Join(idStrings, ",")
+	_ = rFoo2
+
+	t.Run("valid >10000 IDs via JSON body on /v1/resources honors NamePrefix", func(t *testing.T) {
+		rrOther := tc.MakeRequest(http.MethodGet, "/v1/resources", map[string]any{
+			"NamePrefix": "/other/",
+			"Ids":        largeIDs,
+		})
+		require.Equal(t, http.StatusOK, rrOther.Code, rrOther.Body.String())
+		var otherItems []models.Resource
+		require.NoError(t, json.Unmarshal(rrOther.Body.Bytes(), &otherItems))
+		assert.Empty(t, otherItems, "NamePrefix=/other/ must return 0 matches, not /foo/ resources")
+
+		rrFoo := tc.MakeRequest(http.MethodGet, "/v1/resources", map[string]any{
+			"NamePrefix": "/foo/",
+			"Ids":        largeIDs,
+		})
+		require.Equal(t, http.StatusOK, rrFoo.Code, rrFoo.Body.String())
+		var fooItems []models.Resource
+		require.NoError(t, json.Unmarshal(rrFoo.Body.Bytes(), &fooItems))
+		require.Len(t, fooItems, 1)
+		assert.Equal(t, rFoo1.ID, fooItems[0].ID)
+	})
+
+	t.Run("valid >10000 IDs via comma-separated Ids works on /v1/resources and /resources.json", func(t *testing.T) {
+		// /v1/resources with /other/ -> 0 matches
+		rrAPIOther := tc.MakeRequest(http.MethodGet, "/v1/resources?NamePrefix="+url.QueryEscape("/other/")+"&Ids="+commaIDs, nil)
+		require.Equal(t, http.StatusOK, rrAPIOther.Code, rrAPIOther.Body.String())
+		var apiOther []models.Resource
+		require.NoError(t, json.Unmarshal(rrAPIOther.Body.Bytes(), &apiOther))
+		assert.Empty(t, apiOther)
+
+		// /v1/resources with /foo/ -> only rFoo1 (not rFoo2)
+		rrAPIFoo := tc.MakeRequest(http.MethodGet, "/v1/resources?NamePrefix="+url.QueryEscape("/foo/")+"&Ids="+commaIDs, nil)
+		require.Equal(t, http.StatusOK, rrAPIFoo.Code, rrAPIFoo.Body.String())
+		var apiFoo []models.Resource
+		require.NoError(t, json.Unmarshal(rrAPIFoo.Body.Bytes(), &apiFoo))
+		require.Len(t, apiFoo, 1)
+		assert.Equal(t, rFoo1.ID, apiFoo[0].ID)
+
+		// /resources.json with /other/ -> 0 matches
+		rrTplOther := tc.MakeRequest(http.MethodGet, "/resources.json?NamePrefix="+url.QueryEscape("/other/")+"&Ids="+commaIDs, nil)
+		require.Equal(t, http.StatusOK, rrTplOther.Code, rrTplOther.Body.String())
+		var tplOther struct {
+			Resources  []models.Resource `json:"resources"`
+			TotalCount int64             `json:"totalCount"`
+		}
+		require.NoError(t, json.Unmarshal(rrTplOther.Body.Bytes(), &tplOther))
+		assert.Empty(t, tplOther.Resources)
+		assert.Equal(t, int64(0), tplOther.TotalCount)
+
+		// /resources.json with /foo/ -> only rFoo1 (not rFoo2)
+		rrTplFoo := tc.MakeRequest(http.MethodGet, "/resources.json?NamePrefix="+url.QueryEscape("/foo/")+"&Ids="+commaIDs, nil)
+		require.Equal(t, http.StatusOK, rrTplFoo.Code, rrTplFoo.Body.String())
+		var tplFoo struct {
+			Resources  []models.Resource `json:"resources"`
+			TotalCount int64             `json:"totalCount"`
+		}
+		require.NoError(t, json.Unmarshal(rrTplFoo.Body.Bytes(), &tplFoo))
+		require.Len(t, tplFoo.Resources, 1)
+		assert.Equal(t, rFoo1.ID, tplFoo.Resources[0].ID)
+		assert.Equal(t, int64(1), tplFoo.TotalCount)
+	})
+}
+
+func TestSimpleResourcesPageSizeParity(t *testing.T) {
+	tc := SetupTestEnv(t)
+
+	// Seed 205 matching resources under /simpletest/ so page 1 must hold 200
+	// (constants.MaxResultsPerPage * 4) and page 2 must hold the remaining 5
+	// across /resources/simple, /resources/simple.body, and /resources/simple.json.
+	expectedIDs := make([]uint, 0, 205)
+	for i := 0; i < 205; i++ {
+		res := &models.Resource{
+			Name:        fmt.Sprintf("/simpletest/item-%03d.jpg", i),
+			Location:    fmt.Sprintf("2026/simpletest-%03d.jpg", i),
+			ContentType: "image/jpeg",
+			FileSize:    10,
+		}
+		require.NoError(t, tc.DB.Create(res).Error)
+		expectedIDs = append(expectedIDs, res.ID)
+	}
+
+	prefixQ := "NamePrefix=" + url.QueryEscape("/simpletest/")
+
+	// 1. /resources/simple.json
+	type simpleJSONPayload struct {
+		SimpleMode bool              `json:"simpleMode"`
+		TotalCount int64             `json:"totalCount"`
+		Resources  []models.Resource `json:"resources"`
+	}
+	rrJSON1 := tc.MakeRequest(http.MethodGet, "/resources/simple.json?"+prefixQ, nil)
+	require.Equal(t, http.StatusOK, rrJSON1.Code, rrJSON1.Body.String())
+	var jsonP1 simpleJSONPayload
+	require.NoError(t, json.Unmarshal(rrJSON1.Body.Bytes(), &jsonP1))
+	assert.True(t, jsonP1.SimpleMode)
+	assert.Equal(t, int64(205), jsonP1.TotalCount)
+	require.Len(t, jsonP1.Resources, 200)
+
+	rrJSON2 := tc.MakeRequest(http.MethodGet, "/resources/simple.json?"+prefixQ+"&page=2", nil)
+	require.Equal(t, http.StatusOK, rrJSON2.Code, rrJSON2.Body.String())
+	var jsonP2 simpleJSONPayload
+	require.NoError(t, json.Unmarshal(rrJSON2.Body.Bytes(), &jsonP2))
+	assert.True(t, jsonP2.SimpleMode)
+	assert.Equal(t, int64(205), jsonP2.TotalCount)
+	require.Len(t, jsonP2.Resources, 5)
+
+	jsonAllIDs := make([]uint, 0, 205)
+	jsonP1Set := make(map[uint]bool, 200)
+	for _, r := range jsonP1.Resources {
+		jsonP1Set[r.ID] = true
+		jsonAllIDs = append(jsonAllIDs, r.ID)
+	}
+	for _, r := range jsonP2.Resources {
+		assert.False(t, jsonP1Set[r.ID], "page 2 must not overlap page 1 on /resources/simple.json (id=%d)", r.ID)
+		jsonAllIDs = append(jsonAllIDs, r.ID)
+	}
+	assert.ElementsMatch(t, expectedIDs, jsonAllIDs)
+
+	// 2. /resources/simple and /resources/simple.body HTML parity
+	itemLinkRe := regexp.MustCompile(`href="/resource\?id=(\d+)" title="/simpletest/item-\d+\.jpg"`)
+	extractIDs := func(htmlBody string) []uint {
+		matches := itemLinkRe.FindAllStringSubmatch(htmlBody, -1)
+		out := make([]uint, 0, len(matches))
+		for _, m := range matches {
+			n, err := strconv.ParseUint(m[1], 10, 64)
+			require.NoError(t, err)
+			out = append(out, uint(n))
+		}
+		return out
+	}
+
+	for _, route := range []string{"/resources/simple", "/resources/simple.body"} {
+		req1 := httptest.NewRequest(http.MethodGet, route+"?"+prefixQ, nil)
+		req1.Header.Set("Accept", "text/html")
+		rr1 := httptest.NewRecorder()
+		tc.Router.ServeHTTP(rr1, req1)
+		require.Equal(t, http.StatusOK, rr1.Code, route+" page 1")
+		ids1 := extractIDs(rr1.Body.String())
+		require.Len(t, ids1, 200, "%s page 1 must render 200 items, not 50", route)
+
+		req2 := httptest.NewRequest(http.MethodGet, route+"?"+prefixQ+"&page=2", nil)
+		req2.Header.Set("Accept", "text/html")
+		rr2 := httptest.NewRecorder()
+		tc.Router.ServeHTTP(rr2, req2)
+		require.Equal(t, http.StatusOK, rr2.Code, route+" page 2")
+		ids2 := extractIDs(rr2.Body.String())
+		require.Len(t, ids2, 5, "%s page 2 must render remaining 5 items", route)
+
+		combined := append(append([]uint(nil), ids1...), ids2...)
+		assert.ElementsMatch(t, expectedIDs, combined, "%s page 1 + page 2 must cover all 205 items with zero overlap", route)
+	}
 }

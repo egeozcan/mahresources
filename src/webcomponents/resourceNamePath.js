@@ -12,6 +12,11 @@ const MAX_EXPAND_CHUNK = 64;
 
 const _resourceNameQueues = new Map();
 const _committedResourceNames = new Map();
+let _resourceNameSeq = 0;
+
+export function nextResourceNameMutationSeq() {
+    return ++_resourceNameSeq;
+}
 
 export function seedCommittedResourceName(resourceId, name) {
     if (resourceId == null || resourceId === '') return;
@@ -56,6 +61,7 @@ export function enqueueResourceNameMutation(resourceId, task) {
 export function resetResourceNameMutationQueues() {
     _resourceNameQueues.clear();
     _committedResourceNames.clear();
+    _resourceNameSeq = 0;
 }
 
 function isASCIIAlpha(ch) {
@@ -519,17 +525,12 @@ function hasVisibleDialog() {
 }
 
 const hoveredSimpleCards = new Set();
-const dismissedLeaveHandlers = new WeakMap();
+let focusedSimpleCard = null;
 
 function clearDismissedSimpleCard(card, { keepHovered = false } = {}) {
     card.classList.remove('path-trigger-dismissed');
     if (!keepHovered) {
         hoveredSimpleCards.delete(card);
-    }
-    const leaveHandler = dismissedLeaveHandlers.get(card);
-    if (leaveHandler) {
-        card.removeEventListener('pointerleave', leaveHandler);
-        dismissedLeaveHandlers.delete(card);
     }
 }
 
@@ -548,23 +549,19 @@ function getActiveSimpleCards() {
             // Ignore unsupported pseudo-classes in non-browser DOMs.
         }
     }
-    for (const card of document.querySelectorAll('.simple .card')) {
-        for (const pseudo of [':hover', ':focus-within']) {
-            try {
-                if (typeof card.matches === 'function' && card.matches(pseudo)) {
-                    cards.add(card);
-                }
-            } catch {
-                // Ignore unsupported pseudo-classes.
-            }
-        }
-    }
     const active = document.activeElement;
     const focusedCard = active && typeof active.closest === 'function'
         ? active.closest('.simple .card')
         : null;
     if (focusedCard) {
         cards.add(focusedCard);
+    }
+    if (focusedSimpleCard) {
+        if (!focusedSimpleCard.isConnected) {
+            focusedSimpleCard = null;
+        } else {
+            cards.add(focusedSimpleCard);
+        }
     }
     for (const card of [...hoveredSimpleCards]) {
         if (!card.isConnected) {
@@ -579,11 +576,6 @@ function getActiveSimpleCards() {
 function dismissActiveSimpleCards() {
     for (const card of getActiveSimpleCards()) {
         card.classList.add('path-trigger-dismissed');
-        if (!dismissedLeaveHandlers.has(card)) {
-            const onLeave = () => clearDismissedSimpleCard(card);
-            dismissedLeaveHandlers.set(card, onLeave);
-            card.addEventListener('pointerleave', onLeave, { once: true });
-        }
     }
 }
 
@@ -593,6 +585,34 @@ function installResourceNamePathHandlers() {
         return;
     }
     handlersInstalled = true;
+    const trackHover = (event) => {
+        const target = event.target;
+        const card = target && typeof target.closest === 'function'
+            ? target.closest('.simple .card')
+            : null;
+        if (card) {
+            hoveredSimpleCards.add(card);
+        }
+    };
+    const clearHoverOnOut = (event) => {
+        const target = event.target;
+        const card = target && typeof target.closest === 'function'
+            ? target.closest('.simple .card')
+            : null;
+        if (!card) return;
+        const related = event.relatedTarget;
+        if (related && typeof Node !== 'undefined' && related instanceof Node && card.contains(related)) {
+            return;
+        }
+        clearDismissedSimpleCard(card);
+    };
+    const clearHoverOnLeave = (event) => {
+        const target = event.target;
+        if (!target || typeof target.matches !== 'function' || !target.matches('.simple .card')) {
+            return;
+        }
+        clearDismissedSimpleCard(target);
+    };
     document.addEventListener('click', (event) => {
         const target = event.target;
         const btn = target && typeof target.closest === 'function'
@@ -605,6 +625,10 @@ function installResourceNamePathHandlers() {
     });
     document.addEventListener('focusin', (event) => {
         closeOpenResourceNamePathPopovers(event.target);
+        const target = event.target;
+        focusedSimpleCard = target && typeof target.closest === 'function'
+            ? target.closest('.simple .card')
+            : null;
     });
     document.addEventListener('focusout', (event) => {
         const target = event.target;
@@ -616,29 +640,19 @@ function installResourceNamePathHandlers() {
         if (related && typeof Node !== 'undefined' && related instanceof Node && card.contains(related)) {
             return;
         }
+        if (focusedSimpleCard === card) {
+            focusedSimpleCard = null;
+        }
         clearDismissedSimpleCard(card, { keepHovered: true });
     });
-    document.addEventListener('pointerover', (event) => {
-        const target = event.target;
-        const card = target && typeof target.closest === 'function'
-            ? target.closest('.simple .card')
-            : null;
-        if (card) {
-            hoveredSimpleCards.add(card);
-        }
-    });
-    document.addEventListener('pointerout', (event) => {
-        const target = event.target;
-        const card = target && typeof target.closest === 'function'
-            ? target.closest('.simple .card')
-            : null;
-        if (!card) return;
-        const related = event.relatedTarget;
-        if (related && typeof Node !== 'undefined' && related instanceof Node && card.contains(related)) {
-            return;
-        }
-        clearDismissedSimpleCard(card);
-    });
+    document.addEventListener('pointerover', trackHover);
+    document.addEventListener('mouseover', trackHover);
+    document.addEventListener('pointerenter', trackHover, true);
+    document.addEventListener('mouseenter', trackHover, true);
+    document.addEventListener('pointerout', clearHoverOnOut);
+    document.addEventListener('mouseout', clearHoverOnOut);
+    document.addEventListener('pointerleave', clearHoverOnLeave, true);
+    document.addEventListener('mouseleave', clearHoverOnLeave, true);
     document.addEventListener('keydown', (event) => {
         if (event.key !== 'Escape' || event.defaultPrevented) return;
         if (getOpenPathPopovers().length > 0 || hasVisibleDialog()) return;

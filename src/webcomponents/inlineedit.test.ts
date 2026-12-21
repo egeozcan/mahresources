@@ -873,3 +873,152 @@ it('does not steal focus from an open modal on failed save and clears rejected s
     errorSpy.mockRestore();
   }
 });
+
+it('syncs an untouched open heading editor on delayed lightbox completion so blur sends zero reverting POSTs (R10-1)', async () => {
+  const sentNames: string[] = [];
+  let resolveLightbox!: (res: Response) => void;
+  const fetchSpy = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+    const body = init?.body as FormData | undefined;
+    sentNames.push(String(body?.get('Name') ?? body?.get('name') ?? ''));
+    return new Promise<Response>(resolve => { resolveLightbox = resolve; });
+  });
+  vi.stubGlobal('fetch', fetchSpy);
+
+  document.title = '/old/a.jpg - mahresources';
+  document.body.innerHTML = `
+    <h1 id="page-title">
+      <inline-edit name="name" post="/v1/resource/editName?id=81" data-raw-name="/old/a.jpg" data-raw-name-json="&quot;/old/a.jpg&quot;" data-resource-path-heading="true">
+        <span slot="display">/old/a.jpg</span>
+      </inline-edit>
+    </h1>
+    <span data-entity-field="name" data-resource-path-links="true" data-raw-name="/old/a.jpg" data-raw-name-json="&quot;/old/a.jpg&quot;">/old/a.jpg</span>
+  `;
+
+  const editor = document.querySelector('inline-edit') as HTMLElement & { isEditing: boolean; _value: string };
+  const root = editor.shadowRoot!;
+  const pencil = root.querySelector('button')!;
+  const display = editor.querySelector('[slot="display"]')!;
+
+  // 1. Simulated delayed lightbox rename POST (/old/a.jpg -> /new/a.jpg) is in flight.
+  const lightboxReq = fetch('/v1/resource/editName?id=81', {
+    method: 'POST',
+    body: (() => { const fd = new FormData(); fd.append('Name', '/new/a.jpg'); return fd; })(),
+  });
+  expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+  // 2. User closes lightbox while pending and opens the heading editor WITHOUT typing.
+  pencil.click();
+  const input = root.querySelector('input')!;
+  expect(editor.isEditing).toBe(true);
+  expect(input.value).toBe('/old/a.jpg');
+
+  // 3. Delayed lightbox rename completes and dispatches inline-edit:saved.
+  resolveLightbox(new Response('{}', { status: 200 }));
+  await lightboxReq;
+  window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+    detail: {
+      entityType: 'resource',
+      entityId: '81',
+      field: 'name',
+      value: '/new/a.jpg',
+      previous: '/old/a.jpg',
+      source: 'lightbox',
+    },
+  }));
+
+  // Untouched open heading input updates in place to /new/a.jpg.
+  expect(editor.isEditing).toBe(true);
+  expect(input.value).toBe('/new/a.jpg');
+
+  // 4. Blurring the untouched heading editor MUST NOT POST a reverting rename.
+  input.dispatchEvent(new Event('blur'));
+  await Promise.resolve();
+
+  expect(fetchSpy).toHaveBeenCalledTimes(1);
+  expect(sentNames).toEqual(['/new/a.jpg']);
+  expect(editor.isEditing).toBe(false);
+  expect(editor._value).toBe('/new/a.jpg');
+  expect(editor.dataset.rawName).toBe('/new/a.jpg');
+  expect(JSON.parse(editor.dataset.rawNameJson!)).toBe('/new/a.jpg');
+  expect(display.textContent).toBe('/new/a.jpg');
+  expect([...display.querySelectorAll('a.resource-name-path-link')].map(a => a.getAttribute('href'))).toEqual([
+    '/resources?NamePrefix=%2Fnew%2F',
+  ]);
+  expect(document.title).toBe('/new/a.jpg - mahresources');
+});
+
+it('preserves a dirty heading draft when external lightbox rename completes, canceling to new value on Escape and submitting draft on blur (R10-1)', async () => {
+  const sentNames: string[] = [];
+  const fetchSpy = vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+    const body = init?.body as FormData;
+    sentNames.push(String(body.get('name') ?? ''));
+    return Promise.resolve(new Response('{}', { status: 200 }));
+  });
+  vi.stubGlobal('fetch', fetchSpy);
+
+  document.title = '/old/a.jpg - mahresources';
+  document.body.innerHTML = `
+    <h1 id="page-title">
+      <inline-edit name="name" post="/v1/resource/editName?id=82" data-raw-name="/old/a.jpg" data-raw-name-json="&quot;/old/a.jpg&quot;" data-resource-path-heading="true">
+        <span slot="display">/old/a.jpg</span>
+      </inline-edit>
+    </h1>
+  `;
+
+  const editor = document.querySelector('inline-edit') as HTMLElement & { isEditing: boolean; _value: string };
+  const root = editor.shadowRoot!;
+  const pencil = root.querySelector('button')!;
+
+  // 1. Open heading editor and actively type /draft/a.jpg (fires real input event).
+  pencil.click();
+  const input = root.querySelector('input')!;
+  input.value = '/draft/a.jpg';
+  input.dispatchEvent(new Event('input'));
+
+  // 2. External lightbox rename completes to /new/a.jpg -> user's dirty draft is preserved.
+  window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+    detail: {
+      entityType: 'resource',
+      entityId: '82',
+      field: 'name',
+      value: '/new/a.jpg',
+      previous: '/old/a.jpg',
+      source: 'lightbox',
+    },
+  }));
+  expect(editor.isEditing).toBe(true);
+  expect(input.value).toBe('/draft/a.jpg');
+
+  // 3. Pressing Escape cancels back to /new/a.jpg with ZERO POSTs.
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  await Promise.resolve();
+  expect(fetchSpy).not.toHaveBeenCalled();
+  expect(editor.isEditing).toBe(false);
+  expect(editor._value).toBe('/new/a.jpg');
+  expect(editor.dataset.rawName).toBe('/new/a.jpg');
+
+  // 4. Open again, type /draft-submit/a.jpg, receive another external save /newer/a.jpg, then blur -> submits /draft-submit/a.jpg.
+  pencil.click();
+  const input2 = root.querySelector('input')!;
+  input2.value = '/draft-submit/a.jpg';
+  input2.dispatchEvent(new Event('input'));
+  window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+    detail: {
+      entityType: 'resource',
+      entityId: '82',
+      field: 'name',
+      value: '/newer/a.jpg',
+      previous: '/new/a.jpg',
+      source: 'lightbox',
+    },
+  }));
+  expect(input2.value).toBe('/draft-submit/a.jpg');
+
+  input2.dispatchEvent(new Event('blur'));
+  await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+  await vi.waitFor(() => expect(pencil.hasAttribute('aria-disabled')).toBe(false));
+
+  expect(sentNames).toEqual(['/draft-submit/a.jpg']);
+  expect(editor._value).toBe('/draft-submit/a.jpg');
+  expect(editor.dataset.rawName).toBe('/draft-submit/a.jpg');
+});

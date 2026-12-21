@@ -1239,7 +1239,10 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
                 for (const value of values) params.append(name, value);
             }
             const sort = parseMRQLSort(this.entity, queryParts.order);
-            if (sort.compatible) for (const value of sort.values) params.append('SortBy', value);
+            if (sort.compatible) {
+                deleteParamCaseInsensitive(params, 'SortBy');
+                for (const value of sort.values) params.append('SortBy', value);
+            }
             // NamePrefix is not representable in MRQL, so it composes via AND on
             // the server. <input type="search"> strips CR/LF characters from its
             // HTML value attribute, so keep the raw server/URL prefix until the

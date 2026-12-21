@@ -875,4 +875,339 @@ describe('editPanel updateName synchronization', () => {
     store.syncNameInput(input);
     expect(input.value).toBe('/img2/b.jpg');
   });
+
+  it('syncs open lightbox items, detailsCache, resourceDetails, and #lightbox-edit-name when heading inline-edit:saved completes (R10-2)', async () => {
+    const fetchSpy = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const { store, details, item } = makeStore(70, '/old/a.jpg');
+    const parkedItem = { id: 70, name: '/old/a.jpg' };
+    (store as unknown as { _itemsBeforeStandalone: Array<{ id: number; name: string }> })._itemsBeforeStandalone = [parkedItem];
+    const cachedDetails = { ID: 70, Name: '/old/a.jpg' };
+    store.detailsCache.set(70, cachedDetails);
+
+    // Expose via window.Alpine.store('lightbox') just like the real app.
+    (window as unknown as { Alpine?: unknown }).Alpine = {
+      store: (name: string) => (name === 'lightbox' ? store : undefined),
+    };
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.id = 'lightbox-edit-name';
+    input.addEventListener('focus', () => store.beginNameEdit(input.value));
+    input.addEventListener('input', () => store.markNameDraftDirty());
+    input.addEventListener('blur', () => {
+      void store.updateName(input.value);
+      store.syncNameInput(input);
+    });
+    document.body.appendChild(input);
+    store.syncNameInput(input);
+    expect(input.value).toBe('/old/a.jpg');
+
+    try {
+      // External heading rename completes while lightbox is already open.
+      window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+        detail: {
+          entityType: 'resource',
+          entityId: '70',
+          field: 'name',
+          value: '/new/a.jpg',
+          previous: '/old/a.jpg',
+          source: 'inline-edit',
+          seq: 1,
+        },
+      }));
+
+      expect(item.name).toBe('/new/a.jpg');
+      expect(parkedItem.name).toBe('/new/a.jpg');
+      expect(cachedDetails.Name).toBe('/new/a.jpg');
+      expect(details.Name).toBe('/new/a.jpg');
+      expect(input.value).toBe('/new/a.jpg');
+
+      // Focusing #lightbox-edit-name without typing (pristine), receiving another heading rename, and blurring sends ZERO POSTs.
+      input.focus();
+      window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+        detail: {
+          entityType: 'resource',
+          entityId: '70',
+          field: 'name',
+          value: '/newer/a.jpg',
+          previous: '/new/a.jpg',
+          source: 'inline-edit',
+          seq: 2,
+        },
+      }));
+      expect(input.value).toBe('/newer/a.jpg');
+      input.blur();
+      await Promise.resolve();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      delete (window as unknown as { Alpine?: unknown }).Alpine;
+    }
+  });
+
+  it('updates lightbox metadata on external heading rename while preserving a focused dirty draft in #lightbox-edit-name (R10-2)', async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const { store, details, item } = makeStore(71, '/old/a.jpg');
+    const cachedDetails = { ID: 71, Name: '/old/a.jpg' };
+    store.detailsCache.set(71, cachedDetails);
+    store.installExternalNameSync();
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.id = 'lightbox-edit-name';
+    input.addEventListener('focus', () => store.beginNameEdit(input.value));
+    input.addEventListener('input', () => store.markNameDraftDirty());
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        store.cancelNameEdit(input);
+      }
+    });
+    document.body.appendChild(input);
+    store.syncNameInput(input);
+
+    try {
+      // User focuses #lightbox-edit-name and types an unsaved draft.
+      input.focus();
+      input.value = '/unsaved/draft.jpg';
+      input.dispatchEvent(new Event('input'));
+      expect(store._nameDraftDirty).toBe(true);
+
+      // External heading rename completes.
+      window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+        detail: {
+          entityType: 'resource',
+          entityId: '71',
+          field: 'name',
+          value: '/new/a.jpg',
+          previous: '/old/a.jpg',
+          source: 'inline-edit',
+          seq: 1,
+        },
+      }));
+
+      // Underlying lightbox state updates to /new/a.jpg, while the focused dirty draft stays intact.
+      expect(item.name).toBe('/new/a.jpg');
+      expect(cachedDetails.Name).toBe('/new/a.jpg');
+      expect(details.Name).toBe('/new/a.jpg');
+      expect(input.value).toBe('/unsaved/draft.jpg');
+
+      // Pressing Escape cancels cleanly to the newly committed /new/a.jpg with zero POSTs.
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await Promise.resolve();
+      expect(input.value).toBe('/new/a.jpg');
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      store.destroyExternalNameSync();
+    }
+  });
+
+  it('does not let an older external heading event overwrite a pending or already-committed newer lightbox rename (R10-2)', async () => {
+    let resolveLightbox!: (res: Response) => void;
+    const fetchSpy = vi.fn().mockImplementationOnce(() => new Promise<Response>(r => { resolveLightbox = r; }));
+    vi.stubGlobal('fetch', fetchSpy);
+
+    const { store, details, item } = makeStore(72, '/old/a.jpg');
+    const cachedDetails = { ID: 72, Name: '/old/a.jpg' };
+    store.detailsCache.set(72, cachedDetails);
+    store.installExternalNameSync();
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.id = 'lightbox-edit-name';
+    document.body.appendChild(input);
+    store.syncNameInput(input);
+
+    try {
+      // 1. Start a pending lightbox rename to /lightbox-newer/a.jpg (gets seq = 1).
+      const pendingSave = store.updateName('/lightbox-newer/a.jpg');
+      store.syncNameInput(input);
+      expect(item.name).toBe('/lightbox-newer/a.jpg');
+      expect(details.Name).toBe('/lightbox-newer/a.jpg');
+
+      // While lightbox save is still pending, an external event arrives -> MUST NOT overwrite pending lightbox state.
+      window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+        detail: {
+          entityType: 'resource',
+          entityId: '72',
+          field: 'name',
+          value: '/stale-during-pending/a.jpg',
+          previous: '/old/a.jpg',
+          source: 'inline-edit',
+          seq: 1,
+        },
+      }));
+      expect(item.name).toBe('/lightbox-newer/a.jpg');
+      expect(details.Name).toBe('/lightbox-newer/a.jpg');
+      expect(input.value).toBe('/lightbox-newer/a.jpg');
+
+      // 2. Commit the lightbox rename.
+      resolveLightbox(new Response('{}', { status: 200 }));
+      await pendingSave;
+      store.syncNameInput(input);
+      expect(item.name).toBe('/lightbox-newer/a.jpg');
+      expect(details.Name).toBe('/lightbox-newer/a.jpg');
+      expect(store.detailsCache.get(72)?.Name).toBe('/lightbox-newer/a.jpg');
+
+      // 3. An older external event (seq <= committed lightbox seq) arrives after commit -> MUST NOT overwrite.
+      window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+        detail: {
+          entityType: 'resource',
+          entityId: '72',
+          field: 'name',
+          value: '/older-external/a.jpg',
+          previous: '/old/a.jpg',
+          source: 'inline-edit',
+          seq: 1,
+        },
+      }));
+      expect(item.name).toBe('/lightbox-newer/a.jpg');
+      expect(details.Name).toBe('/lightbox-newer/a.jpg');
+      expect(store.detailsCache.get(72)?.Name).toBe('/lightbox-newer/a.jpg');
+      expect(input.value).toBe('/lightbox-newer/a.jpg');
+
+      // 4. A genuinely newer external heading rename (seq > committed lightbox seq) DOES update lightbox.
+      window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+        detail: {
+          entityType: 'resource',
+          entityId: '72',
+          field: 'name',
+          value: '/genuinely-newer-heading/a.jpg',
+          previous: '/lightbox-newer/a.jpg',
+          source: 'inline-edit',
+          seq: 2,
+        },
+      }));
+      expect(item.name).toBe('/genuinely-newer-heading/a.jpg');
+      expect(details.Name).toBe('/genuinely-newer-heading/a.jpg');
+      expect(store.detailsCache.get(72)?.Name).toBe('/genuinely-newer-heading/a.jpg');
+      expect(input.value).toBe('/genuinely-newer-heading/a.jpg');
+    } finally {
+      store.destroyExternalNameSync();
+    }
+  });
+
+  it('syncs open lightbox from a real delayed <inline-edit> heading rename end-to-end (R10-2)', async () => {
+    let resolveHeading!: (res: Response) => void;
+    const fetchSpy = vi.fn().mockImplementationOnce(() => new Promise<Response>(r => { resolveHeading = r; }));
+    vi.stubGlobal('fetch', fetchSpy);
+
+    document.body.innerHTML = `
+      <h1 id="page-title">
+        <inline-edit name="name" post="/v1/resource/editName?id=73" data-raw-name="/old/a.jpg" data-raw-name-json="&quot;/old/a.jpg&quot;" data-resource-path-heading="true">
+          <span slot="display">/old/a.jpg</span>
+        </inline-edit>
+      </h1>
+      <input id="lightbox-edit-name" type="text" />
+    `;
+
+    const { store, details, item } = makeStore(73, '/old/a.jpg');
+    store.detailsCache.set(73, details);
+    (window as unknown as { Alpine?: unknown }).Alpine = {
+      store: (name: string) => (name === 'lightbox' ? store : undefined),
+    };
+    const lbInput = document.getElementById('lightbox-edit-name') as HTMLInputElement;
+    store.syncNameInput(lbInput);
+
+    try {
+      const editor = document.querySelector('inline-edit')!;
+      const root = editor.shadowRoot!;
+      const pencil = root.querySelector('button')!;
+
+      // 1. User starts heading rename -> POST pending.
+      pencil.click();
+      const headingInput = root.querySelector('input')!;
+      headingInput.value = '/heading-committed/a.jpg';
+      headingInput.dispatchEvent(new Event('input'));
+      headingInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+      await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+
+      // Lightbox currently holds the pre-rename /old/a.jpg.
+      expect(item.name).toBe('/old/a.jpg');
+      expect(details.Name).toBe('/old/a.jpg');
+      expect(lbInput.value).toBe('/old/a.jpg');
+
+      // 2. Heading rename completes -> bubbles inline-edit:saved to window -> updates open lightbox in place.
+      resolveHeading(new Response('{}', { status: 200 }));
+      await vi.waitFor(() => expect(pencil.hasAttribute('aria-disabled')).toBe(false));
+
+      expect(item.name).toBe('/heading-committed/a.jpg');
+      expect(details.Name).toBe('/heading-committed/a.jpg');
+      expect(store.detailsCache.get(73)?.Name).toBe('/heading-committed/a.jpg');
+      expect(lbInput.value).toBe('/heading-committed/a.jpg');
+    } finally {
+      delete (window as unknown as { Alpine?: unknown }).Alpine;
+    }
+  });
+
+  it('does not let a stale in-flight fetchResourceDetails response revert a heading rename committed mid-fetch (R10-2)', async () => {
+    const { abortableFetch } = await import('../../index.js');
+    let resolveDetailsGet!: (res: unknown) => void;
+    vi.mocked(abortableFetch).mockImplementationOnce(() => ({
+      abort: vi.fn(),
+      ready: new Promise(resolve => { resolveDetailsGet = resolve; }),
+    }));
+
+    const { store, item } = makeStore(74, '/old/a.jpg');
+    Object.assign(item, {
+      hash: 'h74',
+      viewUrl: '/v1/resource/view?id=74&v=h74',
+      contentType: 'image/jpeg',
+      width: 100,
+      height: 100,
+    });
+    Object.assign(store, {
+      resetZoom: vi.fn(),
+      _armMediaLoad: vi.fn(),
+      scheduleMediaCheck: vi.fn(),
+    });
+    store.resourceDetails = null;
+    store.installExternalNameSync();
+
+    try {
+      // 1. Lightbox starts fetching /resource.json?id=74 while heading rename is still in flight.
+      const fetchPromise = store.fetchResourceDetails(74, true);
+
+      // 2. External heading rename commits /new/a.jpg before the GET resolves.
+      window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+        detail: {
+          entityType: 'resource',
+          entityId: '74',
+          field: 'name',
+          value: '/new/a.jpg',
+          previous: '/old/a.jpg',
+          source: 'inline-edit',
+          seq: 1,
+        },
+      }));
+      expect(item.name).toBe('/new/a.jpg');
+
+      // 3. Stale GET response arrives with pre-rename Name: '/old/a.jpg' and fresh Tags.
+      resolveDetailsGet({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          resource: {
+            ID: 74,
+            Name: '/old/a.jpg',
+            Hash: 'h74',
+            ContentType: 'image/jpeg',
+            Tags: [{ ID: 9, Name: 'tag9' }],
+          },
+        }),
+      });
+      await fetchPromise;
+
+      // Fresh Tags are populated, while Name stays at the newer /new/a.jpg everywhere.
+      expect(store.resourceDetails?.Name).toBe('/new/a.jpg');
+      expect(store.resourceDetails?.Tags).toEqual([{ ID: 9, Name: 'tag9' }]);
+      expect(store.detailsCache.get(74)?.Name).toBe('/new/a.jpg');
+      expect(store.items[0].name).toBe('/new/a.jpg');
+    } finally {
+      store.destroyExternalNameSync();
+    }
+  });
 });

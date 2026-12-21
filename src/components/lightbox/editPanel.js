@@ -6,6 +6,7 @@ import { isViewerType } from './mediaKind.js';
 import {
   enqueueResourceNameMutation,
   getCommittedResourceName,
+  nextResourceNameMutationSeq,
   recordCommittedResourceName,
   seedCommittedResourceName,
 } from '../../webcomponents/resourceNamePath.js';
@@ -515,6 +516,7 @@ export const editPanelMethods = {
     const reqId = ++this._detailsReq;
     this._refreshAfterWriteId = null;
     const generation = this._detailsGeneration(resourceId);
+    const externalNameTickAtStart = this._externalNameById?.get(String(resourceId))?.tick ?? 0;
     // Something trustworthy for this resource is already on screen, so this is a revalidation.
     if (cached) this.detailsRevalidating = true;
     else this.detailsLoading = true;
@@ -536,17 +538,21 @@ export const editPanelMethods = {
 
       const data = await response.json();
       const fetchedDetails = data.resource || data;
+      const latestExternal = this._externalNameById?.get(String(resourceId));
+      const resolvedDetails = (latestExternal && latestExternal.tick > externalNameTickAtStart && fetchedDetails)
+        ? { ...fetchedDetails, Name: latestExternal.name }
+        : fetchedDetails;
 
       // The id check alone is not enough: a write to this same resource can land while the
       // GET is in flight, and this response predates it. Committing it would reinstate the
       // pre-write name/tags and read as the user's edit reverting itself a moment later.
       if (this._mayCommitDetails(resourceId, generation)) {
         if (this.getCurrentItem()?.id === resourceId) {
-          this.resourceDetails = fetchedDetails;
+          this.resourceDetails = resolvedDetails;
         }
-        this.detailsCache.set(resourceId, fetchedDetails);
+        this.detailsCache.set(resourceId, resolvedDetails);
         // The item entry is metadata too — and the one the <img> src is built from.
-        this._syncItemFromDetails(fetchedDetails);
+        this._syncItemFromDetails(resolvedDetails);
         this._cacheVersions?.(resourceId, data.versions);
       } else if (reqId === this._detailsReq && this.quickTagPanelOpen && this.getCurrentItem()?.id === resourceId) {
         // A write crossed this read. Its optimistic snapshot cannot tell a
@@ -747,19 +753,125 @@ export const editPanelMethods = {
     this._nameDraftDirty = true;
   },
 
-  syncNameInput(el) {
+  syncNameInput(el, { previousName } = {}) {
     const details = this.displayDetails();
     const next = details?.Name || '';
     const nextId = details ? String(details.ID) : '';
     const dirty = this._nameDraftDirty;
     if (!el) return;
     const resourceChanged = el.dataset?.boundResourceId !== nextId;
-    if (resourceChanged || (document.activeElement !== el && !dirty)) {
+    const isFocused = typeof document !== 'undefined' && document.activeElement === el;
+    const isFocusedPristine = isFocused && !dirty && (
+      this._nameEditInitialValue !== null
+        ? el.value === this._nameEditInitialValue
+        : (previousName !== undefined && el.value === String(previousName ?? '').replace(/[\r\n]/g, ''))
+    );
+    if (resourceChanged || (!isFocused && !dirty) || isFocusedPristine) {
       if (el.value !== next) {
         el.value = next;
       }
+      if (isFocusedPristine && this._nameEditInitialValue !== null) {
+        this._nameEditInitialValue = el.value;
+      }
       if (el.dataset) {
         el.dataset.boundResourceId = nextId;
+      }
+    }
+  },
+
+  installExternalNameSync() {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+    this.destroyExternalNameSync();
+    this._onExternalNameSaved = (event) => this.handleExternalNameSaved(event);
+    window.addEventListener('inline-edit:saved', this._onExternalNameSaved);
+  },
+
+  destroyExternalNameSync() {
+    if (this._onExternalNameSaved && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('inline-edit:saved', this._onExternalNameSaved);
+    }
+    this._onExternalNameSaved = null;
+  },
+
+  handleExternalNameSaved(event) {
+    if (!event) return;
+    this._handledExternalNameEvents ??= new WeakSet();
+    if (this._handledExternalNameEvents.has(event)) return;
+    this._handledExternalNameEvents.add(event);
+
+    const detail = event.detail || {};
+    const field = typeof detail.field === 'string' ? detail.field.toLowerCase() : '';
+    const entityType = detail.entityType ? String(detail.entityType).toLowerCase() : '';
+    if (field !== 'name' || entityType !== 'resource' || detail.source === 'lightbox') return;
+    if (typeof detail.value !== 'string') return;
+    const entityId = detail.entityId != null && detail.entityId !== '' ? String(detail.entityId) : '';
+    if (!entityId) return;
+
+    // Never let an external rename overwrite a pending/in-flight lightbox name write.
+    if ((this._pendingNameWrites?.get(entityId) ?? 0) > 0) return;
+
+    // Ignore older/stale external events if this store has already committed or applied a newer seq.
+    const lastSeq = this._committedNameSeqById?.get(entityId) ?? 0;
+    if (typeof detail.seq === 'number' && detail.seq <= lastSeq) return;
+    if (typeof detail.seq === 'number') {
+      this._committedNameSeqById ??= new Map();
+      this._committedNameSeqById.set(entityId, detail.seq);
+    }
+
+    const newName = detail.value;
+    const previousName = typeof detail.previous === 'string'
+      ? detail.previous
+      : (this.resourceDetails && String(this.resourceDetails.ID) === entityId ? this.resourceDetails.Name : undefined);
+
+    this._externalNameTick = (this._externalNameTick ?? 0) + 1;
+    this._externalNameById ??= new Map();
+    this._externalNameById.set(entityId, { name: newName, tick: this._externalNameTick });
+
+    if (Array.isArray(this.items)) {
+      for (const item of this.items) {
+        if (item && String(item.id) === entityId) {
+          item.name = newName;
+        }
+      }
+    }
+    if (Array.isArray(this._itemsBeforeStandalone)) {
+      for (const item of this._itemsBeforeStandalone) {
+        if (item && String(item.id) === entityId) {
+          item.name = newName;
+        }
+      }
+    }
+
+    const numericId = Number(entityId);
+    const hasNumericKey = Number.isFinite(numericId) && String(numericId) === entityId;
+    if (this.detailsCache instanceof Map) {
+      if (hasNumericKey && this.detailsCache.has(numericId)) {
+        const cached = this.detailsCache.get(numericId);
+        if (cached) {
+          cached.Name = newName;
+          if (typeof cached.name === 'string') cached.name = newName;
+        }
+      }
+      if (this.detailsCache.has(entityId)) {
+        const cached = this.detailsCache.get(entityId);
+        if (cached) {
+          cached.Name = newName;
+          if (typeof cached.name === 'string') cached.name = newName;
+        }
+      }
+    }
+
+    if (this.resourceDetails && String(this.resourceDetails.ID) === entityId) {
+      this.resourceDetails.Name = newName;
+      if (typeof this.resourceDetails.name === 'string') {
+        this.resourceDetails.name = newName;
+      }
+    }
+
+    if (String(this.getCurrentItem()?.id) === entityId && typeof document !== 'undefined' && typeof document.getElementById === 'function') {
+      const nameInput = document.getElementById('lightbox-edit-name');
+      if (nameInput) {
+        this.syncNameInput(nameInput, { previousName });
       }
     }
   },
@@ -811,8 +923,12 @@ export const editPanelMethods = {
     const writeGeneration = this._beginDetailsWrite(resourceId);
     const session = this._session;
     const seq = ++this._writeSeq;
+    const mutationSeq = nextResourceNameMutationSeq();
+    const idKey = String(resourceId);
     this._latestNameSeqById ??= new Map();
     this._latestNameSeqById.set(resourceId, seq);
+    this._pendingNameWrites ??= new Map();
+    this._pendingNameWrites.set(idKey, (this._pendingNameWrites.get(idKey) ?? 0) + 1);
     seedCommittedResourceName(resourceId, oldName);
     details.Name = newName;
     if (item) {
@@ -837,6 +953,11 @@ export const editPanelMethods = {
           }
 
           recordCommittedResourceName(resourceId, newName);
+          this._committedNameSeqById ??= new Map();
+          if (mutationSeq > (this._committedNameSeqById.get(idKey) ?? 0)) {
+            this._committedNameSeqById.set(idKey, mutationSeq);
+          }
+          this._externalNameById?.delete(idKey);
           if (this._latestNameSeqById?.get(resourceId) === seq) {
             details.Name = newName;
             if (item) {
@@ -880,6 +1001,9 @@ export const editPanelMethods = {
         }
       });
     } finally {
+      const remaining = (this._pendingNameWrites.get(idKey) ?? 0) - 1;
+      if (remaining > 0) this._pendingNameWrites.set(idKey, remaining);
+      else this._pendingNameWrites.delete(idKey);
       this._endDetailsWrite(resourceId);
     }
   },
@@ -1081,3 +1205,14 @@ export const editPanelMethods = {
     return this.displayDetails()?.Tags || [];
   },
 };
+
+function handleGlobalInlineEditSaved(event) {
+  const store = typeof window !== 'undefined' ? window.Alpine?.store?.('lightbox') : null;
+  if (store && typeof store.handleExternalNameSaved === 'function') {
+    store.handleExternalNameSaved(event);
+  }
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('inline-edit:saved', handleGlobalInlineEditSaved);
+}

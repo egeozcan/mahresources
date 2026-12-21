@@ -15,6 +15,24 @@ import (
 	"github.com/gorilla/schema"
 )
 
+// ErrInvalidQueryString is returned when a raw URL query string cannot be
+// parsed cleanly (for example, malformed percent-encoding, stray semicolons,
+// or exceeding Go's url.ParseQuery parameter count limit). Callers must fail
+// closed with HTTP 400 rather than silently dropping filters via
+// request.URL.Query().
+var ErrInvalidQueryString = errors.New("invalid query string")
+
+// ParseQueryStrict parses rawQuery using url.ParseQuery and wraps any parse
+// error with ErrInvalidQueryString instead of silently returning partial
+// values.
+func ParseQueryStrict(rawQuery string) (url.Values, error) {
+	values, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidQueryString, err)
+	}
+	return values, nil
+}
+
 // ErrConflictingQueryParam is returned when a request supplies conflicting
 // values for the same query parameter (including case-variant, Unicode
 // case-fold, or numeric index-segment spellings like
@@ -158,12 +176,15 @@ func collectStructFields(t reflect.Type, out map[string]structFieldInfo, seen ma
 
 // resolvesToDecodedPath reports whether gorilla/schema resolves key to a real
 // field/element path on structType, and returns metadata describing the
-// terminal field or indexed element (canonical path name, element type, and
-// whether it is a scalar or boolean). Walking every dotted segment ensures
-// unknown dotted paths under scalar fields (e.g., NamePrefix.extra), invalid
-// slice indices (e.g., Tags.foo or Tags.-1), or unknown nested struct fields
-// (e.g., MetaQuery.0.NoSuchField) are treated as unknown keys rather than
-// triggering false-positive conflict errors.
+// terminal field or struct-slice element (canonical path name, element type,
+// and whether it is a scalar or boolean). gorilla/schema only supports numeric
+// indexing into slices of structs (such as MetaQuery.0.Key or MetaQuery.0),
+// never into scalar slices (such as Tags.0 or SortBy.0), arrays, or maps.
+// Walking every dotted segment ensures unknown dotted paths under scalar
+// fields (e.g., NamePrefix.extra), indexed scalar slices (e.g., Tags.0),
+// invalid slice indices (e.g., MetaQuery.foo.Key or MetaQuery.-1.Key), or
+// unknown nested struct fields (e.g., MetaQuery.0.NoSuchField) are treated as
+// unknown keys rather than triggering false-positive conflict errors.
 func resolvesToDecodedPath(structType reflect.Type, key string) (structFieldInfo, bool) {
 	if structType == nil || key == "" {
 		return structFieldInfo{}, false
@@ -187,19 +208,20 @@ func resolvesToDecodedPath(structType reflect.Type, key string) (structFieldInfo
 			}
 			canonicalParts = append(canonicalParts, info.canonicalName)
 			cur = info.fieldType
-		case reflect.Slice, reflect.Array:
+		case reflect.Slice:
+			elem := cur.Elem()
+			for elem.Kind() == reflect.Ptr {
+				elem = elem.Elem()
+			}
+			if elem.Kind() != reflect.Struct {
+				return structFieldInfo{}, false
+			}
 			n, err := strconv.ParseInt(seg, 10, 0)
 			if err != nil || n < 0 {
 				return structFieldInfo{}, false
 			}
-			if cur.Kind() == reflect.Array && n >= int64(cur.Len()) {
-				return structFieldInfo{}, false
-			}
 			canonicalParts = append(canonicalParts, strconv.FormatInt(n, 10))
-			cur = cur.Elem()
-		case reflect.Map:
-			canonicalParts = append(canonicalParts, seg)
-			cur = cur.Elem()
+			cur = elem
 		default:
 			return structFieldInfo{}, false
 		}
@@ -239,11 +261,10 @@ func resolvesToDecodedPath(structType reflect.Type, key string) (structFieldInfo
 //     MetaQuery.0.Key=a&MetaQuery.00.Key=a) are deterministic and allowed, and
 //     repeated values under ONE spelling (e.g., Tags=1&Tags=2,
 //     SortBy=created_at desc&SortBy=id desc) work normally.
-//  2. For any non-boolean scalar field or indexed scalar element on dst's
-//     struct type (resolved via resolvesToDecodedPath, including nested scalar
-//     fields like MetaQuery.0.Key and indexed scalar elements like Tags.0),
-//     repeated conflicting values under the same key (e.g.,
-//     NamePrefix=/foo/&NamePrefix=/bar/ or
+//  2. For any non-boolean scalar field on dst's struct type (resolved via
+//     resolvesToDecodedPath, including nested scalar fields inside struct
+//     slices like MetaQuery.0.Key), repeated conflicting values under the same
+//     key (e.g., NamePrefix=/foo/&NamePrefix=/bar/ or
 //     MetaQuery.0.Key=rating&MetaQuery.0.Key=status) are rejected. Same-key
 //     repeated values for boolean fields (e.g., an HTML hidden value="false"
 //     paired with a checkbox value="true") are allowed.
@@ -304,8 +325,8 @@ func RejectConflictingQueryParams(dst any, values url.Values) error {
 	}
 
 	// Pass 2: Reject same-key repeated conflicting values on non-bool scalar
-	// fields (including nested scalar fields and indexed scalar slice elements
-	// like MetaQuery.0.Key or Tags.0) of dst.
+	// fields (including nested scalar fields inside struct slices like
+	// MetaQuery.0.Key) of dst.
 	if structType == nil {
 		return nil
 	}
@@ -417,5 +438,5 @@ func DecodeGroupFilter(filter string) (*GroupQuery, error) {
 }
 
 func parseFilterValues(filter string) (url.Values, error) {
-	return url.ParseQuery(strings.TrimPrefix(filter, "?"))
+	return ParseQueryStrict(strings.TrimPrefix(filter, "?"))
 }

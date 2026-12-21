@@ -477,17 +477,30 @@ func inspectSQLitePlannedIndex(tx *gorm.DB, index plannedIndex) (sqliteIndexStat
 // same bounded retry deadline) and re-inspect before dropping/creating so a
 // failed CREATE rolls back the DROP and concurrent connections serialize
 // cleanly.
-func withSQLitePinnedConn(db *gorm.DB, baseCtx context.Context, fn func(conn *gorm.DB, origBusyTimeout int, canClamp bool) error) error {
+func withSQLitePinnedConn(db *gorm.DB, baseCtx context.Context, deadline time.Time, fn func(conn *gorm.DB, origBusyTimeout int, canClamp bool) error) error {
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
 	if db.Statement != nil {
 		if _, inTx := db.Statement.ConnPool.(gorm.TxCommitter); inTx {
 			return fn(db, 0, false)
 		}
 	}
-	return db.WithContext(baseCtx).Connection(func(conn *gorm.DB) error {
+	acqCtx, acqCancel := context.WithDeadline(baseCtx, deadline)
+	defer acqCancel()
+	return db.WithContext(acqCtx).Connection(func(conn *gorm.DB) error {
+		// Connection acquisition succeeded. Cancel acqCtx immediately to release
+		// its timer and switch the pinned handle back to baseCtx so a legitimate
+		// long-running CREATE INDEX is never cancelled by the acquisition/busy
+		// deadline once the connection and writer lock are acquired.
+		acqCancel()
 		conn = conn.Session(&gorm.Session{Context: baseCtx})
 		var origBusyTimeout int
 		canClamp := false
-		if err := conn.Raw("PRAGMA busy_timeout").Scan(&origBusyTimeout).Error; err == nil && origBusyTimeout > 0 {
+		readCtx, readCancel := context.WithDeadline(baseCtx, deadline)
+		err := conn.WithContext(readCtx).Raw("PRAGMA busy_timeout").Scan(&origBusyTimeout).Error
+		readCancel()
+		if err == nil && origBusyTimeout > 0 {
 			canClamp = true
 			defer func() {
 				_ = conn.WithContext(context.Background()).Exec(fmt.Sprintf("PRAGMA busy_timeout = %d", origBusyTimeout)).Error
@@ -504,7 +517,7 @@ func ensureSQLitePlannedIndex(db *gorm.DB, index plannedIndex) error {
 	}
 	deadline := time.Now().Add(sqliteIndexRepairMaxWait)
 
-	return withSQLitePinnedConn(db, baseCtx, func(conn *gorm.DB, origBusyTimeout int, canClamp bool) error {
+	return withSQLitePinnedConn(db, baseCtx, deadline, func(conn *gorm.DB, origBusyTimeout int, canClamp bool) error {
 		var status sqliteIndexStatus
 		if err := retrySQLiteOnBusy(baseCtx, deadline, func(remaining time.Duration) error {
 			clampSQLiteBusyTimeout(conn, origBusyTimeout, canClamp, remaining)
@@ -633,20 +646,22 @@ func onOwnConnection(dsn, what string, ensure func(*gorm.DB) error) error {
 //     previous or next resource with the same owner (or none) and the same
 //     resource category, in created_at, id order. It sits in this set because a
 //     concurrent build on resources must take the resources table lock.
-//   - idx_resources_name_prefix and idx_resources_owner_name_prefix (SQLite) /
-//     idx_resources_name_prefix (PostgreSQL) cover prefix searches
-//     (?NamePrefix=/foo/bar/). SQLite keeps any existing idx_resources_name
-//     untouched (so deployments with a COLLATE NOCASE name column keep their
-//     ORDER BY name index) and adds two dedicated covering BINARY prefix
-//     indexes: (name COLLATE BINARY, created_at, id) for unscoped queries/counts
-//     and (owner_id COLLATE BINARY, name COLLATE BINARY, created_at, id) for
+//   - idx_resources_name_prefix and idx_resources_owner_name_prefix cover
+//     prefix searches (?NamePrefix=/foo/bar/) on both SQLite and PostgreSQL.
+//     SQLite keeps any existing idx_resources_name untouched (so deployments
+//     with a COLLATE NOCASE name column keep their ORDER BY name index) and
+//     adds two dedicated covering BINARY prefix indexes:
+//     (name COLLATE BINARY, created_at, id) for unscoped queries/counts and
+//     (owner_id COLLATE BINARY, name COLLATE BINARY, created_at, id) for
 //     owner-filtered and subtree-scoped queries/counts. PostgreSQL specifies
-//     `name COLLATE pg_catalog."C"` so bytewise prefix ranges
-//     (`COLLATE pg_catalog."C" >= ? AND < ?`) work across every locale —
-//     including nondeterministic ICU collations where text_pattern_ops is
-//     unsupported — and skips creating idx_resources_name_prefix when an
-//     equivalent valid non-partial B-tree index (such as idx_resources_name on a
-//     COLLATE "C" column) already exists.
+//     `name COLLATE pg_catalog."C"` on idx_resources_name_prefix and
+//     `owner_id, name COLLATE pg_catalog."C"` on idx_resources_owner_name_prefix
+//     so bytewise prefix ranges (`COLLATE pg_catalog."C" >= ? AND < ?`) work
+//     across every locale — including nondeterministic ICU collations where
+//     text_pattern_ops is unsupported — and owner+prefix intersections seek one
+//     composite B-tree instead of intersecting two large bitmaps. PostgreSQL
+//     skips creating either index when an equivalent valid non-partial B-tree
+//     index (such as idx_resources_name on a COLLATE "C" column) already exists.
 //   - idx_resources_owner_created_id (PostgreSQL) extends (owner_id, created_at)
 //     with id so ORDER BY created_at DESC, id DESC LIMIT N on an owner with
 //     thousands of tied created_at timestamps reads backward in index order with
@@ -667,16 +682,17 @@ var (
 		{"idx_resources_name_prefix", "resources", "name COLLATE BINARY, created_at, id"},
 		{"idx_resources_owner_name_prefix", "resources", "owner_id COLLATE BINARY, name COLLATE BINARY, created_at, id"},
 	}
-	resourceOwnerCreatedIDPostgres  = plannedIndex{"idx_resources_owner_created_id", "resources", "owner_id, created_at, id"}
-	resourceNamePrefixIndexPostgres = plannedIndex{"idx_resources_name_prefix", "resources", `name COLLATE pg_catalog."C"`}
+	resourceOwnerCreatedIDPostgres       = plannedIndex{"idx_resources_owner_created_id", "resources", "owner_id, created_at, id"}
+	resourceNamePrefixIndexPostgres      = plannedIndex{"idx_resources_name_prefix", "resources", `name COLLATE pg_catalog."C"`}
+	resourceOwnerNamePrefixIndexPostgres = plannedIndex{"idx_resources_owner_name_prefix", "resources", `owner_id, name COLLATE pg_catalog."C"`}
 )
 
 func resourceListIndexesFor(dialect string) []plannedIndex {
 	if dialect == "postgres" {
-		out := make([]plannedIndex, 0, len(resourceListIndexes)+2)
+		out := make([]plannedIndex, 0, len(resourceListIndexes)+3)
 		out = append(out, resourceOwnerCreatedIDPostgres)
 		out = append(out, resourceListIndexes...)
-		out = append(out, resourceNamePrefixIndexPostgres)
+		out = append(out, resourceNamePrefixIndexPostgres, resourceOwnerNamePrefixIndexPostgres)
 		return out
 	}
 	out := make([]plannedIndex, 0, len(resourceListIndexes)+len(resourceNamePrefixIndexesSQLite))

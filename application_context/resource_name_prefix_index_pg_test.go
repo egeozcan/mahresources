@@ -2271,3 +2271,236 @@ func TestNamePrefixLargeIDsSingleJSONBind_Postgres(t *testing.T) {
 		})
 	}
 }
+
+var pgBuffersSharedRe = regexp.MustCompile(`Buffers:\s*shared(?:\s+hit=(\d+))?(?:\s+read=(\d+))?`)
+
+func totalSharedBuffers(plan string) int64 {
+	// Return the top-level (first) Buffers line, which is PostgreSQL's cumulative
+	// shared buffer hit+read count for the whole plan.
+	m := pgBuffersSharedRe.FindStringSubmatch(plan)
+	if m == nil {
+		return 0
+	}
+	var total int64
+	if m[1] != "" {
+		if n, err := strconv.ParseInt(m[1], 10, 64); err == nil {
+			total += n
+		}
+	}
+	if m[2] != "" {
+		if n, err := strconv.ParseInt(m[2], 10, 64); err == nil {
+			total += n
+		}
+	}
+	return total
+}
+
+// explainProductionCountQuery extracts the exact verbatim SQL and bind arguments
+// built by GetResourceCount (via ResourceQuery) and runs EXPLAIN (ANALYZE, BUFFERS)
+// via PREPARE / EXECUTE on conn so both auto and force_generic_plan exercise
+// PostgreSQL's real planner on production count SQL.
+func explainProductionCountQuery(t *testing.T, conn *gorm.DB, pinnedCtx *MahresourcesContext, stmtName string, q *query_models.ResourceSearchQuery) string {
+	t.Helper()
+	var n int64
+	stmt := conn.Session(&gorm.Session{DryRun: true}).
+		Model(&models.Resource{}).
+		Scopes(database_scopes.ResourceQuery(q, true, conn, pinnedCtx.listVisibility())).
+		Count(&n).Statement
+	if stmt.Error != nil {
+		t.Fatalf("DryRun count query: %v", stmt.Error)
+	}
+	prodSQL := stmt.SQL.String()
+	prodVars := stmt.Vars
+
+	if err := conn.Exec("PREPARE " + stmtName + " AS " + prodSQL).Error; err != nil {
+		t.Fatalf("PREPARE %s failed: %v\nSQL:\n%s", stmtName, err, prodSQL)
+	}
+	defer conn.Exec("DEALLOCATE " + stmtName)
+
+	formattedArgs := make([]string, len(prodVars))
+	for i, v := range prodVars {
+		formattedArgs[i] = formatPostgresLiteral(v)
+	}
+	execSQL := "EXPLAIN (ANALYZE, BUFFERS) EXECUTE " + stmtName
+	if len(formattedArgs) > 0 {
+		execSQL += "(" + strings.Join(formattedArgs, ", ") + ")"
+	}
+	var planLines []string
+	if err := conn.Raw(execSQL).Scan(&planLines).Error; err != nil {
+		t.Fatalf("EXPLAIN EXECUTE %s failed: %v\nSQL:\n%s\nArgs: %v", stmtName, err, prodSQL, prodVars)
+	}
+	return strings.Join(planLines, "\n")
+}
+
+// R10-8: PostgreSQL maintains composite idx_resources_owner_name_prefix on
+// (owner_id, name COLLATE pg_catalog."C") so selective owner + NamePrefix
+// intersections (e.g. Owner A with 20k /other/ rows and Owner B with 20k /foo/
+// rows queried for OwnerId=A & NamePrefix=/foo/) seek one B-tree range instead
+// of intersecting two huge sets, for both GetResources and GetResourceCount
+// under auto and force_generic_plan.
+func TestOwnerNamePrefixIndexAndSkewPlan_Postgres(t *testing.T) {
+	ctx := newMassEditPGContext(t)
+	db := ctx.db
+
+	if err := models.EnsureResourceListIndexes(db); err != nil {
+		t.Fatalf("EnsureResourceListIndexes pass 1: %v", err)
+	}
+	def, coll, keyCols, filenode1 := inspectPostgresIndexInfo(t, db, "idx_resources_owner_name_prefix")
+	if !strings.Contains(def, `USING btree (owner_id, name COLLATE "C")`) || coll != ",pg_catalog.C" || keyCols != "owner_id,name" {
+		t.Fatalf("idx_resources_owner_name_prefix mismatch: def=%q coll=%q keyCols=%q", def, coll, keyCols)
+	}
+
+	// Idempotent second pass does not rebuild idx_resources_owner_name_prefix.
+	if err := models.EnsureResourceListIndexes(db); err != nil {
+		t.Fatalf("EnsureResourceListIndexes pass 2: %v", err)
+	}
+	_, _, _, filenode2 := inspectPostgresIndexInfo(t, db, "idx_resources_owner_name_prefix")
+	if filenode1 != filenode2 {
+		t.Fatalf("idempotent pass rebuilt idx_resources_owner_name_prefix (relfilenode %d -> %d)", filenode1, filenode2)
+	}
+
+	// Repair pass replaces wrong-collation (owner_id, name) and legacy
+	// text_pattern_ops variants.
+	for _, wrong := range []string{
+		"CREATE INDEX idx_resources_owner_name_prefix ON resources (owner_id, name)",
+		"CREATE INDEX idx_resources_owner_name_prefix ON resources (owner_id, name text_pattern_ops)",
+	} {
+		if err := db.Exec("DROP INDEX idx_resources_owner_name_prefix").Error; err != nil {
+			t.Fatalf("drop index: %v", err)
+		}
+		if err := db.Exec(wrong).Error; err != nil {
+			t.Fatalf("create wrong index %q: %v", wrong, err)
+		}
+		if err := models.EnsureResourceListIndexes(db); err != nil {
+			t.Fatalf("repair pass after %q: %v", wrong, err)
+		}
+		def, coll, keyCols, _ = inspectPostgresIndexInfo(t, db, "idx_resources_owner_name_prefix")
+		if !strings.Contains(def, `USING btree (owner_id, name COLLATE "C")`) || coll != ",pg_catalog.C" || keyCols != "owner_id,name" {
+			t.Fatalf("repaired idx_resources_owner_name_prefix after %q: def=%q coll=%q keyCols=%q", wrong, def, coll, keyCols)
+		}
+	}
+
+	// Skew benchmark/EXPLAIN: interleave Owner A (20,000 /other/ rows),
+	// Owner B (20,000 /foo/ rows), and 40,000 unrelated /misc/ rows so heap
+	// layout and selectivity reflect a multi-owner library rather than a
+	// single-owner clustered bulk load.
+	ownerA := &models.Group{Name: "r10-8-owner-a"}
+	ownerB := &models.Group{Name: "r10-8-owner-b"}
+	if err := db.Create(ownerA).Error; err != nil {
+		t.Fatalf("create ownerA: %v", err)
+	}
+	if err := db.Create(ownerB).Error; err != nil {
+		t.Fatalf("create ownerB: %v", err)
+	}
+
+	for _, stmt := range []string{
+		fmt.Sprintf(`INSERT INTO resources (name, owner_id, resource_category_id, created_at, updated_at, hash)
+		 SELECT CASE (g %% 4)
+		            WHEN 0 THEN '/other/dir-' || (g %% 100) || '/item-' || lpad(g::text, 5, '0') || '.jpg'
+		            WHEN 1 THEN '/foo/dir-' || (g %% 100) || '/item-' || lpad(g::text, 5, '0') || '.jpg'
+		            ELSE '/misc-' || (g %% 200) || '/item-' || lpad(g::text, 5, '0') || '.jpg'
+		        END,
+		        CASE (g %% 4)
+		            WHEN 0 THEN %d
+		            WHEN 1 THEN %d
+		            ELSE NULL
+		        END,
+		        1, now() - (g || ' seconds')::interval, now(), 'r108-' || g
+		 FROM generate_series(1, 80000) g`, ownerA.ID, ownerB.ID),
+		`VACUUM ANALYZE resources`,
+	} {
+		if err := db.Exec(stmt).Error; err != nil {
+			t.Fatalf("seed skew: %v", err)
+		}
+	}
+
+	qSkew := &query_models.ResourceSearchQuery{
+		OwnerId:    ownerA.ID,
+		NamePrefix: "/foo/",
+	}
+
+	verifyPlans := func(t *testing.T, label string, wantCount int64) {
+		t.Helper()
+		for _, mode := range []string{"auto", "force_generic_plan"} {
+			t.Run(label+"/plan_cache_mode="+mode, func(t *testing.T) {
+				err := db.Connection(func(conn *gorm.DB) error {
+					conn = conn.Session(&gorm.Session{})
+					if err := conn.Exec("SET plan_cache_mode = " + mode).Error; err != nil {
+						return err
+					}
+					defer conn.Exec("RESET plan_cache_mode")
+
+					pinned := *ctx
+					pinned.db = conn
+
+					gotRows, err := pinned.GetResources(0, 50, qSkew)
+					if err != nil {
+						return fmt.Errorf("GetResources: %w", err)
+					}
+					if int64(len(gotRows)) != wantCount {
+						return fmt.Errorf("GetResources returned %d rows, want %d", len(gotRows), wantCount)
+					}
+					gotCount, err := pinned.GetResourceCount(qSkew)
+					if err != nil {
+						return fmt.Errorf("GetResourceCount: %w", err)
+					}
+					if gotCount != wantCount {
+						return fmt.Errorf("GetResourceCount = %d, want %d", gotCount, wantCount)
+					}
+
+					listPlan := explainProductionListQuery(t, conn, &pinned, "r108_list_"+label+"_"+mode, 0, 50, qSkew)
+					listRemoved := totalRowsRemovedByFilter(listPlan)
+					t.Logf("[%s/%s] list EXPLAIN (rows removed=%d):\n%s", label, mode, listRemoved, listPlan)
+					if !strings.Contains(listPlan, "idx_resources_owner_name_prefix") {
+						t.Errorf("[%s/%s] GetResources did not use idx_resources_owner_name_prefix:\n%s", label, mode, listPlan)
+					}
+					if strings.Contains(listPlan, "Seq Scan") {
+						t.Errorf("[%s/%s] GetResources used Seq Scan:\n%s", label, mode, listPlan)
+					}
+					if strings.Contains(listPlan, "BitmapAnd") {
+						t.Errorf("[%s/%s] GetResources fell back to BitmapAnd instead of composite idx_resources_owner_name_prefix:\n%s", label, mode, listPlan)
+					}
+					if listRemoved > namePrefixMinRecentWindow+100 {
+						t.Errorf("[%s/%s] GetResources removed %d rows by filter (exceeded bounded recent window):\n%s", label, mode, listRemoved, listPlan)
+					}
+
+					countPlan := explainProductionCountQuery(t, conn, &pinned, "r108_count_"+label+"_"+mode, qSkew)
+					countBuffers := totalSharedBuffers(countPlan)
+					t.Logf("[%s/%s] count EXPLAIN (shared buffers=%d):\n%s", label, mode, countBuffers, countPlan)
+					if !strings.Contains(countPlan, "idx_resources_owner_name_prefix") {
+						t.Errorf("[%s/%s] GetResourceCount did not use idx_resources_owner_name_prefix:\n%s", label, mode, countPlan)
+					}
+					if strings.Contains(countPlan, "Seq Scan") {
+						t.Errorf("[%s/%s] GetResourceCount used Seq Scan:\n%s", label, mode, countPlan)
+					}
+					if strings.Contains(countPlan, "BitmapAnd") {
+						t.Errorf("[%s/%s] GetResourceCount fell back to BitmapAnd:\n%s", label, mode, countPlan)
+					}
+					if countBuffers <= 0 || countBuffers > 50 {
+						t.Errorf("[%s/%s] GetResourceCount read %d shared buffers (want tiny 1..50):\n%s", label, mode, countBuffers, countPlan)
+					}
+					return nil
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
+	}
+
+	// 1. Zero-hit intersection: Owner A has 0 /foo/ rows while Owner A has 20k
+	// /other/ rows and Owner B has 20k /foo/ rows.
+	verifyPlans(t, "zero_hits", 0)
+
+	// 2. Small matching subset in Owner A (5 historical /foo/ rows, 5 years old).
+	if err := db.Exec(fmt.Sprintf(`INSERT INTO resources (name, owner_id, resource_category_id, created_at, updated_at, hash)
+		SELECT '/foo/rare-' || lpad(g::text, 2, '0') || '.jpg',
+		       %d, 1, now() - interval '5 years' + (g || ' seconds')::interval, now(), 'r108-a-rare-' || g
+		FROM generate_series(1, 5) g`, ownerA.ID)).Error; err != nil {
+		t.Fatalf("seed rare matches: %v", err)
+	}
+	if err := db.Exec(`ANALYZE resources`).Error; err != nil {
+		t.Fatalf("ANALYZE after rare matches: %v", err)
+	}
+	verifyPlans(t, "small_subset", 5)
+}

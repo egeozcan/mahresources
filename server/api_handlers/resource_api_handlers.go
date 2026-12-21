@@ -143,19 +143,29 @@ func GetResourceContentHandler(ctx contracts.ResourceReader) func(writer http.Re
 		var resource *models.Resource
 
 		if err := tryFillStructValuesFromRequest(&query, request); err != nil {
-			if errors.Is(err, query_models.ErrConflictingQueryParam) {
+			if errors.Is(err, query_models.ErrConflictingQueryParam) || errors.Is(err, query_models.ErrInvalidQueryString) {
 				http_utils.HandleError(err, writer, request, http.StatusBadRequest)
 				return
 			}
 			// If an ID was explicitly provided (in any casing) but failed to parse, it's a Bad Request.
-			if idPresent, _ := requestHasParamFold(request, "id"); idPresent {
+			idPresent, _, qErr := requestHasParamFold(request, "id")
+			if qErr != nil {
+				http_utils.HandleError(qErr, writer, request, http.StatusBadRequest)
+				return
+			}
+			if idPresent {
 				http_utils.HandleError(fmt.Errorf("invalid value for \"id\": must be a valid number"), writer, request, http.StatusBadRequest)
 				return
 			}
 		}
 
 		if query.ID == 0 {
-			if idPresent, idNonEmpty := requestHasParamFold(request, "id"); idPresent && idNonEmpty {
+			idPresent, idNonEmpty, qErr := requestHasParamFold(request, "id")
+			if qErr != nil {
+				http_utils.HandleError(qErr, writer, request, http.StatusBadRequest)
+				return
+			}
+			if idPresent && idNonEmpty {
 				http_utils.HandleError(fmt.Errorf("invalid value for \"id\": must be a positive number"), writer, request, http.StatusBadRequest)
 				return
 			}
@@ -717,7 +727,11 @@ func GetResourceThumbnailHandler(ctx contracts.ResourceThumbnailLoader) func(wri
 		var query = query_models.ResourceThumbnailQuery{}
 		err := tryFillStructValuesFromRequest(&query, request)
 		if err != nil {
-			http_utils.HandleError(err, writer, request, http.StatusInternalServerError)
+			status := http.StatusInternalServerError
+			if errors.Is(err, query_models.ErrConflictingQueryParam) || errors.Is(err, query_models.ErrInvalidQueryString) {
+				status = http.StatusBadRequest
+			}
+			http_utils.HandleError(err, writer, request, status)
 			return
 		}
 
@@ -886,7 +900,10 @@ func PostResourceCustomThumbnailHandler(
 // URL query (?id= / ?ID=) or, falling back, the form body. It does NOT consume
 // the multipart body so callers can still read file uploads afterwards.
 func resourceIDFromRequest(request *http.Request) (uint, error) {
-	q := request.URL.Query()
+	q, err := query_models.ParseQueryStrict(request.URL.RawQuery)
+	if err != nil {
+		return 0, err
+	}
 	raw := q.Get("id")
 	if raw == "" {
 		raw = q.Get("ID")
@@ -1426,7 +1443,7 @@ func GetMassEditResourcesHandler(ctx contracts.MassResourceEditor) func(writer h
 
 		result, err := effectiveCtx.MassEditResources(&query)
 		if err != nil {
-			if errors.Is(err, query_models.ErrConflictingQueryParam) {
+			if errors.Is(err, query_models.ErrConflictingQueryParam) || errors.Is(err, query_models.ErrInvalidQueryString) {
 				http_utils.HandleError(err, writer, request, http.StatusBadRequest)
 				return
 			}

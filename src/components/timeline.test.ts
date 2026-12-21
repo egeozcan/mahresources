@@ -508,4 +508,193 @@ describe('timeline component', () => {
         expect(expandedUrl.searchParams.get('timelineAnchor')).toBe(component.anchor);
         expect(expandedUrl.searchParams.has('page')).toBe(false);
     });
+
+    it('intersects narrower existing createdAfter/createdBefore filters with bucket bounds on drill-down', () => {
+        const marchBucket = {
+            label: '2026-03',
+            start: '2026-03-01T00:00:00Z',
+            end: '2026-04-01T00:00:00Z',
+            created: 3,
+            updated: 1,
+        };
+
+        // Narrower after bound inside March bucket: keeps 2026-03-15, uses bucket end 2026-04-01.
+        window.history.replaceState(
+            null,
+            '',
+            '/resources/timeline?NamePrefix=%2Ffoo%2F&createdAfter=2026-03-15',
+        );
+        component = timeline({
+            apiUrl: '/v1/resources/timeline',
+            entityType: 'resource',
+            defaultView: '/resources',
+        });
+        component.buckets = [marchBucket];
+        component.selectedBar = 0;
+        component.selectedBarType = 'created';
+
+        let drillUrl = new URL(component.showAllUrl, 'http://localhost');
+        expect(drillUrl.searchParams.get('NamePrefix')).toBe('/foo/');
+        expect(drillUrl.searchParams.has('createdAfter')).toBe(false);
+        expect(drillUrl.searchParams.getAll('CreatedAfter')).toEqual(['2026-03-15']);
+        expect(drillUrl.searchParams.getAll('CreatedBefore')).toEqual(['2026-04-01']);
+
+        // Narrower before bound inside March bucket: uses bucket start 2026-03-01, keeps 2026-03-10.
+        window.history.replaceState(
+            null,
+            '',
+            '/resources/timeline?NamePrefix=%2Ffoo%2F&createdBefore=2026-03-10',
+        );
+        drillUrl = new URL(component.showAllUrl, 'http://localhost');
+        expect(drillUrl.searchParams.has('createdBefore')).toBe(false);
+        expect(drillUrl.searchParams.getAll('CreatedAfter')).toEqual(['2026-03-01']);
+        expect(drillUrl.searchParams.getAll('CreatedBefore')).toEqual(['2026-03-10']);
+
+        // Both bounds narrower than March bucket: keeps both 2026-03-10 and 2026-03-20.
+        window.history.replaceState(
+            null,
+            '',
+            '/resources/timeline?NamePrefix=%2Ffoo%2F&createdAfter=2026-03-10&createdBefore=2026-03-20',
+        );
+        drillUrl = new URL(component.showAllUrl, 'http://localhost');
+        expect(drillUrl.searchParams.has('createdAfter')).toBe(false);
+        expect(drillUrl.searchParams.has('createdBefore')).toBe(false);
+        expect(drillUrl.searchParams.getAll('CreatedAfter')).toEqual(['2026-03-10']);
+        expect(drillUrl.searchParams.getAll('CreatedBefore')).toEqual(['2026-03-20']);
+
+        // Wider bounds than March bucket: narrows to March bucket.
+        window.history.replaceState(
+            null,
+            '',
+            '/resources/timeline?NamePrefix=%2Ffoo%2F&createdAfter=2026-01-01&createdBefore=2026-12-31',
+        );
+        drillUrl = new URL(component.showAllUrl, 'http://localhost');
+        expect(drillUrl.searchParams.getAll('CreatedAfter')).toEqual(['2026-03-01']);
+        expect(drillUrl.searchParams.getAll('CreatedBefore')).toEqual(['2026-04-01']);
+    });
+
+    it('handles RFC3339 instant vs calendar-date boundary comparisons accurately on drill-down', () => {
+        const marchBucket = {
+            label: '2026-03',
+            start: '2026-03-01T00:00:00Z',
+            end: '2026-04-01T00:00:00Z',
+            created: 2,
+            updated: 0,
+        };
+        const weekEndingMar15 = {
+            label: 'Mar 08',
+            start: '2026-03-08T00:00:00Z',
+            end: '2026-03-15T00:00:00Z',
+            created: 2,
+            updated: 0,
+        };
+
+        component = timeline({
+            apiUrl: '/v1/resources/timeline',
+            entityType: 'resource',
+            defaultView: '/resources',
+        });
+        component.selectedBar = 0;
+        component.selectedBarType = 'created';
+
+        // createdAfter=2026-03-01T08:00:00Z is later than bucket start 2026-03-01 (00:00:00Z).
+        // createdBefore=2026-03-15T12:00:00Z is earlier than March bucket end 2026-04-01 (00:00:00Z).
+        component.buckets = [marchBucket];
+        window.history.replaceState(
+            null,
+            '',
+            '/resources/timeline?createdAfter=2026-03-01T08:00:00Z&createdBefore=2026-03-15T12:00:00Z',
+        );
+        let drillUrl = new URL(component.showAllUrl, 'http://localhost');
+        expect(drillUrl.searchParams.getAll('CreatedAfter')).toEqual(['2026-03-01T08:00:00Z']);
+        expect(drillUrl.searchParams.getAll('CreatedBefore')).toEqual(['2026-03-15T12:00:00Z']);
+
+        // createdBefore=2026-03-15T12:00:00Z vs bucket end 2026-03-15 (exclusive midnight 2026-03-15T00:00:00Z):
+        // bucket end 2026-03-15 is earlier than noon on March 15, so bucket end wins (no widening!).
+        component.buckets = [weekEndingMar15];
+        window.history.replaceState(
+            null,
+            '',
+            '/resources/timeline?createdBefore=2026-03-15T12:00:00Z',
+        );
+        drillUrl = new URL(component.showAllUrl, 'http://localhost');
+        expect(drillUrl.searchParams.getAll('CreatedAfter')).toEqual(['2026-03-08']);
+        expect(drillUrl.searchParams.getAll('CreatedBefore')).toEqual(['2026-03-15']);
+
+        // Timezone offset comparison: 2026-03-01T00:00:00+02:00 (= 2026-02-28T22:00:00Z) is earlier than
+        // 2026-03-01 (bucket start wins), while 2026-03-01T00:00:00-02:00 (= 2026-03-01T02:00:00Z) is later (existing wins).
+        component.buckets = [marchBucket];
+        window.history.replaceState(
+            null,
+            '',
+            '/resources/timeline?createdAfter=2026-03-01T00:00:00%2B02:00&createdBefore=2026-04-01T00:00:00Z',
+        );
+        drillUrl = new URL(component.showAllUrl, 'http://localhost');
+        expect(drillUrl.searchParams.getAll('CreatedAfter')).toEqual(['2026-03-01']);
+        // On tie at 2026-04-01T00:00:00Z, bare date 2026-04-01 stays tighter on SQLite.
+        expect(drillUrl.searchParams.getAll('CreatedBefore')).toEqual(['2026-04-01']);
+
+        window.history.replaceState(
+            null,
+            '',
+            '/resources/timeline?createdAfter=2026-03-01T00:00:00-02:00',
+        );
+        drillUrl = new URL(component.showAllUrl, 'http://localhost');
+        expect(drillUrl.searchParams.getAll('CreatedAfter')).toEqual(['2026-03-01T00:00:00-02:00']);
+
+        // Unparseable existing bounds fall back safely to bucket bounds without NaN.
+        window.history.replaceState(
+            null,
+            '',
+            '/resources/timeline?createdAfter=not-a-date&createdBefore=2026-02-30',
+        );
+        drillUrl = new URL(component.showAllUrl, 'http://localhost');
+        expect(drillUrl.searchParams.getAll('CreatedAfter')).toEqual(['2026-03-01']);
+        expect(drillUrl.searchParams.getAll('CreatedBefore')).toEqual(['2026-04-01']);
+    });
+
+    it('intersects updatedAfter/updatedBefore in updated mode without modifying unrelated createdAfter filters and applies to preview fetch', async () => {
+        window.history.replaceState(
+            null,
+            '',
+            '/resources/timeline?NamePrefix=%2Ffoo%2F&createdAfter=2026-01-15&updatedAfter=2026-03-15&UPDATEDBEFORE=2026-03-20T18:30:00Z',
+        );
+
+        const fetchMock = vi.fn(async () => ({
+            ok: true,
+            text: async () => '<div>preview</div>',
+        }));
+        vi.stubGlobal('fetch', fetchMock);
+
+        component = timeline({
+            apiUrl: '/v1/resources/timeline',
+            entityType: 'resources',
+            defaultView: '/resources',
+        });
+        component.$el = document.createElement('section');
+        component.$refs = { chart: document.createElement('div') };
+        component.$nextTick = (cb: () => void) => cb();
+        component.buckets = [
+            { label: '2026-03', start: '2026-03-01T00:00:00Z', end: '2026-04-01T00:00:00Z', created: 1, updated: 4 },
+        ];
+
+        await component.selectBar(0, 'updated');
+
+        const drillUrl = new URL(component.showAllUrl, 'http://localhost');
+        expect(drillUrl.searchParams.get('NamePrefix')).toBe('/foo/');
+        expect(drillUrl.searchParams.get('createdAfter')).toBe('2026-01-15');
+        expect(drillUrl.searchParams.has('updatedAfter')).toBe(false);
+        expect(drillUrl.searchParams.has('UPDATEDBEFORE')).toBe(false);
+        expect(drillUrl.searchParams.getAll('UpdatedAfter')).toEqual(['2026-03-15']);
+        expect(drillUrl.searchParams.getAll('UpdatedBefore')).toEqual(['2026-03-20T18:30:00Z']);
+
+        expect(fetchMock).toHaveBeenCalledOnce();
+        const previewUrl = new URL(String(fetchMock.mock.calls[0][0]), 'http://localhost');
+        expect(previewUrl.pathname).toBe('/resources.body');
+        expect(previewUrl.searchParams.get('NamePrefix')).toBe('/foo/');
+        expect(previewUrl.searchParams.get('createdAfter')).toBe('2026-01-15');
+        expect(previewUrl.searchParams.getAll('UpdatedAfter')).toEqual(['2026-03-15']);
+        expect(previewUrl.searchParams.getAll('UpdatedBefore')).toEqual(['2026-03-20T18:30:00Z']);
+        expect(previewUrl.searchParams.get('pageSize')).toBe('20');
+    });
 });

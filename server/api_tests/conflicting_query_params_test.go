@@ -518,8 +518,13 @@ func TestConflictingQueryParamsIgnoreUnknownPresentationKeysAndCanonicalizePagin
 		rrMetaConflict := tc.MakeRequest(http.MethodGet, "/v1/resources?NamePrefix=/a/&MetaQuery.0.Key=a&MetaQuery.00.Key=b", nil)
 		assert.Equal(t, http.StatusBadRequest, rrMetaConflict.Code, rrMetaConflict.Body.String())
 
-		rrTagsConflict := tc.MakeRequest(http.MethodGet, "/v1/resources?NamePrefix=/a/&Tags.0=1&Tags.00=2", nil)
-		assert.Equal(t, http.StatusBadRequest, rrTagsConflict.Code, rrTagsConflict.Body.String())
+		// Indexed scalar slices like Tags.0 are ignored by gorilla/schema, so they
+		// do not filter resources and do not raise false-positive conflict errors.
+		rrTagsIndexed := tc.MakeRequest(http.MethodGet, "/v1/resources?NamePrefix=/a/&Tags.0=999999&Tags.00=888888", nil)
+		require.Equal(t, http.StatusOK, rrTagsIndexed.Code, rrTagsIndexed.Body.String())
+		var indexedItems []models.Resource
+		require.NoError(t, json.Unmarshal(rrTagsIndexed.Body.Bytes(), &indexedItems))
+		assert.Len(t, indexedItems, 3, "gorilla/schema ignores Tags.0 so all 3 untagged /a/ resources are returned")
 	})
 }
 
@@ -616,33 +621,80 @@ func TestHTMLTagBadgeWithQueryMergesCaseVariantTagsAndMarksActive(t *testing.T) 
 func TestSameSpellingNestedScalarConflictsRejectedAcrossSurfaces(t *testing.T) {
 	tc := SetupTestEnv(t)
 
-	res := &models.Resource{
-		Name:        "/samenested/item.jpg",
-		Location:    "2026/samenested-item.jpg",
+	tagA := &models.Tag{Name: "same-nested-tag-a"}
+	tagB := &models.Tag{Name: "same-nested-tag-b"}
+	require.NoError(t, tc.DB.Create(tagA).Error)
+	require.NoError(t, tc.DB.Create(tagB).Error)
+
+	resMatch := &models.Resource{
+		Name:        "/samenested/match.jpg",
+		Location:    "2026/samenested-match.jpg",
 		ContentType: "image/jpeg",
 		FileSize:    10,
 		Meta:        []byte(`{"rating": 5}`),
 	}
-	require.NoError(t, tc.DB.Create(res).Error)
+	resOther := &models.Resource{
+		Name:        "/samenested/other.jpg",
+		Location:    "2026/samenested-other.jpg",
+		ContentType: "image/jpeg",
+		FileSize:    10,
+		Meta:        []byte(`{"status": "draft"}`),
+	}
+	require.NoError(t, tc.DB.Create(resMatch).Error)
+	require.NoError(t, tc.DB.Create(resOther).Error)
+	require.NoError(t, tc.DB.Model(resMatch).Association("Tags").Append(tagA))
+	require.NoError(t, tc.DB.Model(resOther).Association("Tags").Append(tagB))
 
 	tagWrite := &models.Tag{Name: "same-nested-write-tag"}
 	require.NoError(t, tc.DB.Create(tagWrite).Error)
 
-	conflictQuery := "NamePrefix=/samenested/&MetaQuery.0.Key=rating&MetaQuery.0.Key=status"
-	identicalQuery := "NamePrefix=/samenested/&MetaQuery.0.Key=rating&MetaQuery.0.Key=rating"
+	conflictQuery := "NamePrefix=/samenested/&MetaQuery.0.Key=rating&MetaQuery.0.Key=status&MetaQuery.0.Operation=NE"
+	identicalQuery := "NamePrefix=/samenested/&MetaQuery.0.Key=rating&MetaQuery.0.Key=rating&MetaQuery.0.Operation=NE"
+	metaIndexedOKQuery := "NamePrefix=/samenested/&MetaQuery.0=rating:EQ:5"
+	metaIndexedConflictQuery := "NamePrefix=/samenested/&MetaQuery.0=rating:EQ:5&MetaQuery.00=status:EQ:draft"
 
 	t.Run("API resource list", func(t *testing.T) {
 		rrConflict := tc.MakeRequest(http.MethodGet, "/v1/resources?"+conflictQuery, nil)
 		assert.Equal(t, http.StatusBadRequest, rrConflict.Code, rrConflict.Body.String())
 
 		rrOK := tc.MakeRequest(http.MethodGet, "/v1/resources?"+identicalQuery, nil)
-		assert.Equal(t, http.StatusOK, rrOK.Code, rrOK.Body.String())
+		require.Equal(t, http.StatusOK, rrOK.Code, rrOK.Body.String())
+		var okItems []models.Resource
+		require.NoError(t, json.Unmarshal(rrOK.Body.Bytes(), &okItems))
+		require.Len(t, okItems, 1)
+		assert.Equal(t, resMatch.ID, okItems[0].ID)
 
-		rrTagsConflict := tc.MakeRequest(http.MethodGet, "/v1/resources?Tags.0=1&Tags.0=2", nil)
-		assert.Equal(t, http.StatusBadRequest, rrTagsConflict.Code, rrTagsConflict.Body.String())
+		// MetaQuery.0=rating:EQ:5 is decoded via the registered ColumnMeta converter and returns only resMatch.
+		rrMeta0 := tc.MakeRequest(http.MethodGet, "/v1/resources?"+metaIndexedOKQuery, nil)
+		require.Equal(t, http.StatusOK, rrMeta0.Code, rrMeta0.Body.String())
+		var meta0Items []models.Resource
+		require.NoError(t, json.Unmarshal(rrMeta0.Body.Bytes(), &meta0Items))
+		require.Len(t, meta0Items, 1)
+		assert.Equal(t, resMatch.ID, meta0Items[0].ID)
 
-		rrTagsOK := tc.MakeRequest(http.MethodGet, "/v1/resources?Tags.0=1&Tags.0=1", nil)
-		assert.Equal(t, http.StatusOK, rrTagsOK.Code, rrTagsOK.Body.String())
+		rrMeta0Conflict := tc.MakeRequest(http.MethodGet, "/v1/resources?"+metaIndexedConflictQuery, nil)
+		assert.Equal(t, http.StatusBadRequest, rrMeta0Conflict.Code, rrMeta0Conflict.Body.String())
+
+		// Real Tags=<id> filters strictly to resMatch; conflicting Tags=<A>&tags=<B> returns 400.
+		rrTagFilter := tc.MakeRequest(http.MethodGet, fmt.Sprintf("/v1/resources?NamePrefix=/samenested/&Tags=%d", tagA.ID), nil)
+		require.Equal(t, http.StatusOK, rrTagFilter.Code, rrTagFilter.Body.String())
+		var tagItems []models.Resource
+		require.NoError(t, json.Unmarshal(rrTagFilter.Body.Bytes(), &tagItems))
+		require.Len(t, tagItems, 1)
+		assert.Equal(t, resMatch.ID, tagItems[0].ID)
+
+		rrTagConflict := tc.MakeRequest(http.MethodGet, fmt.Sprintf("/v1/resources?NamePrefix=/samenested/&Tags=%d&tags=%d", tagA.ID, tagB.ID), nil)
+		assert.Equal(t, http.StatusBadRequest, rrTagConflict.Code, rrTagConflict.Body.String())
+
+		// Indexed scalar slice Tags.0 is ignored by gorilla/schema (returns both /samenested/ resources,
+		// not filtered to tagA), and therefore does not produce a false-positive 400 conflict.
+		rrTagsIndexed := tc.MakeRequest(http.MethodGet, fmt.Sprintf("/v1/resources?NamePrefix=/samenested/&Tags.0=%d&Tags.0=%d", tagA.ID, tagB.ID), nil)
+		require.Equal(t, http.StatusOK, rrTagsIndexed.Code, rrTagsIndexed.Body.String())
+		var indexedTagItems []models.Resource
+		require.NoError(t, json.Unmarshal(rrTagsIndexed.Body.Bytes(), &indexedTagItems))
+		require.Len(t, indexedTagItems, 2)
+		gotIDs := []uint{indexedTagItems[0].ID, indexedTagItems[1].ID}
+		assert.ElementsMatch(t, []uint{resMatch.ID, resOther.ID}, gotIDs)
 	})
 
 	t.Run("API resource view", func(t *testing.T) {

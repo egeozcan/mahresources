@@ -74,9 +74,15 @@ func formHasField(request *http.Request, field string) bool {
 
 // requestHasParamFold reports whether the request supplied the named parameter
 // in any casing via URL query parameters or (for form-encoded requests)
-// PostForm, and whether any supplied value is non-empty.
-func requestHasParamFold(request *http.Request, name string) (present bool, anyNonEmpty bool) {
-	for k, vals := range request.URL.Query() {
+// PostForm, and whether any supplied value is non-empty. It parses the raw URL
+// query strictly so malformed or over-limit query strings fail closed rather
+// than being silently discarded.
+func requestHasParamFold(request *http.Request, name string) (present bool, anyNonEmpty bool, err error) {
+	values, err := query_models.ParseQueryStrict(request.URL.RawQuery)
+	if err != nil {
+		return false, false, err
+	}
+	for k, vals := range values {
 		if strings.EqualFold(k, name) {
 			present = true
 			for _, v := range vals {
@@ -99,7 +105,7 @@ func requestHasParamFold(request *http.Request, name string) (present bool, anyN
 			}
 		}
 	}
-	return present, anyNonEmpty
+	return present, anyNonEmpty, nil
 }
 
 // tryFillStructValuesFromRequestWithLimit wraps request.Body in
@@ -157,8 +163,12 @@ func tryFillStructValuesFromRequest(dst any, request *http.Request) error {
 		if err := decoder.Decode(dst, request.PostForm); err != nil {
 			return err
 		}
+		values, err := query_models.ParseQueryStrict(request.URL.RawQuery)
+		if err != nil {
+			return err
+		}
 		// gorilla/schema converter doesn't work for slice fields; parse manually
-		query_models.FillMetaQueryFromRequest(request, dst)
+		query_models.FillMetaQueryFromValues(values, dst)
 		return nil
 	}
 
@@ -177,8 +187,12 @@ func tryFillStructValuesFromRequest(dst any, request *http.Request) error {
 				return err
 			}
 		}
+		values, err := query_models.ParseQueryStrict(request.URL.RawQuery)
+		if err != nil {
+			return err
+		}
 		// gorilla/schema converter doesn't work for slice fields; parse manually
-		query_models.FillMetaQueryFromRequest(request, dst)
+		query_models.FillMetaQueryFromValues(values, dst)
 		return nil
 	}
 
@@ -192,11 +206,15 @@ func tryFillStructValuesFromRequest(dst any, request *http.Request) error {
 		}
 	}
 
-	if err := decoder.Decode(dst, request.URL.Query()); err != nil {
+	values, err := query_models.ParseQueryStrict(request.URL.RawQuery)
+	if err != nil {
+		return err
+	}
+	if err := decoder.Decode(dst, values); err != nil {
 		return err
 	}
 	// gorilla/schema converter doesn't work for slice fields; parse manually
-	query_models.FillMetaQueryFromRequest(request, dst)
+	query_models.FillMetaQueryFromValues(values, dst)
 	return nil
 }
 

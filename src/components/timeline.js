@@ -7,6 +7,126 @@ import {
 } from '../utils/timelineState.js';
 
 const TIMELINE_API_PARAMS = ['granularity', 'anchor', 'columns'];
+const DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const RFC3339_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:[.,](\d{1,9}))?(Z|([+-])(\d{2}):(\d{2}))$/;
+
+function getParamsCaseInsensitive(params, targetName) {
+    const lower = targetName.toLowerCase();
+    const values = [];
+    for (const [key, value] of params.entries()) {
+        if (key.toLowerCase() === lower) {
+            values.push(value);
+        }
+    }
+    return values;
+}
+
+// Parse a date filter bound with the same grammar and UTC semantics as
+// models/database_scopes/db_utils.go:parseDateBound.
+// Both bare dates (YYYY-MM-DD) and RFC 3339 instants represent UTC instants
+// (a bare date is midnight 00:00:00Z of that day; ApplyDateRange compares
+// bare dates lexically / as midnight UTC with >= for After and <= for Before).
+function parseDateBound(raw) {
+    if (typeof raw !== 'string' || raw === '') return null;
+
+    const dateMatch = DATE_ONLY_RE.exec(raw);
+    if (dateMatch) {
+        const year = Number(dateMatch[1]);
+        const month = Number(dateMatch[2]);
+        const day = Number(dateMatch[3]);
+        if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+        const d = new Date(0);
+        d.setUTCFullYear(year, month - 1, day);
+        d.setUTCHours(0, 0, 0, 0);
+        if (
+            d.getUTCFullYear() !== year ||
+            d.getUTCMonth() !== month - 1 ||
+            d.getUTCDate() !== day
+        ) {
+            return null;
+        }
+        return { ms: d.getTime(), subMsNanos: 0, isInstant: false, raw };
+    }
+
+    const instantMatch = RFC3339_RE.exec(raw);
+    if (instantMatch) {
+        const year = Number(instantMatch[1]);
+        const month = Number(instantMatch[2]);
+        const day = Number(instantMatch[3]);
+        const hour = Number(instantMatch[4]);
+        const minute = Number(instantMatch[5]);
+        const second = Number(instantMatch[6]);
+        const frac = instantMatch[7] || '';
+        const tz = instantMatch[8];
+        const tzSign = instantMatch[9];
+        const tzHour = instantMatch[10] ? Number(instantMatch[10]) : 0;
+        const tzMinute = instantMatch[11] ? Number(instantMatch[11]) : 0;
+
+        if (
+            month < 1 || month > 12 ||
+            day < 1 || day > 31 ||
+            hour > 23 || minute > 59 || second > 59 ||
+            tzHour > 23 || tzMinute > 59
+        ) {
+            return null;
+        }
+        const d = new Date(0);
+        d.setUTCFullYear(year, month - 1, day);
+        d.setUTCHours(hour, minute, second, 0);
+        if (
+            d.getUTCFullYear() !== year ||
+            d.getUTCMonth() !== month - 1 ||
+            d.getUTCDate() !== day
+        ) {
+            return null;
+        }
+        const paddedFrac = frac.padEnd(9, '0');
+        const msFrac = Number(paddedFrac.slice(0, 3));
+        const subMsNanos = Number(paddedFrac.slice(3, 9));
+        let offsetMs = 0;
+        if (tz !== 'Z') {
+            const sign = tzSign === '+' ? 1 : -1;
+            offsetMs = sign * (tzHour * 60 + tzMinute) * 60 * 1000;
+        }
+        return { ms: d.getTime() + msFrac - offsetMs, subMsNanos, isInstant: true, raw };
+    }
+
+    return null;
+}
+
+function compareDateBounds(a, b) {
+    if (a.ms !== b.ms) return a.ms < b.ms ? -1 : 1;
+    if (a.subMsNanos !== b.subMsNanos) return a.subMsNanos < b.subMsNanos ? -1 : 1;
+    return 0;
+}
+
+function intersectAfterBound(bucketStart, existingValues) {
+    let best = parseDateBound(bucketStart);
+    if (!best) return bucketStart;
+    for (const raw of existingValues) {
+        const parsed = parseDateBound(raw);
+        if (!parsed) continue;
+        const cmp = compareDateBounds(parsed, best);
+        if (cmp > 0 || (cmp === 0 && parsed.isInstant && !best.isInstant)) {
+            best = parsed;
+        }
+    }
+    return best.raw;
+}
+
+function intersectBeforeBound(bucketEnd, existingValues) {
+    let best = parseDateBound(bucketEnd);
+    if (!best) return bucketEnd;
+    for (const raw of existingValues) {
+        const parsed = parseDateBound(raw);
+        if (!parsed) continue;
+        const cmp = compareDateBounds(parsed, best);
+        if (cmp < 0) {
+            best = parsed;
+        }
+    }
+    return best.raw;
+}
 
 export default function timeline({ apiUrl, entityType, defaultView }) {
     return {
@@ -295,12 +415,15 @@ export default function timeline({ apiUrl, entityType, defaultView }) {
             chart.appendChild(labelsRow);
         },
 
-        // Build date filter params from bucket bounds.
+        // Build date filter params from bucket bounds intersected with any
+        // existing date bounds for the active barType, so drilling down never
+        // widens an existing filter.
         // Bucket end is exclusive (e.g. 2026-03-16 for the Mar 09 week bucket).
-        // Pass the exclusive end date directly: ApplyDateRange uses `<=` and
-        // SQLite string comparison means '2026-03-15T10:00:00Z' < '2026-03-16'
-        // so all items within the bucket are correctly included while items on
-        // the next bucket's start date are excluded ('2026-03-16T...' > '2026-03-16').
+        // Pass the exclusive end date directly when it is the tighter upper
+        // bound: ApplyDateRange uses `<=` and SQLite string comparison means
+        // '2026-03-15T10:00:00Z' < '2026-03-16' so all items within the bucket
+        // are correctly included while items on the next bucket's start date
+        // are excluded ('2026-03-16T...' > '2026-03-16').
         // Also drops 'page' param so drill-down always starts at page 1.
         _buildDateParams(bucket, barType) {
             const params = new URLSearchParams(window.location.search);
@@ -310,17 +433,15 @@ export default function timeline({ apiUrl, entityType, defaultView }) {
             const startDate = bucket.start.slice(0, 10);
             const beforeDate = bucket.end.slice(0, 10);
 
-            if (barType === 'created') {
-                deleteParamCaseInsensitive(params, 'CreatedAfter');
-                deleteParamCaseInsensitive(params, 'CreatedBefore');
-                params.set('CreatedAfter', startDate);
-                params.set('CreatedBefore', beforeDate);
-            } else {
-                deleteParamCaseInsensitive(params, 'UpdatedAfter');
-                deleteParamCaseInsensitive(params, 'UpdatedBefore');
-                params.set('UpdatedAfter', startDate);
-                params.set('UpdatedBefore', beforeDate);
-            }
+            const afterKey = barType === 'created' ? 'CreatedAfter' : 'UpdatedAfter';
+            const beforeKey = barType === 'created' ? 'CreatedBefore' : 'UpdatedBefore';
+            const effectiveAfter = intersectAfterBound(startDate, getParamsCaseInsensitive(params, afterKey));
+            const effectiveBefore = intersectBeforeBound(beforeDate, getParamsCaseInsensitive(params, beforeKey));
+
+            deleteParamCaseInsensitive(params, afterKey);
+            deleteParamCaseInsensitive(params, beforeKey);
+            params.set(afterKey, effectiveAfter);
+            params.set(beforeKey, effectiveBefore);
             return params;
         },
 

@@ -532,6 +532,7 @@ func TestEnsureResourceListIndexesRefusesUniqueAndOtherTableSQLite(t *testing.T)
 
 func TestPostgresPlannedIndexMatchesCollationSpellings(t *testing.T) {
 	idx := resourceNamePrefixIndexPostgres
+	ownerPrefixIdx := resourceOwnerNamePrefixIndexPostgres
 	plainIdx := plannedIndex{"idx_resources_owner_created", "resources", "owner_id, created_at"}
 	cases := []struct {
 		name       string
@@ -661,6 +662,46 @@ func TestPostgresPlannedIndexMatchesCollationSpellings(t *testing.T) {
 			keyCols:    []string{"name"},
 			want:       false,
 		},
+		{
+			name:       "composite owner_id + name COLLATE C matches",
+			index:      ownerPrefixIdx,
+			def:        `CREATE INDEX idx_resources_owner_name_prefix ON public.resources USING btree (owner_id, name COLLATE "C")`,
+			collations: []string{"", "pg_catalog.C"},
+			keyCols:    []string{"owner_id", "name"},
+			want:       true,
+		},
+		{
+			name:       "composite owner_id + name on COLLATE C column (omitted COLLATE) matches",
+			index:      ownerPrefixIdx,
+			def:        `CREATE INDEX idx_resources_owner_name_prefix ON public.resources USING btree (owner_id, name)`,
+			collations: []string{"", "pg_catalog.C"},
+			keyCols:    []string{"owner_id", "name"},
+			want:       true,
+		},
+		{
+			name:       "composite owner_id + name with default collation rejected",
+			index:      ownerPrefixIdx,
+			def:        `CREATE INDEX idx_resources_owner_name_prefix ON public.resources USING btree (owner_id, name)`,
+			collations: []string{"", "pg_catalog.default"},
+			keyCols:    []string{"owner_id", "name"},
+			want:       false,
+		},
+		{
+			name:       "composite owner_id + name with custom schema C collation rejected",
+			index:      ownerPrefixIdx,
+			def:        `CREATE INDEX idx_resources_owner_name_prefix ON public.resources USING btree (owner_id, name COLLATE custom_s."C")`,
+			collations: []string{"", "custom_s.C"},
+			keyCols:    []string{"owner_id", "name"},
+			want:       false,
+		},
+		{
+			name:       "composite owner_id DESC + name COLLATE C rejected",
+			index:      ownerPrefixIdx,
+			def:        `CREATE INDEX idx_resources_owner_name_prefix ON public.resources USING btree (owner_id DESC, name COLLATE "C")`,
+			collations: []string{"", "pg_catalog.C"},
+			keyCols:    []string{"owner_id", "name"},
+			want:       false,
+		},
 	}
 
 	for _, tc := range cases {
@@ -674,6 +715,7 @@ func TestPostgresPlannedIndexMatchesCollationSpellings(t *testing.T) {
 
 func TestPostgresEquivalentIndexMatches(t *testing.T) {
 	prefixIdx := resourceNamePrefixIndexPostgres
+	ownerPrefixIdx := resourceOwnerNamePrefixIndexPostgres
 	ownerCreatedIdx := plannedIndex{"idx_resources_owner_created", "resources", "owner_id, created_at"}
 
 	cases := []struct {
@@ -823,6 +865,30 @@ func TestPostgresEquivalentIndexMatches(t *testing.T) {
 				Options:        []int{0},
 				DefaultOpclass: []bool{true},
 				MatchesAttColl: []bool{true},
+			},
+			want: false,
+		},
+		{
+			name:  "composite owner_id + name COLLATE C super-index matches",
+			index: ownerPrefixIdx,
+			cand: postgresIndexCandidate{
+				KeyColumns:     []string{"owner_id", "name", "created_at", "id"},
+				Collations:     []string{"", "pg_catalog.C", "", ""},
+				Options:        []int{0, 0, 0, 0},
+				DefaultOpclass: []bool{true, true, true, true},
+				MatchesAttColl: []bool{true, false, true, true},
+			},
+			want: true,
+		},
+		{
+			name:  "composite owner_id + name with default collation rejected",
+			index: ownerPrefixIdx,
+			cand: postgresIndexCandidate{
+				KeyColumns:     []string{"owner_id", "name"},
+				Collations:     []string{"", "pg_catalog.default"},
+				Options:        []int{0, 0},
+				DefaultOpclass: []bool{true, true},
+				MatchesAttColl: []bool{true, true},
 			},
 			want: false,
 		},
@@ -1361,6 +1427,94 @@ func TestSQLiteIndexRepairDeadlineBoundsBusyTimeout(t *testing.T) {
 		}
 		if elapsed > 350*time.Millisecond {
 			t.Fatalf("EnsureResourceListIndexes waited %v, expected prompt return once backoff >= remaining", elapsed)
+		}
+	})
+}
+
+// R10-7: SQLite's repair deadline must bound connection-pool acquisition so a
+// saturated pool (e.g. SetMaxOpenConns(1) with the lone connection held) cannot
+// hang indefinitely before retries begin, while an acquired connection must run
+// its statements on baseCtx so a legitimate long-running CREATE INDEX is not
+// cancelled when the acquisition deadline later passes.
+func TestSQLiteIndexRepairDeadlineBoundsConnAcquisition(t *testing.T) {
+	registerSQLiteDriver()
+
+	t.Run("saturated_pool_returns_promptly_at_deadline", func(t *testing.T) {
+		origMaxWait := sqliteIndexRepairMaxWait
+		sqliteIndexRepairMaxWait = 150 * time.Millisecond
+		t.Cleanup(func() { sqliteIndexRepairMaxWait = origMaxWait })
+
+		dbPath := filepath.Join(t.TempDir(), "r10_7_pool_exhausted.db")
+		db, err := gorm.Open(sqlite.Dialector{
+			DriverName: SQLiteDriverName,
+			DSN:        dbPath,
+		}, &gorm.Config{Logger: logger.Discard})
+		if err != nil {
+			t.Fatalf("open sqlite: %v", err)
+		}
+		sqlDB, err := db.DB()
+		if err != nil {
+			t.Fatalf("db.DB: %v", err)
+		}
+		sqlDB.SetMaxOpenConns(1)
+		t.Cleanup(func() { _ = sqlDB.Close() })
+
+		if err := db.Exec("CREATE TABLE resources (id integer primary key, name text, owner_id integer, resource_category_id integer, created_at datetime)").Error; err != nil {
+			t.Fatalf("create table: %v", err)
+		}
+
+		// Pin the pool's sole connection past sqliteIndexRepairMaxWait.
+		heldConn, err := sqlDB.Conn(context.Background())
+		if err != nil {
+			t.Fatalf("acquire sole conn: %v", err)
+		}
+		defer func() { _ = heldConn.Close() }()
+
+		start := time.Now()
+		err = EnsureResourceListIndexes(db)
+		elapsed := time.Since(start)
+
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("EnsureResourceListIndexes err = %v, want context.DeadlineExceeded", err)
+		}
+		if elapsed < 100*time.Millisecond {
+			t.Fatalf("EnsureResourceListIndexes returned too early (%v); expected wait near 150ms deadline", elapsed)
+		}
+		if elapsed > 600*time.Millisecond {
+			t.Fatalf("EnsureResourceListIndexes waited %v (exceeded 150ms deadline while waiting on saturated pool)", elapsed)
+		}
+	})
+
+	t.Run("acquired_conn_runs_on_baseCtx_after_deadline_passes", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "r10_7_post_deadline_query.db")
+		db, err := gorm.Open(sqlite.Dialector{
+			DriverName: SQLiteDriverName,
+			DSN:        dbPath,
+		}, &gorm.Config{Logger: logger.Discard})
+		if err != nil {
+			t.Fatalf("open sqlite: %v", err)
+		}
+		sqlDB, err := db.DB()
+		if err != nil {
+			t.Fatalf("db.DB: %v", err)
+		}
+		sqlDB.SetMaxOpenConns(1)
+		t.Cleanup(func() { _ = sqlDB.Close() })
+
+		// Acquire immediately under a 150ms deadline, then wait past the
+		// deadline (220ms) and execute a statement on conn: it must succeed
+		// because baseCtx (not acqCtx) governs work after acquisition.
+		deadline := time.Now().Add(150 * time.Millisecond)
+		var got int
+		err = withSQLitePinnedConn(db, context.Background(), deadline, func(conn *gorm.DB, _ int, _ bool) error {
+			time.Sleep(220 * time.Millisecond)
+			return conn.Raw("SELECT 42").Scan(&got).Error
+		})
+		if err != nil {
+			t.Fatalf("query on acquired conn after acquisition deadline failed: %v", err)
+		}
+		if got != 42 {
+			t.Fatalf("SELECT 42 = %d, want 42", got)
 		}
 	})
 }

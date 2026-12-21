@@ -1274,4 +1274,59 @@ describe('MRQL editor handoff and NamePrefix handling', () => {
         expect(groupTarget.searchParams.has('Categories')).toBe(false);
         expect(groupTarget.searchParams.getAll('categories')).toEqual(['6']);
     });
+
+    test('submit replaces case-variant sortBy/SORTBY with canonical SortBy when MRQL ordering changes or clears', () => {
+        const assign = vi.fn();
+        window.location.pathname = '/resources';
+        window.location.search = '?NamePrefix=%2Ffoo%2F&sortBy=name+asc';
+        window.location.assign = assign;
+
+        const bar = mrqlBar({ entity: 'resource', value: 'ORDER BY name ASC', namePrefix: '/foo/' });
+        bar.query = 'ORDER BY created DESC';
+        bar.submit();
+
+        expect(assign).toHaveBeenCalledOnce();
+        const replaced = new URL(assign.mock.calls[0][0], 'http://localhost');
+        expect(replaced.pathname).toBe('/resources');
+        expect(replaced.searchParams.has('sortBy')).toBe(false);
+        expect(replaced.searchParams.getAll('SortBy')).toEqual(['created_at desc']);
+        expect(replaced.searchParams.get('NamePrefix')).toBe('/foo/');
+        expect([...replaced.searchParams.keys()].sort()).toEqual(['NamePrefix', 'SortBy']);
+
+        // Mixed-case SORTBY is also cleanly replaced with canonical SortBy.
+        assign.mockClear();
+        window.location.search = '?NamePrefix=%2Ffoo%2F&SORTBY=name+asc';
+        bar.query = 'ORDER BY created DESC';
+        bar.submit();
+
+        expect(assign).toHaveBeenCalledOnce();
+        const replacedUpper = new URL(assign.mock.calls[0][0], 'http://localhost');
+        expect(replacedUpper.searchParams.has('SORTBY')).toBe(false);
+        expect(replacedUpper.searchParams.getAll('SortBy')).toEqual(['created_at desc']);
+        expect(replacedUpper.searchParams.get('NamePrefix')).toBe('/foo/');
+
+        // Clearing ORDER BY removes case-variant sortBy too.
+        assign.mockClear();
+        window.location.search = '?NamePrefix=%2Ffoo%2F&sortBy=name+asc';
+        bar.query = '';
+        bar.submit();
+
+        expect(assign).toHaveBeenCalledOnce();
+        const cleared = new URL(assign.mock.calls[0][0], 'http://localhost');
+        expect(cleared.searchParams.has('sortBy')).toBe(false);
+        expect(cleared.searchParams.has('SortBy')).toBe(false);
+        expect(cleared.searchParams.get('NamePrefix')).toBe('/foo/');
+
+        // Untouched legacy case-variant sortBy is preserved when MRQL ORDER BY is incompatible.
+        assign.mockClear();
+        window.location.search = '?NamePrefix=%2Ffoo%2F&sortBy=name+asc';
+        bar.query = 'ORDER BY unsupportedField DESC';
+        bar.submit();
+
+        expect(assign).toHaveBeenCalledOnce();
+        const incompatible = new URL(assign.mock.calls[0][0], 'http://localhost');
+        expect(incompatible.searchParams.getAll('sortBy')).toEqual(['name asc']);
+        expect(incompatible.searchParams.has('SortBy')).toBe(false);
+        expect(incompatible.searchParams.get('NamePrefix')).toBe('/foo/');
+    });
 });
