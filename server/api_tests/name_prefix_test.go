@@ -604,7 +604,7 @@ func TestSimpleResourcesPageSizeParity(t *testing.T) {
 	assert.ElementsMatch(t, expectedIDs, jsonAllIDs)
 
 	// 2. /resources/simple and /resources/simple.body HTML parity
-	itemLinkRe := regexp.MustCompile(`href="/resource\?id=(\d+)" title="/simpletest/item-\d+\.jpg"`)
+	itemLinkRe := regexp.MustCompile(`href="/resource\?id=(\d+)" data-resource-simple-caption="true" data-resource-path-id="\d+" title="/simpletest/item-\d+\.jpg"`)
 	extractIDs := func(htmlBody string) []uint {
 		matches := itemLinkRe.FindAllStringSubmatch(htmlBody, -1)
 		out := make([]uint, 0, len(matches))
