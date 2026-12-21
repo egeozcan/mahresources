@@ -93,10 +93,10 @@ function buildResourceNamePathLinkNode(name, resourceId, href) {
     if (!tokens) {
         const plainLink = document.createElement('a');
         plainLink.setAttribute('href', resolvedHref);
-        plainLink.setAttribute('title', name);
         plainLink.dataset.resourcePathLinks = 'true';
-        plainLink.dataset.resourceId = idStr;
+        plainLink.dataset.resourcePathId = idStr;
         plainLink.dataset.resourceHref = resolvedHref;
+        plainLink.setAttribute('title', name);
         plainLink.textContent = name;
         return plainLink;
     }
@@ -122,7 +122,7 @@ function buildResourceNamePathLinkNode(name, resourceId, href) {
     const wrapper = document.createElement('span');
     wrapper.className = 'resource-name-path resource-name-path--card';
     wrapper.dataset.resourcePathLinks = 'true';
-    wrapper.dataset.resourceId = idStr;
+    wrapper.dataset.resourcePathId = idStr;
     wrapper.dataset.resourceHref = resolvedHref;
 
     const dirs = document.createElement('span');
@@ -519,7 +519,7 @@ function handleInlineEditSaved(event) {
             el.dataset.resourceName = value;
         });
 
-        document.querySelectorAll(`[data-resource-simple-caption="true"][data-resource-id="${escapedId}"]`).forEach((caption) => {
+        document.querySelectorAll(`[data-resource-simple-caption="true"][data-resource-path-id="${escapedId}"]`).forEach((caption) => {
             caption.textContent = value;
             if (caption.hasAttribute('title')) {
                 caption.setAttribute('title', value);
@@ -538,7 +538,7 @@ function handleInlineEditSaved(event) {
                 let popover = existingPopover;
                 if (popover) {
                     const body = popover.querySelector('.resource-name-path-popover-body');
-                    if (body && !body.querySelector(`[data-resource-path-links="true"][data-resource-id="${escapedId}"]`)) {
+                    if (body && !body.querySelector(`[data-resource-path-links="true"][data-resource-path-id="${escapedId}"]`)) {
                         body.replaceChildren(buildResourceNamePathLinkNode(value, entityId, href));
                         createdPopovers.add(popover);
                     }
@@ -582,7 +582,7 @@ function handleInlineEditSaved(event) {
             }
         });
 
-        document.querySelectorAll(`[data-resource-path-links="true"][data-resource-id="${escapedId}"]`).forEach((el) => {
+        document.querySelectorAll(`[data-resource-path-links="true"][data-resource-path-id="${escapedId}"]`).forEach((el) => {
             if (el.closest('inline-edit') || el.hasAttribute('data-entity-field')) return;
             const popoverParent = el.closest('.resource-name-path-popover');
             if (popoverParent && createdPopovers.has(popoverParent)) return;

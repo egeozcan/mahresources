@@ -160,12 +160,12 @@ func assertNamePrefixLookup(t *testing.T, tc *TestContext) {
 	simpleHTML := simpleResp.Body.String()
 	assert.Contains(t, simpleHTML, `data-testid="name-prefix-bar"`)
 	assert.Contains(t, simpleHTML, `href="/resources/simple?NamePrefix=%2Ffoo%2F"`)
-	assert.Contains(t, simpleHTML, `<a href="/resource?id=`+r1ID+`" title="/foo/bar/fizz/buzz/1.jpg" data-resource-simple-caption="true" data-resource-id="`+r1ID+`">/foo/bar/fizz/buzz/1.jpg</a>`)
+	assert.Contains(t, simpleHTML, `<a href="/resource?id=`+r1ID+`" data-resource-simple-caption="true" data-resource-path-id="`+r1ID+`" title="/foo/bar/fizz/buzz/1.jpg">/foo/bar/fizz/buzz/1.jpg</a>`)
 	assert.Contains(t, simpleHTML, `popovertarget="resource-path-popover-`+r1ID+`" class="resource-name-path-simple-trigger"`)
 	assert.Contains(t, simpleHTML, `<div id="resource-path-popover-`+r1ID+`" popover="auto" class="resource-name-path-popover"`)
 	assert.Contains(t, simpleHTML, `href="/resources?NamePrefix=%2Ffoo%2Fbar%2Ffizz%2F"`)
 	// Verify trigger sits outside the card's own </header> as a direct sibling of the popover.
-	cardLinkNeedle := `<a href="/resource?id=` + r1ID + `" title="/foo/bar/fizz/buzz/1.jpg" data-resource-simple-caption="true" data-resource-id="` + r1ID + `">`
+	cardLinkNeedle := `<a href="/resource?id=` + r1ID + `" data-resource-simple-caption="true" data-resource-path-id="` + r1ID + `" title="/foo/bar/fizz/buzz/1.jpg">`
 	cardLinkIdx := strings.Index(simpleHTML, cardLinkNeedle)
 	require.Greater(t, cardLinkIdx, 0)
 	relHeaderClose := strings.Index(simpleHTML[cardLinkIdx:], `</header>`)
@@ -179,7 +179,7 @@ func assertNamePrefixLookup(t *testing.T, tc *TestContext) {
 	simplePlainResp := tc.MakeRequest(http.MethodGet, "/resources/simple?Name="+url.QueryEscape("plain-file.jpg"), nil)
 	require.Equal(t, http.StatusOK, simplePlainResp.Code)
 	simplePlainHTML := simplePlainResp.Body.String()
-	assert.Contains(t, simplePlainHTML, `<a href="/resource?id=`+rPlainID+`" title="plain-file.jpg" data-resource-simple-caption="true" data-resource-id="`+rPlainID+`">plain-file.jpg</a>`)
+	assert.Contains(t, simplePlainHTML, `<a href="/resource?id=`+rPlainID+`" data-resource-simple-caption="true" data-resource-path-id="`+rPlainID+`" title="plain-file.jpg">plain-file.jpg</a>`)
 	assert.NotContains(t, simplePlainHTML, `resource-path-popover-`+rPlainID)
 	assert.NotContains(t, simplePlainHTML, `resource-name-path-simple-trigger`)
 

@@ -550,11 +550,11 @@ func RenderResourceNamePathLinkHTML(name string, id uint) string {
 	}
 
 	href := fmt.Sprintf("/resource?id=%d", id)
-	syncAttrs := fmt.Sprintf(` data-resource-path-links="true" data-resource-id="%d" data-resource-href="%s"`, id, href)
+	syncAttrs := fmt.Sprintf(` data-resource-path-links="true" data-resource-path-id="%d" data-resource-href="%s"`, id, href)
 
 	tokens, ok := ParseResourceNamePath(name)
 	if !ok {
-		return fmt.Sprintf(`<a href="%s" title="%s"%s>%s</a>`, href, escapedName, syncAttrs, escapedName)
+		return fmt.Sprintf(`<a href="%s"%s title="%s">%s</a>`, href, syncAttrs, escapedName, escapedName)
 	}
 
 	dirTokens := tokens

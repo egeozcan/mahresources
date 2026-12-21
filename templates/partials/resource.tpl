@@ -35,7 +35,7 @@
         <header class="card-header card-header--compact">
             <div class="card-title-section">
                 <h{{ cardHeadingLevel|default:2 }} class="card-title">
-                    {% if hasCustomCardTitle %}<a href="/resource?id={{ entity.ID }}" title="{{ entity.Name }}">{{ cardTitle|safe }}</a>{% elif simpleMode %}<a href="/resource?id={{ entity.ID }}" title="{{ entity.Name }}" data-resource-simple-caption="true" data-resource-id="{{ entity.ID }}">{{ entity.Name }}</a>{% else %}{{ entity.Name|resourceNamePathLink:entity.ID }}{% endif %}
+                    {% if hasCustomCardTitle %}<a href="/resource?id={{ entity.ID }}" title="{{ entity.Name }}">{{ cardTitle|safe }}</a>{% elif simpleMode %}<a href="/resource?id={{ entity.ID }}" data-resource-simple-caption="true" data-resource-path-id="{{ entity.ID }}" title="{{ entity.Name }}">{{ entity.Name }}</a>{% else %}{{ entity.Name|resourceNamePathLink:entity.ID }}{% endif %}
                 </h{{ cardHeadingLevel|default:2 }}>
                 {% if cardSc.FileSize || (cardSc.Owner && entity.Owner) || (entity.ResourceCategory && (cardSc.CategoryLink || entity.ResourceCategory.CustomAvatar)) %}
                 <div class="card-meta">

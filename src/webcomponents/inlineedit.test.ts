@@ -1038,7 +1038,7 @@ it('rebuilds secondary detail-page card path links, plain->path upgrades, and po
       <article id="sibling-card" class="card resource-card">
         <a data-lightbox-item data-resource-id="99" data-resource-name="/before/foo/file.png">Thumb</a>
         <h3 class="card-title">
-          <span class="resource-name-path resource-name-path--card" data-resource-path-links="true" data-resource-id="99" data-resource-href="/resource?id=99">
+          <span class="resource-name-path resource-name-path--card" data-resource-path-links="true" data-resource-path-id="99" data-resource-href="/resource?id=99">
             <span class="resource-name-path-dirs">
               <span class="resource-name-path-sep">/</span><a href="/resources?NamePrefix=%2Fbefore%2F" class="resource-name-path-link">before</a><span class="resource-name-path-sep">/</span><a href="/resources?NamePrefix=%2Fbefore%2Ffoo%2F" class="resource-name-path-link">foo</a><span class="resource-name-path-sep">/</span>
             </span>
@@ -1050,7 +1050,7 @@ it('rebuilds secondary detail-page card path links, plain->path upgrades, and po
         <button type="button" popovertarget="resource-path-popover-99" class="resource-name-path-simple-trigger" aria-label="Path segments for /before/foo/file.png">Path</button>
         <div id="resource-path-popover-99" popover="auto" class="resource-name-path-popover">
           <div class="resource-name-path-popover-body">
-            <span class="resource-name-path resource-name-path--card" data-resource-path-links="true" data-resource-id="99" data-resource-href="/resource?id=99">
+            <span class="resource-name-path resource-name-path--card" data-resource-path-links="true" data-resource-path-id="99" data-resource-href="/resource?id=99">
               <span class="resource-name-path-dirs">
                 <span class="resource-name-path-sep">/</span><a href="/resources?NamePrefix=%2Fbefore%2F" class="resource-name-path-link">before</a><span class="resource-name-path-sep">/</span>
               </span>
@@ -1063,7 +1063,7 @@ it('rebuilds secondary detail-page card path links, plain->path upgrades, and po
       </article>
       <article id="plain-sibling-card" class="card resource-card">
         <h3 class="card-title">
-          <a href="/resource?id=100" title="plain.jpg" data-resource-path-links="true" data-resource-id="100" data-resource-href="/resource?id=100">plain.jpg</a>
+          <a href="/resource?id=100" data-resource-path-links="true" data-resource-path-id="100" data-resource-href="/resource?id=100" title="plain.jpg">plain.jpg</a>
         </h3>
       </article>
       <article id="custom-title-card" class="card resource-card">
@@ -1152,7 +1152,7 @@ it('rebuilds secondary detail-page card path links, plain->path upgrades, and po
       source: 'lightbox',
     },
   }));
-  const plain99Link = siblingTitle.querySelector<HTMLAnchorElement>('a[data-resource-path-links="true"][data-resource-id="99"]')!;
+  const plain99Link = siblingTitle.querySelector<HTMLAnchorElement>('a[data-resource-path-links="true"][data-resource-path-id="99"]')!;
   expect(plain99Link).not.toBeNull();
   expect(plain99Link.getAttribute('href')).toBe('/resource?id=99');
   expect(plain99Link.textContent).toBe('plain99.png');
@@ -1283,7 +1283,7 @@ it('reconciles contact-sheet card caption, Path trigger, popover, and focus acro
           <header class="card-header card-header--compact">
             <div class="card-title-section">
               <h2 class="card-title">
-                <a href="/resource?id=51" title="/foo/bar/x.jpg" data-resource-simple-caption="true" data-resource-id="51">/foo/bar/x.jpg</a>
+                <a href="/resource?id=51" data-resource-simple-caption="true" data-resource-path-id="51" title="/foo/bar/x.jpg">/foo/bar/x.jpg</a>
               </h2>
             </div>
           </header>
@@ -1294,7 +1294,7 @@ it('reconciles contact-sheet card caption, Path trigger, popover, and focus acro
               <button type="button" popovertarget="resource-path-popover-51" popovertargetaction="hide" class="resource-name-path-popover-close" aria-label="Close path segments">Close</button>
             </div>
             <div class="resource-name-path-popover-body">
-              <span class="resource-name-path resource-name-path--card" data-resource-path-links="true" data-resource-id="51" data-resource-href="/resource?id=51">
+              <span class="resource-name-path resource-name-path--card" data-resource-path-links="true" data-resource-path-id="51" data-resource-href="/resource?id=51">
                 <span class="resource-name-path-dirs">
                   <span class="resource-name-path-sep">/</span><a href="/resources?NamePrefix=%2Ffoo%2F" class="resource-name-path-link">foo</a><span class="resource-name-path-sep">/</span><a href="/resources?NamePrefix=%2Ffoo%2Fbar%2F" class="resource-name-path-link">bar</a><span class="resource-name-path-sep">/</span>
                 </span>
@@ -1311,7 +1311,7 @@ it('reconciles contact-sheet card caption, Path trigger, popover, and focus acro
           <header class="card-header card-header--compact">
             <div class="card-title-section">
               <h2 class="card-title">
-                <a href="/resource?id=52" title="plain.jpg" data-resource-simple-caption="true" data-resource-id="52">plain.jpg</a>
+                <a href="/resource?id=52" data-resource-simple-caption="true" data-resource-path-id="52" title="plain.jpg">plain.jpg</a>
               </h2>
             </div>
           </header>

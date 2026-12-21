@@ -117,7 +117,7 @@ func TestRenderResourceNamePathLinkHTML(t *testing.T) {
 	// element carries sync attributes for live in-place renames.
 	got := RenderResourceNamePathLinkHTML("/foo/bar/1.jpg", 42)
 	for _, want := range []string{
-		`class="resource-name-path resource-name-path--card" data-resource-path-links="true" data-resource-id="42" data-resource-href="/resource?id=42"`,
+		`class="resource-name-path resource-name-path--card" data-resource-path-links="true" data-resource-path-id="42" data-resource-href="/resource?id=42"`,
 		`class="resource-name-path-dirs"`,
 		`class="resource-name-path-target"`,
 		`href="/resources?NamePrefix=%2Ffoo%2F"`,
@@ -159,7 +159,7 @@ func TestRenderResourceNamePathLinkHTML(t *testing.T) {
 	// Non-path falls back to plain resource link with sync attributes so
 	// plain->path renames can upgrade secondary cards in place without reload.
 	nonPath := RenderResourceNamePathLinkHTML("sunset.jpg", 42)
-	wantNonPath := `<a href="/resource?id=42" title="sunset.jpg" data-resource-path-links="true" data-resource-id="42" data-resource-href="/resource?id=42">sunset.jpg</a>`
+	wantNonPath := `<a href="/resource?id=42" data-resource-path-links="true" data-resource-path-id="42" data-resource-href="/resource?id=42" title="sunset.jpg">sunset.jpg</a>`
 	if nonPath != wantNonPath {
 		t.Fatalf("non-path = %q, want %q", nonPath, wantNonPath)
 	}
@@ -172,7 +172,7 @@ func TestRenderResourceNamePathLinkHTML(t *testing.T) {
 
 	// Contact-sheet popover embeds the tagged path-link element in its body.
 	popover := RenderResourceNamePathSimplePopoverHTML("/foo/bar/1.jpg", 42)
-	if !strings.Contains(popover, `data-resource-path-links="true" data-resource-id="42" data-resource-href="/resource?id=42"`) {
+	if !strings.Contains(popover, `data-resource-path-links="true" data-resource-path-id="42" data-resource-href="/resource?id=42"`) {
 		t.Fatalf("simple popover missing sync attributes:\n%s", popover)
 	}
 }

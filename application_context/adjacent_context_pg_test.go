@@ -54,10 +54,17 @@ func TestAdjacentSeeksUseTheSiblingIndexes_Postgres(t *testing.T) {
 	if err := db.Create(owner).Error; err != nil {
 		t.Fatal(err)
 	}
+	otherCategory := &models.ResourceCategory{Name: "other"}
+	if err := db.Create(otherCategory).Error; err != nil {
+		t.Fatal(err)
+	}
 	const n = 20000
+	// Spread resources across two categories (with g=101 in category 1) so
+	// resource_category_id = 1 is genuinely selective and PostgreSQL prefers
+	// idx_resources_adjacent_created over idx_resources_owner_created_id.
 	seeds := []string{
 		fmt.Sprintf(`INSERT INTO resources (name, owner_id, resource_category_id, created_at, updated_at, hash)
-			SELECT 'r' || g, CASE WHEN g %% 2 = 0 THEN %d END, 1, now() - (g || ' seconds')::interval, now(), 'h' || g FROM generate_series(1, %d) g`, owner.ID, n),
+			SELECT 'r' || g, CASE WHEN g %% 2 = 0 THEN %d END, CASE WHEN (g / 2) %% 2 = 0 THEN 1 ELSE %d END, now() - (g || ' seconds')::interval, now(), 'h' || g FROM generate_series(1, %d) g`, owner.ID, otherCategory.ID, n),
 		fmt.Sprintf(`INSERT INTO notes (name, owner_id, created_at, updated_at)
 			SELECT 'n' || g, CASE WHEN g %% 2 = 0 THEN %d END, now() - (g || ' seconds')::interval, now() FROM generate_series(1, %d) g`, owner.ID, n),
 		fmt.Sprintf(`INSERT INTO groups (name, owner_id, created_at, updated_at)
