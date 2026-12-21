@@ -56,10 +56,29 @@ const SCHEMA_BOOTSTRAP_FORM_FIELDS = {
     group: ['categories'],
 };
 
+// SortBy columns and the MRQL fields that order by them: every scalar field in
+// mrql/fields.go (MRQL cannot order by a relation).
 const SORT_TO_MRQL = {
-    created_at: 'created', updated_at: 'updated', name: 'name', file_size: 'fileSize',
+    common: {
+        id: 'id', name: 'name', description: 'description', guid: 'guid',
+        created_at: 'created', updated_at: 'updated',
+    },
+    resource: {
+        resource_category_id: 'category', content_type: 'contentType', file_size: 'fileSize',
+        width: 'width', height: 'height', original_name: 'originalName',
+        original_location: 'originalLocation', hash: 'hash',
+    },
+    note: { note_type_id: 'noteType', start_date: 'startDate', end_date: 'endDate' },
+    group: { category_id: 'category', url: 'url' },
 };
-const SORT_FROM_MRQL = Object.fromEntries(Object.entries(SORT_TO_MRQL).map(([raw, mrql]) => [mrql, raw]));
+
+function sortToMRQL(entity) {
+    return new Map(Object.entries({ ...SORT_TO_MRQL.common, ...SORT_TO_MRQL[entity] }));
+}
+
+function sortFromMRQL(entity) {
+    return new Map([...sortToMRQL(entity)].map(([raw, mrql]) => [mrql, raw]));
+}
 
 const NAME_PREFIX_EDITOR_DISABLED_REASON =
     'Name prefix filter cannot be represented in the MRQL editor.';
@@ -300,16 +319,16 @@ export function formValuesToMRQL(entity, formData, relationValues = new Map()) {
 }
 
 function sortValuesToMRQL(entity, sortValues) {
+    const columns = sortToMRQL(entity);
     const parts = [];
     for (const rawValue of sortValues) {
-        const match = String(rawValue).trim().match(/^(.*?)\s+(asc|desc)$/i);
+        // The server's SortColumnMatcher (Go's \s is [\t\n\f\r ]): it ignores
+        // any other value, and a bare column sorts ascending, as in SQL.
+        const match = String(rawValue).trim().match(/^(meta->>?'([a-z_]+)'|[a-z_]+)(?:[\t\n\f\r ](asc|desc))?$/);
         if (!match) continue;
-        let field;
-        const meta = match[1].match(/^meta->>'([a-z_]+)'$/);
-        if (meta) field = `meta.${meta[1]}`;
-        else field = SORT_TO_MRQL[match[1]];
-        if (!field || (field === 'fileSize' && entity !== 'resource')) continue;
-        parts.push(`${field} ${match[2].toUpperCase()}`);
+        const field = match[2] ? `meta.${match[2]}` : columns.get(match[1]);
+        if (!field) continue;
+        parts.push(`${field} ${(match[3] || 'asc').toUpperCase()}`);
     }
     return parts.join(', ');
 }
@@ -339,6 +358,7 @@ function splitOrderBy(query) {
 
 function parseMRQLSort(entity, order) {
     if (!order) return { compatible: true, values: [] };
+    const columns = sortFromMRQL(entity);
     const values = [];
     for (const part of order.split(',')) {
         const match = part.trim().match(/^([a-zA-Z_][a-zA-Z0-9_.]*)(?:\s+(ASC|DESC))?$/i);
@@ -346,8 +366,8 @@ function parseMRQLSort(entity, order) {
         let raw;
         if (match[1].startsWith('meta.') && /^[a-z_]+$/.test(match[1].slice(5))) {
             raw = `meta->>'${match[1].slice(5)}'`;
-        } else raw = SORT_FROM_MRQL[match[1]];
-        if (!raw || (match[1] === 'fileSize' && entity !== 'resource')) return { compatible: false, values: [] };
+        } else raw = columns.get(match[1]);
+        if (!raw) return { compatible: false, values: [] };
         values.push(`${raw} ${(match[2] || 'ASC').toLowerCase()}`);
     }
     return { compatible: true, values };

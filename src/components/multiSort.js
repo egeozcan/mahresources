@@ -1,3 +1,14 @@
+// The values the server applies: ApplySortColumns takes only what
+// SortColumnMatcher (models/database_scopes/db_utils.go) matches, and TagQuery
+// (models/database_scopes/tag_scope.go) also takes most_used_<entity>.
+// Go's \s is [\t\n\f\r ].
+const SERVER_SORT_VALUE = /^(meta->>?'[a-z_]+'|[a-z_]+)([\t\n\f\r ](desc|asc))?$/;
+
+function serverAppliesSort(value) {
+  const sort = value.trim();
+  return sort.startsWith("most_used_") || SERVER_SORT_VALUE.test(sort);
+}
+
 export function multiSort({ availableColumns, name }) {
   return {
     sortColumns: [],
@@ -5,9 +16,12 @@ export function multiSort({ availableColumns, name }) {
     name,
 
     init() {
-      // Initialize from URL params
-      const params = new URLSearchParams(window.location.search);
-      const sortByValues = params.getAll(this.name);
+      // Initialize from URL params the way the server decodes them:
+      // gorilla/schema matches keys case-insensitively.
+      const key = this.name.toLowerCase();
+      const sortByValues = [...new URLSearchParams(window.location.search)]
+        .filter(([param, value]) => param.toLowerCase() === key && serverAppliesSort(value))
+        .map(([, value]) => value);
 
       if (sortByValues.length > 0) {
         this.sortColumns = sortByValues.map((val) => this.parseSort(val));
@@ -20,7 +34,10 @@ export function multiSort({ availableColumns, name }) {
     parseSort(sortStr) {
       const parts = sortStr.trim().split(/\s+/);
       const column = parts[0] || "";
-      const direction = parts[1] || "desc";
+      // A bare column sorts ascending, as in SQL, except the tag list's usage
+      // counts, which TagQuery (models/database_scopes/tag_scope.go) sorts
+      // descending.
+      const direction = parts[1] || (column.startsWith("most_used_") ? "desc" : "asc");
 
       // Check if this is a meta sort (meta->>'key_name' or meta->'key_name';
       // the server treats both arrows the same)
