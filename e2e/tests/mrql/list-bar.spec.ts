@@ -363,6 +363,27 @@ test.describe('MRQL list-page filter bar', () => {
     await expect(page.locator('.mrql-bar [role="status"]')).toContainText('cannot represent');
   });
 
+  // #245: MRQL's AND binds tighter than OR, so the bar must keep a top-level
+  // OR from the URL grouped when it adds the sidebar's filters, or submitting
+  // the bar unchanged would apply a broader query than the page showed.
+  test('a top-level OR URL filter stays grouped with sidebar filters', async ({ page }) => {
+    await withoutSuggestions(page);
+    const expr = `tags = "barvac-${runId}" OR tags = "barwork-${runId}"`;
+    await page.goto(`/resources?mrql=${encodeURIComponent(expr)}&Name=${encodeURIComponent(workName)}`);
+    const bar = page.locator('.mrql-bar input[role="combobox"]');
+
+    // The server applies (vac OR work) AND name ~ work: only the work resource.
+    await expect(page.locator(`a[title="${workName}"]`)).toBeVisible();
+    await expect(page.locator(`a[title="${vacName}"]`)).toHaveCount(0);
+    await expect(bar).toHaveValue(`(${expr}) AND name ~ "*${workName}*"`);
+
+    // Submitting the bar unchanged applies the same query, now from MRQL alone.
+    await bar.press('Enter');
+    await page.waitForURL((url) => !url.searchParams.has('Name') && url.searchParams.has('mrql'));
+    await expect(page.locator(`a[title="${workName}"]`)).toBeVisible();
+    await expect(page.locator(`a[title="${vacName}"]`)).toHaveCount(0);
+  });
+
   test('display-option and sidebar links preserve the mrql parameter', async ({ page }) => {
     const expr = `tags = "barvac-${runId}"`;
     await page.goto('/resources?mrql=' + encodeURIComponent(expr));

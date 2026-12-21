@@ -424,8 +424,33 @@ export function toggleQuickTagInMRQL(entity, query, name) {
         : combineMRQL(query, `tags = ${quoteMRQL(name)}`);
 }
 
+// MRQL's AND binds tighter than OR, so a filter with a top-level OR is a
+// single AND operand. Return it whole and parenthesized, so callers that
+// rejoin or extend the clauses with AND cannot regroup it.
 function splitAnd(query) {
+    if (hasTopLevelOr(query)) return [`(${query.trim()})`];
     return splitLogical(query, 'AND');
+}
+
+// The lexer reads OR as a whole word, so it needs no whitespace around it:
+// `a OR(b)` and `"x"OR y` are disjunctions too.
+function hasTopLevelOr(query) {
+    let depth = 0, quoted = false, escaped = false, found = false;
+    for (let i = 0; i < query.length; i++) {
+        const ch = query[i];
+        if (quoted) {
+            if (escaped) escaped = false;
+            else if (ch === '\\') escaped = true;
+            else if (ch === '"') quoted = false;
+            continue;
+        }
+        if (ch === '"') quoted = true;
+        else if (ch === '(') depth++;
+        else if (ch === ')') depth--;
+        else if (depth === 0 && /^or(?![\w.])/i.test(query.slice(i, i + 3)) &&
+            !/[\w.$]/.test(query[i - 1] || '')) found = true;
+    }
+    return found && depth === 0 && !quoted;
 }
 
 function splitLogical(query, operator) {
@@ -570,7 +595,8 @@ export function expandGroupMRQLFromParams(query, formData) {
     const expandName = formData.get('SearchParentsForName') || formData.get('SearchChildrenForName');
     const expandTags = formData.get('SearchParentsForTags') || formData.get('SearchChildrenForTags');
     if (!expandName && !expandTags) return query;
-    const clauses = splitAnd(query);
+    const { filter, order } = splitOrderBy(query);
+    const clauses = filter ? splitAnd(filter) : [];
     if (!clauses) return query;
     return clauses.map((clause) => {
         if (clause.trim().startsWith('(')) return clause;
@@ -586,12 +612,13 @@ export function expandGroupMRQLFromParams(query, formData) {
             if (formData.get('SearchChildrenForTags')) expanded.push(`children.tags ${op} ${literal}`);
         }
         return expanded.length > 1 ? `(${expanded.join(' OR ')})` : clause;
-    }).join(' AND ');
+    }).join(' AND ') + (order ? `${filter ? ' ' : ''}ORDER BY ${order}` : '');
 }
 
 export function expandResourceMRQLFromParams(query, formData) {
     if (!query || !formData.get('IncludeSubgroups')) return query;
-    const clauses = splitAnd(query);
+    const { filter, order } = splitOrderBy(query);
+    const clauses = filter ? splitAnd(filter) : [];
     if (!clauses) return query;
     return clauses.map((clause) => {
         if (clause.trim().startsWith('(')) return clause;
@@ -600,7 +627,7 @@ export function expandResourceMRQLFromParams(query, formData) {
         const literal = match[1].trim();
         const ancestorField = /^\d+$/.test(literal) ? 'ancestors.id' : 'ancestors.name';
         return `(owner = ${literal} OR ${ancestorField} = ${literal})`;
-    }).join(' AND ');
+    }).join(' AND ') + (order ? `${filter ? ' ' : ''}ORDER BY ${order}` : '');
 }
 
 // Translate only expressions whose semantics are exactly available in the
