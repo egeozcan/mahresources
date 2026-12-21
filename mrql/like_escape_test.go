@@ -64,7 +64,9 @@ func runLikePatternEscapeCases(t *testing.T, db *gorm.DB) {
 			t.Fatalf("seed tag %q: %v", tag.Name, err)
 		}
 	}
-	db.Exec("INSERT INTO resource_tags (resource_id, tag_id) VALUES (101, 101), (102, 102)")
+	if err := db.Exec("INSERT INTO resource_tags (resource_id, tag_id) VALUES (101, 101), (102, 102)").Error; err != nil {
+		t.Fatalf("seed resource_tags: %v", err)
+	}
 
 	cases := []struct {
 		name  string
