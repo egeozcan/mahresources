@@ -282,6 +282,101 @@ func TestResourceViewSearchSortByValidationAndOrdering(t *testing.T) {
 	assert.Equal(t, "/files/2026/first.jpg", rrAsc.Header().Get("Location"))
 }
 
+func TestResourceViewSortColumnRejectsSQLReservedWordsAndLiterals(t *testing.T) {
+	tc := SetupTestEnv(t)
+
+	rLow := &models.Resource{
+		Name:        "/sort/a-low.jpg",
+		Location:    "2026/sort-low.jpg",
+		ContentType: "image/jpeg",
+		FileSize:    10,
+		Meta:        []byte(`{"rating": 1}`),
+	}
+	rHigh := &models.Resource{
+		Name:        "/sort/b-high.jpg",
+		Location:    "2026/sort-high.jpg",
+		ContentType: "image/jpeg",
+		FileSize:    20,
+		Meta:        []byte(`{"rating": 5}`),
+	}
+	require.NoError(t, tc.DB.Create(rLow).Error)
+	require.NoError(t, tc.DB.Create(rHigh).Error)
+
+	badSorts := []struct {
+		name  string
+		query string
+	}{
+		{"reserved word order", "NamePrefix=" + url.QueryEscape("/sort/") + "&SortBy=order"},
+		{"reserved word select", "NamePrefix=" + url.QueryEscape("/sort/") + "&SortBy=select"},
+		{"reserved word group", "NamePrefix=" + url.QueryEscape("/sort/") + "&SortBy=group"},
+		{"literal null", "NamePrefix=" + url.QueryEscape("/sort/") + "&SortBy=null"},
+		{"literal true", "NamePrefix=" + url.QueryEscape("/sort/") + "&SortBy=true"},
+		{"literal false", "NamePrefix=" + url.QueryEscape("/sort/") + "&SortBy=false"},
+		{"unknown column", "NamePrefix=" + url.QueryEscape("/sort/") + "&SortBy=no_such_col"},
+		{"mixed valid and literal null", "NamePrefix=" + url.QueryEscape("/sort/") + "&SortBy=" + url.QueryEscape("created_at desc") + "&SortBy=null"},
+	}
+
+	for _, tcCase := range badSorts {
+		t.Run(tcCase.name, func(t *testing.T) {
+			rr := tc.MakeRequest(http.MethodGet, "/v1/resource/view?"+tcCase.query, nil)
+			assert.Equal(t, http.StatusBadRequest, rr.Code, "expected 400 for %s, got %d (%s)", tcCase.name, rr.Code, rr.Body.String())
+		})
+	}
+
+	// Valid column sort succeeds with 302.
+	rrName := tc.MakeRequest(http.MethodGet, "/v1/resource/view?NamePrefix="+url.QueryEscape("/sort/")+"&SortBy="+url.QueryEscape("name asc"), nil)
+	require.Equal(t, http.StatusFound, rrName.Code, rrName.Body.String())
+	assert.Equal(t, "/files/2026/sort-low.jpg", rrName.Header().Get("Location"))
+
+	// Valid metadata JSON sort succeeds with 302 and selects highest rating.
+	rrMeta := tc.MakeRequest(http.MethodGet, "/v1/resource/view?NamePrefix="+url.QueryEscape("/sort/")+"&SortBy="+url.QueryEscape("meta->>'rating' desc"), nil)
+	require.Equal(t, http.StatusFound, rrMeta.Code, rrMeta.Body.String())
+	assert.Equal(t, "/files/2026/sort-high.jpg", rrMeta.Header().Get("Location"))
+}
+
+func TestResourceViewCaseVariantAndZeroIDValidation(t *testing.T) {
+	tc := SetupTestEnv(t)
+
+	rTarget := &models.Resource{
+		Name:        "/target/real.jpg",
+		Location:    "2026/real.jpg",
+		ContentType: "image/jpeg",
+		FileSize:    10,
+	}
+	rOther := &models.Resource{
+		Name:        "/other/other.jpg",
+		Location:    "2026/other.jpg",
+		ContentType: "image/jpeg",
+		FileSize:    10,
+	}
+	require.NoError(t, tc.DB.Create(rTarget).Error)
+	require.NoError(t, tc.DB.Create(rOther).Error)
+
+	badIDCases := []struct {
+		name  string
+		query string
+	}{
+		{"uppercase ID non-numeric", "ID=abc&NamePrefix=" + url.QueryEscape("/")},
+		{"mixed-case Id non-numeric", "Id=abc&NamePrefix=" + url.QueryEscape("/")},
+		{"lowercase id non-numeric", "id=abc&NamePrefix=" + url.QueryEscape("/")},
+		{"uppercase ID zero", "ID=0&NamePrefix=" + url.QueryEscape("/")},
+		{"lowercase id zero", "id=0&NamePrefix=" + url.QueryEscape("/")},
+		{"conflicting ID and id", fmt.Sprintf("ID=%d&id=%d&NamePrefix=%s", rTarget.ID, rOther.ID, url.QueryEscape("/"))},
+	}
+
+	for _, tcCase := range badIDCases {
+		t.Run(tcCase.name, func(t *testing.T) {
+			rr := tc.MakeRequest(http.MethodGet, "/v1/resource/view?"+tcCase.query, nil)
+			assert.Equal(t, http.StatusBadRequest, rr.Code, "expected 400 for %s, got %d (%s)", tcCase.name, rr.Code, rr.Body.String())
+		})
+	}
+
+	// Valid uppercase ID resolves directly to that resource, ignoring NamePrefix=/other/.
+	rrValid := tc.MakeRequest(http.MethodGet, fmt.Sprintf("/v1/resource/view?ID=%d&NamePrefix=%s", rTarget.ID, url.QueryEscape("/other/")), nil)
+	require.Equal(t, http.StatusFound, rrValid.Code, rrValid.Body.String())
+	assert.Equal(t, "/files/2026/real.jpg", rrValid.Header().Get("Location"))
+}
+
 type stubViewResourceReader struct {
 	lastOffset     int
 	lastMaxResults int

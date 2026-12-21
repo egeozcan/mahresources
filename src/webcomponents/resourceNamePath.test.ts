@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  blankPathDisplayLabel,
   expandPathSegments,
   formatLeafAriaLabel,
   formatOpenAriaLabel,
@@ -130,6 +131,77 @@ describe('renderResourceNamePath, aria labels, and collapse expansion', () => {
 
     expect(host.querySelector('button.resource-name-path-expand')).toBeNull();
     expect(host.textContent).toBe(huge);
+  });
+
+  it('uses singular aria-label when chunked expansion leaves exactly 1 hidden segment', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    // 69 clickable segments: 2 head + 65 hidden + 2 tail -> first click expands 64, leaving 1.
+    const path69 = 'a/'.repeat(69) + 'file.jpg';
+    renderResourceNamePath(host, path69);
+
+    const firstBtn = host.querySelector<HTMLButtonElement>('button.resource-name-path-expand')!;
+    expect(firstBtn.textContent).toBe('Show 65 more');
+    firstBtn.click();
+
+    const lastBtn = host.querySelector<HTMLButtonElement>('button.resource-name-path-expand')!;
+    expect(lastBtn).not.toBeNull();
+    expect(lastBtn.textContent).toBe('Show 1 more');
+    expect(lastBtn.getAttribute('aria-label')).toBe('Show 1 more hidden path segment');
+    lastBtn.click();
+
+    expect(host.querySelector('button.resource-name-path-expand')).toBeNull();
+    expect(host.textContent).toBe(path69);
+  });
+
+  it('classifies blank and invisible Unicode segments identically to Go', () => {
+    const cases: Array<[string, string]> = [
+      ['', ''],
+      [' ', '(space)'],
+      ['   ', '(space)'],
+      ['\u00A0', '(whitespace)'],
+      ['\u2003', '(whitespace)'],
+      ['\t', '(whitespace)'],
+      ['\n', '(whitespace)'],
+      ['\r', '(whitespace)'],
+      ['\u0085', '(whitespace)'],
+      [' \t ', '(whitespace)'],
+      ['\uFEFF', '(invisible)'],
+      ['\u200B', '(invisible)'],
+      ['\u200C', '(invisible)'],
+      ['\u200D', '(invisible)'],
+      ['\u200E', '(invisible)'],
+      ['\u200F', '(invisible)'],
+      ['\u2060', '(invisible)'],
+      ['\u00AD', '(invisible)'],
+      [' \uFEFF ', '(invisible)'],
+      ['\x01', '(invisible)'],
+      ['a\uFEFF', ''],
+      ['file.jpg', ''],
+    ];
+    for (const [input, want] of cases) {
+      expect(blankPathDisplayLabel(input), JSON.stringify(input)).toBe(want);
+    }
+
+    const el = document.createElement('span');
+    renderResourceNamePath(el, '/foo/\uFEFF/test/file');
+    const bomLinks = [...el.querySelectorAll('a')];
+    expect(bomLinks.map(a => [a.textContent, a.className, a.getAttribute('href'), a.getAttribute('aria-label')])).toEqual([
+      ['foo', 'resource-name-path-link', '/resources?NamePrefix=%2Ffoo%2F', 'foo — resources starting with /foo/'],
+      ['(invisible)', 'resource-name-path-link resource-name-path-blank-seg', '/resources?NamePrefix=%2Ffoo%2F%EF%BB%BF%2F', '(invisible) — resources starting with /foo/\uFEFF/'],
+      ['test', 'resource-name-path-link', '/resources?NamePrefix=%2Ffoo%2F%EF%BB%BF%2Ftest%2F', 'test — resources starting with /foo/\uFEFF/test/'],
+    ]);
+    expect(el.querySelector('.resource-name-path-leaf')!.textContent).toBe('file');
+
+    renderResourceNamePath(el, '/foo/\u200B/bar/\uFEFF');
+    const zwLink = el.querySelectorAll('a')[1]!;
+    expect(zwLink.textContent).toBe('(invisible)');
+    expect(zwLink.classList.contains('resource-name-path-blank-seg')).toBe(true);
+    expect(zwLink.getAttribute('href')).toBe('/resources?NamePrefix=%2Ffoo%2F%E2%80%8B%2F');
+    expect(zwLink.getAttribute('aria-label')).toBe('(invisible) — resources starting with /foo/\u200B/');
+    const zwLeaf = el.querySelector('.resource-name-path-leaf')!;
+    expect(zwLeaf.textContent).toBe('(invisible)');
+    expect(zwLeaf.classList.contains('resource-name-path-blank-seg')).toBe(true);
   });
 
   it('renders visible labels for whitespace-only segments and preserves URL queries/fragments in the leaf', () => {

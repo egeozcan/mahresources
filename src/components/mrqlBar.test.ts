@@ -1071,4 +1071,95 @@ describe('MRQL editor handoff and NamePrefix handling', () => {
         bar.setFormDisabled(false);
         expect(new FormData(form).get('NamePrefix')).toBe('/a\nb/');
     });
+
+    test('submit removes uppercase MRQL parameter when editing and submitting a query', () => {
+        const assign = vi.fn();
+        window.location.pathname = '/resources';
+        window.location.search = '?MRQL=name+%7E+%22foo%22&NamePrefix=%2Ffoo%2F';
+        window.location.assign = assign;
+
+        const bar = mrqlBar({ entity: 'resource', value: 'name ~ "foo"', namePrefix: '/foo/' });
+        bar.query = 'name ~ "bar"';
+        bar.submit();
+
+        expect(assign).toHaveBeenCalledOnce();
+        const urlStr = assign.mock.calls[0][0];
+        const target = new URL(urlStr, 'http://localhost');
+        expect(target.searchParams.has('MRQL')).toBe(false);
+        expect(target.searchParams.getAll('mrql')).toEqual(['name ~ "bar"']);
+        expect(target.searchParams.get('NamePrefix')).toBe('/foo/');
+        expect(urlStr).toBe('/resources?NamePrefix=%2Ffoo%2F&mrql=name+%7E+%22bar%22');
+    });
+
+    test('submit removes uppercase MRQL parameter completely when clearing query while preserving NamePrefix', () => {
+        const assign = vi.fn();
+        window.location.pathname = '/resources';
+        window.location.search = '?MRQL=name+%7E+%22foo%22&NamePrefix=%2Ffoo%2F';
+        window.location.assign = assign;
+
+        const bar = mrqlBar({ entity: 'resource', value: 'name ~ "foo"', namePrefix: '/foo/' });
+        bar.query = '';
+        bar.submit();
+
+        expect(assign).toHaveBeenCalledOnce();
+        const urlStr = assign.mock.calls[0][0];
+        const target = new URL(urlStr, 'http://localhost');
+        expect(target.searchParams.has('MRQL')).toBe(false);
+        expect(target.searchParams.has('mrql')).toBe(false);
+        expect(target.searchParams.get('NamePrefix')).toBe('/foo/');
+        expect(urlStr).toBe('/resources?NamePrefix=%2Ffoo%2F');
+    });
+
+    test('submit removes case-variant synchronized fields, PAGE, Untagged, and MetaQuery parameters', () => {
+        const assign = vi.fn();
+        window.location.pathname = '/resources';
+        window.location.search = '?name=old&NamePrefix=%2Ffoo%2F&PAGE=2&untagged=1&metaquery.0=k%3AEQ%3A%22v%22&METAQUERY=x%3AEQ%3A1&MrQl=stale';
+        window.location.assign = assign;
+
+        const bar = mrqlBar({ entity: 'resource', value: 'width >= 800', namePrefix: '/foo/' });
+        bar.submit();
+
+        expect(assign).toHaveBeenCalledOnce();
+        const target = new URL(assign.mock.calls[0][0], 'http://localhost');
+        expect([...target.searchParams.keys()]).toEqual(['NamePrefix', 'mrql']);
+        expect(target.searchParams.get('NamePrefix')).toBe('/foo/');
+        expect(target.searchParams.get('mrql')).toBe('width >= 800');
+    });
+
+    test('sidebar GET form submit deduplicates case-variant NamePrefix and MRQL keys when preserving raw NamePrefix', () => {
+        const assign = vi.fn();
+        window.location.pathname = '/resources';
+        window.location.search = '?NamePrefix=%2Fa%0Ab%2F&MRQL=old';
+        window.location.assign = assign;
+
+        const bar = mrqlBar({ entity: 'resource', value: 'width >= 800' });
+        const { form, listeners } = mountResourceFilterForm(bar, '/ab/', {
+            rawNamePrefixJson: JSON.stringify('/a\nb/'),
+            callInit: true,
+        });
+        // Add duplicate case-variant controls to the form elements list.
+        (form.elements as unknown as Array<{ name: string; value: string; disabled: boolean }>).push(
+            { name: 'MRQL', value: 'stale-upper', disabled: false },
+            { name: 'mrql', value: 'width >= 800', disabled: false },
+            { name: 'nameprefix', value: '/stale/', disabled: false },
+        );
+        (form as unknown as { getAttribute: (name: string) => string | null }).getAttribute = (name: string) => {
+            if (name === 'method') return 'get';
+            if (name === 'action') return '/resources';
+            return null;
+        };
+
+        const preventDefault = vi.fn();
+        for (const handler of listeners.get('submit') || []) {
+            handler({ type: 'submit', target: form, defaultPrevented: false, preventDefault });
+        }
+
+        expect(preventDefault).toHaveBeenCalledOnce();
+        expect(assign).toHaveBeenCalledOnce();
+        const target = new URL(assign.mock.calls[0][0], 'http://localhost');
+        expect(target.searchParams.has('MRQL')).toBe(false);
+        expect(target.searchParams.has('nameprefix')).toBe(false);
+        expect(target.searchParams.getAll('NamePrefix')).toEqual(['/a\nb/']);
+        expect(target.searchParams.getAll('mrql')).toEqual(['width >= 800']);
+    });
 });

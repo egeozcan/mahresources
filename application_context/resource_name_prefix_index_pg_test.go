@@ -274,19 +274,23 @@ func TestNamePrefixIndex_WrongQuotedColumn_Postgres(t *testing.T) {
 	}
 }
 
-// R1-14: When the name column already has COLLATE "C", Postgres omits
-// `COLLATE "C"` from pg_get_indexdef and prints `USING btree (name)`.
-// EnsureResourceListIndexes must recognize it via pg_index.indcollation
-// without dropping and rebuilding it on every pass.
+// R1-14: When the name column already has COLLATE "C" and no equivalent index
+// exists yet, Postgres omits `COLLATE "C"` from pg_get_indexdef and prints
+// `USING btree (name)`. EnsureResourceListIndexes must recognize
+// idx_resources_name_prefix via pg_index.indcollation without dropping and
+// rebuilding it on every pass.
 func TestNamePrefixIndex_ColumnDefaultCollateC_Idempotent_Postgres(t *testing.T) {
 	ctx := newMassEditPGContext(t)
 	db := ctx.db
 
-	if err := db.Exec(`DROP INDEX IF EXISTS idx_resources_lower_name`).Error; err != nil {
-		t.Fatalf("drop lower_name index: %v", err)
-	}
-	if err := db.Exec(`ALTER TABLE resources ALTER COLUMN name TYPE text COLLATE "C"`).Error; err != nil {
-		t.Fatalf("alter name column to COLLATE C: %v", err)
+	for _, stmt := range []string{
+		`DROP INDEX IF EXISTS idx_resources_lower_name`,
+		`DROP INDEX IF EXISTS idx_resources_name`,
+		`ALTER TABLE resources ALTER COLUMN name TYPE text COLLATE "C"`,
+	} {
+		if err := db.Exec(stmt).Error; err != nil {
+			t.Fatalf("setup %q: %v", stmt, err)
+		}
 	}
 	if err := models.EnsureResourceListIndexes(db); err != nil {
 		t.Fatalf("first EnsureResourceListIndexes: %v", err)
@@ -306,6 +310,82 @@ func TestNamePrefixIndex_ColumnDefaultCollateC_Idempotent_Postgres(t *testing.T)
 	_, _, _, filenode2 := inspectPostgresIndexInfo(t, db, "idx_resources_name_prefix")
 	if filenode1 != filenode2 {
 		t.Fatalf("second pass needlessly rebuilt index on COLLATE \"C\" column (%d -> %d)", filenode1, filenode2)
+	}
+}
+
+// R4-11: When resources.name already has COLLATE "C" and an equivalent valid
+// non-partial B-tree index (idx_resources_name) already exists,
+// EnsureResourceListIndexes must NOT create a redundant
+// idx_resources_name_prefix, and prefix queries must seek idx_resources_name.
+func TestNamePrefixIndex_SkipsRedundantWhenExistingNameIndexIsCollateC_Postgres(t *testing.T) {
+	ctx := newMassEditPGContext(t)
+	db := ctx.db
+
+	for _, stmt := range []string{
+		`DROP INDEX IF EXISTS idx_resources_lower_name`,
+		`DROP INDEX IF EXISTS idx_resources_name_prefix`,
+		`ALTER TABLE resources ALTER COLUMN name TYPE text COLLATE "C"`,
+	} {
+		if err := db.Exec(stmt).Error; err != nil {
+			t.Fatalf("setup %q: %v", stmt, err)
+		}
+	}
+
+	// Verify idx_resources_name exists with COLLATE "C".
+	nameDef, nameColl, nameCols, _ := inspectPostgresIndexInfo(t, db, "idx_resources_name")
+	if nameColl != "C" || nameCols != "name" {
+		t.Fatalf("expected idx_resources_name on COLLATE C column, got def=%q coll=%q keyCols=%q", nameDef, nameColl, nameCols)
+	}
+
+	if err := models.EnsureResourceListIndexes(db); err != nil {
+		t.Fatalf("EnsureResourceListIndexes: %v", err)
+	}
+
+	// idx_resources_name_prefix MUST NOT be redundantly created.
+	var prefixCount int64
+	if err := db.Raw(`SELECT count(*) FROM pg_class WHERE relkind = 'i' AND relname = 'idx_resources_name_prefix'`).Scan(&prefixCount).Error; err != nil {
+		t.Fatalf("check idx_resources_name_prefix existence: %v", err)
+	}
+	if prefixCount != 0 {
+		t.Fatalf("EnsureResourceListIndexes redundantly created idx_resources_name_prefix when idx_resources_name already covers (name COLLATE \"C\")")
+	}
+
+	// Seed rows + ANALYZE and verify exact production prefix query uses idx_resources_name.
+	for _, stmt := range []string{
+		`INSERT INTO resources (name, resource_category_id, created_at, updated_at, hash)
+		 SELECT '/noise-' || (g % 400) || '/item-' || g || '.jpg', 1, now() - (g || ' seconds')::interval, now(), 'r411-' || g
+		 FROM generate_series(1, 10000) g`,
+		`INSERT INTO resources (name, resource_category_id, created_at, updated_at, hash)
+		 VALUES ('/target/dir/a.jpg', 1, now() - interval '5 years', now(), 'r411-a'),
+		        ('/TARGET/dir/b.jpg', 1, now() - interval '5 years', now(), 'r411-b')`,
+		`ANALYZE resources`,
+	} {
+		if err := db.Exec(stmt).Error; err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+
+	got, err := ctx.GetResources(0, 50, &query_models.ResourceSearchQuery{NamePrefix: "/target/dir/"})
+	if err != nil {
+		t.Fatalf("GetResources: %v", err)
+	}
+	if len(got) != 1 || got[0].Name != "/target/dir/a.jpg" {
+		t.Fatalf("GetResources returned %+v, want [/target/dir/a.jpg]", got)
+	}
+
+	err = db.Connection(func(conn *gorm.DB) error {
+		conn = conn.Session(&gorm.Session{})
+		pinned := *ctx
+		pinned.db = conn
+		plan := explainProductionListQuery(t, conn, &pinned, "np_r411_reuse", 0, 50, &query_models.ResourceSearchQuery{NamePrefix: "/target/dir/"})
+		t.Logf("[R4-11] EXPLAIN ANALYZE reusing idx_resources_name:\n%s", plan)
+		if !strings.Contains(plan, "idx_resources_name") {
+			t.Fatalf("prefix query did not use existing idx_resources_name:\n%s", plan)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("connection block: %v", err)
 	}
 }
 
@@ -1013,9 +1093,9 @@ func TestNamePrefixLargeBindBudget_Postgres(t *testing.T) {
 		t.Fatalf("seed 999 child groups: %v", err)
 	}
 
-	target := &models.Resource{Name: "/a/target.jpg", OwnerId: &rootGroup.ID, ResourceCategoryId: 1}
-	otherPrefix := &models.Resource{Name: "/b/other.jpg", OwnerId: &rootGroup.ID, ResourceCategoryId: 1}
-	hiddenMatch := &models.Resource{Name: "/a/hidden.jpg", OwnerId: &hiddenGroup.ID, ResourceCategoryId: 1}
+	target := &models.Resource{Name: "/a/target.jpg", ContentType: "image/jpeg", OwnerId: &rootGroup.ID, ResourceCategoryId: 1}
+	otherPrefix := &models.Resource{Name: "/b/other.jpg", ContentType: "image/png", OwnerId: &rootGroup.ID, ResourceCategoryId: 1}
+	hiddenMatch := &models.Resource{Name: "/a/hidden.jpg", ContentType: "image/jpeg", OwnerId: &hiddenGroup.ID, ResourceCategoryId: 1}
 	for _, r := range []*models.Resource{target, otherPrefix, hiddenMatch} {
 		if err := db.Create(r).Error; err != nil {
 			t.Fatalf("create resource %q: %v", r.Name, err)
@@ -1035,8 +1115,13 @@ func TestNamePrefixLargeBindBudget_Postgres(t *testing.T) {
 		return stmt.SQL.String(), len(stmt.Vars)
 	}
 
-	// 1. Moderate Ids (100) still uses the dual-branch CTE and binds the exact
-	// expected count (proving the DryRun budget check did not mutate fallbackSub).
+	scoped := ctx.WithPrincipal(&auth.Principal{
+		UserID:       99,
+		Role:         models.RoleUser,
+		ScopeGroupID: &rootGroup.ID,
+	})
+
+	// 1. Moderate Ids (100 <= 500) stay inline and use the dual-branch CTE.
 	smallIDs := make([]uint, 100)
 	smallIDs[0] = target.ID
 	for i := 1; i < len(smallIDs); i++ {
@@ -1049,79 +1134,111 @@ func TestNamePrefixLargeBindBudget_Postgres(t *testing.T) {
 	if !strings.Contains(smallSQL, "recent_hits") {
 		t.Fatalf("expected 100-Ids query to keep dual-branch recent_hits CTE")
 	}
-	// Dual branch: 1 (recentWindow) + (100+2) + 1 (recentHits LIMIT) + 3 (fast page) + (100+2) + 3 (slow page) = 212.
 	if wantSmallVars := 2*(100+2) + 8; smallVars != wantSmallVars {
 		t.Fatalf("100-Ids dual-branch param count = %d, want %d", smallVars, wantSmallVars)
 	}
 
-	// 2. Unscoped 33,000 Ids + NamePrefix=/a/ (2x would be 66,011 > 65,535):
-	// drops to single fenced fallback (33,004 <= 65,535) and succeeds live.
-	const largeCount = 33000
-	largeIDs := make([]uint, largeCount)
-	largeIDs[0] = target.ID
-	largeIDs[1] = otherPrefix.ID
-	largeIDs[2] = hiddenMatch.ID
-	for i := 3; i < largeCount; i++ {
-		largeIDs[i] = uint(1_000_000 + i)
-	}
-	qLarge := &query_models.ResourceSearchQuery{
-		NamePrefix: "/a/",
-		Ids:        largeIDs,
-	}
-	largeSQL, largeVars := dryRunInspect(ctx, qLarge)
-	if strings.Contains(largeSQL, "recent_hits") {
-		t.Fatalf("expected 33,000-Ids query to skip dual-branch recent_hits")
-	}
-	if largeVars > 65535 {
-		t.Fatalf("33,000-Ids param count = %d, exceeds PostgreSQL 65,535 limit", largeVars)
-	}
-	// Single branch: 33000 (Ids) + 2 (NamePrefix) + 2 (LIMIT, OFFSET) = 33004.
-	if wantLargeVars := largeCount + 4; largeVars != wantLargeVars {
-		t.Fatalf("33,000-Ids single-branch param count = %d, want %d", largeVars, wantLargeVars)
-	}
-	gotLarge, err := ctx.GetResources(0, 50, qLarge)
-	if err != nil {
-		t.Fatalf("live Postgres GetResources with 33,000 Ids + NamePrefix: %v", err)
-	}
-	gotLargeIDs := make([]uint, len(gotLarge))
-	for i, r := range gotLarge {
-		gotLargeIDs[i] = r.ID
-	}
-	slices.Sort(gotLargeIDs)
-	wantLargeIDs := []uint{target.ID, hiddenMatch.ID}
-	slices.Sort(wantLargeIDs)
-	if !slices.Equal(gotLargeIDs, wantLargeIDs) {
-		t.Fatalf("live 33,000-Ids GetResources = %v, want %v", gotLargeIDs, wantLargeIDs)
+	// 2. R4-9: Arbitrary-sized Ids (33,000 AND 65,536 — past Postgres's 65,535
+	// parameter ceiling!) bind via 1 JSONB parameter (jsonb_array_elements_text)
+	// and succeed cleanly on live PostgreSQL 16 (both unscoped and scoped!).
+	for _, n := range []int{33000, 65536} {
+		largeIDs := make([]uint, n)
+		largeIDs[0] = target.ID
+		largeIDs[1] = otherPrefix.ID
+		largeIDs[2] = hiddenMatch.ID
+		for i := 3; i < n; i++ {
+			largeIDs[i] = uint(1_000_000 + i)
+		}
+		qLarge := &query_models.ResourceSearchQuery{
+			NamePrefix: "/a/",
+			Ids:        largeIDs,
+		}
+		_, largeVars := dryRunInspect(ctx, qLarge)
+		if largeVars > 32 {
+			t.Fatalf("%d-Ids param count = %d, want <= 32 via jsonb_array_elements_text", n, largeVars)
+		}
+		gotLarge, err := ctx.GetResources(0, 50, qLarge)
+		if err != nil {
+			t.Fatalf("live Postgres GetResources with %d Ids + NamePrefix: %v", n, err)
+		}
+		gotLargeIDs := make([]uint, len(gotLarge))
+		for i, r := range gotLarge {
+			gotLargeIDs[i] = r.ID
+		}
+		slices.Sort(gotLargeIDs)
+		wantLargeIDs := []uint{target.ID, hiddenMatch.ID}
+		slices.Sort(wantLargeIDs)
+		if !slices.Equal(gotLargeIDs, wantLargeIDs) {
+			t.Fatalf("live %d-Ids GetResources = %v, want %v", n, gotLargeIDs, wantLargeIDs)
+		}
+
+		// Scoped principal (1,000 subtree groups) + n IDs also succeeds live!
+		gotScopedLarge, err := scoped.GetResources(0, 50, qLarge)
+		if err != nil {
+			t.Fatalf("live scoped Postgres GetResources with %d Ids: %v", n, err)
+		}
+		if len(gotScopedLarge) != 1 || gotScopedLarge[0].ID != target.ID {
+			t.Fatalf("live scoped %d-Ids GetResources returned %+v, want only [%d]", n, gotScopedLarge, target.ID)
+		}
+		cntScopedLarge, err := scoped.GetResourceCount(qLarge)
+		if err != nil {
+			t.Fatalf("live scoped Postgres GetResourceCount with %d Ids: %v", n, err)
+		}
+		if cntScopedLarge != 1 {
+			t.Fatalf("live scoped %d-Ids count = %d, want 1", n, cntScopedLarge)
+		}
 	}
 
-	// 3. Scoped principal (1,000 inline subtree group IDs) + 32,000 Ids + NamePrefix=/a/:
-	// 32,000 Ids alone would fit 2x, but 32,000 + 1,000 scope binds exceeds
-	// (65535-32)/2 = 32,751, so the DryRun check MUST count scope binds too.
-	scoped := ctx.WithPrincipal(&auth.Principal{
-		UserID:       99,
-		Role:         models.RoleUser,
-		ScopeGroupID: &rootGroup.ID,
-	})
-	qScoped := &query_models.ResourceSearchQuery{
-		NamePrefix: "/a/",
-		Ids:        largeIDs[:32000],
+	// 3. R3-1: Non-ID bind-heavy filter (33,000 ContentTypes unscoped, and
+	// 32,000 ContentTypes + 1,000 inline scope groups) still triggers
+	// exceedsNamePrefixDualBranchBindBudget and drops to single-branch fallback.
+	const largeCTCount = 33000
+	largeCTs := make([]string, largeCTCount)
+	largeCTs[0] = "image/jpeg"
+	for i := 1; i < largeCTCount; i++ {
+		largeCTs[i] = fmt.Sprintf("application/x-pg-synthetic-%d", i)
 	}
-	scopedSQL, scopedVars := dryRunInspect(scoped, qScoped)
-	if strings.Contains(scopedSQL, "recent_hits") {
-		t.Fatalf("expected scoped 32,000-Ids + 1,000-group query to skip dual-branch recent_hits")
+	qLargeCT := &query_models.ResourceSearchQuery{
+		NamePrefix:   "/a/",
+		ContentTypes: largeCTs,
 	}
-	if scopedVars > 65535 {
-		t.Fatalf("scoped param count = %d, exceeds PostgreSQL 65,535 limit", scopedVars)
+	largeCTSQL, largeCTVars := dryRunInspect(ctx, qLargeCT)
+	if strings.Contains(largeCTSQL, "recent_hits") {
+		t.Fatalf("expected 33,000-ContentTypes query to skip dual-branch recent_hits")
 	}
-	// Single branch: 32000 (Ids) + 2 (NamePrefix) + 1000 (inline scope) + 2 (LIMIT, OFFSET) = 33004.
-	if wantScopedVars := 32000 + 2 + 1000 + 2; scopedVars != wantScopedVars {
-		t.Fatalf("scoped single-branch param count = %d, want %d", scopedVars, wantScopedVars)
+	if largeCTVars > 65535 {
+		t.Fatalf("33,000-ContentTypes param count = %d, exceeds PostgreSQL 65,535 limit", largeCTVars)
 	}
-	gotScoped, err := scoped.GetResources(0, 50, qScoped)
+	if wantLargeCTVars := largeCTCount + 4; largeCTVars != wantLargeCTVars {
+		t.Fatalf("33,000-ContentTypes single-branch param count = %d, want %d", largeCTVars, wantLargeCTVars)
+	}
+	gotLargeCT, err := ctx.GetResources(0, 50, qLargeCT)
 	if err != nil {
-		t.Fatalf("live scoped Postgres GetResources with 32,000 Ids + 1,000 scope groups: %v", err)
+		t.Fatalf("live Postgres GetResources with 33,000 ContentTypes: %v", err)
 	}
-	if len(gotScoped) != 1 || gotScoped[0].ID != target.ID {
-		t.Fatalf("live scoped GetResources returned %+v, want only [%d]", gotScoped, target.ID)
+	if len(gotLargeCT) != 2 {
+		t.Fatalf("live 33,000-ContentTypes returned %d rows, want 2", len(gotLargeCT))
+	}
+
+	qScopedCT := &query_models.ResourceSearchQuery{
+		NamePrefix:   "/a/",
+		ContentTypes: largeCTs[:32000],
+	}
+	scopedCTSQL, scopedCTVars := dryRunInspect(scoped, qScopedCT)
+	if strings.Contains(scopedCTSQL, "recent_hits") {
+		t.Fatalf("expected scoped 32,000-ContentTypes + 1,000-group query to skip dual-branch recent_hits")
+	}
+	if scopedCTVars > 65535 {
+		t.Fatalf("scoped param count = %d, exceeds PostgreSQL 65,535 limit", scopedCTVars)
+	}
+	if wantScopedCTVars := 32000 + 2 + 1000 + 2; scopedCTVars != wantScopedCTVars {
+		t.Fatalf("scoped single-branch param count = %d, want %d", scopedCTVars, wantScopedCTVars)
+	}
+	gotScopedCT, err := scoped.GetResources(0, 50, qScopedCT)
+	if err != nil {
+		t.Fatalf("live scoped Postgres GetResources with 32,000 ContentTypes + 1,000 scope groups: %v", err)
+	}
+	if len(gotScopedCT) != 1 || gotScopedCT[0].ID != target.ID {
+		t.Fatalf("live scoped GetResources returned %+v, want only [%d]", gotScopedCT, target.ID)
 	}
 }

@@ -64,6 +64,15 @@ const SORT_FROM_MRQL = Object.fromEntries(Object.entries(SORT_TO_MRQL).map(([raw
 const NAME_PREFIX_EDITOR_DISABLED_REASON =
     'Name prefix filter cannot be represented in the MRQL editor.';
 
+function deleteParamCaseInsensitive(params, targetName) {
+    const lower = targetName.toLowerCase();
+    for (const key of Array.from(params.keys())) {
+        if (key.toLowerCase() === lower) {
+            params.delete(key);
+        }
+    }
+}
+
 function readNamePrefixFromLocation() {
     if (typeof window === 'undefined' || !window.location?.search) return '';
     const params = new URLSearchParams(window.location.search);
@@ -763,20 +772,35 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
                                 ? new FormData(this.filterForm, submitter)
                                 : new FormData(this.filterForm);
                             const params = new URLSearchParams();
-                            let replaced = false;
+                            let replacedNamePrefix = false;
+                            let seenCanonicalMrql = false;
                             for (const [key, val] of fd.entries()) {
                                 if (typeof val !== 'string') continue;
-                                if (key === 'NamePrefix') {
-                                    if (!replaced) {
-                                        params.append('NamePrefix', rawPrefix);
-                                        replaced = true;
+                                const lowerKey = key.toLowerCase();
+                                if (lowerKey === 'nameprefix') {
+                                    if (!replacedNamePrefix) {
+                                        deleteParamCaseInsensitive(params, 'NamePrefix');
+                                        params.set('NamePrefix', rawPrefix);
+                                        replacedNamePrefix = true;
+                                    }
+                                    continue;
+                                }
+                                if (lowerKey === 'mrql') {
+                                    if (key === 'mrql') {
+                                        deleteParamCaseInsensitive(params, 'mrql');
+                                        if (val !== '') params.set('mrql', val);
+                                        seenCanonicalMrql = true;
+                                    } else if (!seenCanonicalMrql && val !== '') {
+                                        deleteParamCaseInsensitive(params, 'mrql');
+                                        params.set('mrql', val);
                                     }
                                     continue;
                                 }
                                 params.append(key, val);
                             }
-                            if (!replaced) {
-                                params.append('NamePrefix', rawPrefix);
+                            if (!replacedNamePrefix) {
+                                deleteParamCaseInsensitive(params, 'NamePrefix');
+                                params.set('NamePrefix', rawPrefix);
                             }
                             const rawAction =
                                 submitter?.getAttribute?.('formaction') ||
@@ -1198,12 +1222,18 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
                         : []]),
             );
             // MRQL is now the single filter source of truth. Remove sidebar
-            // predicates so the same filter is not applied twice on navigation.
-            for (const name of this.synchronizedFormFields()) params.delete(name);
-            for (const name of [...params.keys()]) {
-                if (name === 'MetaQuery' || name.startsWith('MetaQuery.')) params.delete(name);
+            // predicates case-insensitively so the same filter (or a legacy/
+            // OpenAPI-cased variant) is not applied twice on navigation.
+            for (const name of this.synchronizedFormFields()) {
+                deleteParamCaseInsensitive(params, name);
             }
-            params.delete('Untagged');
+            for (const name of Array.from(params.keys())) {
+                const lower = name.toLowerCase();
+                if (lower === 'metaquery' || lower.startsWith('metaquery.')) {
+                    params.delete(name);
+                }
+            }
+            deleteParamCaseInsensitive(params, 'Untagged');
             // The server needs these IDs to render the matching schema-driven
             // controls on the destination page. They mirror MRQL; they are not
             // an additional source of filter state.
@@ -1220,18 +1250,15 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
                 const namePrefixControl = this.filterForm?.querySelector?.('[name="NamePrefix"]');
                 const prefixValue = this.activeNamePrefix();
                 if (namePrefixControl || prefixValue !== '') {
-                    for (const key of [...params.keys()]) {
-                        if (key.toLowerCase() === 'nameprefix') params.delete(key);
-                    }
+                    deleteParamCaseInsensitive(params, 'NamePrefix');
                     if (prefixValue !== '') params.set('NamePrefix', prefixValue);
                 }
             }
+            deleteParamCaseInsensitive(params, 'mrql');
             if (val) {
                 params.set('mrql', val);
-            } else {
-                params.delete('mrql');
             }
-            params.delete('page');
+            deleteParamCaseInsensitive(params, 'page');
             const qs = params.toString();
             window.location.assign(window.location.pathname + (qs ? '?' + qs : ''));
         },

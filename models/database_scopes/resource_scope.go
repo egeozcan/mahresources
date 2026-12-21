@@ -1,12 +1,19 @@
 package database_scopes
 
 import (
+	"encoding/json"
 	"strconv"
 
 	"gorm.io/gorm"
 	"mahresources/models/query_models"
 	"mahresources/models/types"
 )
+
+// maxInlineResourceIDs is the largest query.Ids list bound as inline SQL
+// parameters. Above this threshold, the deduplicated IDs are passed as a single
+// JSON array parameter so arbitrary-sized ID filters never trip SQLite's
+// 32,766 or PostgreSQL's 65,535 bind-variable ceilings.
+const maxInlineResourceIDs = 500
 
 // ResourceQuery builds the resource list filter. vis confines the rows its
 // subqueries read besides the listed resource itself (see Visibility): a
@@ -24,7 +31,21 @@ func ResourceQuery(query *query_models.ResourceSearchQuery, ignoreSort bool, ori
 		}
 
 		if len(query.Ids) > 0 {
-			dbQuery = dbQuery.Where("resources.id IN (?)", query.Ids)
+			if len(query.Ids) <= maxInlineResourceIDs {
+				dbQuery = dbQuery.Where("resources.id IN (?)", query.Ids)
+			} else {
+				ids := deduplicateUints(query.Ids)
+				if len(ids) <= maxInlineResourceIDs {
+					dbQuery = dbQuery.Where("resources.id IN (?)", ids)
+				} else {
+					encoded, _ := json.Marshal(ids) // []uint always encodes
+					if db.Config.Dialector.Name() == "postgres" {
+						dbQuery = dbQuery.Where("resources.id IN (SELECT (value)::bigint FROM jsonb_array_elements_text(?::jsonb) AS value)", string(encoded))
+					} else {
+						dbQuery = dbQuery.Where("resources.id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))", string(encoded))
+					}
+				}
+			}
 		}
 
 		if len(query.Tags) > 0 {

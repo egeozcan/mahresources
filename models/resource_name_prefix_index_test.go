@@ -11,9 +11,11 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-// EnsureResourceListIndexes creates idx_resources_name on SQLite when missing
-// and repairs malformed/partial/unique/wrong-collation indexes under that name,
-// so prefix searches (?NamePrefix=/foo/bar/) always seek the BINARY name B-tree.
+// EnsureResourceListIndexes creates both dedicated covering BINARY prefix
+// indexes on SQLite (idx_resources_name_prefix and
+// idx_resources_owner_name_prefix) while leaving any existing idx_resources_name
+// untouched, and repairs malformed/partial/unique/wrong-collation/DESC variants
+// of the dedicated indexes.
 func TestNamePrefixQueryReadsNameIndexSQLite(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open("file:resource_name_prefix_index?mode=memory&cache=shared"), &gorm.Config{})
 	if err != nil {
@@ -25,6 +27,7 @@ func TestNamePrefixQueryReadsNameIndexSQLite(t *testing.T) {
 	for _, statement := range []string{
 		"CREATE TABLE resources (id integer primary key, name text, owner_id integer, resource_category_id integer, created_at datetime)",
 		"CREATE INDEX idx_resources_created_at ON resources(created_at)",
+		"CREATE INDEX idx_resources_name ON resources(name)",
 	} {
 		if err := db.Exec(statement).Error; err != nil {
 			t.Fatalf("create test table: %v", err)
@@ -35,46 +38,54 @@ func TestNamePrefixQueryReadsNameIndexSQLite(t *testing.T) {
 		t.Fatalf("create resource list indexes: %v", err)
 	}
 
-	plan := explainPlan(t, db, "SELECT * FROM `resources` WHERE resources.name COLLATE BINARY >= ? AND resources.name COLLATE BINARY < ? ORDER BY created_at desc LIMIT 50", "/foo/bar/", "/foo/bar0")
-	if !strings.Contains(plan, "idx_resources_name") || strings.Contains(plan, "SCAN resources") {
-		t.Fatalf("prefix query does not seek idx_resources_name:\n%s", plan)
+	// Unscoped prefix (id, created_at) and count use COVERING INDEX idx_resources_name_prefix.
+	plan := explainPlan(t, db, "SELECT id, created_at FROM `resources` WHERE resources.name COLLATE BINARY >= ? AND resources.name COLLATE BINARY < ?", "/foo/bar/", "/foo/bar0")
+	if !strings.Contains(plan, "COVERING INDEX idx_resources_name_prefix") || strings.Contains(plan, "SCAN resources") {
+		t.Fatalf("prefix id/created_at query does not use covering idx_resources_name_prefix:\n%s", plan)
 	}
 
 	countPlan := explainPlan(t, db, "SELECT count(*) FROM `resources` WHERE resources.name COLLATE BINARY >= ? AND resources.name COLLATE BINARY < ?", "/foo/bar/", "/foo/bar0")
 	if !strings.Contains(countPlan, "COVERING INDEX idx_resources_name") {
-		t.Fatalf("prefix count does not use covering idx_resources_name:\n%s", countPlan)
+		t.Fatalf("prefix count does not use a covering BINARY name index:\n%s", countPlan)
 	}
 
-	// An existing healthy plain index on a standard TEXT column (whose default
-	// collation is BINARY) is accepted without rebuilding.
-	if err := db.Exec("DROP INDEX idx_resources_name").Error; err != nil {
-		t.Fatalf("drop: %v", err)
+	// Owner-filtered prefix (id, created_at) and count use COVERING INDEX idx_resources_owner_name_prefix.
+	ownerPlan := explainPlan(t, db, "SELECT id, created_at FROM `resources` WHERE resources.owner_id = ? AND resources.name COLLATE BINARY >= ? AND resources.name COLLATE BINARY < ?", 1, "/foo/bar/", "/foo/bar0")
+	if !strings.Contains(ownerPlan, "COVERING INDEX idx_resources_owner_name_prefix") || strings.Contains(ownerPlan, "SCAN resources") {
+		t.Fatalf("owner prefix id/created_at query does not use covering idx_resources_owner_name_prefix:\n%s", ownerPlan)
 	}
-	const plainGormDDL = "CREATE INDEX idx_resources_name ON resources(name)"
-	if err := db.Exec(plainGormDDL).Error; err != nil {
-		t.Fatalf("create plain index: %v", err)
+
+	ownerCountPlan := explainPlan(t, db, "SELECT count(*) FROM `resources` WHERE resources.owner_id = ? AND resources.name COLLATE BINARY >= ? AND resources.name COLLATE BINARY < ?", 1, "/foo/bar/", "/foo/bar0")
+	if !strings.Contains(ownerCountPlan, "COVERING INDEX idx_resources_owner_name_prefix") {
+		t.Fatalf("owner prefix count does not use covering idx_resources_owner_name_prefix:\n%s", ownerCountPlan)
+	}
+
+	// Second pass is idempotent (does not touch schema_version).
+	var vBefore, vAfter int64
+	if err := db.Raw("PRAGMA schema_version").Scan(&vBefore).Error; err != nil {
+		t.Fatalf("PRAGMA schema_version before: %v", err)
 	}
 	if err := EnsureResourceListIndexes(db); err != nil {
-		t.Fatalf("ensure pass on healthy plain index: %v", err)
+		t.Fatalf("idempotent ensure pass: %v", err)
 	}
-	var keptSQL string
-	if err := db.Raw("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_resources_name'").Scan(&keptSQL).Error; err != nil {
-		t.Fatalf("inspect kept sql: %v", err)
+	if err := db.Raw("PRAGMA schema_version").Scan(&vAfter).Error; err != nil {
+		t.Fatalf("PRAGMA schema_version after: %v", err)
 	}
-	if keptSQL != plainGormDDL {
-		t.Fatalf("healthy BINARY index was needlessly rebuilt: got %q, want %q", keptSQL, plainGormDDL)
+	if vBefore != vAfter {
+		t.Fatalf("idempotent ensure pass modified schema (%d -> %d)", vBefore, vAfter)
 	}
 
-	// Repair pass replaces a partial, unique, wrong-column, DESC, or wrong-collation
-	// (COLLATE NOCASE) index under the same name.
+	// Repair pass replaces partial, unique, wrong-column, DESC, or wrong-collation
+	// (COLLATE NOCASE) variants of idx_resources_name_prefix.
 	for _, wrong := range []string{
-		"CREATE INDEX idx_resources_name ON resources(name) WHERE owner_id = 1",
-		"CREATE UNIQUE INDEX idx_resources_name ON resources(name)",
-		"CREATE INDEX idx_resources_name ON resources(owner_id)",
-		"CREATE INDEX idx_resources_name ON resources(name COLLATE NOCASE)",
-		"CREATE INDEX idx_resources_name ON resources(name DESC)",
+		"CREATE INDEX idx_resources_name_prefix ON resources(name COLLATE BINARY, created_at, id) WHERE owner_id = 1",
+		"CREATE UNIQUE INDEX idx_resources_name_prefix ON resources(name COLLATE BINARY, created_at, id)",
+		"CREATE INDEX idx_resources_name_prefix ON resources(name COLLATE BINARY)",
+		"CREATE INDEX idx_resources_name_prefix ON resources(owner_id)",
+		"CREATE INDEX idx_resources_name_prefix ON resources(name COLLATE NOCASE, created_at, id)",
+		"CREATE INDEX idx_resources_name_prefix ON resources(name COLLATE BINARY DESC, created_at, id)",
 	} {
-		if err := db.Exec("DROP INDEX idx_resources_name").Error; err != nil {
+		if err := db.Exec("DROP INDEX idx_resources_name_prefix").Error; err != nil {
 			t.Fatalf("drop: %v", err)
 		}
 		if err := db.Exec(wrong).Error; err != nil {
@@ -84,22 +95,48 @@ func TestNamePrefixQueryReadsNameIndexSQLite(t *testing.T) {
 			t.Fatalf("repair pass after %q: %v", wrong, err)
 		}
 		var xinfo []sqliteIndexKeyInfo
-		if err := db.Raw(`SELECT COALESCE(name, '') AS name, "desc" AS "desc", coll FROM pragma_index_xinfo('idx_resources_name') WHERE key = 1 ORDER BY seqno`).Scan(&xinfo).Error; err != nil {
+		if err := db.Raw(`SELECT COALESCE(name, '') AS name, "desc" AS "desc", coll FROM pragma_index_xinfo('idx_resources_name_prefix') WHERE key = 1 ORDER BY seqno`).Scan(&xinfo).Error; err != nil {
 			t.Fatalf("inspect xinfo after %q: %v", wrong, err)
 		}
-		if len(xinfo) != 1 || xinfo[0].Name != "name" || xinfo[0].Desc != 0 || !strings.EqualFold(xinfo[0].Coll, "BINARY") {
-			t.Fatalf("after %q, idx_resources_name xinfo = %+v, want [{Name:name Desc:0 Coll:BINARY}]", wrong, xinfo)
+		if len(xinfo) != 3 || xinfo[0].Name != "name" || xinfo[0].Desc != 0 || !strings.EqualFold(xinfo[0].Coll, "BINARY") ||
+			xinfo[1].Name != "created_at" || xinfo[2].Name != "id" {
+			t.Fatalf("after %q, idx_resources_name_prefix xinfo = %+v, want [name(BINARY), created_at, id]", wrong, xinfo)
 		}
-		repairedPlan := explainPlan(t, db, "SELECT * FROM `resources` WHERE resources.name COLLATE BINARY >= ? AND resources.name COLLATE BINARY < ? ORDER BY created_at desc LIMIT 50", "/foo/bar/", "/foo/bar0")
-		if !strings.Contains(repairedPlan, "idx_resources_name") || strings.Contains(repairedPlan, "SCAN resources") {
-			t.Fatalf("after repairing %q, prefix query does not seek idx_resources_name:\n%s", wrong, repairedPlan)
+	}
+
+	// Repair pass also replaces malformed variants of idx_resources_owner_name_prefix.
+	for _, wrong := range []string{
+		"CREATE INDEX idx_resources_owner_name_prefix ON resources(owner_id, name COLLATE BINARY, created_at, id) WHERE owner_id IS NOT NULL",
+		"CREATE UNIQUE INDEX idx_resources_owner_name_prefix ON resources(owner_id, name COLLATE BINARY, created_at, id)",
+		"CREATE INDEX idx_resources_owner_name_prefix ON resources(owner_id, name COLLATE NOCASE, created_at, id)",
+		"CREATE INDEX idx_resources_owner_name_prefix ON resources(owner_id, name COLLATE BINARY DESC, created_at, id)",
+		"CREATE INDEX idx_resources_owner_name_prefix ON resources(owner_id, created_at)",
+	} {
+		if err := db.Exec("DROP INDEX idx_resources_owner_name_prefix").Error; err != nil {
+			t.Fatalf("drop owner prefix: %v", err)
+		}
+		if err := db.Exec(wrong).Error; err != nil {
+			t.Fatalf("create %q: %v", wrong, err)
+		}
+		if err := EnsureResourceListIndexes(db); err != nil {
+			t.Fatalf("repair pass after %q: %v", wrong, err)
+		}
+		var xinfo []sqliteIndexKeyInfo
+		if err := db.Raw(`SELECT COALESCE(name, '') AS name, "desc" AS "desc", coll FROM pragma_index_xinfo('idx_resources_owner_name_prefix') WHERE key = 1 ORDER BY seqno`).Scan(&xinfo).Error; err != nil {
+			t.Fatalf("inspect owner xinfo after %q: %v", wrong, err)
+		}
+		if len(xinfo) != 4 || xinfo[0].Name != "owner_id" || xinfo[1].Name != "name" || xinfo[1].Desc != 0 || !strings.EqualFold(xinfo[1].Coll, "BINARY") ||
+			xinfo[2].Name != "created_at" || xinfo[3].Name != "id" {
+			t.Fatalf("after %q, idx_resources_owner_name_prefix xinfo = %+v, want [owner_id, name(BINARY), created_at, id]", wrong, xinfo)
 		}
 	}
 }
 
-// Even if the SQLite resources.name column was declared COLLATE NOCASE,
-// EnsureResourceListIndexes rebuilds idx_resources_name with explicit COLLATE
-// BINARY so exact-case range queries seek the index and stay case-sensitive.
+// R4-10: When a SQLite deployment has resources.name COLLATE NOCASE and an
+// existing idx_resources_name on (name) for ORDER BY name,
+// EnsureResourceListIndexes MUST preserve idx_resources_name untouched (never
+// drop or rebuild it), while creating the dedicated covering BINARY prefix
+// indexes idx_resources_name_prefix and idx_resources_owner_name_prefix.
 func TestNamePrefixIndexOnCollateNocaseColumnSQLite(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open("file:resource_name_prefix_nocase_col?mode=memory&cache=shared"), &gorm.Config{})
 	if err != nil {
@@ -108,10 +145,11 @@ func TestNamePrefixIndexOnCollateNocaseColumnSQLite(t *testing.T) {
 	if sqlDB, err := db.DB(); err == nil {
 		t.Cleanup(func() { _ = sqlDB.Close() })
 	}
+	const existingNocaseDDL = "CREATE INDEX idx_resources_name ON resources(name)"
 	for _, statement := range []string{
 		"CREATE TABLE resources (id integer primary key, name text COLLATE NOCASE, owner_id integer, resource_category_id integer, created_at datetime)",
-		"CREATE INDEX idx_resources_name ON resources(name)", // inherits NOCASE from column
-		"INSERT INTO resources (name, created_at) VALUES ('/foo/bar/exact.jpg', '2026-01-01'), ('/FOO/bar/upper.jpg', '2026-01-02'), ('/foo/bar0/after.jpg', '2026-01-03')",
+		existingNocaseDDL, // inherits NOCASE from column
+		"INSERT INTO resources (name, owner_id, created_at) VALUES ('/foo/bar/exact.jpg', 1, '2026-01-01'), ('/FOO/bar/upper.jpg', 1, '2026-01-02'), ('/foo/bar0/after.jpg', 1, '2026-01-03')",
 	} {
 		if err := db.Exec(statement).Error; err != nil {
 			t.Fatalf("setup %q: %v", statement, err)
@@ -122,17 +160,58 @@ func TestNamePrefixIndexOnCollateNocaseColumnSQLite(t *testing.T) {
 		t.Fatalf("EnsureResourceListIndexes: %v", err)
 	}
 
-	var xinfo []sqliteIndexKeyInfo
-	if err := db.Raw(`SELECT COALESCE(name, '') AS name, "desc" AS "desc", coll FROM pragma_index_xinfo('idx_resources_name') WHERE key = 1 ORDER BY seqno`).Scan(&xinfo).Error; err != nil {
-		t.Fatalf("inspect xinfo: %v", err)
+	// 1. Existing idx_resources_name was PRESERVED with its NOCASE collation.
+	var preservedSQL string
+	if err := db.Raw("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_resources_name'").Scan(&preservedSQL).Error; err != nil {
+		t.Fatalf("inspect idx_resources_name sql: %v", err)
 	}
-	if len(xinfo) != 1 || xinfo[0].Name != "name" || !strings.EqualFold(xinfo[0].Coll, "BINARY") {
-		t.Fatalf("idx_resources_name xinfo = %+v, want BINARY collation", xinfo)
+	if preservedSQL != existingNocaseDDL {
+		t.Fatalf("existing idx_resources_name was altered: got %q, want %q", preservedSQL, existingNocaseDDL)
+	}
+	var nameIdxXinfo []sqliteIndexKeyInfo
+	if err := db.Raw(`SELECT COALESCE(name, '') AS name, "desc" AS "desc", coll FROM pragma_index_xinfo('idx_resources_name') WHERE key = 1 ORDER BY seqno`).Scan(&nameIdxXinfo).Error; err != nil {
+		t.Fatalf("inspect idx_resources_name xinfo: %v", err)
+	}
+	if len(nameIdxXinfo) != 1 || !strings.EqualFold(nameIdxXinfo[0].Coll, "NOCASE") {
+		t.Fatalf("existing idx_resources_name xinfo = %+v, want preserved NOCASE collation", nameIdxXinfo)
 	}
 
-	plan := explainPlan(t, db, "SELECT * FROM `resources` WHERE resources.name COLLATE BINARY >= ? AND resources.name COLLATE BINARY < ? ORDER BY created_at desc LIMIT 50", "/foo/bar/", "/foo/bar0")
-	if !strings.Contains(plan, "idx_resources_name") || strings.Contains(plan, "SCAN resources") {
-		t.Fatalf("COLLATE NOCASE column prefix query did not seek idx_resources_name:\n%s", plan)
+	// 2. ORDER BY name still uses idx_resources_name without a temp B-tree.
+	orderPlan := explainPlan(t, db, "SELECT * FROM `resources` ORDER BY name LIMIT 50")
+	if !strings.Contains(orderPlan, "idx_resources_name") || strings.Contains(orderPlan, "TEMP B-TREE") {
+		t.Fatalf("ORDER BY name lost idx_resources_name:\n%s", orderPlan)
+	}
+
+	// 3. Dedicated prefix indexes have explicit BINARY collation and cover prefix queries.
+	var prefixXinfo []sqliteIndexKeyInfo
+	if err := db.Raw(`SELECT COALESCE(name, '') AS name, "desc" AS "desc", coll FROM pragma_index_xinfo('idx_resources_name_prefix') WHERE key = 1 ORDER BY seqno`).Scan(&prefixXinfo).Error; err != nil {
+		t.Fatalf("inspect idx_resources_name_prefix xinfo: %v", err)
+	}
+	if len(prefixXinfo) != 3 || prefixXinfo[0].Name != "name" || !strings.EqualFold(prefixXinfo[0].Coll, "BINARY") {
+		t.Fatalf("idx_resources_name_prefix xinfo = %+v, want BINARY leading name", prefixXinfo)
+	}
+
+	var ownerPrefixXinfo []sqliteIndexKeyInfo
+	if err := db.Raw(`SELECT COALESCE(name, '') AS name, "desc" AS "desc", coll FROM pragma_index_xinfo('idx_resources_owner_name_prefix') WHERE key = 1 ORDER BY seqno`).Scan(&ownerPrefixXinfo).Error; err != nil {
+		t.Fatalf("inspect idx_resources_owner_name_prefix xinfo: %v", err)
+	}
+	if len(ownerPrefixXinfo) != 4 || ownerPrefixXinfo[0].Name != "owner_id" || ownerPrefixXinfo[1].Name != "name" || !strings.EqualFold(ownerPrefixXinfo[1].Coll, "BINARY") {
+		t.Fatalf("idx_resources_owner_name_prefix xinfo = %+v, want owner_id + BINARY name", ownerPrefixXinfo)
+	}
+
+	plan := explainPlan(t, db, "SELECT id, created_at FROM `resources` WHERE resources.name COLLATE BINARY >= ? AND resources.name COLLATE BINARY < ?", "/foo/bar/", "/foo/bar0")
+	if !strings.Contains(plan, "COVERING INDEX idx_resources_name_prefix") || strings.Contains(plan, "SCAN resources") {
+		t.Fatalf("COLLATE NOCASE column prefix query did not seek covering idx_resources_name_prefix:\n%s", plan)
+	}
+
+	nocaseCountPlan := explainPlan(t, db, "SELECT count(*) FROM `resources` WHERE resources.name COLLATE BINARY >= ? AND resources.name COLLATE BINARY < ?", "/foo/bar/", "/foo/bar0")
+	if !strings.Contains(nocaseCountPlan, "COVERING INDEX idx_resources_name_prefix") || strings.Contains(nocaseCountPlan, "SCAN resources") {
+		t.Fatalf("COLLATE NOCASE column prefix count did not seek covering idx_resources_name_prefix:\n%s", nocaseCountPlan)
+	}
+
+	ownerPlan := explainPlan(t, db, "SELECT id, created_at FROM `resources` WHERE resources.owner_id = ? AND resources.name COLLATE BINARY >= ? AND resources.name COLLATE BINARY < ?", 1, "/foo/bar/", "/foo/bar0")
+	if !strings.Contains(ownerPlan, "COVERING INDEX idx_resources_owner_name_prefix") || strings.Contains(ownerPlan, "SCAN resources") {
+		t.Fatalf("COLLATE NOCASE column owner prefix query did not seek covering idx_resources_owner_name_prefix:\n%s", ownerPlan)
 	}
 
 	var matched []string
@@ -211,7 +290,8 @@ func TestSQLiteIndexRepairConcurrentConnections(t *testing.T) {
 	setupDB := openConn()
 	for _, statement := range []string{
 		"CREATE TABLE resources (id integer primary key, name text, owner_id integer, resource_category_id integer, created_at datetime)",
-		"CREATE INDEX idx_resources_name ON resources(name COLLATE NOCASE)",
+		"CREATE INDEX idx_resources_name_prefix ON resources(name COLLATE NOCASE)",
+		"CREATE INDEX idx_resources_owner_name_prefix ON resources(owner_id, name COLLATE NOCASE)",
 	} {
 		if err := setupDB.Exec(statement).Error; err != nil {
 			t.Fatalf("setup: %v", err)
@@ -246,19 +326,27 @@ func TestSQLiteIndexRepairConcurrentConnections(t *testing.T) {
 	}
 
 	var xinfo []sqliteIndexKeyInfo
-	if err := setupDB.Raw(`SELECT COALESCE(name, '') AS name, "desc" AS "desc", coll FROM pragma_index_xinfo('idx_resources_name') WHERE key = 1 ORDER BY seqno`).Scan(&xinfo).Error; err != nil {
-		t.Fatalf("inspect xinfo: %v", err)
+	if err := setupDB.Raw(`SELECT COALESCE(name, '') AS name, "desc" AS "desc", coll FROM pragma_index_xinfo('idx_resources_name_prefix') WHERE key = 1 ORDER BY seqno`).Scan(&xinfo).Error; err != nil {
+		t.Fatalf("inspect idx_resources_name_prefix xinfo: %v", err)
 	}
-	if len(xinfo) != 1 || xinfo[0].Name != "name" || !strings.EqualFold(xinfo[0].Coll, "BINARY") {
-		t.Fatalf("after concurrent repair, idx_resources_name xinfo = %+v, want BINARY", xinfo)
+	if len(xinfo) != 3 || xinfo[0].Name != "name" || !strings.EqualFold(xinfo[0].Coll, "BINARY") {
+		t.Fatalf("after concurrent repair, idx_resources_name_prefix xinfo = %+v, want [name(BINARY), created_at, id]", xinfo)
+	}
+	var ownerXinfo []sqliteIndexKeyInfo
+	if err := setupDB.Raw(`SELECT COALESCE(name, '') AS name, "desc" AS "desc", coll FROM pragma_index_xinfo('idx_resources_owner_name_prefix') WHERE key = 1 ORDER BY seqno`).Scan(&ownerXinfo).Error; err != nil {
+		t.Fatalf("inspect idx_resources_owner_name_prefix xinfo: %v", err)
+	}
+	if len(ownerXinfo) != 4 || ownerXinfo[0].Name != "owner_id" || ownerXinfo[1].Name != "name" || !strings.EqualFold(ownerXinfo[1].Coll, "BINARY") {
+		t.Fatalf("after concurrent repair, idx_resources_owner_name_prefix xinfo = %+v, want [owner_id, name(BINARY), created_at, id]", ownerXinfo)
 	}
 }
 
 // An unrelated planned index without an explicit COLLATE clause on a
 // TEXT COLLATE NOCASE column inherits NOCASE when SQLite builds it, so a
 // second ensurePlannedIndexes pass must accept it without dropping and
-// rebuilding on every startup. Meanwhile, idx_resources_name explicitly
-// requests COLLATE BINARY and still rebuilds an inherited NOCASE index.
+// rebuilding on every startup. Meanwhile, idx_resources_name_prefix and
+// idx_resources_owner_name_prefix explicitly request COLLATE BINARY and still
+// rebuild inherited NOCASE definitions, while leaving idx_resources_name alone.
 func TestSQLiteUncollatedPlannedIndexOnNocaseColumnNotRebuilt(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open("file:sqlite_nocase_uncollated_planned?mode=memory&cache=shared"), &gorm.Config{})
 	if err != nil {
@@ -270,7 +358,9 @@ func TestSQLiteUncollatedPlannedIndexOnNocaseColumnNotRebuilt(t *testing.T) {
 	for _, stmt := range []string{
 		"CREATE TABLE jobs (id integer primary key, state text COLLATE NOCASE, phase text, accepted_at datetime)",
 		"CREATE TABLE resources (id integer primary key, name text COLLATE NOCASE, owner_id integer, resource_category_id integer, created_at datetime)",
-		"CREATE INDEX idx_resources_name ON resources(name)", // inherits NOCASE
+		"CREATE INDEX idx_resources_name ON resources(name)",                        // inherits NOCASE; must be preserved
+		"CREATE INDEX idx_resources_name_prefix ON resources(name, created_at, id)", // inherits NOCASE; must be rebuilt to BINARY
+		"CREATE INDEX idx_resources_owner_name_prefix ON resources(owner_id, name, created_at, id)",
 	} {
 		if err := db.Exec(stmt).Error; err != nil {
 			t.Fatalf("setup %q: %v", stmt, err)
@@ -309,22 +399,31 @@ func TestSQLiteUncollatedPlannedIndexOnNocaseColumnNotRebuilt(t *testing.T) {
 		t.Fatalf("pass 2 needlessly modified schema (schema_version %d -> %d) for uncollated planned index on NOCASE column", vBefore, vAfter)
 	}
 
-	// Contrast: idx_resources_name explicitly specifies COLLATE BINARY, so pass 1
-	// rebuilds the inherited NOCASE index to BINARY, and pass 2 leaves it alone.
+	// Contrast: idx_resources_name_prefix and idx_resources_owner_name_prefix
+	// explicitly specify COLLATE BINARY, so pass 1 rebuilds both inherited NOCASE
+	// definitions to BINARY, leaves idx_resources_name as NOCASE, and pass 2 is
+	// a no-op.
 	vRes0 := schemaVersion()
 	if err := EnsureResourceListIndexes(db); err != nil {
 		t.Fatalf("EnsureResourceListIndexes pass 1: %v", err)
 	}
 	vRes1 := schemaVersion()
 	if vRes1 == vRes0 {
-		t.Fatal("expected EnsureResourceListIndexes to rebuild inherited NOCASE idx_resources_name")
+		t.Fatal("expected EnsureResourceListIndexes to rebuild inherited NOCASE prefix indexes")
 	}
 	var resXinfo []sqliteIndexKeyInfo
-	if err := db.Raw(`SELECT COALESCE(name, '') AS name, "desc" AS "desc", coll FROM pragma_index_xinfo('idx_resources_name') WHERE key = 1 ORDER BY seqno`).Scan(&resXinfo).Error; err != nil {
+	if err := db.Raw(`SELECT COALESCE(name, '') AS name, "desc" AS "desc", coll FROM pragma_index_xinfo('idx_resources_name_prefix') WHERE key = 1 ORDER BY seqno`).Scan(&resXinfo).Error; err != nil {
+		t.Fatalf("inspect idx_resources_name_prefix xinfo: %v", err)
+	}
+	if len(resXinfo) != 3 || !strings.EqualFold(resXinfo[0].Coll, "BINARY") {
+		t.Fatalf("idx_resources_name_prefix xinfo = %+v, want BINARY", resXinfo)
+	}
+	var origNameXinfo []sqliteIndexKeyInfo
+	if err := db.Raw(`SELECT COALESCE(name, '') AS name, "desc" AS "desc", coll FROM pragma_index_xinfo('idx_resources_name') WHERE key = 1 ORDER BY seqno`).Scan(&origNameXinfo).Error; err != nil {
 		t.Fatalf("inspect idx_resources_name xinfo: %v", err)
 	}
-	if len(resXinfo) != 1 || !strings.EqualFold(resXinfo[0].Coll, "BINARY") {
-		t.Fatalf("idx_resources_name xinfo = %+v, want BINARY", resXinfo)
+	if len(origNameXinfo) != 1 || !strings.EqualFold(origNameXinfo[0].Coll, "NOCASE") {
+		t.Fatalf("idx_resources_name was altered: %+v, want preserved NOCASE", origNameXinfo)
 	}
 	if err := EnsureResourceListIndexes(db); err != nil {
 		t.Fatalf("EnsureResourceListIndexes pass 2: %v", err)
@@ -448,6 +547,147 @@ func TestPostgresPlannedIndexMatchesCollationSpellings(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := postgresPlannedIndexMatches(tc.index, tc.def, tc.collations, tc.keyCols); got != tc.want {
 				t.Fatalf("postgresPlannedIndexMatches(%q, %q, %v) = %v, want %v", tc.def, tc.collations, tc.keyCols, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPostgresEquivalentIndexMatches(t *testing.T) {
+	prefixIdx := resourceNamePrefixIndexPostgres
+	ownerCreatedIdx := plannedIndex{"idx_resources_owner_created", "resources", "owner_id, created_at"}
+
+	cases := []struct {
+		name  string
+		index plannedIndex
+		cand  postgresIndexCandidate
+		want  bool
+	}{
+		{
+			name:  "exact match idx_resources_name on COLLATE C column",
+			index: prefixIdx,
+			cand: postgresIndexCandidate{
+				KeyColumns:     []string{"name"},
+				Collations:     []string{"C"},
+				Options:        []int{0},
+				DefaultOpclass: []bool{true},
+				MatchesAttColl: []bool{true},
+			},
+			want: true,
+		},
+		{
+			name:  "super-index leading with name COLLATE C",
+			index: prefixIdx,
+			cand: postgresIndexCandidate{
+				KeyColumns:     []string{"name", "created_at", "id"},
+				Collations:     []string{"C", "", ""},
+				Options:        []int{0, 0, 0},
+				DefaultOpclass: []bool{true, true, true},
+				MatchesAttColl: []bool{true, true, true},
+			},
+			want: true,
+		},
+		{
+			name:  "default collation (not C) rejected",
+			index: prefixIdx,
+			cand: postgresIndexCandidate{
+				KeyColumns:     []string{"name"},
+				Collations:     []string{"default"},
+				Options:        []int{0},
+				DefaultOpclass: []bool{true},
+				MatchesAttColl: []bool{true},
+			},
+			want: false,
+		},
+		{
+			name:  "text_pattern_ops non-default opclass rejected",
+			index: prefixIdx,
+			cand: postgresIndexCandidate{
+				KeyColumns:     []string{"name"},
+				Collations:     []string{"C"},
+				Options:        []int{0},
+				DefaultOpclass: []bool{false},
+				MatchesAttColl: []bool{true},
+			},
+			want: false,
+		},
+		{
+			name:  "DESC indoption rejected",
+			index: prefixIdx,
+			cand: postgresIndexCandidate{
+				KeyColumns:     []string{"name"},
+				Collations:     []string{"C"},
+				Options:        []int{1},
+				DefaultOpclass: []bool{true},
+				MatchesAttColl: []bool{true},
+			},
+			want: false,
+		},
+		{
+			name:  "NULLS FIRST indoption rejected",
+			index: prefixIdx,
+			cand: postgresIndexCandidate{
+				KeyColumns:     []string{"name"},
+				Collations:     []string{"C"},
+				Options:        []int{2},
+				DefaultOpclass: []bool{true},
+				MatchesAttColl: []bool{true},
+			},
+			want: false,
+		},
+		{
+			name:  "expression key (empty attname) rejected",
+			index: prefixIdx,
+			cand: postgresIndexCandidate{
+				KeyColumns:     []string{""},
+				Collations:     []string{"C"},
+				Options:        []int{0},
+				DefaultOpclass: []bool{true},
+				MatchesAttColl: []bool{false},
+			},
+			want: false,
+		},
+		{
+			name:  "quoted mixed-case Name rejected",
+			index: prefixIdx,
+			cand: postgresIndexCandidate{
+				KeyColumns:     []string{"Name"},
+				Collations:     []string{"C"},
+				Options:        []int{0},
+				DefaultOpclass: []bool{true},
+				MatchesAttColl: []bool{true},
+			},
+			want: false,
+		},
+		{
+			name:  "non-collated planned index rejects mismatched column collation",
+			index: ownerCreatedIdx,
+			cand: postgresIndexCandidate{
+				KeyColumns:     []string{"owner_id", "created_at"},
+				Collations:     []string{"", ""},
+				Options:        []int{0, 0},
+				DefaultOpclass: []bool{true, true},
+				MatchesAttColl: []bool{true, false},
+			},
+			want: false,
+		},
+		{
+			name:  "fewer keys than planned rejected",
+			index: ownerCreatedIdx,
+			cand: postgresIndexCandidate{
+				KeyColumns:     []string{"owner_id"},
+				Collations:     []string{""},
+				Options:        []int{0},
+				DefaultOpclass: []bool{true},
+				MatchesAttColl: []bool{true},
+			},
+			want: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := postgresEquivalentIndexMatches(tc.index, tc.cand); got != tc.want {
+				t.Fatalf("postgresEquivalentIndexMatches = %v, want %v", got, tc.want)
 			}
 		})
 	}

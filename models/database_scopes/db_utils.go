@@ -62,6 +62,56 @@ func ValidateSortColumn(sort string) bool {
 	return !models.IsCredentialColumnName(match[1])
 }
 
+// resourceSortColumns enumerates the real database columns on models.Resource.
+// Keeping this explicit allowlist prevents SQL reserved words (e.g. "order",
+// "select", "group"), SQL literals (e.g. "null", "true", "false"), and
+// nonexistent column names from slipping past SortColumnMatcher into ORDER BY.
+var resourceSortColumns = map[string]struct{}{
+	"id":                   {},
+	"created_at":           {},
+	"updated_at":           {},
+	"created_by_user_id":   {},
+	"guid":                 {},
+	"name":                 {},
+	"original_name":        {},
+	"original_location":    {},
+	"hash":                 {},
+	"hash_type":            {},
+	"location":             {},
+	"storage_location":     {},
+	"description":          {},
+	"meta":                 {},
+	"width":                {},
+	"height":               {},
+	"file_size":            {},
+	"category":             {},
+	"content_type":         {},
+	"content_category":     {},
+	"resource_category_id": {},
+	"series_id":            {},
+	"own_meta":             {},
+	"owner_id":             {},
+	"current_version_id":   {},
+}
+
+// ValidateResourceSortColumn checks that sort is either a validated metadata
+// sort expression (meta->>'key' / meta->'key' with optional asc/desc) or a real
+// column on the resources table (with optional asc/desc).
+func ValidateResourceSortColumn(sort string) bool {
+	if !ValidateSortColumn(sort) {
+		return false
+	}
+	if metaSortMatcher.MatchString(sort) {
+		return true
+	}
+	match := SortColumnMatcher.FindStringSubmatch(sort)
+	if match == nil {
+		return false
+	}
+	_, ok := resourceSortColumns[match[1]]
+	return ok
+}
+
 // convertMetaSortForSQLite converts meta->>'key' to json_extract(meta, '$.key') for SQLite.
 // SQLite 3.38+ supports ->> but older versions (like the one bundled with go-sqlite3) don't.
 // tablePrefix (e.g., "groups.") is prepended to disambiguate the meta column in JOINed queries.

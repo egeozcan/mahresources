@@ -5,6 +5,7 @@ import (
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
+	"mahresources/models"
 )
 
 func TestConvertMetaSortForSQLite(t *testing.T) {
@@ -109,6 +110,96 @@ func TestValidateSortColumn(t *testing.T) {
 				t.Errorf("ValidateSortColumn(%q) = %v, want %v", tt.input, result, tt.valid)
 			}
 		})
+	}
+}
+
+func TestValidateResourceSortColumn(t *testing.T) {
+	tests := []struct {
+		input string
+		valid bool
+	}{
+		// Valid resource columns
+		{"id", true},
+		{"id desc", true},
+		{"name", true},
+		{"name asc", true},
+		{"name desc", true},
+		{"created_at", true},
+		{"created_at desc", true},
+		{"updated_at asc", true},
+		{"file_size desc", true},
+		{"width", true},
+		{"height", true},
+		{"owner_id", true},
+		{"resource_category_id", true},
+		{"series_id", true},
+		{"created_by_user_id", true},
+		{"original_name asc", true},
+		{"original_location", true},
+		{"content_type", true},
+		{"content_category", true},
+		{"hash", true},
+		// Valid meta sorts
+		{"meta->>'rating' desc", true},
+		{"meta->'score' asc", true},
+		{"meta->>'key_name'", true},
+		// SQL reserved words rejected
+		{"order", false},
+		{"order desc", false},
+		{"select", false},
+		{"group", false},
+		{"where", false},
+		{"union", false},
+		{"limit", false},
+		// SQL literals rejected
+		{"null", false},
+		{"null asc", false},
+		{"true", false},
+		{"false", false},
+		// Unknown / credential / invalid syntax rejected
+		{"no_such_col", false},
+		{"share_token", false},
+		{"password_hash", false},
+		{"", false},
+		{"name sideways", false},
+		{"name; DROP TABLE resources", false},
+		{"meta->>'KEY'", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			if got := ValidateResourceSortColumn(tt.input); got != tt.valid {
+				t.Errorf("ValidateResourceSortColumn(%q) = %v, want %v", tt.input, got, tt.valid)
+			}
+		})
+	}
+}
+
+func TestResourceSortColumnsMatchModelSchema(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatalf("open memory sqlite: %v", err)
+	}
+	if err := db.AutoMigrate(&models.Resource{}); err != nil {
+		t.Fatalf("automigrate Resource: %v", err)
+	}
+	colTypes, err := db.Migrator().ColumnTypes(&models.Resource{})
+	if err != nil {
+		t.Fatalf("ColumnTypes: %v", err)
+	}
+
+	actualCols := make(map[string]struct{}, len(colTypes))
+	for _, ct := range colTypes {
+		name := ct.Name()
+		actualCols[name] = struct{}{}
+		if _, ok := resourceSortColumns[name]; !ok {
+			t.Errorf("models.Resource column %q is missing from resourceSortColumns allowlist", name)
+		}
+	}
+	for col := range resourceSortColumns {
+		if _, ok := actualCols[col]; !ok {
+			t.Errorf("resourceSortColumns contains %q which is not a column on models.Resource", col)
+		}
 	}
 }
 

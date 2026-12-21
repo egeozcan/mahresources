@@ -19,6 +19,7 @@ test.describe('Clickable path segments on path-like resource names', () => {
   let longSchemeUrlId: number;
   let ufffdId: number;
   let blankSegId: number;
+  let invisibleSegId: number;
   let trailingSlashId: number;
   let singleTrailingId: number;
   let trailingSpaceId: number;
@@ -73,6 +74,9 @@ test.describe('Clickable path segments on path-like resource names', () => {
 
     // Whitespace-only middle directory and whitespace-only trailing leaf (tests R3-9).
     blankSegId = await create(`${prefixRoot}/ws-seg/ /bar/ `);
+
+    // Invisible Unicode U+FEFF BOM segment (tests R4-7 Go/JS parity & non-zero rendered width).
+    invisibleSegId = await create(`${prefixRoot}/inv/\uFEFF/test/file.jpg`);
 
     trailingSlashId = await create(`${prefixRoot}/trailing-dir/sub-dir/`);
     singleTrailingId = await create(`/single-trailing-${runId}/`);
@@ -381,9 +385,24 @@ test.describe('Clickable path segments on path-like resource names', () => {
           (submittedUrl.searchParams.get('mrql') || '').includes('keep-filter'),
       ).toBe(true);
     }
+
+    // 3. R4-8: Editing uppercase OpenAPI-style ?MRQL=... alongside NamePrefix drops uppercase MRQL cleanly.
+    const barPrefix = `${prefixRoot}/bar/`;
+    await page.goto(
+      `/resources?MRQL=${encodeURIComponent('name ~ "foo"')}&NamePrefix=${encodeURIComponent(barPrefix)}`,
+    );
+    await page.waitForLoadState('load');
+    const mrqlInput = page.locator('.mrql-bar input[name="mrql"]');
+    await mrqlInput.fill('name ~ "bar"');
+    await page.locator('.mrql-bar button[type="submit"]').click();
+    await page.waitForLoadState('load');
+    const canonicalUrl = new URL(page.url());
+    expect(canonicalUrl.searchParams.has('MRQL')).toBe(false);
+    expect(canonicalUrl.searchParams.get('mrql')).toBe('name ~ "bar"');
+    expect(canonicalUrl.searchParams.get('NamePrefix')).toBe(barPrefix);
   });
 
-  test('whitespace-only path segments and leaves render explicit visible navigation targets', async ({ page }) => {
+  test('whitespace-only and invisible Unicode path segments and active prefixes render visible non-zero targets', async ({ page }) => {
     const query = `NamePrefix=${encodeURIComponent(`${prefixRoot}/ws-seg/`)}`;
     await page.goto(`/resources/details?${query}`);
     await page.waitForLoadState('load');
@@ -405,6 +424,30 @@ test.describe('Clickable path segments on path-like resource names', () => {
     const openLink = cell.locator(`a.resource-name-path-open-link[href="/resource?id=${blankSegId}"]`);
     await expect(openLink).toBeVisible();
     expect((await openLink.innerText()).trim()).toBe('Open');
+
+    // R4-7: Invisible U+FEFF BOM segment renders visible "(invisible)" with non-zero width on detail page & list.
+    await page.goto(`/resource?id=${invisibleSegId}`);
+    await page.waitForLoadState('load');
+    const invLink = page.locator('h1#page-title a.resource-name-path-blank-seg');
+    await expect(invLink).toBeVisible();
+    await expect(invLink).toHaveText('(invisible)');
+    const invBox = await invLink.boundingBox();
+    expect(invBox).not.toBeNull();
+    expect(invBox!.width).toBeGreaterThan(20);
+    const invLabel = await invLink.getAttribute('aria-label');
+    expect(invLabel?.startsWith('(invisible)')).toBe(true);
+    const invHref = new URL((await invLink.getAttribute('href'))!, page.url());
+    expect(invHref.searchParams.get('NamePrefix')).toBe(`${prefixRoot}/inv/\uFEFF/`);
+
+    // R4-13: Whitespace-only & invisible non-path active prefixes render visible non-zero indicators in prefix bar.
+    await page.goto('/resources?NamePrefix=%20%20');
+    await page.waitForLoadState('load');
+    const blankPrefixIndicator = page.getByTestId('name-prefix-bar').locator('.resource-name-path-blank-seg');
+    await expect(blankPrefixIndicator).toBeVisible();
+    await expect(blankPrefixIndicator).toContainText('(space)');
+    const blankPrefixBox = await blankPrefixIndicator.boundingBox();
+    expect(blankPrefixBox).not.toBeNull();
+    expect(blankPrefixBox!.width).toBeGreaterThan(20);
   });
 
   test('contact sheet hides caption from pointer hit-testing and exposes path popover outside the clipped card', async ({ page }) => {
@@ -470,6 +513,55 @@ test.describe('Clickable path segments on path-like resource names', () => {
       has: page.locator(`a[href="/resource?id=${plainId}"]`),
     });
     await expect(plainCard.locator('button.resource-name-path-simple-trigger')).toHaveCount(0);
+  });
+
+  test('contact sheet exposes immediately visible Path button and unobstructed thumbnail on touch devices without hover', async ({ browser, baseURL }) => {
+    const touchContext = await browser.newContext({
+      baseURL,
+      hasTouch: true,
+      isMobile: true,
+      viewport: { width: 390, height: 844 },
+    });
+    const page = await touchContext.newPage();
+    try {
+      await page.goto(`/resources/simple?NamePrefix=${encodeURIComponent(`${prefixRoot}/bar/`)}`);
+      await page.waitForLoadState('load');
+
+      const card = page.locator('article.resource-card', {
+        has: page.locator(`a[href="/resource?id=${deepId}"]`),
+      });
+      const pathBtn = card.locator('button.resource-name-path-simple-trigger');
+      await expect(pathBtn).toBeVisible();
+
+      // Without any prior hover, Path button must already have opacity 1 and pointer-events auto and pass hit-testing.
+      const touchBtnState = await pathBtn.evaluate((el) => {
+        const style = window.getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return {
+          opacity: style.opacity,
+          pointerEvents: style.pointerEvents,
+          hitMatches: hit === el || el.contains(hit),
+        };
+      });
+      expect(touchBtnState.opacity).toBe('1');
+      expect(touchBtnState.pointerEvents).toBe('auto');
+      expect(touchBtnState.hitMatches).toBe(true);
+
+      // First tap on Path opens the top-layer popover immediately.
+      await pathBtn.tap();
+      const popover = page.locator(`#resource-path-popover-${deepId}`);
+      await expect(popover).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(popover).toBeHidden();
+
+      // First tap on the center of the thumbnail opens the lightbox without being intercepted.
+      const thumbImg = card.locator('.card-image a[data-lightbox-item]');
+      await thumbImg.tap();
+      await expect(page.locator('[role="dialog"]').first()).toBeVisible();
+    } finally {
+      await touchContext.close();
+    }
   });
 
   test('trailing-slash names keep directory destinations consistent and expose a direct resource link', async ({ page }) => {
@@ -623,5 +715,29 @@ test.describe('Clickable path segments on path-like resource names', () => {
     // Lightbox opens with the updated name immediately without reloading.
     await previewLink.click();
     await expect(page.locator('[role="dialog"]').first()).toHaveAttribute('aria-label', path3);
+
+    // R4-4: Reverse direction — rename inside lightbox edit panel, close lightbox, and verify detail heading,
+    // metadata path links, and Copy Name all reflect the new path without reloading.
+    await page.keyboard.press('e');
+    const lightboxNameInput = page.locator('#lightbox-edit-name');
+    await expect(lightboxNameInput).toBeVisible();
+    const pathFromLightbox = `/rename-lb-${renameRun}/lbdir/synced.jpg`;
+    await lightboxNameInput.fill(pathFromLightbox);
+    await lightboxNameInput.press('Enter');
+    await expect
+      .poll(async () => (await apiClient.getResource(created.ID)).Name, { timeout: 10000 })
+      .toBe(pathFromLightbox);
+
+    // Close lightbox and verify detail page synced live.
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[role="dialog"]').first()).toBeHidden();
+
+    const lbHref = `/resources?NamePrefix=${encodeURIComponent(`/rename-lb-${renameRun}/lbdir/`)}`;
+    await expect(heading.locator('a.resource-name-path-link', { hasText: 'lbdir' })).toHaveAttribute('href', lbHref);
+    await expect(metaName.locator('a.resource-name-path-link', { hasText: 'lbdir' })).toHaveAttribute('href', lbHref);
+    await expect(previewLink).toHaveAttribute('data-resource-name', pathFromLightbox);
+    await copyNameBtn.click();
+    expect(await page.evaluate(() => (window as any).__copiedText)).toBe(pathFromLightbox);
   });
 });

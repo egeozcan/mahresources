@@ -130,14 +130,22 @@ func GetResourceContentHandler(ctx contracts.ResourceReader) func(writer http.Re
 		var resource *models.Resource
 
 		if err := tryFillStructValuesFromRequest(&query, request); err != nil {
-			// If an ID was explicitly provided but failed to parse, it's a Bad Request.
-			if request.URL.Query().Has("id") || formHasField(request, "id") {
+			if errors.Is(err, query_models.ErrConflictingQueryParam) {
+				http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+				return
+			}
+			// If an ID was explicitly provided (in any casing) but failed to parse, it's a Bad Request.
+			if idPresent, _ := requestHasParamFold(request, "id"); idPresent {
 				http_utils.HandleError(fmt.Errorf("invalid value for \"id\": must be a valid number"), writer, request, http.StatusBadRequest)
 				return
 			}
 		}
 
 		if query.ID == 0 {
+			if idPresent, idNonEmpty := requestHasParamFold(request, "id"); idPresent && idNonEmpty {
+				http_utils.HandleError(fmt.Errorf("invalid value for \"id\": must be a positive number"), writer, request, http.StatusBadRequest)
+				return
+			}
 			if err := tryFillStructValuesFromRequest(&detailsQuery, request); err != nil {
 				http_utils.HandleError(err, writer, request, http.StatusBadRequest)
 				return
@@ -153,7 +161,7 @@ func GetResourceContentHandler(ctx contracts.ResourceReader) func(writer http.Re
 				if trimmed == "" {
 					continue
 				}
-				if !database_scopes.ValidateSortColumn(trimmed) {
+				if !database_scopes.ValidateResourceSortColumn(trimmed) {
 					http_utils.HandleError(http_utils.ErrInvalidSortColumn, writer, request, http.StatusBadRequest)
 					return
 				}
@@ -1411,6 +1419,10 @@ func GetMassEditResourcesHandler(ctx contracts.MassResourceEditor) func(writer h
 
 		result, err := effectiveCtx.MassEditResources(&query)
 		if err != nil {
+			if errors.Is(err, query_models.ErrConflictingQueryParam) {
+				http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+				return
+			}
 			http_utils.HandleError(err, writer, request, statusCodeForError(err, http.StatusInternalServerError))
 			return
 		}

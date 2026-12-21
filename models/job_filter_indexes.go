@@ -398,15 +398,19 @@ func onOwnConnection(dsn, what string, ensure func(*gorm.DB) error) error {
 //     previous or next resource with the same owner (or none) and the same
 //     resource category, in created_at, id order. It sits in this set because a
 //     concurrent build on resources must take the resources table lock.
-//   - idx_resources_name (SQLite) / idx_resources_name_prefix (PostgreSQL)
-//     covers prefix searches (?NamePrefix=/foo/bar/). SQLite specifies
-//     `name COLLATE BINARY` so `name COLLATE BINARY >= ? AND name COLLATE BINARY < ?`
-//     seeks the index even if the column was declared COLLATE NOCASE, while
-//     pragma_index_xinfo still accepts an existing healthy GORM `name` index on
-//     a standard BINARY column without rebuilding. PostgreSQL specifies
-//     `name COLLATE "C"` so bytewise prefix ranges (`COLLATE "C" >= ? AND < ?`)
-//     work across every locale — including nondeterministic ICU collations where
-//     text_pattern_ops is unsupported.
+//   - idx_resources_name_prefix and idx_resources_owner_name_prefix (SQLite) /
+//     idx_resources_name_prefix (PostgreSQL) cover prefix searches
+//     (?NamePrefix=/foo/bar/). SQLite keeps any existing idx_resources_name
+//     untouched (so deployments with a COLLATE NOCASE name column keep their
+//     ORDER BY name index) and adds two dedicated covering BINARY prefix
+//     indexes: (name COLLATE BINARY, created_at, id) for unscoped queries/counts
+//     and (owner_id, name COLLATE BINARY, created_at, id) for owner-filtered and
+//     subtree-scoped queries/counts. PostgreSQL specifies `name COLLATE "C"` so
+//     bytewise prefix ranges (`COLLATE "C" >= ? AND < ?`) work across every
+//     locale — including nondeterministic ICU collations where text_pattern_ops
+//     is unsupported — and skips creating idx_resources_name_prefix when an
+//     equivalent valid non-partial B-tree index (such as idx_resources_name on a
+//     COLLATE "C" column) already exists.
 var resourceListIndexes = []plannedIndex{
 	{"idx_resources_owner_created", "resources", "owner_id, created_at"},
 	{"idx_resources_adjacent_created", "resources", "owner_id, resource_category_id, created_at, id"},
@@ -415,18 +419,23 @@ var resourceListIndexes = []plannedIndex{
 }
 
 var (
-	resourceNamePrefixIndexSQLite   = plannedIndex{"idx_resources_name", "resources", "name COLLATE BINARY"}
+	resourceNamePrefixIndexesSQLite = []plannedIndex{
+		{"idx_resources_name_prefix", "resources", "name COLLATE BINARY, created_at, id"},
+		{"idx_resources_owner_name_prefix", "resources", "owner_id, name COLLATE BINARY, created_at, id"},
+	}
 	resourceNamePrefixIndexPostgres = plannedIndex{"idx_resources_name_prefix", "resources", `name COLLATE "C"`}
 )
 
 func resourceListIndexesFor(dialect string) []plannedIndex {
-	out := make([]plannedIndex, 0, len(resourceListIndexes)+1)
-	out = append(out, resourceListIndexes...)
 	if dialect == "postgres" {
+		out := make([]plannedIndex, 0, len(resourceListIndexes)+1)
+		out = append(out, resourceListIndexes...)
 		out = append(out, resourceNamePrefixIndexPostgres)
-	} else {
-		out = append(out, resourceNamePrefixIndexSQLite)
+		return out
 	}
+	out := make([]plannedIndex, 0, len(resourceListIndexes)+len(resourceNamePrefixIndexesSQLite))
+	out = append(out, resourceListIndexes...)
+	out = append(out, resourceNamePrefixIndexesSQLite...)
 	return out
 }
 
@@ -578,6 +587,139 @@ func postgresPlannedIndexMatches(index plannedIndex, def, collations string, key
 	return true
 }
 
+type postgresIndexCandidate struct {
+	KeyColumns     []string
+	Collations     []string
+	Options        []int
+	DefaultOpclass []bool
+	MatchesAttColl []bool
+}
+
+// postgresEquivalentIndexMatches reports whether an existing valid, ready,
+// non-partial PostgreSQL B-tree index on the target table already covers
+// index's leading key columns with matching collations, default ASC/NULLS LAST
+// ordering, and default B-tree operator classes.
+func postgresEquivalentIndexMatches(index plannedIndex, cand postgresIndexCandidate) bool {
+	if index.isExpression() {
+		return false
+	}
+	planned, ok := index.parsedKeys()
+	if !ok || len(planned) == 0 {
+		return false
+	}
+	if len(cand.KeyColumns) < len(planned) ||
+		len(cand.Collations) < len(planned) ||
+		len(cand.Options) < len(planned) ||
+		len(cand.DefaultOpclass) < len(planned) ||
+		len(cand.MatchesAttColl) < len(planned) {
+		return false
+	}
+	for i, want := range planned {
+		// Reject expression keys (empty attname) and mismatched column names.
+		if cand.KeyColumns[i] == "" || cand.KeyColumns[i] != want.column {
+			return false
+		}
+		// indoption == 0 requires standard ASC NULLS LAST (no DESC, no NULLS FIRST).
+		if cand.Options[i] != 0 {
+			return false
+		}
+		// Require the default B-tree opclass (rejects text_pattern_ops, etc.).
+		if !cand.DefaultOpclass[i] {
+			return false
+		}
+		if want.collation != "" {
+			if cand.Collations[i] != want.collation {
+				return false
+			}
+		} else if !cand.MatchesAttColl[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func postgresEquivalentIndexExists(conn *gorm.DB, index plannedIndex) (bool, error) {
+	if index.isExpression() {
+		return false, nil
+	}
+	planned, ok := index.parsedKeys()
+	if !ok || len(planned) == 0 {
+		return false, nil
+	}
+	var rows []struct {
+		KeyColumns     string
+		Collations     string
+		KeyOptions     string
+		DefaultOpclass string
+		MatchesAttColl string
+	}
+	if err := conn.Raw(`SELECT
+		COALESCE((
+			SELECT json_agg(COALESCE(a.attname, '') ORDER BY k.ord)::text
+			FROM unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
+			LEFT JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
+			WHERE k.ord <= i.indnkeyatts
+		), '[]') AS key_columns,
+		COALESCE((
+			SELECT json_agg(COALESCE(col.collname, '') ORDER BY k.ord)::text
+			FROM unnest(i.indcollation) WITH ORDINALITY AS k(colloid, ord)
+			LEFT JOIN pg_collation col ON col.oid = k.colloid
+			WHERE k.ord <= i.indnkeyatts
+		), '[]') AS collations,
+		COALESCE((
+			SELECT json_agg(k.opt ORDER BY k.ord)::text
+			FROM unnest(i.indoption) WITH ORDINALITY AS k(opt, ord)
+			WHERE k.ord <= i.indnkeyatts
+		), '[]') AS key_options,
+		COALESCE((
+			SELECT json_agg(COALESCE(opc.opcdefault, false) ORDER BY k.ord)::text
+			FROM unnest(i.indclass) WITH ORDINALITY AS k(opclass, ord)
+			LEFT JOIN pg_opclass opc ON opc.oid = k.opclass
+			WHERE k.ord <= i.indnkeyatts
+		), '[]') AS default_opclass,
+		COALESCE((
+			SELECT json_agg(COALESCE(k.colloid = a.attcollation, false) ORDER BY k.ord)::text
+			FROM unnest(i.indcollation) WITH ORDINALITY AS k(colloid, ord)
+			JOIN unnest(i.indkey) WITH ORDINALITY AS akey(attnum, ord) ON akey.ord = k.ord
+			LEFT JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = akey.attnum
+			WHERE k.ord <= i.indnkeyatts
+		), '[]') AS matches_att_coll
+		FROM pg_index i
+		JOIN pg_class c ON c.oid = i.indexrelid
+		JOIN pg_am am ON am.oid = c.relam
+		JOIN pg_class t ON t.oid = ?::regclass
+		WHERE i.indrelid = t.oid
+		  AND am.amname = 'btree'
+		  AND i.indisvalid
+		  AND i.indisready
+		  AND i.indpred IS NULL
+		  AND i.indnkeyatts >= ?`, index.table, len(planned)).Scan(&rows).Error; err != nil {
+		return false, fmt.Errorf("inspect equivalent indexes for %s: %w", index.name, err)
+	}
+	for _, r := range rows {
+		var cand postgresIndexCandidate
+		if err := json.Unmarshal([]byte(r.KeyColumns), &cand.KeyColumns); err != nil {
+			continue
+		}
+		if err := json.Unmarshal([]byte(r.Collations), &cand.Collations); err != nil {
+			continue
+		}
+		if err := json.Unmarshal([]byte(r.KeyOptions), &cand.Options); err != nil {
+			continue
+		}
+		if err := json.Unmarshal([]byte(r.DefaultOpclass), &cand.DefaultOpclass); err != nil {
+			continue
+		}
+		if err := json.Unmarshal([]byte(r.MatchesAttColl), &cand.MatchesAttColl); err != nil {
+			continue
+		}
+		if postgresEquivalentIndexMatches(index, cand) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func ensurePostgresPlannedIndex(conn *gorm.DB, index plannedIndex) error {
 	var found []struct {
 		Valid      bool
@@ -636,6 +778,11 @@ func ensurePostgresPlannedIndex(conn *gorm.DB, index plannedIndex) error {
 		if err := conn.Exec("DROP INDEX CONCURRENTLY IF EXISTS " + found[0].Qualified).Error; err != nil {
 			return fmt.Errorf("drop %s: %w", index.name, err)
 		}
+	}
+	if exists, err := postgresEquivalentIndexExists(conn, index); err != nil {
+		return err
+	} else if exists {
+		return nil
 	}
 	statement := fmt.Sprintf("CREATE INDEX CONCURRENTLY IF NOT EXISTS %s ON %s (%s)", index.name, index.table, index.columns)
 	if err := conn.Exec(statement).Error; err != nil {

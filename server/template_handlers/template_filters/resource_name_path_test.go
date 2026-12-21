@@ -403,6 +403,110 @@ func TestWhitespaceOnlySegmentsRenderVisibleLabels(t *testing.T) {
 	}
 }
 
+func TestBlankPathDisplayLabelParityAndInvisibleSegments(t *testing.T) {
+	cases := []struct {
+		input string
+		want  string
+	}{
+		{"", ""},
+		{" ", "(space)"},
+		{"   ", "(space)"},
+		{"\u00A0", "(whitespace)"},
+		{"\u2003", "(whitespace)"},
+		{"\t", "(whitespace)"},
+		{"\n", "(whitespace)"},
+		{"\r", "(whitespace)"},
+		{"\u0085", "(whitespace)"},
+		{" \t ", "(whitespace)"},
+		{"\uFEFF", "(invisible)"},
+		{"\u200B", "(invisible)"},
+		{"\u200C", "(invisible)"},
+		{"\u200D", "(invisible)"},
+		{"\u200E", "(invisible)"},
+		{"\u200F", "(invisible)"},
+		{"\u2060", "(invisible)"},
+		{"\u00AD", "(invisible)"},
+		{" \uFEFF ", "(invisible)"},
+		{"\x01", "(invisible)"},
+		{"a\uFEFF", ""},
+		{"file.jpg", ""},
+	}
+	for _, tc := range cases {
+		if got := blankPathDisplayLabel(tc.input); got != tc.want {
+			t.Errorf("blankPathDisplayLabel(%q) = %q, want %q", tc.input, got, tc.want)
+		}
+	}
+
+	// Invisible BOM directory segment: /foo/\uFEFF/test/file
+	bomPath := "/foo/\uFEFF/test/file"
+	detailBOM := RenderResourceNamePathHTML(bomPath)
+	for _, want := range []string{
+		`href="/resources?NamePrefix=%2Ffoo%2F%EF%BB%BF%2F" class="resource-name-path-link resource-name-path-blank-seg" aria-label="(invisible) — resources starting with /foo/` + "\uFEFF" + `/">(invisible)</a>`,
+		`href="/resources?NamePrefix=%2Ffoo%2F%EF%BB%BF%2Ftest%2F"`,
+		`<span class="resource-name-path-leaf">file</span>`,
+	} {
+		if !strings.Contains(detailBOM, want) {
+			t.Fatalf("detail BOM path HTML missing %q:\n%s", want, detailBOM)
+		}
+	}
+
+	// Zero-width directory and BOM leaf: /foo/\u200B/bar/\uFEFF
+	zwPath := "/foo/\u200B/bar/\uFEFF"
+	detailZW := RenderResourceNamePathHTML(zwPath)
+	for _, want := range []string{
+		`href="/resources?NamePrefix=%2Ffoo%2F%E2%80%8B%2F" class="resource-name-path-link resource-name-path-blank-seg" aria-label="(invisible) — resources starting with /foo/` + "\u200B" + `/">(invisible)</a>`,
+		`<span class="resource-name-path-leaf resource-name-path-blank-seg">(invisible)</span>`,
+	} {
+		if !strings.Contains(detailZW, want) {
+			t.Fatalf("detail ZWSP/BOM path HTML missing %q:\n%s", want, detailZW)
+		}
+	}
+
+	// Card/table mode treats invisible-only leaf as missing and renders visible Open link.
+	cardZW := RenderResourceNamePathLinkHTML(zwPath, 14)
+	for _, want := range []string{
+		`href="/resources?NamePrefix=%2Ffoo%2F%E2%80%8B%2F" class="resource-name-path-link resource-name-path-blank-seg" aria-label="(invisible) — resources starting with /foo/` + "\u200B" + `/">(invisible)</a>`,
+		`href="/resource?id=14" class="resource-name-path-leaf-link resource-name-path-open-link" aria-label="Open /foo/` + "\u200B" + `/bar/` + "\uFEFF" + `" title="Open /foo/` + "\u200B" + `/bar/` + "\uFEFF" + `">Open</a>`,
+	} {
+		if !strings.Contains(cardZW, want) {
+			t.Fatalf("card ZWSP/BOM path HTML missing %q:\n%s", want, cardZW)
+		}
+	}
+
+	// Active prefix bar renders (invisible) on current invisible directory segment.
+	activeInvisible := RenderActiveNamePrefixHTML("/foo/\u200B/", "/resources")
+	if !strings.Contains(activeInvisible, `<span class="resource-name-path-current resource-name-path-blank-seg" aria-current="page">(invisible)</span>`) {
+		t.Fatalf("active invisible prefix missing visible current label:\n%s", activeInvisible)
+	}
+
+	// Non-path blank/invisible active prefixes render visible labels with descriptions.
+	for _, tc := range []struct {
+		prefix string
+		want   string
+	}{
+		{
+			prefix: " ",
+			want:   `<span class="resource-name-path-current resource-name-path-blank-seg" title="(space) — 1 space character">(space)<span class="sr-only"> — 1 space character</span></span>`,
+		},
+		{
+			prefix: "  ",
+			want:   `<span class="resource-name-path-current resource-name-path-blank-seg" title="(space) — 2 space characters">(space)<span class="sr-only"> — 2 space characters</span></span>`,
+		},
+		{
+			prefix: "\n",
+			want:   `<span class="resource-name-path-current resource-name-path-blank-seg" title="(whitespace) — 1 whitespace character">(whitespace)<span class="sr-only"> — 1 whitespace character</span></span>`,
+		},
+		{
+			prefix: "\uFEFF",
+			want:   `<span class="resource-name-path-current resource-name-path-blank-seg" title="(invisible) — 1 invisible character">(invisible)<span class="sr-only"> — 1 invisible character</span></span>`,
+		},
+	} {
+		if got := RenderActiveNamePrefixHTML(tc.prefix, "/resources"); got != tc.want {
+			t.Errorf("RenderActiveNamePrefixHTML(%q) =\n  %s\nwant:\n  %s", tc.prefix, got, tc.want)
+		}
+	}
+}
+
 func TestURLQueryAndFragmentSlashesStayInLeaf(t *testing.T) {
 	qURL := "https://example.org/a.jpg?next=/other/file"
 	gotQ := RenderResourceNamePathHTML(qURL)

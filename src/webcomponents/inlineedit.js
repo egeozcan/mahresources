@@ -31,20 +31,123 @@ async function readServerError(response, fallback) {
     return `${fallback} (HTTP ${response.status})`;
 }
 
+function parseInlineEditEntity(el) {
+    const attrType = el.dataset?.entityType || el.getAttribute('entity-type');
+    const attrId = el.dataset?.entityId || el.getAttribute('entity-id');
+    if (attrType && attrId) {
+        return { entityType: String(attrType).toLowerCase(), entityId: String(attrId) };
+    }
+    const post = el.getAttribute('post') || el.postUrl || '';
+    if (!post) return null;
+    try {
+        const url = new URL(post, 'http://localhost');
+        const match = url.pathname.match(/^\/v1\/([^/]+)\//);
+        const id = url.searchParams.get('id');
+        if (match && id) {
+            return { entityType: match[1].toLowerCase(), entityId: String(id) };
+        }
+    } catch {
+        // Ignore malformed post URLs.
+    }
+    return null;
+}
+
+function updateDocumentTitle(oldValue, newValue) {
+    if (!oldValue) return;
+    const suffix = ' - mahresources';
+    const currentTitle = document.title;
+    // Replace the old name portion before the suffix
+    if (currentTitle.endsWith(suffix)) {
+        const prefix = currentTitle.slice(0, currentTitle.length - suffix.length);
+        // The title format varies: "Entity Name - mahresources" or
+        // "Type Entity Name - mahresources". Try to replace just the
+        // entity name portion (after the last known type prefix).
+        const idx = prefix.lastIndexOf(oldValue);
+        if (idx !== -1) {
+            document.title = prefix.slice(0, idx) + newValue + prefix.slice(idx + oldValue.length) + suffix;
+        }
+    }
+}
+
+function matchesMainEntity(entityType, entityId) {
+    if (!entityType && !entityId) return true;
+    const normType = entityType ? String(entityType).toLowerCase() : null;
+    const normId = entityId != null ? String(entityId) : null;
+
+    const headingEditor = document.querySelector('#page-title inline-edit') || document.querySelector('inline-edit');
+    const headingEntity = headingEditor ? parseInlineEditEntity(headingEditor) : null;
+    if (headingEntity) {
+        if (normType && headingEntity.entityType !== normType) return false;
+        if (normId && headingEntity.entityId !== normId) return false;
+        return true;
+    }
+
+    const preview = document.querySelector('[data-testid="resource-main-preview"]');
+    if (preview) {
+        if (normType && normType !== 'resource') return false;
+        if (preview.dataset.resourceId) {
+            return !normId || String(preview.dataset.resourceId) === normId;
+        }
+        return true;
+    }
+
+    return false;
+}
+
+const handledInlineEditEvents = new WeakSet();
+
 /**
- * Broadcast a committed inline edit to every other element on the page that
- * displays the same field. The resource detail page renders the name twice —
- * once in the <h1> as this component, once server-side in the METADATA card —
- * and only the first one used to update, so a rename left two different names
- * on screen until a manual reload (UI bug hunt 2026-07-29, finding 151).
+ * Broadcast a committed inline edit (or lightbox rename) to every other element
+ * on the page that displays the same field. The resource detail page renders
+ * the name twice — once in the <h1> as this component, once server-side in the
+ * METADATA card — and only the first one used to update, so a rename left two
+ * different names on screen until a manual reload (UI bug hunt 2026-07-29,
+ * finding 151).
  *
  * `data-entity-field` marks a display of the *page's main entity*. Detail pages
- * show exactly one, which is why a document-wide broadcast is safe; anything
- * rendered per card must not carry the attribute.
+ * show exactly one, which is why a document-wide broadcast is safe when scoped
+ * to the main entity; anything rendered per card must not carry the attribute.
  */
-document.addEventListener('inline-edit:saved', (event) => {
-    const { field, value } = event.detail || {};
-    if (!field) return;
+function handleInlineEditSaved(event) {
+    if (handledInlineEditEvents.has(event)) return;
+    handledInlineEditEvents.add(event);
+
+    const detail = event.detail || {};
+    const { field, value, previous, source } = detail;
+    if (!field || typeof value !== 'string') return;
+
+    const entityType = detail.entityType ? String(detail.entityType).toLowerCase() : null;
+    const entityId = detail.entityId != null && detail.entityId !== '' ? String(detail.entityId) : null;
+    const sourceElement = detail.sourceElement || (event.target instanceof Element ? event.target : null);
+
+    // Sync any matching <inline-edit> components (e.g. when the rename originated
+    // from the lightbox edit panel rather than the heading editor itself).
+    if (source === 'lightbox' || entityType || entityId || sourceElement) {
+        document.querySelectorAll('inline-edit').forEach((el) => {
+            if (el === sourceElement) return;
+            if ((el.name || el.getAttribute('name') || 'value') !== field) return;
+            const elEntity = parseInlineEditEntity(el);
+            if (entityType || entityId) {
+                if (!elEntity) return;
+                if (entityType && elEntity.entityType !== entityType) return;
+                if (entityId && elEntity.entityId !== entityId) return;
+            } else if (source !== 'lightbox') {
+                return;
+            }
+            if (typeof el._syncExternalValue === 'function') {
+                el._syncExternalValue(value, previous);
+            }
+        });
+    }
+
+    if (field === 'name' && (!entityType || entityType === 'resource') && entityId) {
+        document.querySelectorAll(`[data-lightbox-item][data-resource-id="${CSS.escape(entityId)}"]`).forEach((el) => {
+            el.dataset.resourceName = value;
+        });
+    }
+
+    if (!matchesMainEntity(entityType, entityId)) return;
+
     document.querySelectorAll(`[data-entity-field="${CSS.escape(field)}"]`).forEach((el) => {
         // The editor keeps its own text; rewriting it here would fight it.
         if (el.closest('inline-edit')) return;
@@ -58,7 +161,7 @@ document.addEventListener('inline-edit:saved', (event) => {
             el.textContent = value;
         }
     });
-    if (field === 'name') {
+    if (field === 'name' && (!entityType || entityType === 'resource')) {
         const preview = document.querySelector('[data-testid="resource-main-preview"]');
         if (preview) {
             preview.dataset.resourceName = value;
@@ -76,7 +179,10 @@ document.addEventListener('inline-edit:saved', (event) => {
             openOriginal.setAttribute('aria-label', `Open original file for ${value}`);
         }
     }
-});
+}
+
+document.addEventListener('inline-edit:saved', handleInlineEditSaved);
+window.addEventListener('inline-edit:saved', handleInlineEditSaved);
 
 class InlineEdit extends HTMLElement {
     static get observedAttributes() {
@@ -293,14 +399,41 @@ class InlineEdit extends HTMLElement {
         }
     }
 
+    _syncExternalValue(value, previous) {
+        const prevValue = (typeof previous === 'string' && previous) ? previous : (this._value ?? '');
+        this._value = value;
+        if (this.isEditing) {
+            this._originalValue = value;
+        }
+        if (value) {
+            this._placeholder = '';
+            this.removeAttribute('value-is-placeholder');
+        }
+        if (this.hasAttribute('data-resource-path-heading')) {
+            this._updateResourcePathHeading(value);
+        } else if (hasRawName(this)) {
+            this.refreshTitle(value);
+        } else {
+            this._renderValue();
+            this.textContent = value;
+        }
+        if (this.name === 'name') {
+            updateDocumentTitle(prevValue, value);
+        }
+    }
+
     // A name can affect any shortcode in the heading. Refresh only its
     // display slot, preserving pencil focus and unsaved edits elsewhere.
     async refreshTitle(name) {
         this.dataset.rawName = name;
         this.dataset.rawNameJson = JSON.stringify(name);
         const label = this.querySelector('[slot="display"]');
-        label.textContent = name;
+        if (label) {
+            label.textContent = name;
+        }
+        this._syncDisplayPlaceholder();
         this._titleRequest?.abort();
+        if (!label) return;
         const request = new AbortController();
         this._titleRequest = request;
         try {
@@ -543,19 +676,7 @@ class InlineEdit extends HTMLElement {
                 this.clearError();
                 // Update document title when the entity name changes
                 if (this.name === 'name') {
-                    const suffix = ' - mahresources';
-                    const currentTitle = document.title;
-                    // Replace the old name portion before the suffix
-                    if (currentTitle.endsWith(suffix)) {
-                        const prefix = currentTitle.slice(0, currentTitle.length - suffix.length);
-                        // The title format varies: "Entity Name - mahresources" or
-                        // "Type Entity Name - mahresources". Try to replace just the
-                        // entity name portion (after the last known type prefix).
-                        const idx = prefix.lastIndexOf(this._originalValue);
-                        if (idx !== -1) {
-                            document.title = prefix.slice(0, idx) + newValue + prefix.slice(idx + this._originalValue.length) + suffix;
-                        }
-                    }
+                    updateDocumentTitle(this._originalValue, newValue);
                 }
                 if (this.hasAttribute('data-resource-path-heading')) {
                     this._updateResourcePathHeading(newValue);
@@ -569,10 +690,18 @@ class InlineEdit extends HTMLElement {
                 // Announce to assistive tech (the green flash alone is color-only). WCAG 4.1.3.
                 window.mahAnnounce?.(`${this.label} saved`);
                 // Let every other display of this field catch up (finding 151).
+                const entity = parseInlineEditEntity(this);
                 this.dispatchEvent(new CustomEvent('inline-edit:saved', {
                     bubbles: true,
                     composed: true,
-                    detail: { field: this.name, value: newValue, previous: this._originalValue, post: this.postUrl },
+                    detail: {
+                        field: this.name,
+                        value: newValue,
+                        previous: this._originalValue,
+                        post: this.postUrl,
+                        ...(entity || {}),
+                        sourceElement: this,
+                    },
                 }));
             }).catch((error) => {
                 console.error('Error posting data:', error);

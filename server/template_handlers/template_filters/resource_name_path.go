@@ -5,6 +5,8 @@ import (
 	"html"
 	"net/url"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/flosch/pongo2/v8"
 )
@@ -298,16 +300,50 @@ func truncateMiddleRunes(s string, maxLen int) string {
 	return string(runes[:head]) + "…" + string(runes[len(runes)-tail:])
 }
 
-func blankSegmentDisplayLabel(s string) (string, bool) {
-	if s == "" || strings.TrimSpace(s) != "" {
-		return "", false
+func isInvisibleOrBlankRune(r rune) bool {
+	return unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) || unicode.IsControl(r)
+}
+
+func blankPathDisplayLabel(s string) string {
+	if s == "" {
+		return ""
 	}
-	for i := 0; i < len(s); i++ {
-		if s[i] != ' ' {
-			return "(whitespace)", true
+	allSpace := true
+	hasInvisible := false
+	for _, r := range s {
+		if !isInvisibleOrBlankRune(r) {
+			return ""
+		}
+		if r != ' ' {
+			allSpace = false
+		}
+		if unicode.Is(unicode.Cf, r) || (unicode.IsControl(r) && !unicode.IsSpace(r)) {
+			hasInvisible = true
 		}
 	}
-	return "(space)", true
+	if allSpace {
+		return "(space)"
+	}
+	if hasInvisible {
+		return "(invisible)"
+	}
+	return "(whitespace)"
+}
+
+func describeBlankPrefixDetail(prefix, label string) string {
+	n := utf8.RuneCountInString(prefix)
+	unit := "character"
+	if n != 1 {
+		unit = "characters"
+	}
+	kind := "whitespace"
+	switch label {
+	case "(space)":
+		kind = "space"
+	case "(invisible)":
+		kind = "invisible"
+	}
+	return fmt.Sprintf("%d %s %s", n, kind, unit)
 }
 
 func formatSegmentAriaLabel(segText, prefix string) string {
@@ -357,7 +393,7 @@ func writePathSegmentLink(b *strings.Builder, basePath string, baseQuery url.Val
 	href := resourcePrefixHref(basePath, baseQuery, prefix)
 	displayText := text
 	cls := "resource-name-path-link"
-	if blankLabel, isBlank := blankSegmentDisplayLabel(text); isBlank {
+	if blankLabel := blankPathDisplayLabel(text); blankLabel != "" {
 		displayText = blankLabel
 		cls = "resource-name-path-link resource-name-path-blank-seg"
 	}
@@ -373,7 +409,7 @@ func writePathSegmentLink(b *strings.Builder, basePath string, baseQuery url.Val
 func writePathSpan(b *strings.Builder, baseClass, text string, current bool) {
 	displayText := text
 	cls := baseClass
-	if blankLabel, isBlank := blankSegmentDisplayLabel(text); isBlank {
+	if blankLabel := blankPathDisplayLabel(text); blankLabel != "" {
 		displayText = blankLabel
 		cls = baseClass + " resource-name-path-blank-seg"
 	}
@@ -423,9 +459,6 @@ func renderPathTokens(b *strings.Builder, tokens []ResourcePathToken, opts pathR
 			hiddenCount := hideEndClick - hideStartClick
 			btnLabel := fmt.Sprintf("Show %d more", hiddenCount)
 			btnAria := fmt.Sprintf("Show %d more hidden path segments", hiddenCount)
-			if hiddenCount == 1 {
-				btnAria = "Show 1 more hidden path segment"
-			}
 			fmt.Fprintf(b, `<button type="button" class="resource-name-path-expand" data-path-expand="%s" data-path-base="%s"`,
 				html.EscapeString(opts.rawInput),
 				html.EscapeString(basePath),
@@ -510,7 +543,7 @@ func RenderResourceNamePathLinkHTML(name string, id uint) string {
 		rawInput: name,
 	})
 	b.WriteString(`</span><span class="resource-name-path-target">`)
-	if strings.TrimSpace(leafText) != "" {
+	if leafText != "" && blankPathDisplayLabel(leafText) == "" {
 		displayTitle := truncateMiddleRunes(name, maxAriaPrefixRunes)
 		fmt.Fprintf(&b, `<a href="/resource?id=%d" class="resource-name-path-leaf-link" aria-label="%s" title="%s">%s</a>`,
 			id,
@@ -531,9 +564,10 @@ func RenderResourceNamePathLinkHTML(name string, id uint) string {
 }
 
 // RenderResourceNamePathSimpleTriggerHTML renders the compact "Path" button
-// inside a contact-sheet (/resources/simple) card header to open the top-layer
-// path-segments popover. Returns an empty string for non-path names so ordinary
-// tiles emit no extra markup.
+// on a contact-sheet (/resources/simple) card (sibling to .card-header so
+// touch devices can tap it without hover) to open the top-layer path-segments
+// popover. Returns an empty string for non-path names so ordinary tiles emit
+// no extra markup.
 func RenderResourceNamePathSimpleTriggerHTML(name string, id uint) string {
 	if id == 0 {
 		return ""
@@ -584,6 +618,15 @@ func RenderActiveNamePrefixWithQueryHTML(prefix, basePath string, baseQuery url.
 	basePath = canonicalResourceListPath(basePath)
 	tokens, ok := ParseResourceNamePath(prefix)
 	if !ok {
+		if blankLabel := blankPathDisplayLabel(prefix); blankLabel != "" {
+			detail := describeBlankPrefixDetail(prefix, blankLabel)
+			desc := blankLabel + " — " + detail
+			return fmt.Sprintf(`<span class="resource-name-path-current resource-name-path-blank-seg" title="%s">%s<span class="sr-only"> — %s</span></span>`,
+				html.EscapeString(desc),
+				html.EscapeString(blankLabel),
+				html.EscapeString(detail),
+			)
+		}
 		return fmt.Sprintf(`<span class="resource-name-path-current">%s</span>`, html.EscapeString(prefix))
 	}
 

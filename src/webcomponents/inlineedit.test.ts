@@ -211,3 +211,217 @@ it.each([
   expect(editor.dataset.rawName).toBe('/renamed/with-\uFFFD/file.jpg');
   expect(JSON.parse(editor.dataset.rawNameJson!)).toBe('/renamed/with-\uFFFD/file.jpg');
 });
+
+it('syncs <inline-edit> heading, metadata path links, Copy Name sources, preview, and title on lightbox inline-edit:saved without POSTing or looping', () => {
+  const fetchSpy = vi.fn();
+  vi.stubGlobal('fetch', fetchSpy);
+  document.title = 'plain.jpg - mahresources';
+  document.body.innerHTML = `
+    <h1 id="page-title">
+      <inline-edit name="name" post="/v1/resource/editName?id=42" data-raw-name="plain.jpg" data-raw-name-json="&quot;plain.jpg&quot;" data-resource-path-heading="true">
+        <span slot="display">plain.jpg</span>
+      </inline-edit>
+    </h1>
+    <span data-entity-field="name" data-resource-path-links="true" data-raw-name="plain.jpg" data-raw-name-json="&quot;plain.jpg&quot;">plain.jpg</span>
+    <a data-lightbox-item data-testid="resource-main-preview" data-resource-id="42" data-resource-name="plain.jpg">
+      <img data-resource-preview-img alt="Preview of plain.jpg" src="/preview" />
+      <span class="sr-only" data-resource-preview-sr-label> Preview of plain.jpg</span>
+    </a>
+    <a data-testid="resource-open-original" aria-label="Open original file for plain.jpg">Open original</a>
+  `;
+
+  const editor = document.querySelector('inline-edit') as HTMLElement & { _value: string };
+  const display = editor.querySelector('[slot="display"]')!;
+  const meta = document.querySelector<HTMLElement>('[data-entity-field="name"]')!;
+  const preview = document.querySelector<HTMLElement>('[data-testid="resource-main-preview"]')!;
+  const img = preview.querySelector<HTMLImageElement>('[data-resource-preview-img]')!;
+  const srOnly = preview.querySelector<HTMLElement>('[data-resource-preview-sr-label]')!;
+  const openOriginal = document.querySelector<HTMLElement>('[data-testid="resource-open-original"]')!;
+
+  let savedEventsSeen = 0;
+  const countSaved = () => { savedEventsSeen += 1; };
+  window.addEventListener('inline-edit:saved', countSaved);
+
+  try {
+    // 1. plain -> path
+    window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+      detail: {
+        entityType: 'resource',
+        entityId: '42',
+        field: 'name',
+        value: '/alpha/beta/1.jpg',
+        source: 'lightbox',
+      },
+    }));
+    expect(savedEventsSeen).toBe(1);
+    expect([...display.querySelectorAll('a.resource-name-path-link')].map(a => a.getAttribute('href'))).toEqual([
+      '/resources?NamePrefix=%2Falpha%2F',
+      '/resources?NamePrefix=%2Falpha%2Fbeta%2F',
+    ]);
+    expect(display.textContent).toBe('/alpha/beta/1.jpg');
+    expect(editor.dataset.rawName).toBe('/alpha/beta/1.jpg');
+    expect(JSON.parse(editor.dataset.rawNameJson!)).toBe('/alpha/beta/1.jpg');
+    expect([...meta.querySelectorAll('a.resource-name-path-link')].map(a => a.getAttribute('href'))).toEqual([
+      '/resources?NamePrefix=%2Falpha%2F',
+      '/resources?NamePrefix=%2Falpha%2Fbeta%2F',
+    ]);
+    expect(meta.dataset.rawName).toBe('/alpha/beta/1.jpg');
+    expect(JSON.parse(meta.dataset.rawNameJson!)).toBe('/alpha/beta/1.jpg');
+    expect(preview.dataset.resourceName).toBe('/alpha/beta/1.jpg');
+    expect(img.alt).toBe('Preview of /alpha/beta/1.jpg');
+    expect(srOnly.textContent).toBe(' Preview of /alpha/beta/1.jpg');
+    expect(openOriginal.getAttribute('aria-label')).toBe('Open original file for /alpha/beta/1.jpg');
+    expect(document.title).toBe('/alpha/beta/1.jpg - mahresources');
+
+    // 2. path -> new path (including U+FFFD preserved losslessly in Copy Name JSON)
+    const nextPath = '/gamma/delta-\uFFFD/file.png';
+    window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+      detail: {
+        entityType: 'resource',
+        entityId: '42',
+        field: 'name',
+        value: nextPath,
+        source: 'lightbox',
+      },
+    }));
+    expect(savedEventsSeen).toBe(2);
+    expect([...display.querySelectorAll('a.resource-name-path-link')].map(a => a.getAttribute('href'))).toEqual([
+      '/resources?NamePrefix=%2Fgamma%2F',
+      `/resources?NamePrefix=${encodeURIComponent('/gamma/delta-\uFFFD/')}`,
+    ]);
+    expect([...meta.querySelectorAll('a.resource-name-path-link')].map(a => a.getAttribute('href'))).toEqual([
+      '/resources?NamePrefix=%2Fgamma%2F',
+      `/resources?NamePrefix=${encodeURIComponent('/gamma/delta-\uFFFD/')}`,
+    ]);
+    expect(JSON.parse(editor.dataset.rawNameJson!)).toBe(nextPath);
+    expect(JSON.parse(meta.dataset.rawNameJson!)).toBe(nextPath);
+    expect(editor._value).toBe(nextPath);
+
+    // 3. path -> name with CR/LF and U+FFFD (falls back to plain text, preserves exact Copy Name JSON)
+    const crlfName = '/gamma/line1\r\nline2\uFFFD/file.png';
+    window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+      detail: {
+        entityType: 'resource',
+        entityId: '42',
+        field: 'name',
+        value: crlfName,
+        source: 'lightbox',
+      },
+    }));
+    expect(savedEventsSeen).toBe(3);
+    expect(display.querySelectorAll('a')).toHaveLength(0);
+    expect(meta.querySelectorAll('a')).toHaveLength(0);
+    expect(JSON.parse(editor.dataset.rawNameJson!)).toBe(crlfName);
+    expect(JSON.parse(meta.dataset.rawNameJson!)).toBe(crlfName);
+    expect(editor._value).toBe(crlfName);
+
+    // 4. -> plain
+    window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+      detail: {
+        entityType: 'resource',
+        entityId: '42',
+        field: 'name',
+        value: 'ordinary.jpg',
+        source: 'lightbox',
+      },
+    }));
+    expect(savedEventsSeen).toBe(4);
+    expect(display.querySelectorAll('a')).toHaveLength(0);
+    expect(display.textContent).toBe('ordinary.jpg');
+    expect(meta.querySelectorAll('a')).toHaveLength(0);
+    expect(meta.textContent).toBe('ordinary.jpg');
+    expect(meta.dataset.rawName).toBe('ordinary.jpg');
+    expect(JSON.parse(meta.dataset.rawNameJson!)).toBe('ordinary.jpg');
+    expect(preview.dataset.resourceName).toBe('ordinary.jpg');
+    expect(document.title).toBe('ordinary.jpg - mahresources');
+
+    // Opening the inline editor afterward preloads the latest synced name.
+    const root = editor.shadowRoot!;
+    root.querySelector('button')!.click();
+    expect(root.querySelector('input')!.value).toBe('ordinary.jpg');
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+  } finally {
+    window.removeEventListener('inline-edit:saved', countSaved);
+  }
+});
+
+it('does not overwrite main resource detail UI when lightbox renames a different resource on the same page', () => {
+  document.title = 'main.jpg - mahresources';
+  document.body.innerHTML = `
+    <h1 id="page-title">
+      <inline-edit name="name" post="/v1/resource/editName?id=42" data-raw-name="main.jpg" data-raw-name-json="&quot;main.jpg&quot;" data-resource-path-heading="true">
+        <span slot="display">main.jpg</span>
+      </inline-edit>
+    </h1>
+    <span data-entity-field="name" data-resource-path-links="true" data-raw-name="main.jpg" data-raw-name-json="&quot;main.jpg&quot;">main.jpg</span>
+    <a data-lightbox-item data-testid="resource-main-preview" data-resource-id="42" data-resource-name="main.jpg">
+      <img data-resource-preview-img alt="Preview of main.jpg" src="/preview" />
+    </a>
+    <a data-testid="resource-open-original" aria-label="Open original file for main.jpg">Open original</a>
+    <a data-lightbox-item data-resource-id="99" data-resource-name="sibling.jpg"></a>
+  `;
+
+  const editor = document.querySelector('inline-edit')!;
+  const meta = document.querySelector<HTMLElement>('[data-entity-field="name"]')!;
+  const preview = document.querySelector<HTMLElement>('[data-testid="resource-main-preview"]')!;
+  const openOriginal = document.querySelector<HTMLElement>('[data-testid="resource-open-original"]')!;
+  const sibling = document.querySelector<HTMLElement>('[data-lightbox-item][data-resource-id="99"]')!;
+
+  window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+    detail: {
+      entityType: 'resource',
+      entityId: '99',
+      field: 'name',
+      value: '/sib/renamed.jpg',
+      source: 'lightbox',
+    },
+  }));
+
+  expect(editor.dataset.rawName).toBe('main.jpg');
+  expect(meta.dataset.rawName).toBe('main.jpg');
+  expect(preview.dataset.resourceName).toBe('main.jpg');
+  expect(openOriginal.getAttribute('aria-label')).toBe('Open original file for main.jpg');
+  expect(document.title).toBe('main.jpg - mahresources');
+  expect(sibling.dataset.resourceName).toBe('/sib/renamed.jpg');
+});
+
+it('preserves active user input while updating originalValue when an external inline-edit:saved arrives mid-edit', () => {
+  document.body.innerHTML = `
+    <h1 id="page-title">
+      <inline-edit name="name" post="/v1/resource/editName?id=42" data-raw-name="old.jpg" data-raw-name-json="&quot;old.jpg&quot;" data-resource-path-heading="true">
+        <span slot="display">old.jpg</span>
+      </inline-edit>
+    </h1>
+  `;
+  const editor = document.querySelector('inline-edit') as HTMLElement & { isEditing: boolean };
+  const root = editor.shadowRoot!;
+  const display = editor.querySelector('[slot="display"]')!;
+
+  root.querySelector('button')!.click();
+  const input = root.querySelector('input')!;
+  input.value = 'user-draft';
+
+  window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+    detail: {
+      entityType: 'resource',
+      entityId: '42',
+      field: 'name',
+      value: '/external/renamed.jpg',
+      source: 'lightbox',
+    },
+  }));
+
+  // Active edit must remain intact.
+  expect(editor.isEditing).toBe(true);
+  expect(input.value).toBe('user-draft');
+
+  // Cancelling with Escape reverts to the new external value and its path links.
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  expect(editor.isEditing).toBe(false);
+  expect(editor.dataset.rawName).toBe('/external/renamed.jpg');
+  expect(JSON.parse(editor.dataset.rawNameJson!)).toBe('/external/renamed.jpg');
+  expect([...display.querySelectorAll('a.resource-name-path-link')].map(a => a.getAttribute('href'))).toEqual([
+    '/resources?NamePrefix=%2Fexternal%2F',
+  ]);
+});

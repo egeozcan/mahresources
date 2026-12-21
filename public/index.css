@@ -8656,45 +8656,52 @@ html.no-field-sizing .block-field {
     color: #fbbf24;
 }
 
-.simple .card-title-section:has(.resource-name-path-simple-trigger) {
-    display: flex;
-    align-items: center;
-    gap: 0.375rem;
-    min-width: 0;
-}
-
-.simple .card-title-section:has(.resource-name-path-simple-trigger) .card-title {
-    flex: 1 1 auto;
-    min-width: 0;
-}
-
-.resource-name-path-simple-trigger {
-    flex-shrink: 0;
+.simple .resource-name-path-simple-trigger {
+    position: absolute;
+    top: 0.35rem;
+    right: 0.35rem;
+    z-index: 2;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     min-width: 24px;
     min-height: 24px;
-    padding: 2px 6px;
+    padding: 2px 7px;
     box-sizing: border-box;
-    border: 1px solid rgba(255, 255, 255, 0.45);
-    border-radius: 3px;
-    background: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.55);
+    border-radius: 4px;
+    background: rgba(28, 25, 23, 0.88);
     color: #ffffff;
     font-family: 'IBM Plex Mono', monospace;
-    font-size: 0.6875rem;
+    font-size: 0.75rem;
     font-weight: 600;
-    line-height: 1;
+    line-height: 1.25;
     cursor: pointer;
+    opacity: 1;
+    pointer-events: auto;
 }
 
-.resource-name-path-simple-trigger:hover {
-    background: rgba(28, 25, 23, 0.95);
+@media (hover: hover) and (pointer: fine) {
+    .simple .resource-name-path-simple-trigger {
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity var(--transition-normal);
+    }
+
+    .simple .card:hover .resource-name-path-simple-trigger,
+    .simple .card:focus-within .resource-name-path-simple-trigger {
+        opacity: 1;
+        pointer-events: auto;
+    }
+}
+
+.simple .resource-name-path-simple-trigger:hover {
+    background: rgba(28, 25, 23, 0.96);
     border-color: #fbbf24;
     color: #fbbf24;
 }
 
-.resource-name-path-simple-trigger:focus-visible {
+.simple .resource-name-path-simple-trigger:focus-visible {
     outline: 2px solid #fbbf24;
     outline-offset: -2px;
 }
@@ -8931,7 +8938,7 @@ html.no-field-sizing .block-field {
         border-color: CanvasText;
     }
 
-    .resource-name-path-simple-trigger,
+    .simple .resource-name-path-simple-trigger,
     .resource-name-path-popover-close {
         background-color: ButtonFace;
         color: ButtonText;
@@ -8960,7 +8967,7 @@ html.no-field-sizing .block-field {
         text-decoration-color: LinkText;
     }
 
-    .resource-name-path-simple-trigger:focus-visible,
+    .simple .resource-name-path-simple-trigger:focus-visible,
     .resource-name-path-popover-close:focus-visible {
         outline: 2px solid Highlight;
         outline-offset: -2px;

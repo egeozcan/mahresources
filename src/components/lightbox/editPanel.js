@@ -739,9 +739,32 @@ export const editPanelMethods = {
         throw new Error(`Failed to update name: ${response.status}`);
       }
 
+      const superseded = this._isSuperseded('name', resourceId, seq);
       this._settleDetailsCache(resourceId, writeGeneration, { ...details });
       this._refreshOnClose(session);
       this._clearWriteError('name', resourceId, session, seq);
+      if (!superseded) {
+        if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+          const escapedId = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+            ? CSS.escape(String(resourceId))
+            : String(resourceId).replace(/"/g, '\\"');
+          document.querySelectorAll(`[data-lightbox-item][data-resource-id="${escapedId}"]`).forEach((el) => {
+            el.dataset.resourceName = newName;
+          });
+        }
+        if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('inline-edit:saved', {
+            detail: {
+              entityType: 'resource',
+              entityId: String(resourceId),
+              field: 'name',
+              value: newName,
+              previous: oldName,
+              source: 'lightbox',
+            },
+          }));
+        }
+      }
       this.announce('Name updated');
     } catch (err) {
       console.error('Failed to update name:', err);

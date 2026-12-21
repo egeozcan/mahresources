@@ -147,8 +147,9 @@ func assertNamePrefixLookup(t *testing.T, tc *TestContext) {
 	assert.Contains(t, detailsSimpleHTML, `href="/resources?NamePrefix=%2Ffoo%2Fbar%2Ffizz%2F"`)
 
 	// Contact-sheet (/resources/simple) keeps a single direct link in card captions
-	// while providing an accessible popover disclosure for path-like names (and zero
-	// popover markup for non-path names).
+	// while providing an accessible popover disclosure outside .card-header (so touch
+	// users can tap it without hover) for path-like names, and zero popover markup
+	// for non-path names.
 	simpleResp := tc.MakeRequest(http.MethodGet, "/resources/simple?NamePrefix="+url.QueryEscape("/foo/bar/"), nil)
 	require.Equal(t, http.StatusOK, simpleResp.Code)
 	simpleHTML := simpleResp.Body.String()
@@ -158,6 +159,17 @@ func assertNamePrefixLookup(t *testing.T, tc *TestContext) {
 	assert.Contains(t, simpleHTML, `popovertarget="resource-path-popover-`+r1ID+`" class="resource-name-path-simple-trigger"`)
 	assert.Contains(t, simpleHTML, `<div id="resource-path-popover-`+r1ID+`" popover="auto" class="resource-name-path-popover"`)
 	assert.Contains(t, simpleHTML, `href="/resources?NamePrefix=%2Ffoo%2Fbar%2Ffizz%2F"`)
+	// Verify trigger sits outside the card's own </header> as a direct sibling of the popover.
+	cardLinkNeedle := `<a href="/resource?id=` + r1ID + `" title="/foo/bar/fizz/buzz/1.jpg">`
+	cardLinkIdx := strings.Index(simpleHTML, cardLinkNeedle)
+	require.Greater(t, cardLinkIdx, 0)
+	relHeaderClose := strings.Index(simpleHTML[cardLinkIdx:], `</header>`)
+	require.Greater(t, relHeaderClose, 0)
+	cardHeaderCloseIdx := cardLinkIdx + relHeaderClose
+	triggerIdx := strings.Index(simpleHTML, `popovertarget="resource-path-popover-`+r1ID+`"`)
+	popoverIdx := strings.Index(simpleHTML, `<div id="resource-path-popover-`+r1ID+`"`)
+	require.Greater(t, triggerIdx, cardHeaderCloseIdx, "simple path trigger must render outside the card's </header>")
+	require.Greater(t, popoverIdx, triggerIdx, "simple path popover must follow trigger")
 
 	simplePlainResp := tc.MakeRequest(http.MethodGet, "/resources/simple?Name="+url.QueryEscape("plain-file.jpg"), nil)
 	require.Equal(t, http.StatusOK, simplePlainResp.Code)
@@ -165,6 +177,32 @@ func assertNamePrefixLookup(t *testing.T, tc *TestContext) {
 	assert.Contains(t, simplePlainHTML, `<a href="/resource?id=`+rPlainID+`" title="plain-file.jpg">plain-file.jpg</a>`)
 	assert.NotContains(t, simplePlainHTML, `resource-path-popover-`+rPlainID)
 	assert.NotContains(t, simplePlainHTML, `resource-name-path-simple-trigger`)
+
+	// Non-path whitespace-only and invisible active NamePrefix values render visible
+	// labels in the active prefix bar rather than 0px empty spans.
+	for _, blankCase := range []struct {
+		query string
+		want  string
+	}{
+		{
+			query: "NamePrefix=%20%20",
+			want:  `<span class="resource-name-path-current resource-name-path-blank-seg" title="(space) — 2 space characters">(space)<span class="sr-only"> — 2 space characters</span></span>`,
+		},
+		{
+			query: "NamePrefix=%0A",
+			want:  `<span class="resource-name-path-current resource-name-path-blank-seg" title="(whitespace) — 1 whitespace character">(whitespace)<span class="sr-only"> — 1 whitespace character</span></span>`,
+		},
+		{
+			query: "NamePrefix=%EF%BB%BF",
+			want:  `<span class="resource-name-path-current resource-name-path-blank-seg" title="(invisible) — 1 invisible character">(invisible)<span class="sr-only"> — 1 invisible character</span></span>`,
+		},
+	} {
+		blankResp := tc.MakeRequest(http.MethodGet, "/resources?"+blankCase.query, nil)
+		require.Equal(t, http.StatusOK, blankResp.Code)
+		blankHTML := blankResp.Body.String()
+		assert.Contains(t, blankHTML, `data-testid="name-prefix-bar"`, blankCase.query)
+		assert.Contains(t, blankHTML, blankCase.want, blankCase.query)
+	}
 
 	// Invalid CustomDetailTitle fallback on a resource still renders path links.
 	badCat := models.ResourceCategory{

@@ -251,20 +251,21 @@ func TestNamePrefixSkewedOwnerPlan_SQLite(t *testing.T) {
 					_, _, planSelOwner, _ := inspectSQLiteProductionListQuery(t, ctx, 0, 50, qSelOwner)
 					t.Logf("[%s/%s] selective /old/ + Owner1 EXPLAIN QUERY PLAN:\n%s", dist.name, phase, planSelOwner)
 
-					// Verify fallback_rows uses idx_resources_name and does NOT scan idx_resources_owner_* inside fallback_rows.
-					fallbackIdx := strings.Index(planSelOwner, "MATERIALIZE fallback_rows")
+					// Verify fallback_ids uses COVERING INDEX idx_resources_owner_name_prefix
+					// (or idx_resources_name_prefix) and never scans idx_resources_owner_id / idx_resources_owner_created.
+					fallbackIdx := strings.Index(planSelOwner, "MATERIALIZE fallback_ids")
 					if fallbackIdx < 0 {
-						t.Fatalf("expected MATERIALIZE fallback_rows in plan:\n%s", planSelOwner)
+						t.Fatalf("expected MATERIALIZE fallback_ids in plan:\n%s", planSelOwner)
 					}
 					fallbackSection := planSelOwner[fallbackIdx:]
 					if endIdx := strings.Index(fallbackSection, "COMPOUND QUERY"); endIdx > 0 {
 						fallbackSection = fallbackSection[:endIdx]
 					}
-					if !strings.Contains(fallbackSection, "idx_resources_name") {
-						t.Errorf("[%s/%s] fallback_rows did not use idx_resources_name:\n%s", dist.name, phase, fallbackSection)
+					if !strings.Contains(fallbackSection, "idx_resources_owner_name_prefix") && !strings.Contains(fallbackSection, "idx_resources_name_prefix") {
+						t.Errorf("[%s/%s] fallback_ids did not use a prefix index:\n%s", dist.name, phase, fallbackSection)
 					}
-					if strings.Contains(fallbackSection, "idx_resources_owner") {
-						t.Errorf("[%s/%s] fallback_rows walked idx_resources_owner_* instead of idx_resources_name:\n%s", dist.name, phase, fallbackSection)
+					if strings.Contains(fallbackSection, "idx_resources_owner_id") || strings.Contains(fallbackSection, "idx_resources_owner_created") {
+						t.Errorf("[%s/%s] fallback_ids walked idx_resources_owner_id/owner_created instead of prefix index:\n%s", dist.name, phase, fallbackSection)
 					}
 
 					start := time.Now()
@@ -285,8 +286,8 @@ func TestNamePrefixSkewedOwnerPlan_SQLite(t *testing.T) {
 					qSelGlobal := &query_models.ResourceSearchQuery{NamePrefix: "/old/"}
 					_, _, planSelGlobal, _ := inspectSQLiteProductionListQuery(t, ctx, 0, 50, qSelGlobal)
 					t.Logf("[%s/%s] selective /old/ (no owner) EXPLAIN QUERY PLAN:\n%s", dist.name, phase, planSelGlobal)
-					if !strings.Contains(planSelGlobal, "idx_resources_name") {
-						t.Errorf("[%s/%s] selective /old/ (no owner) did not use idx_resources_name:\n%s", dist.name, phase, planSelGlobal)
+					if !strings.Contains(planSelGlobal, "COVERING INDEX idx_resources_name_prefix") {
+						t.Errorf("[%s/%s] selective /old/ (no owner) did not use COVERING INDEX idx_resources_name_prefix:\n%s", dist.name, phase, planSelGlobal)
 					}
 					gotSelGlobal, err := ctx.GetResources(0, 50, qSelGlobal)
 					if err != nil {
@@ -379,15 +380,15 @@ func TestNamePrefixFallbackSkippedWhenRecentHitsSufficient_SQLite(t *testing.T) 
 	})
 	t.Logf("broad '/' EXPLAIN QUERY PLAN:\n%s", plan)
 
-	fallbackIdx := strings.Index(plan, "MATERIALIZE fallback_rows")
+	fallbackIdx := strings.Index(plan, "MATERIALIZE fallback_ids")
 	if fallbackIdx < 0 {
-		t.Fatalf("expected MATERIALIZE fallback_rows in plan:\n%s", plan)
+		t.Fatalf("expected MATERIALIZE fallback_ids in plan:\n%s", plan)
 	}
 	fallbackPlan := plan[fallbackIdx:]
 	scanNeedIdx := strings.Index(fallbackPlan, "SCAN need_fallback")
-	searchNameIdx := strings.Index(fallbackPlan, "SEARCH resources USING INDEX idx_resources_name")
+	searchNameIdx := strings.Index(fallbackPlan, "COVERING INDEX idx_resources_name_prefix")
 	if scanNeedIdx < 0 || searchNameIdx < 0 || scanNeedIdx > searchNameIdx {
-		t.Fatalf("expected SCAN need_fallback to drive SEARCH idx_resources_name inside fallback_rows:\n%s", fallbackPlan)
+		t.Fatalf("expected SCAN need_fallback to drive COVERING INDEX idx_resources_name_prefix inside fallback_ids:\n%s", fallbackPlan)
 	}
 
 	// Verify in VDBE that SeekGE is nested inside a Rewind whose jump target is
@@ -609,10 +610,13 @@ func TestNamePrefixSubtreeScopeAndTransaction_SQLite(t *testing.T) {
 	}
 }
 
-// TestNamePrefixLargeBindBudget_SQLite verifies that a large Ids list (17,000
-// IDs, which would exceed SQLite's 32,766 max variable limit if duplicated into
-// both recent_hits and fallback_rows) skips recent_window, stays under 32,766
-// binds, and executes cleanly on live SQLite (both unscoped and scoped).
+// TestNamePrefixLargeBindBudget_SQLite verifies:
+//   - R4-9: Arbitrary-sized query.Ids (32,763 IDs and 35,000 IDs — at and past
+//     SQLite's 32,766 variable limit!) bind via a single JSON parameter
+//     (json_each), staying tiny and executing cleanly both unscoped and scoped.
+//   - R3-1: Non-ID bind-heavy filters (e.g. 17,000 ContentTypes unscoped, or
+//     16,000 ContentTypes + 500 inline scope groups) still trigger
+//     exceedsNamePrefixDualBranchBindBudget and drop to single-branch fallback.
 func TestNamePrefixLargeBindBudget_SQLite(t *testing.T) {
 	ctx := newNamePrefixSQLiteContext(t)
 	db := ctx.db
@@ -621,8 +625,8 @@ func TestNamePrefixLargeBindBudget_SQLite(t *testing.T) {
 	if err := db.Create(owner).Error; err != nil {
 		t.Fatalf("create owner: %v", err)
 	}
-	target := &models.Resource{Name: "/a/target.jpg", OwnerId: &owner.ID, ResourceCategoryId: 1}
-	other := &models.Resource{Name: "/b/other.jpg", OwnerId: &owner.ID, ResourceCategoryId: 1}
+	target := &models.Resource{Name: "/a/target.jpg", ContentType: "image/jpeg", OwnerId: &owner.ID, ResourceCategoryId: 1}
+	other := &models.Resource{Name: "/b/other.jpg", ContentType: "image/png", OwnerId: &owner.ID, ResourceCategoryId: 1}
 	if err := db.Create(target).Error; err != nil {
 		t.Fatalf("create target: %v", err)
 	}
@@ -630,43 +634,84 @@ func TestNamePrefixLargeBindBudget_SQLite(t *testing.T) {
 		t.Fatalf("create other: %v", err)
 	}
 
-	const numIDs = 17000
-	ids := make([]uint, numIDs)
-	ids[0] = target.ID
-	ids[1] = other.ID
-	for i := 2; i < numIDs; i++ {
-		ids[i] = uint(1_000_000 + i)
+	// 1. R4-9: 32,763 IDs and 35,000 IDs + NamePrefix="/" and "/a/" succeed with
+	// tiny bind count via json_each(?).
+	for _, n := range []int{32763, 35000} {
+		ids := make([]uint, n)
+		ids[0] = target.ID
+		ids[1] = other.ID
+		for i := 2; i < n; i++ {
+			ids[i] = uint(1_000_000 + i)
+		}
+
+		qSlash := &query_models.ResourceSearchQuery{
+			NamePrefix: "/",
+			Ids:        ids,
+		}
+		_, prodVars, _, _ := inspectSQLiteProductionListQuery(t, ctx, 0, 50, qSlash)
+		if len(prodVars) > 32 {
+			t.Fatalf("%d Ids + NamePrefix='/' bound %d SQL vars, want <= 32 via json_each", n, len(prodVars))
+		}
+		gotSlash, err := ctx.GetResources(0, 50, qSlash)
+		if err != nil {
+			t.Fatalf("live SQLite GetResources with %d Ids + NamePrefix='/': %v", n, err)
+		}
+		if len(gotSlash) != 2 {
+			t.Fatalf("%d Ids + NamePrefix='/' returned %d rows, want 2", n, len(gotSlash))
+		}
+
+		qA := &query_models.ResourceSearchQuery{
+			NamePrefix: "/a/",
+			Ids:        ids,
+		}
+		gotA, err := ctx.GetResources(0, 50, qA)
+		if err != nil {
+			t.Fatalf("live SQLite GetResources with %d Ids + NamePrefix='/a/': %v", n, err)
+		}
+		if len(gotA) != 1 || gotA[0].ID != target.ID {
+			t.Fatalf("%d Ids + NamePrefix='/a/' returned %+v, want [%d]", n, gotA, target.ID)
+		}
+		cntA, err := ctx.GetResourceCount(qA)
+		if err != nil {
+			t.Fatalf("live SQLite GetResourceCount with %d Ids + NamePrefix='/a/': %v", n, err)
+		}
+		if cntA != 1 {
+			t.Fatalf("%d Ids + NamePrefix='/a/' count = %d, want 1", n, cntA)
+		}
 	}
 
-	q := &query_models.ResourceSearchQuery{
-		NamePrefix: "/a/",
-		Ids:        ids,
+	// 2. R3-1: Non-ID bind-heavy filter (17,000 ContentTypes, which would exceed
+	// SQLite's 32,766 limit if duplicated) drops to single-branch fallback.
+	const numCTs = 17000
+	cts := make([]string, numCTs)
+	cts[0] = "image/jpeg"
+	for i := 1; i < numCTs; i++ {
+		cts[i] = fmt.Sprintf("application/x-synthetic-%d", i)
 	}
-
-	// Unscoped: DryRun verifies single-branch fallback (no recent_window) and <= 32766 vars.
-	prodSQL, prodVars, _, _ := inspectSQLiteProductionListQuery(t, ctx, 0, 50, q)
+	qCT := &query_models.ResourceSearchQuery{
+		NamePrefix:   "/a/",
+		ContentTypes: cts,
+	}
+	prodSQL, prodVars, _, _ := inspectSQLiteProductionListQuery(t, ctx, 0, 50, qCT)
 	if strings.Contains(prodSQL, "recent_window") {
-		t.Fatalf("expected large-Ids SQLite query to skip recent_window, got:\n%s", prodSQL[:min(len(prodSQL), 400)])
+		t.Fatalf("expected 17,000-ContentTypes SQLite query to skip recent_window, got:\n%s", prodSQL[:min(len(prodSQL), 400)])
 	}
 	if len(prodVars) > 32766 {
 		t.Fatalf("bind count = %d, exceeds SQLite 32766 limit", len(prodVars))
 	}
-	// Exact single-branch count: 17000 (Ids) + 2 (NamePrefix) + 2 (LIMIT, OFFSET) = 17004.
-	if len(prodVars) != numIDs+4 {
-		t.Fatalf("unexpected bind count = %d, want %d (checks DryRun did not mutate fallbackSub)", len(prodVars), numIDs+4)
+	if len(prodVars) != numCTs+4 {
+		t.Fatalf("unexpected bind count = %d, want %d", len(prodVars), numCTs+4)
 	}
-
-	got, err := ctx.GetResources(0, 50, q)
+	gotCT, err := ctx.GetResources(0, 50, qCT)
 	if err != nil {
-		t.Fatalf("live SQLite GetResources with 17,000 Ids + NamePrefix: %v", err)
+		t.Fatalf("live SQLite GetResources with 17,000 ContentTypes + NamePrefix: %v", err)
 	}
-	if len(got) != 1 || got[0].ID != target.ID {
-		t.Fatalf("live SQLite GetResources returned %+v, want [%d]", got, target.ID)
+	if len(gotCT) != 1 || gotCT[0].ID != target.ID {
+		t.Fatalf("live SQLite GetResources returned %+v, want [%d]", gotCT, target.ID)
 	}
 
-	// Scoped principal with 500 groups + 16,000 Ids: 16,000 alone fits 2x,
-	// but 16,000 + 500 = 16,500 exceeds (32766-32)/2 = 16,367!
-	// DryRun must include the scope bindings and drop to single-branch.
+	// 3. Scoped principal with 500 groups + 16,000 ContentTypes:
+	// 16,000 + 500 = 16,500 > (32766-32)/2 = 16,367 -> drops to single-branch.
 	for i := 0; i < 499; i++ {
 		child := &models.Group{Name: fmt.Sprintf("bind-child-%d", i), OwnerId: &owner.ID}
 		if err := db.Create(child).Error; err != nil {
@@ -679,12 +724,12 @@ func TestNamePrefixLargeBindBudget_SQLite(t *testing.T) {
 		ScopeGroupID: &owner.ID,
 	})
 	qScoped := &query_models.ResourceSearchQuery{
-		NamePrefix: "/a/",
-		Ids:        ids[:16000],
+		NamePrefix:   "/a/",
+		ContentTypes: cts[:16000],
 	}
 	scopedSQL, scopedVars, _, _ := inspectSQLiteProductionListQuery(t, scoped, 0, 50, qScoped)
 	if strings.Contains(scopedSQL, "recent_window") {
-		t.Fatalf("expected scoped 16,000 Ids + 500 scope groups to skip recent_window")
+		t.Fatalf("expected scoped 16,000 ContentTypes + 500 scope groups to skip recent_window")
 	}
 	if len(scopedVars) > 32766 {
 		t.Fatalf("scoped bind count = %d, exceeds SQLite 32766 limit", len(scopedVars))
@@ -695,6 +740,217 @@ func TestNamePrefixLargeBindBudget_SQLite(t *testing.T) {
 	}
 	if len(gotScoped) != 1 || gotScoped[0].ID != target.ID {
 		t.Fatalf("live scoped SQLite GetResources returned %+v, want [%d]", gotScoped, target.ID)
+	}
+
+	// 4. Scoped principal + 35,000 Ids + NamePrefix="/a/" also succeeds via json_each.
+	ids35k := make([]uint, 35000)
+	ids35k[0] = target.ID
+	for i := 1; i < len(ids35k); i++ {
+		ids35k[i] = uint(2_000_000 + i)
+	}
+	gotScoped35k, err := scoped.GetResources(0, 50, &query_models.ResourceSearchQuery{
+		NamePrefix: "/a/",
+		Ids:        ids35k,
+	})
+	if err != nil {
+		t.Fatalf("live scoped SQLite GetResources with 35,000 Ids: %v", err)
+	}
+	if len(gotScoped35k) != 1 || gotScoped35k[0].ID != target.ID {
+		t.Fatalf("live scoped 35,000-Ids returned %+v, want [%d]", gotScoped35k, target.ID)
+	}
+}
+
+// TestNamePrefixSkewed500OwnersAll4Cases_SQLite verifies R4-2 on 500 owners,
+// 98,400 recent nonmatches belonging to Owner 1, and 249 old /old/ matches
+// belonging to Owner 1 after ANALYZE across all 4 query shapes:
+//  1. Unscoped page with OwnerId=1 + NamePrefix=/old/
+//  2. Scoped page (WithPrincipal Owner 1) WITHOUT explicit OwnerId + NamePrefix=/old/
+//  3. Scoped page (WithPrincipal Owner 1) WITH explicit OwnerId=1 + NamePrefix=/old/
+//  4. Count (GetResourceCount) with direct owner, scoped, and unscoped
+func TestNamePrefixSkewed500OwnersAll4Cases_SQLite(t *testing.T) {
+	ctx := newNamePrefixSQLiteContext(t)
+	// 500 owners: Owner 1 gets 98,400 recent nonmatches + 249 old matches;
+	// Owners 2..500 each get 3 rows (~1,497 rows total -> ~100,146 rows total,
+	// stat1 avg per owner ~200!).
+	ownerIDs := seedSQLiteSkewedOwners(t, ctx.db, 500, 98400, 249, 3)
+	owner1 := ownerIDs[0]
+
+	if err := ctx.db.Exec("ANALYZE").Error; err != nil {
+		t.Fatalf("ANALYZE: %v", err)
+	}
+
+	scopedOwner1 := ctx.WithPrincipal(&auth.Principal{
+		UserID:       301,
+		Role:         models.RoleUser,
+		ScopeGroupID: &owner1,
+	})
+
+	extractFallbackSection := func(plan string) string {
+		idx := strings.Index(plan, "MATERIALIZE fallback_ids")
+		if idx < 0 {
+			t.Fatalf("expected MATERIALIZE fallback_ids in plan:\n%s", plan)
+		}
+		sec := plan[idx:]
+		if end := strings.Index(sec, "COMPOUND QUERY"); end > 0 {
+			sec = sec[:end]
+		}
+		return sec
+	}
+
+	assertPrefixPlan := func(label, section string) {
+		t.Helper()
+		if !strings.Contains(section, "COVERING INDEX idx_resources_owner_name_prefix") &&
+			!strings.Contains(section, "COVERING INDEX idx_resources_name_prefix") &&
+			!strings.Contains(section, "COVERING INDEX idx_resources_name (name>") {
+			t.Errorf("[%s] did not use a covering BINARY name/prefix index:\n%s", label, section)
+		}
+		if strings.Contains(section, "idx_resources_owner_id") || strings.Contains(section, "idx_resources_owner_created") {
+			t.Errorf("[%s] fell back to idx_resources_owner_id/owner_created:\n%s", label, section)
+		}
+	}
+
+	// Case 1: Unscoped page with OwnerId=1 + NamePrefix=/old/
+	q1 := &query_models.ResourceSearchQuery{NamePrefix: "/old/", OwnerId: owner1}
+	_, _, plan1, _ := inspectSQLiteProductionListQuery(t, ctx, 0, 50, q1)
+	t.Logf("[R4-2 Case 1: unscoped OwnerId=1] EXPLAIN QUERY PLAN:\n%s", plan1)
+	assertPrefixPlan("case1-unscoped-owner1", extractFallbackSection(plan1))
+	got1, err := ctx.GetResources(0, 50, q1)
+	if err != nil || len(got1) != 50 || got1[0].Name != "/old/item-0249.jpg" {
+		t.Fatalf("case 1 result: err=%v len=%d", err, len(got1))
+	}
+
+	// Case 2: Scoped page (Owner 1) WITHOUT explicit OwnerId + NamePrefix=/old/
+	q2 := &query_models.ResourceSearchQuery{NamePrefix: "/old/"}
+	_, _, plan2, _ := inspectSQLiteProductionListQuery(t, scopedOwner1, 0, 50, q2)
+	t.Logf("[R4-2 Case 2: scoped Owner1 no OwnerId] EXPLAIN QUERY PLAN:\n%s", plan2)
+	assertPrefixPlan("case2-scoped-no-ownerid", extractFallbackSection(plan2))
+	got2, err := scopedOwner1.GetResources(0, 50, q2)
+	if err != nil || len(got2) != 50 || got2[0].Name != "/old/item-0249.jpg" {
+		t.Fatalf("case 2 result: err=%v len=%d", err, len(got2))
+	}
+
+	// Case 3: Scoped page (Owner 1) WITH explicit OwnerId=1 + NamePrefix=/old/
+	q3 := &query_models.ResourceSearchQuery{NamePrefix: "/old/", OwnerId: owner1}
+	_, _, plan3, _ := inspectSQLiteProductionListQuery(t, scopedOwner1, 0, 50, q3)
+	t.Logf("[R4-2 Case 3: scoped Owner1 with OwnerId=1] EXPLAIN QUERY PLAN:\n%s", plan3)
+	assertPrefixPlan("case3-scoped-with-ownerid", extractFallbackSection(plan3))
+	got3, err := scopedOwner1.GetResources(0, 50, q3)
+	if err != nil || len(got3) != 50 || got3[0].Name != "/old/item-0249.jpg" {
+		t.Fatalf("case 3 result: err=%v len=%d", err, len(got3))
+	}
+
+	// Case 4: GetResourceCount (direct owner, scoped, unscoped)
+	explainCount := func(label string, c *MahresourcesContext, q *query_models.ResourceSearchQuery, wantCount int64) {
+		t.Helper()
+		var n int64
+		countDB := c.db.Scopes(database_scopes.ResourceQuery(q, true, c.db, c.listVisibility())).Model(&models.Resource{})
+		stmt := countDB.Session(&gorm.Session{DryRun: true}).Count(&n).Statement
+		if stmt.Error != nil {
+			t.Fatalf("[%s] DryRun count: %v", label, stmt.Error)
+		}
+		type planRow struct {
+			ID     int    `gorm:"column:id"`
+			Parent int    `gorm:"column:parent"`
+			Detail string `gorm:"column:detail"`
+		}
+		var rows []planRow
+		if err := c.db.Raw("EXPLAIN QUERY PLAN "+stmt.SQL.String(), stmt.Vars...).Scan(&rows).Error; err != nil {
+			t.Fatalf("[%s] EXPLAIN count: %v", label, err)
+		}
+		var lines []string
+		for _, r := range rows {
+			lines = append(lines, fmt.Sprintf("%d|%d|%s", r.ID, r.Parent, r.Detail))
+		}
+		plan := strings.Join(lines, "\n")
+		t.Logf("[R4-2 Case 4: count %s] EXPLAIN QUERY PLAN:\n%s", label, plan)
+		assertPrefixPlan("case4-count-"+label, plan)
+
+		gotCount, err := c.GetResourceCount(q)
+		if err != nil {
+			t.Fatalf("[%s] GetResourceCount: %v", label, err)
+		}
+		if gotCount != wantCount {
+			t.Fatalf("[%s] GetResourceCount = %d, want %d", label, gotCount, wantCount)
+		}
+	}
+	explainCount("direct-owner", ctx, &query_models.ResourceSearchQuery{NamePrefix: "/old/", OwnerId: owner1}, 249)
+	explainCount("scoped", scopedOwner1, &query_models.ResourceSearchQuery{NamePrefix: "/old/"}, 249)
+	explainCount("unscoped", ctx, &query_models.ResourceSearchQuery{NamePrefix: "/old/"}, 249)
+}
+
+// TestNamePrefixDeepPaginationWideRows_SQLite verifies R4-3: on 100,000 matching
+// rows with 2 KiB descriptions, deep pagination past the 10,000 recent-window
+// cutoff (offset=10000, limit=50 vs offset=9950, limit=50) materializes ONLY
+// (id, created_at) from COVERING INDEX idx_resources_name_prefix and seeks
+// resources by INTEGER PRIMARY KEY only for the final 50 winning rows.
+func TestNamePrefixDeepPaginationWideRows_SQLite(t *testing.T) {
+	ctx := newNamePrefixSQLiteContext(t)
+	db := ctx.db
+
+	wideDesc := strings.Repeat("A", 2048)
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		return tx.Exec(`
+			WITH RECURSIVE cnt(x) AS (
+				SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 100000
+			)
+			INSERT INTO resources (name, description, resource_category_id, created_at, updated_at, hash)
+			SELECT printf('/wide/item-%06d.jpg', x),
+			       ?,
+			       1,
+			       datetime('2024-01-01 00:00:00', '+' || x || ' seconds'),
+			       datetime('2024-01-01 00:00:00'),
+			       'w-' || x
+			FROM cnt`, wideDesc).Error
+	}); err != nil {
+		t.Fatalf("seed 100k wide rows: %v", err)
+	}
+	if err := db.Exec("ANALYZE").Error; err != nil {
+		t.Fatalf("ANALYZE: %v", err)
+	}
+
+	q := &query_models.ResourceSearchQuery{NamePrefix: "/wide/"}
+
+	_, _, plan9950, _ := inspectSQLiteProductionListQuery(t, ctx, 9950, 50, q)
+	_, _, plan10000, _ := inspectSQLiteProductionListQuery(t, ctx, 10000, 50, q)
+	t.Logf("[R4-3 offset=9950] EXPLAIN QUERY PLAN:\n%s", plan9950)
+	t.Logf("[R4-3 offset=10000] EXPLAIN QUERY PLAN:\n%s", plan10000)
+
+	if !strings.Contains(plan10000, "COVERING INDEX idx_resources_name_prefix") {
+		t.Fatalf("offset=10000 fallback_ids did not use COVERING INDEX idx_resources_name_prefix:\n%s", plan10000)
+	}
+	if !strings.Contains(plan10000, "INTEGER PRIMARY KEY") {
+		t.Fatalf("offset=10000 final join did not seek resources by INTEGER PRIMARY KEY:\n%s", plan10000)
+	}
+
+	start9950 := time.Now()
+	got9950, err := ctx.GetResources(9950, 50, q)
+	dur9950 := time.Since(start9950)
+	if err != nil {
+		t.Fatalf("offset=9950 GetResources: %v", err)
+	}
+
+	start10000 := time.Now()
+	got10000, err := ctx.GetResources(10000, 50, q)
+	dur10000 := time.Since(start10000)
+	if err != nil {
+		t.Fatalf("offset=10000 GetResources: %v", err)
+	}
+
+	t.Logf("[R4-3 timing] 100k x 2KiB rows: offset=9950 took %v, offset=10000 took %v", dur9950, dur10000)
+
+	if len(got9950) != 50 || len(got10000) != 50 {
+		t.Fatalf("lengths = (%d, %d), want (50, 50)", len(got9950), len(got10000))
+	}
+	// Item 100000 is newest (offset 0), so offset 9950 starts at item-090050 and ends at item-090001;
+	// offset 10000 starts at item-090000 and ends at item-089951.
+	if got9950[0].Name != "/wide/item-090050.jpg" || got9950[49].Name != "/wide/item-090001.jpg" {
+		t.Fatalf("offset=9950 boundary = (%q .. %q), want (item-090050 .. item-090001)", got9950[0].Name, got9950[49].Name)
+	}
+	if got10000[0].Name != "/wide/item-090000.jpg" || got10000[49].Name != "/wide/item-089951.jpg" {
+		t.Fatalf("offset=10000 boundary = (%q .. %q), want (item-090000 .. item-089951)", got10000[0].Name, got10000[49].Name)
+	}
+	if len(got10000[0].Description) != 2048 {
+		t.Fatalf("final row missing full description: len=%d, want 2048", len(got10000[0].Description))
 	}
 }
 

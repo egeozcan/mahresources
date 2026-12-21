@@ -203,6 +203,24 @@
         { "text": "\u00a0", "prefix": "/foo/\u00a0/" },
         { "text": "bar", "prefix": "/foo/\u00a0/bar/" }
       ]
+    },
+    {
+      "name": "unicode BOM invisible directory segment",
+      "input": "/foo/\ufeff/test/file",
+      "links": [
+        { "text": "foo", "prefix": "/foo/" },
+        { "text": "\ufeff", "prefix": "/foo/\ufeff/" },
+        { "text": "test", "prefix": "/foo/\ufeff/test/" }
+      ]
+    },
+    {
+      "name": "unicode zero-width directory and BOM leaf",
+      "input": "/foo/\u200b/bar/\ufeff",
+      "links": [
+        { "text": "foo", "prefix": "/foo/" },
+        { "text": "\u200b", "prefix": "/foo/\u200b/" },
+        { "text": "bar", "prefix": "/foo/\u200b/bar/" }
+      ]
     }
   ],
   "negative": [

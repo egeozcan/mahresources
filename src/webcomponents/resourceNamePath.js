@@ -87,12 +87,13 @@ function truncateMiddleRunes(s, maxLen) {
     return `${runes.slice(0, head).join('')}…${runes.slice(runes.length - tail).join('')}`;
 }
 
-function blankSegmentDisplayLabel(s) {
-    if (!s || s.trim() !== '') return null;
-    for (let i = 0; i < s.length; i++) {
-        if (s[i] !== ' ') return '(whitespace)';
+export function blankPathDisplayLabel(s) {
+    if (!s || !/^[\s\p{Cf}\p{Cc}]+$/u.test(s)) return '';
+    if (/^ +$/.test(s)) return '(space)';
+    if (/\p{Cf}/u.test(s) || /\p{Cc}/u.test(s.replace(/[\t\n\v\f\r\u0085]/g, ''))) {
+        return '(invisible)';
     }
-    return '(space)';
+    return '(whitespace)';
 }
 
 export function formatSegmentAriaLabel(segText, prefix) {
@@ -231,7 +232,7 @@ function createSeparatorSpan(text) {
 function createSegmentLink(basePath, baseQuery, text, prefix) {
     const link = document.createElement('a');
     link.href = buildPrefixHref(basePath, baseQuery, prefix);
-    const blankLabel = blankSegmentDisplayLabel(text);
+    const blankLabel = blankPathDisplayLabel(text);
     const displayText = blankLabel || text;
     link.className = blankLabel
         ? 'resource-name-path-link resource-name-path-blank-seg'
@@ -304,7 +305,7 @@ export function renderResourceNamePath(container, name) {
             wrapper.appendChild(createSeparatorSpan(tok.text));
         } else {
             const leaf = document.createElement('span');
-            const blankLabel = blankSegmentDisplayLabel(tok.text);
+            const blankLabel = blankPathDisplayLabel(tok.text);
             leaf.className = blankLabel
                 ? 'resource-name-path-leaf resource-name-path-blank-seg'
                 : 'resource-name-path-leaf';

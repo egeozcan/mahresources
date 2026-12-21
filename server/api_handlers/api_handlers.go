@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"reflect"
 	"strings"
 
@@ -14,7 +15,21 @@ import (
 	"mahresources/models/query_models"
 )
 
-var decoder = schema.NewDecoder()
+// strictSchemaDecoder wraps gorilla/schema.Decoder to reject conflicting
+// duplicate scalar parameters (including case-variant spellings) before
+// decoding, eliminating Go map-iteration nondeterminism.
+type strictSchemaDecoder struct {
+	*schema.Decoder
+}
+
+func (d *strictSchemaDecoder) Decode(dst any, src map[string][]string) error {
+	if err := query_models.RejectConflictingScalarParams(dst, url.Values(src)); err != nil {
+		return err
+	}
+	return d.Decoder.Decode(dst, src)
+}
+
+var decoder = &strictSchemaDecoder{Decoder: schema.NewDecoder()}
 
 // withRequestContext enables request-aware logging if the context supports it.
 // It checks if the context implements RequestContextSetter and returns a
@@ -54,6 +69,36 @@ func formHasField(request *http.Request, field string) bool {
 		}
 	}
 	return false
+}
+
+// requestHasParamFold reports whether the request supplied the named parameter
+// in any casing via URL query parameters or (for form-encoded requests)
+// PostForm, and whether any supplied value is non-empty.
+func requestHasParamFold(request *http.Request, name string) (present bool, anyNonEmpty bool) {
+	for k, vals := range request.URL.Query() {
+		if strings.EqualFold(k, name) {
+			present = true
+			for _, v := range vals {
+				if strings.TrimSpace(v) != "" {
+					anyNonEmpty = true
+				}
+			}
+		}
+	}
+	ct := request.Header.Get("Content-type")
+	if (strings.HasPrefix(ct, constants.UrlEncodedForm) || strings.HasPrefix(ct, constants.MultiPartForm)) && request.PostForm != nil {
+		for k, vals := range request.PostForm {
+			if strings.EqualFold(k, name) {
+				present = true
+				for _, v := range vals {
+					if strings.TrimSpace(v) != "" {
+						anyNonEmpty = true
+					}
+				}
+			}
+		}
+	}
+	return present, anyNonEmpty
 }
 
 // tryFillStructValuesFromRequestWithLimit wraps request.Body in
