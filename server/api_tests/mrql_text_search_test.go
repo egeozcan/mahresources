@@ -1,10 +1,12 @@
 package api_tests
 
 import (
+	"context"
 	"testing"
 
 	"mahresources/auth"
 	"mahresources/models"
+	"mahresources/mrql"
 )
 
 func TestMRQLTextSearchOverRealIndex(t *testing.T) {
@@ -65,5 +67,63 @@ func runMRQLTextSearch(t *testing.T, tc *TestContext, index bool) {
 	// The index covers the original file name.
 	if got := runConfinedMRQL(t, tc.AppCtx, `type = resource AND TEXT ~ "img_0*" ORDER BY RANK`); got != "scan" {
 		t.Errorf("a prefix of the original file name = %q", got)
+	}
+}
+
+func TestMRQLExplainHidesTextMatches(t *testing.T) {
+	runMRQLExplainHidesTextMatches(t, SetupTestEnv(t))
+}
+
+// runMRQLExplainHidesTextMatches: the SQL a confined principal reads is the
+// same whether or not rows outside its subtree match. On PostgreSQL the IDs a
+// word start matches stand in that SQL.
+func runMRQLExplainHidesTextMatches(t *testing.T, tc *TestContext) {
+	create := func(row any) {
+		t.Helper()
+		if err := tc.DB.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	inside, outside := &models.Group{Name: "inside zebra"}, &models.Group{Name: "outside"}
+	create(inside)
+	create(outside)
+	create(&models.Note{Name: "zebra", OwnerId: &inside.ID})
+	if err := tc.AppCtx.InitFTS(); err != nil {
+		t.Fatal(err)
+	}
+	confined := tc.AppCtx.WithPrincipal(&auth.Principal{UserID: 1, Username: "guest", Role: models.RoleGuest, ScopeGroupID: &inside.ID})
+	explain := func(query string) (out string) {
+		t.Helper()
+		parsed, err := mrql.Parse(query)
+		if err == nil {
+			err = mrql.Validate(parsed)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := confined.ExplainMRQL(context.Background(), parsed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, statement := range result.Statements {
+			out += statement.SQL + "\n"
+		}
+		return out
+	}
+	queries := []string{
+		`type = resource AND TEXT ~ "zebr*"`, `type = note AND TEXT ~ "zebr*"`, `type = group AND TEXT ~ "zebr*"`, `TEXT ~ "zebr*"`,
+		`type = resource COUNT_IF(TEXT ~ "zebr*") AS n`,
+	}
+	before := map[string]string{}
+	for _, query := range queries {
+		before[query] = explain(query)
+	}
+	create(&models.Resource{Name: "zebra", OwnerId: &outside.ID, Hash: "z1", Location: "z1"})
+	create(&models.Note{Name: "zebra", OwnerId: &outside.ID})
+	create(&models.Group{Name: "zebra", OwnerId: &outside.ID})
+	for _, query := range queries {
+		if got := explain(query); got != before[query] {
+			t.Errorf("%s\nwithout hidden matches: %s\nwith hidden matches:    %s", query, before[query], got)
+		}
 	}
 }

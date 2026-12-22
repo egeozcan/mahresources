@@ -40,3 +40,7 @@ func TestMRQLTextSearchOverRealIndexPostgres(t *testing.T) {
 func TestMRQLTextSearchWithoutIndexPostgres(t *testing.T) {
 	runMRQLTextSearch(t, SetupPostgresTestEnv(t), false)
 }
+
+func TestMRQLExplainHidesTextMatchesPostgres(t *testing.T) {
+	runMRQLExplainHidesTextMatches(t, SetupPostgresTestEnv(t))
+}

@@ -2010,7 +2010,13 @@ func (tc *translateContext) translateTextSearch(db *gorm.DB, expr *TextSearchExp
 		if search.HasPrefix() {
 			// PostgreSQL takes at least 1 row in 200 for each word start it has
 			// not seen, however rare it is.
-			ids, ok := tc.findIDs(fmt.Sprintf("SELECT %s.id FROM %s WHERE %s", tc.tableName, tc.tableName, filter), args...)
+			// The IDs stand in the SQL an explain shows, so they are only those
+			// the caller can see.
+			from := tc.tableName
+			if visible := tc.visibleTable(from); visible != from {
+				from = visible + " " + tc.tableName
+			}
+			ids, ok := tc.findIDs(fmt.Sprintf("SELECT %s.id FROM %s WHERE %s", tc.tableName, from, filter), args...)
 			if ok {
 				return db.Where(inIDs(tc.tableName+".id", ids)), nil
 			}
