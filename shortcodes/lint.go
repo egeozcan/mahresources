@@ -331,6 +331,7 @@ func lintText(input string, opts LintOptions) []LintIssue {
 		return nil
 	}
 	reloadSpans := namedBlockSpans(tokens, "reload")
+	linkSpans := namedBlockSpans(tokens, "link")
 
 	// --- Structural checks over the token stream ---
 	for _, tk := range tokens {
@@ -501,7 +502,7 @@ func lintText(input string, opts LintOptions) []LintIssue {
 		case "thumbnail":
 			lintThumbnail(tk, add)
 		case "gallery":
-			lintGallery(w, tk, reloadSpans, add)
+			lintGallery(w, tk, reloadSpans, linkSpans, add)
 		case "link":
 			lintLinkedThumbnail(input, tokens, i, add)
 		case "calendar":

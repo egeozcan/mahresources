@@ -23,6 +23,7 @@ const (
 	galleryUnavailable    = "gallery unavailable in this context"
 	galleryBodyProblem    = "[gallery] has no body; use default= for the empty text, or [mrql] with [thumbnail] for your own layout"
 	galleryReloadProblem  = "[gallery] cannot be used inside a [reload] button face"
+	galleryLinkProblem    = "[gallery] cannot be used inside a [link]; its tiles are links of their own"
 	galleryImagePredicate = `contentType ~ "image/*"`
 )
 
@@ -198,6 +199,9 @@ func RenderGalleryShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShortc
 	if withinReloadFace(reqCtx) {
 		return shortcodeErrorMarker("gallery", galleryReloadProblem)
 	}
+	if withinLinkBody(reqCtx) {
+		return shortcodeErrorMarker("gallery", galleryLinkProblem)
+	}
 
 	var view galleryView
 	var failure string
@@ -343,7 +347,7 @@ func resourceFileURL(img GalleryImage) string {
 
 // lintGallery reports the attribute, query-shape and placement errors the
 // renderer shows. A query that does not parse is left to the MRQL pass.
-func lintGallery(w *schemaWork, tk token, reloadSpans [][2]int, add func(start, end int, severity, msg string)) {
+func lintGallery(w *schemaWork, tk token, reloadSpans, linkSpans [][2]int, add func(start, end int, severity, msg string)) {
 	if tk.matched {
 		add(tk.start, tk.end, SeverityError, galleryBodyProblem)
 	}
@@ -361,6 +365,9 @@ func lintGallery(w *schemaWork, tk token, reloadSpans [][2]int, add func(start, 
 	}
 	if insideSpans(tk.start, reloadSpans) {
 		add(tk.start, tk.end, SeverityError, galleryReloadProblem)
+	}
+	if insideSpans(tk.start, linkSpans) {
+		add(tk.start, tk.end, SeverityError, galleryLinkProblem)
 	}
 }
 

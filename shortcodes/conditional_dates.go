@@ -218,7 +218,7 @@ func conditionProblem(attrs map[string]string, bound bool) (attr, problem string
 		if path, ok := attrs["item"+suffix]; ok {
 			switch {
 			case !bound:
-				return "item" + suffix, "item= only works inside [each] or [relations]"
+				return "item" + suffix, "item= only works inside [each] or [relations], and not in a [partial] there"
 			case strings.TrimSpace(path) == "":
 				return "item" + suffix, `item is empty; use item="." for the element itself`
 			}
