@@ -110,6 +110,7 @@ function init() end
 		"mah.db.create_note", "mah.db.create_series", "mah.db.patch_series", "mah.db.update_resource", "mah.db.delete_group",
 		"mah.db.add_tags", "mah.db.create_resource_from_url",
 		"mah.db.create_saved_mrql_query", "mah.db.update_saved_mrql_query", "mah.db.delete_saved_mrql_query",
+		"mah.db.create_note_block", "mah.db.update_note_block", "mah.db.delete_note_block",
 		"mah.kv", "mah.http", "mah.image",
 		"mah.download", "mah.download.submit",
 		// Its own capability, not part of "image": mah.image transforms bytes
@@ -134,8 +135,13 @@ func TestDbWriteImpliesDbRead(t *testing.T) {
 plugin = { name = "writer", version = "1.0", api_version = 1, capabilities = { "db:write" } }
 function init() end
 `)
-	if !mahHas(t, pm, "writer", "mah.db.create_note") {
-		t.Error("declared db:write did not install the writers")
+	for _, path := range []string{
+		"mah.db.create_note",
+		"mah.db.create_note_block", "mah.db.update_note_block", "mah.db.delete_note_block",
+	} {
+		if !mahHas(t, pm, "writer", path) {
+			t.Errorf("declared db:write did not install %s", path)
+		}
 	}
 	if !mahHas(t, pm, "writer", "mah.db.query_resources") {
 		t.Error("db:write must install the readers: patch already returns whole entities")
