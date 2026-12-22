@@ -220,6 +220,9 @@ type translateContext struct {
 	opts TranslateOptions
 	// inAggregate is set while translating a COUNT_IF / PERCENT_IF condition.
 	inAggregate bool
+	// textJoins are the joins the aggregates need. A condition's context shares
+	// those of the query it belongs to.
+	textJoins *[]textJoin
 	// hintedScopeGroups counts the group IDs scopeConditionGroups has listed.
 	hintedScopeGroups int
 	// query is the query being translated. A PERCENT denominator rebuilds its
@@ -255,6 +258,7 @@ func newTranslateContext(db *gorm.DB, entityType EntityType, q *Query, opts Tran
 		entityType:          entityType,
 		tableName:           entityTableName(entityType),
 		visibleRoot:         opts.VisibleRootID,
+		textJoins:           new([]textJoin),
 		opts:                opts,
 		query:               q,
 		similarityThreshold: resolveSimilarityThreshold(opts),
@@ -1941,6 +1945,9 @@ func (tc *translateContext) translateTextSearch(db *gorm.DB, expr *TextSearchExp
 			if ok {
 				return db.Where(inIDs(tc.tableName+".id", ids)), nil
 			}
+			if tc.inAggregate {
+				return db.Where(tc.joinTextMatches(filter, args)), nil
+			}
 		}
 		return db.Where(filter, args...), nil
 	}
@@ -2527,6 +2534,7 @@ func (tc *translateContext) buildAggregatedGroupByDB(db *gorm.DB, q *Query) (*go
 		}
 		db = db.Having(havingSQL, havingVals...)
 	}
+	db = tc.addTextJoins(db)
 
 	// Build alias resolution map: any original field name → surviving SELECT alias.
 	// After deduplication, "group" and "groups" both resolve to whichever survived
