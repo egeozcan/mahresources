@@ -662,9 +662,11 @@ func lintText(input string, opts LintOptions) []LintIssue {
 					start, end = attrOffsetW(w, tk, "saved")
 					text, _ = opts.SavedQuery(saved)
 				}
+				note := func(severity, msg string) { add(start, end, severity, msg) }
 				if strings.TrimSpace(text) != "" {
-					lintMRQLCount(tk.attrs, text, func(severity, msg string) { add(start, end, severity, msg) })
+					lintMRQLCount(tk.attrs, text, note)
 				}
+				lintMRQLPager(tk.attrs, text, insideSpans(tk.start, reloadSpans), note)
 			case "using":
 				start, end := attrOffsetW(w, tk, "query")
 				check(tk.attrs["query"], MRQLCheckOptions{This: true, Params: sharedParams, Limit: 1}, start, end, "query")

@@ -138,6 +138,11 @@ func emptyTemplateResult(query string, opts QueryOptions) (*QueryResult, error) 
 	if err := mrql.Validate(q); err != nil {
 		return nil, err
 	}
+	if opts.Paged {
+		if err := CheckPagedQuery(q); err != nil {
+			return nil, err
+		}
+	}
 	result := &QueryResult{Mode: "flat"}
 	if q.GroupBy != nil {
 		result.Mode = "bucketed"

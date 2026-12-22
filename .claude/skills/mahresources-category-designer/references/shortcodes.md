@@ -205,6 +205,7 @@ Common attrs:
 - `query` or `saved`
 - `format=table|list|compact|custom`
 - `value="total"`: every match as a bare number (`value="count"` stops at `limit`); `aggregate="total"` does the same in `[conditional mrql=]`
+- `pager="true"`: Previous/Next under the results, `limit` per page. Not with `value=`, `GROUP BY`, aggregates or `ORDER BY RANDOM()`; in list headers and hover cards only "Showing 20 of 143"
 - `limit` (default 20): replaces a `LIMIT` in the query, so write `limit="5"`
 - `buckets`
 - `scope=entity|parent|root|global|<group-id>`

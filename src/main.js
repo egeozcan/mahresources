@@ -156,6 +156,7 @@ import './webcomponents/tabsShortcode.js';
 import './webcomponents/reloadShortcode.js';
 import './webcomponents/autorefreshShortcode.js';
 import './webcomponents/calendarShortcode.js';
+import './webcomponents/mrqlPager.js';
 import './webcomponents/actionShortcode.js';
 import './schema-editor/schema-editor.ts';
 

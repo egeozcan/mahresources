@@ -230,6 +230,7 @@
                         <p class="mt-1 text-stone-600">
                             <b class="text-stone-500">value</b>="total" prints the number of matches; "count" stops at <b class="text-stone-500">limit</b>.
                             <b class="text-stone-500">limit</b> replaces a LIMIT in the query.
+                            <b class="text-stone-500">pager</b>="true" adds Previous and Next buttons, with <b class="text-stone-500">limit</b> results per page.
                         </p>
                         <p class="mt-1 text-stone-600">
                             <b class="text-stone-500">scope</b>=entity|parent|root|global

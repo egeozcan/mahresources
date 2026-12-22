@@ -691,6 +691,8 @@ Embeds MRQL query results inline. Executes a query and renders the results in on
 | `buckets` | No | `5` | Number of buckets for bucketed GROUP BY queries |
 | `scope` | No | `"entity"` | Scope filter: `entity` (default), `parent`, `root`, `global`, or a numeric group ID |
 | `link-all` | No | `false` | Appends a default "View all →" link to the `/mrql` page for this query (see [Totals and the view-all link](#totals-and-the-view-all-link)) |
+| `pager` | No | `false` | `true` shows one page of `limit` results with [Previous and Next buttons](#pages) |
+| `page` | No | `1` | The page `pager="true"` shows first |
 | `param-*` | No | -- | Wildcard family that binds an MRQL `$name` placeholder, e.g. `param-tag="x"` fills `$tag`, `param-since="-7d"` fills `$since` |
 
 *Either `query` or `saved` is required.
@@ -902,6 +904,26 @@ The link points at the `/mrql` page and always reproduces the same result set, s
 - **Inline queries** link by their text (`/mrql?q=<query>`). When the shortcode applied a scope (via `scope=` or the default entity scope) and the query has no explicit `SCOPE` clause, a `SCOPE <id>` clause is spliced in at the correct position (before the first of `GROUP BY` / `HAVING` / `ORDER BY` / `LIMIT` / `OFFSET`) so the query stays valid.
 - **Scoped saved queries** link by text as well (`/mrql?q=…`), because `/mrql?saved=<id>` would open the query globally and lose the scope. The saved-query identity is traded for a correct, scoped result set.
 - Parameterized (`param-*`) queries link with their `$placeholders` unbound; the `/mrql` page renders inputs for the user to fill.
+
+#### Pages
+
+`pager="true"` shows one page of results and, when there are more, a bar under them with "Showing 21-40 of 143" and Previous and Next buttons:
+
+```
+[mrql query='type = note ORDER BY created DESC' pager="true"]
+[mrql query='type = resource' limit="12" pager="true"]
+  <li>[link][property path="Name"][/link]</li>
+[/mrql]
+```
+
+- A page has `limit` results (default 20). A `LIMIT` in the query does not cap the number of pages, and an `OFFSET` is ignored: page 1 starts at the first match. A page can start at result 10,001 at the latest. Past that the bar links to the full list.
+- A button replaces the whole block, header and footer included, without reloading the page. Changes not yet saved inside the old page are lost. The page address does not change, so the browser's Back button leaves the page.
+- Keyboard focus stays on the button, or moves to the bar when there is no further page. The new range is announced to screen readers.
+- Results that share a sort value are ordered by ID, so no result is skipped or shown twice while the data stays the same.
+- It costs one unit of the [per-page query budget](#per-page-query-budget) and runs one more `COUNT` query. Each button press is a request with its own budget, checked against what the viewer may see.
+- It needs a query that lists entities. `value=`, `GROUP BY`, aggregates and `ORDER BY RANDOM()` are errors, and so is a pager inside a `[reload]` button.
+- List headers and footers, the live preview and `/mrql` result cards have no buttons. They show "Showing 20 of 143" with a link to the full list. Hover cards show the text without the link.
+- Without JavaScript a link to the full list is shown.
 
 #### Combining with other attributes
 

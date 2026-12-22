@@ -9,7 +9,6 @@ import (
 	"html"
 	"net/url"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -393,7 +392,7 @@ func calendarNavTokens(reqCtx context.Context, sc Shortcode, ctx MetaShortcodeCo
 		return "", ""
 	}
 	seal := func(month time.Time) string {
-		body, ok := serializeCalendarShortcode(sc.Attrs, month.Format("2006-01"))
+		body, ok := serializeOpener("calendar", sc.Attrs, "month", month.Format("2006-01"))
 		if !ok {
 			return ""
 		}
@@ -406,45 +405,6 @@ func calendarNavTokens(reqCtx context.Context, sc Shortcode, ctx MetaShortcodeCo
 		next = seal(first.AddDate(0, 1, 0))
 	}
 	return prev, next
-}
-
-// serializeCalendarShortcode writes [calendar …] back out with month set, the
-// author's other attributes kept, in sorted key order. A value holding both
-// quote characters is written unquoted when the parser can read it back that
-// way; otherwise ok is false.
-func serializeCalendarShortcode(attrs map[string]string, month string) (string, bool) {
-	merged := make(map[string]string, len(attrs)+1)
-	for k, v := range attrs {
-		merged[k] = v
-	}
-	merged["month"] = month
-	keys := make([]string, 0, len(merged))
-	for k := range merged {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	var b strings.Builder
-	b.WriteString("[calendar")
-	for _, k := range keys {
-		v := merged[k]
-		quote := `"`
-		if strings.Contains(v, `"`) {
-			quote = "'"
-			if strings.Contains(v, "'") {
-				// Both quotes: only an unquoted value can hold it, which the
-				// parser reads up to whitespace or "]".
-				if v == "" || strings.ContainsAny(v, " \t\r\n]") || v[0] == '"' || v[0] == '\'' {
-					return "", false
-				}
-				quote = ""
-			}
-		}
-		// The deferred render unescapes the attributes again, so "&" is
-		// written as "&amp;" for the value to survive the round trip.
-		b.WriteString(" " + k + "=" + quote + strings.ReplaceAll(v, "&", "&amp;") + quote)
-	}
-	b.WriteString("]")
-	return b.String(), true
 }
 
 type calendarView struct {

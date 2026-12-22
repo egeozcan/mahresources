@@ -218,6 +218,8 @@ func builtinDocsBase() []BuiltinDoc {
 				{Name: "buckets", Type: "number", Default: "5", Description: "Bucket count for grouped (GROUP BY) results."},
 				{Name: "scope", Type: "enum", Default: "entity", Description: "Group subtree to scope results to: entity (the current entity's group), parent, root, global, or a numeric group ID.", Enum: []string{"entity", "parent", "root", "global"}},
 				{Name: "link-all", Type: "boolean", Default: "false", Description: "Appends a default \"View all →\" link (after results, before a custom [footer]) to the /mrql page for this query. In [header]/[footer]/[else] slots, the {link-all} placeholder expands to the bare URL.", Enum: []string{"true", "false"}},
+				{Name: "pager", Type: "boolean", Default: "false", Description: "Shows one page of limit results and, when there are more, \"Showing 21-40 of 143\" with Previous and Next buttons that swap in another page. LIMIT in the query does not cap the pages. Not with value=, GROUP BY, aggregates or ORDER BY RANDOM().", Enum: []string{"true", "false"}},
+				{Name: "page", Type: "number", Default: "1", Description: "The page pager=\"true\" shows first."},
 				{Name: "param-", Type: "string", Wildcard: true, Description: "Binds an MRQL $name placeholder, e.g. param-tag=\"x\" fills $tag."},
 			},
 			Examples: []DocExample{
@@ -227,6 +229,7 @@ func builtinDocsBase() []BuiltinDoc {
 				{Title: "Inline total", Code: `[mrql query='type = resource' value="total" format="plural" one="file" other="files"]`, Notes: "Every match. value=\"count\" counts returned rows only, so it never passes limit."},
 				{Title: "Saved query with params", Code: `[mrql saved="recent" param-since="-7d"]`},
 				{Title: "Custom item template (block)", Code: "[mrql query='type = resource' limit=\"3\"]\n  <div>[property path=\"Name\"]</div>\n[/mrql]"},
+				{Title: "Page through results", Code: "[mrql query='type = note ORDER BY created DESC' limit=\"12\" pager=\"true\"]\n  <div>[link][property path=\"Name\"][/link]</div>\n[/mrql]"},
 				{Title: "Header / footer / empty slots", Code: "[mrql query='type = note AND tags = \"todo\"' link-all=\"true\"]\n  [header]<h4>TODO ({count} of {total})</h4>[/header]\n  <li>[property path=\"Name\"]</li>\n[else]\n  <p>Nothing to do 🎉</p>\n[/mrql]", Notes: "[header]/[footer] render once around results; [else] is the whole empty-state output. {count} = returned rows, {total} = true total (its presence triggers the count query)."},
 			},
 		},

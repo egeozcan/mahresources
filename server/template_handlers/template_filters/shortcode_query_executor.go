@@ -111,6 +111,12 @@ func executeMRQLForShortcode(reqCtx context.Context, appCtx mrqlShortcodeRunner,
 	if opts.Limit > 0 {
 		parsed.Limit = opts.Limit
 	}
+	if opts.Paged {
+		if err := shortcodes.CheckPagedQuery(parsed); err != nil {
+			return nil, err
+		}
+		parsed.Offset = opts.Offset
+	}
 
 	// Explicit SCOPE in the query text takes precedence over the shortcode scope
 	// attr. When it does, the scope is already reproduced by the query text, so a
