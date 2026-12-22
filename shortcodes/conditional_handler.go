@@ -12,8 +12,9 @@ import (
 // resolveConditionalValue resolves the tested value for one condition, reading
 // its source attributes with the given numbered suffix ("" for the base
 // condition, "2"/"3"/… for additional multi-value conditions). Priority mirrors
-// the single-condition behavior: mrql, then field, then meta path.
-func resolveConditionalValue(reqCtx context.Context, attrs map[string]string, suffix string, ctx MetaShortcodeContext, executor QueryExecutor, params map[string]string) (any, error) {
+// the single-condition behavior: mrql, then field, then the loop element el,
+// then meta path.
+func resolveConditionalValue(reqCtx context.Context, attrs map[string]string, suffix string, ctx MetaShortcodeContext, el *loopElement, executor QueryExecutor, params map[string]string) (any, error) {
 	attr := func(base string) string { return attrs[base+suffix] }
 
 	if query := attr("mrql"); query != "" && executor != nil {
@@ -51,13 +52,23 @@ func resolveConditionalValue(reqCtx context.Context, attrs map[string]string, su
 		}
 		return formatFieldValue(field), nil
 	}
+	if path := strings.TrimSpace(attr("item")); path != "" && el != nil {
+		return conditionItemValue(el.value, path), nil
+	}
 	return ctx.rawValueAtPath(attr("path")), nil
 }
 
 // hasConditionSource reports whether a numbered-suffix condition names any value
-// source (mrql/field/path) or a tag. Used to stop the multi-value suffix loop.
+// source (mrql/field/path), a tag or a loop element (item). Used to stop the
+// multi-value suffix loop. An empty tag= or item= counts: it is a mistake
+// conditionProblem reports.
 func hasConditionSource(attrs map[string]string, suffix string) bool {
-	return attrs["tag"+suffix] != "" || attrs["mrql"+suffix] != "" || attrs["field"+suffix] != "" || attrs["path"+suffix] != ""
+	for _, source := range []string{"tag", "item"} {
+		if _, ok := attrs[source+suffix]; ok {
+			return true
+		}
+	}
+	return attrs["mrql"+suffix] != "" || attrs["field"+suffix] != "" || attrs["path"+suffix] != ""
 }
 
 // condFold folds booleans incrementally with the combine mode, so no slice of
@@ -89,7 +100,7 @@ func (f *condFold) result() bool { return f.seen && f.val }
 // error only when a source (e.g. an MRQL query) fails to resolve. Every source
 // is still resolved, as before; the context is consulted before each condition,
 // operator and result fold, and a stopped render ends the loop.
-func evaluateConditionSet(reqCtx context.Context, attrs map[string]string, ctx MetaShortcodeContext, executor QueryExecutor) (bool, error) {
+func evaluateConditionSet(reqCtx context.Context, attrs map[string]string, ctx MetaShortcodeContext, el *loopElement, executor QueryExecutor) (bool, error) {
 	m := meterFrom(reqCtx)
 	fold := condFold{any: attrs["combine"] == "any"}
 	// The param-* attributes are the same for every numbered source of this
@@ -114,10 +125,11 @@ func evaluateConditionSet(reqCtx context.Context, attrs map[string]string, ctx M
 			fold.add(tagged)
 			continue
 		}
-		value, err := resolveConditionalValue(reqCtx, attrs, suffix, ctx, executor, params)
+		value, err := resolveConditionalValue(reqCtx, attrs, suffix, ctx, el, executor, params)
 		if err != nil {
 			return false, err
 		}
+		observeUnreadableDate(reqCtx, attrs, suffix, value)
 		fold.add(evaluateConditionM(m, value, attrs, suffix, fold.any))
 	}
 	if err := m.Err(); err != nil {
@@ -194,6 +206,8 @@ func evaluateOperatorM(m *renderMeter, value any, str func() string, op, operand
 			return false
 		}
 		return re.MatchString(str())
+	case "before", "after", "on":
+		return evaluateDateOperator(m.renderNow(), value, op, operand)
 	case "empty":
 		return value == nil || str() == ""
 	case "not-empty":
@@ -222,6 +236,12 @@ func toFloat(v any) (float64, bool) {
 }
 
 func RenderConditionalShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShortcodeContext, renderer PluginRenderer, executor QueryExecutor, depth int) string {
+	return renderConditional(reqCtx, sc, ctx, nil, renderer, executor, depth)
+}
+
+// renderConditional is RenderConditionalShortcode with the loop element el
+// bound, or none when el is nil.
+func renderConditional(reqCtx context.Context, sc Shortcode, ctx MetaShortcodeContext, el *loopElement, renderer PluginRenderer, executor QueryExecutor, depth int) string {
 	if !sc.IsBlock {
 		// A [conditional] with no closing tag can't gate anything — surface it as
 		// an author-facing marker instead of leaking the raw opening tag.
@@ -233,28 +253,23 @@ func RenderConditionalShortcode(reqCtx context.Context, sc Shortcode, ctx MetaSh
 	if m.Err() != nil {
 		return ""
 	}
-	for i, br := range branches {
-		attrs := br.Attrs
+	for i := range branches {
 		if i == 0 {
-			attrs = sc.Attrs
+			// Branch 0 is guarded by the opening tag's attrs; [elseif] arms by
+			// their own attrs.
+			branches[i].Attrs = sc.Attrs
 		}
-		if _, problem := tagConditionProblem(attrs); problem != "" {
+		if _, problem := conditionProblem(branches[i].Attrs, el != nil); problem != "" {
 			return shortcodeErrorMarker("conditional", problem)
 		}
 	}
-	for i, br := range branches {
+	for _, br := range branches {
 		if !m.alive() {
 			return ""
 		}
 		matched := true
 		if !br.IsElse {
-			// Branch 0 is guarded by the opening tag's attrs; [elseif] arms by
-			// their own attrs.
-			guard := sc.Attrs
-			if i > 0 {
-				guard = br.Attrs
-			}
-			ok, err := evaluateConditionSet(reqCtx, guard, ctx, executor)
+			ok, err := evaluateConditionSet(reqCtx, br.Attrs, ctx, el, executor)
 			if err != nil {
 				if errors.Is(err, errTagsUnavailable) {
 					return shortcodeComment("conditional tag= unavailable in this context")
@@ -277,6 +292,9 @@ func RenderConditionalShortcode(reqCtx context.Context, sc Shortcode, ctx MetaSh
 		if matched {
 			if br.Content == "" {
 				return ""
+			}
+			if el != nil {
+				return renderElementBranch(reqCtx, br.Content, ctx, *el, renderer, executor, depth)
 			}
 			return processWithDepth(reqCtx, br.Content, ctx, renderer, executor, depth+1)
 		}

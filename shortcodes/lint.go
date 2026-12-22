@@ -141,7 +141,7 @@ func KnownFromBuiltins() KnownShortcodes {
 // one must be present. Every operator present must pass (or any, with
 // combine="any"). Shared with the conditional handler so lint and evaluation
 // agree on the operator vocabulary.
-var conditionalOperators = []string{"eq", "neq", "gt", "lt", "gte", "lte", "in", "contains", "matches", "empty", "not-empty"}
+var conditionalOperators = []string{"eq", "neq", "gt", "lt", "gte", "lte", "in", "contains", "matches", "before", "after", "on", "empty", "not-empty"}
 
 // builtinBaseNames is used for near-miss detection of misspelled shortcodes.
 var builtinBaseNames = []string{"meta", "datetime", "pills", "property", "calc", "mrql", "conditional", "link", "each", "item", "partial", "lazy", "details", "reload", "autorefresh", "using", "similar", "thumbnail", "gallery", "calendar", "inspect", "adjacent", "excerpt", "comment", "action", "tabs", "pivot", "chart", "relations"}
@@ -375,11 +375,13 @@ func lintText(input string, opts LintOptions) []LintIssue {
 
 	// [meta] inside these bodies reads another entity (or a query row), whose
 	// schema is not the one being edited, so the schema check skips them.
-	var otherContext [][2]int
+	// path= on a [conditional] still reads the page's entity in an [each].
+	var otherContext, otherEntity [][2]int
 	if len(opts.metaProps) > 0 {
-		for _, name := range []string{"using", "mrql", "each"} {
-			otherContext = append(otherContext, namedBlockSpans(tokens, name)...)
+		for _, name := range []string{"using", "mrql"} {
+			otherEntity = append(otherEntity, namedBlockSpans(tokens, name)...)
 		}
+		otherContext = append(append(otherContext, otherEntity...), namedBlockSpans(tokens, "each")...)
 	}
 
 	// Bodies whose entity is a query row or an entity [using] switched to.
@@ -621,17 +623,17 @@ func lintText(input string, opts LintOptions) []LintIssue {
 			lintRelationPath(w, tk, "path", rowContext, add)
 		case "conditional":
 			lintRelationPath(w, tk, "field", rowContext, add)
-			lintTagConditions(w, lm, tk, condInner[tk.start], tagExists, add)
 			_, isTag := tk.attrs["tag"]
-			if !isTag && strings.TrimSpace(tk.attrs["path"]) == "" &&
+			if _, item := tk.attrs["item"]; !item && !isTag &&
+				strings.TrimSpace(tk.attrs["path"]) == "" &&
 				strings.TrimSpace(tk.attrs["field"]) == "" &&
 				strings.TrimSpace(tk.attrs["mrql"]) == "" {
 				add(tk.start, tk.end, SeverityError,
-					"[conditional] needs a \"path\", \"field\", or \"mrql\" attribute to test, or a \"tag\"")
+					"[conditional] needs a \"path\", \"field\", or \"mrql\" attribute to test, or a \"tag\", or \"item\" in a loop")
 			}
 			if !isTag && !hasAnyOperator(tk.attrs) {
 				add(tk.start, tk.end, SeverityError,
-					"[conditional] needs a comparison operator (eq, neq, gt, lt, gte, lte, in, contains, matches, empty, not-empty)")
+					"[conditional] needs a comparison operator (eq, neq, gt, lt, gte, lte, in, contains, matches, before, after, on, empty, not-empty)")
 			}
 			// Invalid regex in any matches operator (matches, matches2, …) is an
 			// error at edit time — at render it silently evaluates to false.
@@ -656,6 +658,12 @@ func lintText(input string, opts LintOptions) []LintIssue {
 					}
 				}
 			}
+			// Only the page's own Meta can be checked against the schema.
+			pageProps := opts.metaProps
+			if withinSpans(tk.start, otherEntity) {
+				pageProps = nil
+			}
+			lintConditionSets(w, lm, tk, condInner[tk.start], bindings[tk.start], pageProps, tagExists, add)
 			if inner, ok := condInner[tk.start]; ok && w.charge(1+len(inner)/8) && countTopLevelElseM(lm, inner) > 1 {
 				add(tk.start, tk.end, SeverityError,
 					"[conditional] has more than one [else] divider")
@@ -1252,17 +1260,19 @@ func lintCalc(tk token, opts LintOptions, otherContext [][2]int, itemBound bool,
 	}
 }
 
-const elementBindingPlacement = "the top level of the item branch of [each] or [relations], before [else]"
+const elementBindingPlacement = "the top level of the item branch of [each] or [relations], before [else], and directly in a [conditional] there"
 
-// lintElementBindings uses the same branch split and top-level parser as
-// markItems. An unrelated nested block has no binding of its own, but it can
-// contain another loop that binds its own item.
+// lintElementBindings returns the start offsets of the tokens that have a loop
+// element: it uses the same branch split and top-level parser as markItems, and
+// a bound [conditional] passes its element on to its branches. An unrelated
+// nested block has no binding of its own, but it can contain another loop that
+// binds its own item.
 func lintElementBindings(w *schemaWork, lm *renderMeter, input string, tokens []token) map[int]bool {
 	hasLoop, hasItem := false, false
 	for _, tk := range tokens {
 		if !tk.closing {
 			hasLoop = hasLoop || tk.matched && (tk.name == "each" || tk.name == "relations")
-			hasItem = hasItem || tk.name == "item" || tk.name == "calc" || tk.name == "using" && strings.TrimSpace(tk.attrs["id-item"]) != ""
+			hasItem = hasItem || tk.name == "item" || tk.name == "calc" || tk.name == "conditional" || tk.name == "using" && strings.TrimSpace(tk.attrs["id-item"]) != ""
 		}
 	}
 	if !hasLoop || !hasItem {
@@ -1284,14 +1294,15 @@ func lintElementBindings(w *schemaWork, lm *renderMeter, input string, tokens []
 			if !w.step() {
 				return
 			}
-			if itemBranch && (sc.Name == "item" || sc.Name == "calc") {
-				bound[offset+sc.Start] = true
-				continue
-			}
-			if itemBranch && isElementToken(sc) {
-				// A [using id-item] block: bound itself, while its body is a
-				// nested block with no element of its own.
-				bound[offset+sc.Start] = true
+			if itemBranch {
+				switch sc.Name {
+				case "item", "calc", "conditional":
+					bound[offset+sc.Start] = true
+				case "using":
+					// A [using id-item] block is bound itself, while its body
+					// is a nested block with no element of its own.
+					bound[offset+sc.Start] = strings.TrimSpace(sc.Attrs["id-item"]) != ""
+				}
 			}
 			if !sc.IsBlock {
 				continue
@@ -1299,7 +1310,7 @@ func lintElementBindings(w *schemaWork, lm *renderMeter, input string, tokens []
 			inner := sc.InnerContent
 			start := offset + sc.End - len("[/"+sc.Name+"]") - len(inner)
 			if sc.Name != "each" && sc.Name != "relations" {
-				walk(inner, start, false)
+				walk(inner, start, itemBranch && sc.Name == "conditional")
 				continue
 			}
 			if !w.charge(1 + len(inner)/8) {

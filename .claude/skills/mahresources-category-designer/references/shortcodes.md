@@ -177,7 +177,7 @@ Use for a number derived from other fields: a line total, a discounted price, a 
 
 Attrs:
 
-- `expr` -- required. Operands `meta.<path>`, `property.<Field>` (numeric struct fields only) and, at the top level of the item branch of `[each]` or `[relations]`, `item` / `item.<path>`; numeric literals (plain decimals, no exponent); `+ - * / %`, parentheses; functions `min`, `max` (1-8 args), `abs`, `round(x[, digits])` (half away from zero, digits 0-10), `coalesce(a, b, …)` (first argument that has a value).
+- `expr` -- required. Operands `meta.<path>`, `property.<Field>` (numeric struct fields only) and, at the top level of the item branch of `[each]` or `[relations]` or in a `[conditional]` there, `item` / `item.<path>`; numeric literals (plain decimals, no exponent); `+ - * / %`, parentheses; functions `min`, `max` (1-8 args), `abs`, `round(x[, digits])` (half away from zero, digits 0-10), `coalesce(a, b, …)` (first argument that has a value).
 - `decimals=0..10` -- fixed fraction digits, trailing zeros kept. Unset: up to 10 digits, trailing zeros dropped.
 - `format=number|grouped|percent` -- `grouped` gives `1,234.50` (not locale-aware; `thousands=` and `point=` change the marks); `percent` multiplies by 100 and appends `%`. The number [value formats](#value-formats) also work (`currency`, `compact`, `duration`, `plural`, `unix`, ...); a result the format cannot show renders `default`.
 - `default="…"` -- escaped text when there is no numeric result.
@@ -187,7 +187,7 @@ Rules:
 - A Meta string counts only when it is wholly a decimal number of at most 64 bytes (`"12.50"` yes, `"12,5"` no). Missing, null, boolean, object, array, division by zero and overflow give no value, which renders `default` unless `coalesce` catches it: `coalesce(meta.discount, 0)`, `coalesce(meta.a / meta.b, 0)`.
 - Syntax errors, unknown names (`qty` without `meta.`), unknown functions, wrong arity, a bad `format`, a bad `decimals` with `number`/`grouped`/`percent`/no format (other formats ignore it with a lint warning), or an expression past 512 bytes / 128 tokens / 32 levels / 32 references render the `⚠ calc` marker; the linter flags them.
 - Only Meta keys of ASCII letters, digits and `_`, not starting with a digit, can be referenced (`meta.unit-price` is `meta.unit - price`). Design the schema with `snake_case` keys for anything `[calc]` reads.
-- Output is bare, HTML-escaped text, so it works inside attributes (`<meter value="[calc …]">`). `item` operands have no value outside the direct item branch (including inside nested blocks and in `[else]`), as for `[item]`.
+- Output is bare, HTML-escaped text, so it works inside attributes (`<meter value="[calc …]">`). `item` operands have no value outside the direct item branch (including in `[else]` and inside nested blocks other than `[conditional]`), as for `[item]`.
 - It never queries, so it is safe on every card of a long list, on share pages and in `CustomMRQLResult`.
 - Accessibility: label derived numbers (a `<th scope="col">` header, or "Total due: …"), give a `<meter>` an `aria-label` and fallback text, and prefer `default="not set"` over a lone dash outside tables.
 
@@ -227,6 +227,20 @@ Scope behavior:
 - A `scope` condition (`scope != "Trash"`, `scope IN ("Work", "Home")`) narrows the results within the `scope` attribute's group. It does not replace the attribute. To test groups elsewhere, add `scope="global"`.
 
 Use `[mrql]` in `CustomHeader` or `CustomSidebar` for "recent related items", "children by type", "open tasks", or rollups.
+
+### `[conditional]`
+
+Renders its body when a condition holds, with `[elseif …]` and `[else]` branches. Test exactly one of `path` (Meta), `field` (entity field), `mrql` (result count, or `aggregate`) or `item` (a loop's current element) per condition; `path2`/`eq2` and so on add conditions, and `combine="any"` makes them "or".
+
+- Operators: `eq`, `neq`, `gt`, `lt`, `gte`, `lte` (numbers), `in`, `contains`, `matches`, `empty`, `not-empty`, and for dates `before`, `after`, `on`.
+- Dates take `today`, `yesterday`, `tomorrow`, a signed offset (`-7d`, `+2w`, `-6m`, `+1y`; `m` is months), a date, and, for `before` and `after`, `now` or a time (`2026-05-01T14:00`). Days compare calendar days on the server's clock, for timestamps too; `now` compares the moment, and a date-only value is then the whole day. Never use `gt`/`lt` or `eq="today"` for dates. A missing value or text that is not an ISO date matches nothing.
+- `item="done"` reads the current `[each]` element or `[relations]` entry, `item="."` the element itself. `path=` in a loop still reads the page's Meta. `[item]`, `[calc]` with `item`, `[using id-item]` and nested `[conditional]`s in the branches see the same element. It works directly in the loop's item branch, before its `[else]`; elsewhere, for example in `[lazy]` or `[tabs]`, it is an error.
+
+```html
+[conditional path="due" before="today"]Overdue[elseif path="due" on="today"]Due today[/conditional]
+[conditional field="CreatedAt" after="-7d"]New[/conditional]
+[each path="tasks"]<li>[conditional item="done" eq="true"]&#10003; [/conditional][item path="title"]</li>[/each]
+```
 
 ### `[lazy]` and `[details]`
 
@@ -330,7 +344,7 @@ Name the target with exactly one source:
 - `type="group|resource|note" id="42"` -- a fixed ID.
 - `type="…" id-path="links.client"` -- an ID stored in this entity's Meta (number or numeric string).
 - `type="…" id-prop="OwnerId"` -- an ID field on this entity.
-- `type="…" id-item="id"` (or `type-item="EntityType" id-item="EntityID"` in a `[relations]` body) -- an ID from the current `[each]` element or `[relations]` entry; `id-item="."` is the element itself. Only at the top level of the loop's item branch; elsewhere it renders `[else]`.
+- `type="…" id-item="id"` (or `type-item="EntityType" id-item="EntityID"` in a `[relations]` body) -- an ID from the current `[each]` element or `[relations]` entry; `id-item="."` is the element itself. Only at the top level of the loop's item branch or in a `[conditional]` there; elsewhere it renders `[else]`.
 - `query='type = note AND name = $n ORDER BY created DESC' param-n="Index"` -- first result of an MRQL query (`scope=` and `param-*` apply only here; no `GROUP BY`).
 
 `[else]` renders, against the original entity, when there is no target or the viewer cannot see it. The lookup runs as the viewer and costs one query per render (counted by the page budget, cached for identical lookups), so wrap it in `[lazy]` in `CustomSummary`. It is unavailable on share pages. Inside the block there is no way back to the original entity, an `[item]` from an enclosing `[each]` renders nothing, and the target category's CustomCSS is not loaded.

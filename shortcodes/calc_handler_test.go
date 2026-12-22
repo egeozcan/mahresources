@@ -324,9 +324,10 @@ func TestCalcInsideEach(t *testing.T) {
 	// A nested [each] binds its own element (inner paths are absolute Meta
 	// paths, as for [item]), and the outer [calc] binds the outer one.
 	assert.Equal(t, "1(10;100;)2(10;100;)", run(`[each path="groups"][calc expr="item.w"]([each path="rows"][calc expr="item.v * 10"];[/each])[/each]`))
-	// Inside another block within the branch the element is not visible, but
-	// the entity still is.
-	assert.Equal(t, "?2|?2|", run(`[each path="lines"][conditional path="rate" eq="2"][calc expr="item.qty" default="?"][calc expr="meta.rate"][/conditional]|[/each]`))
+	// A [conditional] passes the element on, and the entity is still there.
+	assert.Equal(t, "22|12|", run(`[each path="lines"][conditional path="rate" eq="2"][calc expr="item.qty" default="?"][calc expr="meta.rate"][/conditional]|[/each]`))
+	// Inside another block within the branch the element is not visible.
+	assert.Contains(t, run(`[each path="lines" limit="1"][details][calc expr="item.qty" default="?"][calc expr="meta.rate"][/details][/each]`), "?2")
 	// An object element is not a number.
 	assert.Equal(t, "?", run(`[each path="lines" limit="1"][calc expr="item" default="?"][/each]`))
 }

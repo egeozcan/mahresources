@@ -121,9 +121,9 @@ func TestPromptNamesPartialsTheContentAlreadyIncludes(t *testing.T) {
 
 // TestSummarizeTemplatePartialReadsWhatTheRuntimeReads: the reads follow the
 // runtime's own handling. Numbered conditions and [elseif] guards are read;
-// an [item] is an item field only at the top of an [each] body (one nested in
-// a block renders empty), and an [mrql] body renders against each result,
-// not against the including entity.
+// an [item] is an item field only at the top of an [each] body and in a
+// [conditional] there (in another block it renders empty), and an [mrql] body
+// renders against each result, not against the including entity.
 func TestSummarizeTemplatePartialReadsWhatTheRuntimeReads(t *testing.T) {
 	render := func(content, meta string) string {
 		return shortcodes.Process(context.Background(), content, shortcodes.MetaShortcodeContext{EntityType: "group", EntityID: 1, Meta: json.RawMessage(meta)}, nil, nil)
@@ -133,16 +133,17 @@ func TestSummarizeTemplatePartialReadsWhatTheRuntimeReads(t *testing.T) {
 	if render(numbered, `{"status":"a","secret":"b"}`) != "X" || render(numbered, `{"status":"a","secret":"z"}`) != "" || render(numbered, `{"other":"c"}`) != "Y" {
 		t.Fatal("the runtime no longer reads path2 and the [elseif] guard; update this test")
 	}
-	// An [item] inside a block within [each] renders empty.
-	nested := `[each path="links"][conditional path="z" eq="y"][item path="url"][/conditional]|[item path="title"][/each]`
-	if got := render(nested, `{"z":"y","links":[{"url":"U","title":"T"}]}`); strings.Contains(got, "U") || !strings.Contains(got, "T") {
+	// An [item] in a [conditional] within [each] reads the element; in another
+	// block it renders empty.
+	nested := `[each path="links"][conditional path="z" eq="y" item2="ok" eq2="1"][item path="url"][/conditional][details][item path="hidden"][/details]|[item path="title"][/each]`
+	if got := render(nested, `{"z":"y","links":[{"url":"U","title":"T","ok":1,"hidden":"H"}]}`); !strings.Contains(got, "U") || strings.Contains(got, "H") || !strings.Contains(got, "T") {
 		t.Fatalf("the runtime's [item] handling changed; update this test: %q", got)
 	}
 
 	content := numbered + `[conditional path="a" eq="1" field2="Name" eq2="x"]A[elseif path="b" eq="2" mrql2="type = note" gt2="0"]B[/conditional]` +
 		nested + `[mrql query="type = note"][meta path="inresult"][/mrql]`
 	got := SummarizeTemplatePartial("p", "", content).Reads
-	want := "conditional path=a, b, other, secret, status, z; each path=links; conditional field=Name; item path=title (inside each); uses mrql"
+	want := "conditional path=a, b, other, secret, status, z; each path=links; conditional field=Name; item path=ok, title, url (inside each); uses details, mrql"
 	if got != want {
 		t.Fatalf("reads:\n got %q\nwant %q", got, want)
 	}
