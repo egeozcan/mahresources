@@ -1637,6 +1637,113 @@ func (a *pluginDBAdapter) PatchNote(id uint, opts map[string]any) (map[string]an
 	return noteToMap(result), nil
 }
 
+// --- EntityWriter: Note block CRUD ---
+
+// blockJSONOpt encodes a block's content or state option. It returns nil when
+// the caller left the key out.
+func blockJSONOpt(opts map[string]any, key string) (json.RawMessage, error) {
+	value, given := opts[key]
+	if !given {
+		return nil, nil
+	}
+	switch value.(type) {
+	case map[string]any, []any:
+	default:
+		return nil, errBlockInvalid(fmt.Sprintf("block %s must be a table", key))
+	}
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil, errBlockInvalid(fmt.Sprintf("block %s cannot be stored as JSON: %v", key, err))
+	}
+	return raw, nil
+}
+
+func blockJSONOpts(opts map[string]any) (content, state json.RawMessage, err error) {
+	if content, err = blockJSONOpt(opts, "content"); err != nil {
+		return nil, nil, err
+	}
+	state, err = blockJSONOpt(opts, "state")
+	return content, state, err
+}
+
+func writtenBlock(block *models.NoteBlock) map[string]any {
+	result := pluginBlock(block)
+	result["note_id"] = float64(block.NoteID)
+	return result
+}
+
+func (a *pluginDBAdapter) CreateNoteBlock(noteID uint, opts map[string]any) (map[string]any, error) {
+	if err := a.ctx.requireWriteRole("create note block"); err != nil {
+		return nil, err
+	}
+	content, state, err := blockJSONOpts(opts)
+	if err != nil {
+		return nil, err
+	}
+	editor := &query_models.NoteBlockEditor{NoteID: noteID, Type: getStringOpt(opts, "type"), Content: content}
+	if editor.Type == "" {
+		return nil, errBlockInvalid("block type is required")
+	}
+	var block *models.NoteBlock
+	if state == nil {
+		block, err = a.ctx.CreateBlock(editor)
+	} else {
+		// CreateBlock stores the type's default state, so a caller's state is a
+		// second write: one transaction, or a refused state leaves the block.
+		err = a.ctx.WithTransaction(func(txCtx *MahresourcesContext) error {
+			created, txErr := txCtx.CreateBlock(editor)
+			if txErr != nil {
+				return txErr
+			}
+			block, txErr = txCtx.UpdateBlockState(created.ID, state)
+			return txErr
+		})
+	}
+	if err != nil {
+		return nil, err
+	}
+	return writtenBlock(block), nil
+}
+
+func (a *pluginDBAdapter) UpdateNoteBlock(id uint, opts map[string]any) (map[string]any, error) {
+	if err := a.ctx.requireWriteRole("update note block"); err != nil {
+		return nil, err
+	}
+	content, state, err := blockJSONOpts(opts)
+	if err != nil {
+		return nil, err
+	}
+	var block *models.NoteBlock
+	switch {
+	case content == nil && state == nil:
+		return nil, errBlockInvalid("give content, state or both to update a block")
+	case state == nil:
+		block, err = a.ctx.UpdateBlockContent(id, content)
+	case content == nil:
+		block, err = a.ctx.UpdateBlockState(id, state)
+	default:
+		err = a.ctx.WithTransaction(func(txCtx *MahresourcesContext) error {
+			if _, txErr := txCtx.UpdateBlockContent(id, content); txErr != nil {
+				return txErr
+			}
+			var txErr error
+			block, txErr = txCtx.UpdateBlockState(id, state)
+			return txErr
+		})
+	}
+	if err != nil {
+		return nil, err
+	}
+	return writtenBlock(block), nil
+}
+
+func (a *pluginDBAdapter) DeleteNoteBlock(id uint) error {
+	if err := a.ctx.requireWriteRole("delete note block"); err != nil {
+		return err
+	}
+	return a.ctx.DeleteBlock(id)
+}
+
 // --- EntityWriter: Tag CRUD ---
 
 func (a *pluginDBAdapter) CreateTag(opts map[string]any) (map[string]any, error) {
@@ -2821,10 +2928,16 @@ func addNoteContext(result map[string]any, note *models.Note) {
 func pluginBlocks(blocks []*models.NoteBlock) []any {
 	result := make([]any, 0, len(blocks))
 	for _, block := range blocks {
-		var content, state any
-		_ = json.Unmarshal(block.Content, &content)
-		_ = json.Unmarshal(block.State, &state)
-		result = append(result, map[string]any{"id": float64(block.ID), "type": block.Type, "content": content, "state": state})
+		result = append(result, pluginBlock(block))
 	}
 	return result
+}
+
+func pluginBlock(block *models.NoteBlock) map[string]any {
+	return map[string]any{
+		"id":      float64(block.ID),
+		"type":    block.Type,
+		"content": plugin_system.DecodeJSONForLua(block.Content),
+		"state":   plugin_system.DecodeJSONForLua(block.State),
+	}
 }
