@@ -4,6 +4,41 @@ import { focusOn, parkFocus } from '../utils/focus.js';
 import { noteListRender } from '../utils/listContainer.js';
 import { askToConfirm } from './confirmDialog.js';
 
+// The CodeMirror completion result for the server's suggestions. wordFrom is
+// where the word at the cursor starts.
+export function completionResult(suggestions, wordFrom) {
+  if (!suggestions || suggestions.length === 0) return null;
+  const result = {
+    from: wordFrom,
+    // Findings 22 and 160: this used to be `label: s.label || s.value`.
+    // The server's `label` is a human *description* ("relation count",
+    // "full-text search"), so the list showed four indistinguishable
+    // "relation count" rows, activating one inserted a token that had
+    // never been displayed, and, because CodeMirror filters options by
+    // their label, typing `tags.c` matched nothing at all and the
+    // popup refused to open (finding 160 is the same defect, not a
+    // separate one). The label is the token that will be inserted; the
+    // description is secondary detail.
+    options: suggestions.map((s) => ({
+      label: s.value,
+      apply: s.value,
+      detail: s.label || undefined,
+      type: s.type === 'keyword' ? 'keyword'
+        : s.type === 'field' ? 'property'
+        : s.type === 'operator' ? 'operator'
+        : s.type === 'entity_type' ? 'type'
+        : 'text',
+    })),
+  };
+  // Real names carry the range they replace, the same for all of them, and
+  // come matched and ranked: CodeMirror must not filter them again.
+  const { from, to } = suggestions[0];
+  if (from !== undefined && to !== undefined) {
+    Object.assign(result, { from, to, filter: false });
+  }
+  return result;
+}
+
 export function mrqlEditor() {
   return {
     view: null,
@@ -396,30 +431,7 @@ export function mrqlEditor() {
           if (controller.signal.aborted || !resp.ok) return null;
           const data = await resp.json();
           if (controller.signal.aborted) return null;
-          if (!data.suggestions || data.suggestions.length === 0) return null;
-
-          return {
-            from: word ? word.from : pos,
-            // Findings 22 and 160: this used to be `label: s.label || s.value`.
-            // The server's `label` is a human *description* ("relation count",
-            // "full-text search"), so the list showed four indistinguishable
-            // "relation count" rows, activating one inserted a token that had
-            // never been displayed, and — because CodeMirror filters options by
-            // their label — typing `tags.c` matched nothing at all and the
-            // popup refused to open (finding 160 is the same defect, not a
-            // separate one). The label is the token that will be inserted; the
-            // description is secondary detail.
-            options: data.suggestions.map((s) => ({
-              label: s.value,
-              apply: s.value,
-              detail: s.label || undefined,
-              type: s.type === 'keyword' ? 'keyword'
-                : s.type === 'field' ? 'property'
-                : s.type === 'operator' ? 'operator'
-                : s.type === 'entity_type' ? 'type'
-                : 'text',
-            })),
-          };
+          return completionResult(data.suggestions, word ? word.from : pos);
         } catch (err) {
           if (err?.name !== 'AbortError') return null;
           return null;
