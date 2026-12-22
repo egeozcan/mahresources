@@ -184,6 +184,27 @@ func TestCompletePathsAreValid(t *testing.T) {
 	}
 }
 
+// Letters directly behind a number are its unit, not the start of a word.
+func TestCompleteNothingInAUnit(t *testing.T) {
+	for _, query := range []string{
+		`type = note AND created > -1m|`, `type = note AND created > -1mo|`, `type = note AND created > -30x|`,
+		`type = resource AND fileSize > 5m|`, `type = resource AND fileSize > 5mb|`, `type = resource AND fileSize > 1.5g|`,
+		`type = resource AND fileSize IN (5m|`, `type = note LIMIT 5a|`,
+	} {
+		if c, _ := completeAtMark(t, query); len(c.Suggestions) != 0 || c.Wanted != nil {
+			t.Errorf("%s: offered %v, wanted %+v", query, c.Suggestions, c.Wanted)
+		}
+	}
+	for _, query := range []string{`type = note AND created > -1m |`, `type = note AND created > -1m a|`, `type = resource AND fileSize > 5|`} {
+		if got := valuesAt(t, query); !slices.Contains(got, "AND") {
+			t.Errorf("%s: offered %q, want AND", query, got)
+		}
+	}
+	if c, _ := completeAtMark(t, `type = note AND name = "5m|"`); len(c.Suggestions) != 0 && c.Suggestions[0].Type != "value" {
+		t.Errorf("a digit in a text is no number: %v", c.Suggestions)
+	}
+}
+
 func TestNoteTypeNamesNeedAType(t *testing.T) {
 	if c, _ := completeAtMark(t, `noteType = |`); c.Wanted != nil {
 		t.Errorf("wanted = %+v without a type", c.Wanted)
