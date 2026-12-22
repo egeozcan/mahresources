@@ -576,7 +576,7 @@ type = "resource" GROUP BY contentType COUNT() HAVING COUNT() > $min
 ```
 
 - Binding is value-level (bind placeholders), never string interpolation -- injection-safe.
-- A supplied string coerces like a typed literal (`-7d`, `+7d`, `10mb`, `TODAY()`, quoted-string unwraps); otherwise a plain string. Force a string with quotes: `--param n='"42"'`.
+- A supplied string coerces like a typed literal (`-7d`, `+7d`, `10mb`, `TODAY()`, quoted-string unwraps); otherwise a plain string. `-7d` and `TODAY()` stay text next to a text field such as `name` or `tags`. Force a string with quotes: `--param n='"42"'`.
 - Every placeholder must be supplied (missing → 400); unknown params rejected. Case-sensitive.
 
 ```bash

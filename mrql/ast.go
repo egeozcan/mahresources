@@ -156,6 +156,9 @@ type RelDateLiteral struct {
 	Amount int
 	Unit   string // "d", "w", "m", "y"
 	Future bool   // written with +
+	// Text is the string parameter the date was read from, and empty for one
+	// written in the query. A text field takes it as it is.
+	Text string
 }
 
 func (r *RelDateLiteral) nodeType() string { return "RelDateLiteral" }
@@ -165,6 +168,7 @@ func (r *RelDateLiteral) Pos() int         { return r.Token.Pos }
 type FuncCall struct {
 	Token Token
 	Name  string
+	Text  string // as RelDateLiteral.Text
 }
 
 func (f *FuncCall) nodeType() string { return "FuncCall" }

@@ -44,6 +44,7 @@ func namedIDField(f *FieldExpr, entityType EntityType) (FieldDef, bool) {
 // validateLookupValue checks one value compared with a category or note type:
 // a name or an ID. A name has no order, so ordering operators take an ID.
 func validateLookupValue(f *FieldExpr, op Token, value Node) error {
+	value = withParamText(value, op, FieldDef{Type: FieldString})
 	switch value.(type) {
 	case *NumberLiteral, *ParamRef:
 		return nil
