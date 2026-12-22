@@ -223,7 +223,13 @@
 [mrql query='type = note AND created > -7d' format="table" limit="10"]
 [mrql query='type = resource AND contentType ~ "image/*"' format="list" limit="5"]
 [mrql query='type = group AND category = 3 GROUP BY meta.status' buckets="10"]
-[mrql saved="recent-uploads" format="compact"]</code></pre>
+[mrql saved="recent-uploads" format="compact"]
+[mrql query='type = note AND owner = $this.id' format="list"]</code></pre>
+                        <p class="mt-1 text-stone-600">
+                            <code class="bg-stone-100 px-1 rounded">$this.id</code>, <code class="bg-stone-100 px-1 rounded">$this.name</code>, <code class="bg-stone-100 px-1 rounded">$this.owner</code>, <code class="bg-stone-100 px-1 rounded">$this.category</code> (both IDs) and <code class="bg-stone-100 px-1 rounded">$this.meta.path</code>
+                            in a query are values of the group this renders for. With no value the result is empty.
+                            They also work in [conditional mrql=] and [using query=].
+                        </p>
                         <p class="mt-1 text-stone-600">
                             <b class="text-stone-500">scope</b>=entity|parent|root|global
                             &mdash; filter to a group subtree. Default: <code class="bg-stone-100 px-1 rounded">entity</code> (current group).

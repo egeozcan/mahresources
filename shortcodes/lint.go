@@ -45,6 +45,9 @@ type KnownShortcode struct {
 // render time: param-<name> binds $name, limit replaces any LIMIT in the
 // query, and buckets caps the buckets of a GROUP BY.
 type MRQLCheckOptions struct {
+	// This says the shortcode binds $this references (runTemplateQuery), so
+	// they are checked with stand-in values. Elsewhere they are an error.
+	This    bool
 	Params  map[string]string
 	Limit   int
 	Buckets int
@@ -58,6 +61,7 @@ type MRQLCheckOptions struct {
 // collected from attrs, shared read-only across the numbered queries.
 func mrqlCheckOptionsWith(attrs map[string]string, suffix string, params map[string]string) MRQLCheckOptions {
 	return MRQLCheckOptions{
+		This:    true,
 		Params:  params,
 		Limit:   parseIntAttr(attrs["limit"+suffix], defaultMRQLShortcodeLimit),
 		Buckets: parseIntAttr(attrs["buckets"+suffix], defaultMRQLShortcodeBuckets),
@@ -651,7 +655,7 @@ func lintText(input string, opts LintOptions) []LintIssue {
 				check(tk.attrs["query"], checkOptions(tk.attrs, ""), start, end, "query")
 			case "using":
 				start, end := attrOffsetW(w, tk, "query")
-				check(tk.attrs["query"], MRQLCheckOptions{Params: sharedParams, Limit: 1}, start, end, "query")
+				check(tk.attrs["query"], MRQLCheckOptions{This: true, Params: sharedParams, Limit: 1}, start, end, "query")
 			case "calendar":
 				start, end := attrOffsetW(w, tk, "mrql")
 				for _, q := range calendarLintQueries(tk.attrs) {

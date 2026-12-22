@@ -100,22 +100,25 @@ func groupURL(gid uint) (string, bool) {
 // resolveCategoryURL reads the entity's category/type ID via reflection and
 // builds the carrier's detail-page URL.
 func resolveCategoryURL(ctx MetaShortcodeContext) (string, bool) {
-	var field, path string
-	switch ctx.EntityType {
-	case "group":
-		field, path = "CategoryId", "/category?id=%d"
-	case "resource":
-		field, path = "ResourceCategoryId", "/resourceCategory?id=%d"
-	case "note":
-		field, path = "NoteTypeId", "/noteType?id=%d"
-	default:
-		return "", false
-	}
-	id, ok := readUintField(ctx.Entity, field)
+	id, ok := carrierID(ctx)
 	if !ok || id == 0 {
 		return "", false
 	}
+	path := map[string]string{"group": "/category?id=%d", "resource": "/resourceCategory?id=%d", "note": "/noteType?id=%d"}[ctx.EntityType]
 	return fmt.Sprintf(path, id), true
+}
+
+// carrierID is the ID of the entity's category, resource category or note type.
+func carrierID(ctx MetaShortcodeContext) (uint, bool) {
+	switch ctx.EntityType {
+	case "group":
+		return readUintField(ctx.Entity, "CategoryId")
+	case "resource":
+		return readUintField(ctx.Entity, "ResourceCategoryId")
+	case "note":
+		return readUintField(ctx.Entity, "NoteTypeId")
+	}
+	return 0, false
 }
 
 // readUintField returns the uint value of a named field on entity, following a

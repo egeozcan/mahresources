@@ -57,6 +57,11 @@ func CheckTemplateMRQLContext(ctx context.Context, query string, opts shortcodes
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if opts.This {
+		if err := mrql.BindThisPlaceholders(parsed); err != nil {
+			return err
+		}
+	}
 	var params map[string]any
 	if len(opts.Params) > 0 {
 		if len(opts.Params) > mrql.MaxParamCount {

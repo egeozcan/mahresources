@@ -82,6 +82,9 @@ func calendarFilterProblem(q *mrql.Query) string {
 	if q.GroupBy != nil || len(q.OrderBy) > 0 || q.Limit >= 0 || q.Offset >= 0 || q.Scope != nil {
 		return "[calendar] mrql must be a filter only (no GROUP BY, ORDER BY, LIMIT, OFFSET or SCOPE)"
 	}
+	if problem := refuseThis("calendar", q); problem != "" {
+		return problem
+	}
 	if len(mrql.ListParams(q)) > 0 {
 		return "[calendar] mrql cannot use $parameters"
 	}

@@ -407,7 +407,7 @@ The slot renders against the card's own entity, not the page it appears on: on a
 The usual reason to set it is to present children as data rather than as cards -- an `[mrql]` table sorted by a metadata field, say, instead of three grids ordered by creation date.
 
 ```html
-[mrql query='type = resource AND owner = entity' format="table" limit="50"]
+[mrql query='type = resource AND owner = $this.id' format="table" limit="50"]
 ```
 
 Two rules to keep in mind:

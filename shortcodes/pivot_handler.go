@@ -109,6 +109,9 @@ func pivotQuery(attrs map[string]string) (string, pivotPlan, error) {
 	if parsed.Scope != nil || parsed.GroupBy != nil || len(parsed.OrderBy) > 0 || parsed.Limit >= 0 || parsed.Offset >= 0 {
 		return "", pivotPlan{}, errors.New("[pivot] query must be a filter expression; use the scope attribute and leave GROUP BY/ORDER BY/LIMIT/OFFSET/SCOPE out")
 	}
+	if problem := refuseThis("pivot", parsed); problem != "" {
+		return "", pivotPlan{}, errors.New(problem)
+	}
 	if len(mrql.ListParams(parsed)) > 0 {
 		return "", pivotPlan{}, errors.New("[pivot] query cannot use $parameters")
 	}

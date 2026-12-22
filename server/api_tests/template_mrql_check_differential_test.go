@@ -139,7 +139,9 @@ func runTemplateMRQLCheckMatchesRendering(t *testing.T, tc *TestContext) {
 	create(outsideParent)
 	outsideGroup := &models.Group{Name: "OUTSIDE-group"}
 	create(outsideGroup)
-	group := &models.Group{Name: "Differential", OwnerId: &outsideParent.ID}
+	category := &models.Category{Name: "Differential"}
+	create(category)
+	group := &models.Group{Name: "Differential", OwnerId: &outsideParent.ID, CategoryId: &category.ID, Meta: types.JSON(`{"size":2,"due":"2024-05-01","pub":true}`)}
 	create(group)
 	create(&models.Note{Name: "plan", OwnerId: &group.ID, Groups: []*models.Group{outsideGroup}})
 	create(&models.Resource{Name: "photo", OwnerId: &group.ID, Hash: "h", Location: "l", ContentType: "image/png", Groups: []*models.Group{outsideGroup}})
@@ -176,6 +178,21 @@ func runTemplateMRQLCheckMatchesRendering(t *testing.T, tc *TestContext) {
 		`[conditional path="x" eq="a"]A[elseif mrql="type = note" gt="-1"]B[/conditional]`,
 		`[conditional path="x" eq="a"]A[elseif path="y" eq="b" mrql2="type = resource" limit2="10001" gt2="0"]B[/conditional]`,
 	)
+	// $this values: the static check binds stand-ins, rendering binds the
+	// group's own. Which kind a Meta value has is the entity's data, so these
+	// read values of the kind the query wants.
+	for _, q := range []string{
+		`type = note AND owner = $this.id`, `type = note AND name = $this.name`, `type = group AND id = $this.owner`, `type = group AND category = $this.category`,
+		`type = resource AND fileSize > $this.meta.size`, `type = note AND created > $this.meta.due`, `type = note AND shared = $this.meta.pub`,
+		`type = group AND parent.name = $this.meta.due`, `type = group AND resources.count >= $this.meta.size`, `type = resource AND id IN ($this.id, $this.owner)`,
+		`type = note GROUP BY name COUNT() HAVING COUNT() > $this.meta.size`, `type = note GROUP BY name MAX(created) HAVING MAX(created) > $this.meta.due`,
+		`type = resource AND width BETWEEN $this.meta.size AND $this.id`, `type = note AND name = $this.meta.none`, `type = note AND name = $this.name AND tags = $t`,
+		`type = note AND created > $this.id`, `type = resource AND fileSize > $this.name`, `type = note AND bogus = $this.id`, `type = note AND bogus = $this.meta.none`,
+		`type = note AND name = $this.title`, `type = note AND name = $this.meta`, `type = note AND name = $this`, `type = note SCOPE $this.id`, `type = note AND TEXT ~ $this.name`,
+	} {
+		corpus = append(corpus, `[mrql query='`+q+`' format="table"]`, `[conditional mrql='`+q+`' gt="-1" aggregate="name"]x[/conditional]`,
+			`[conditional path="x" eq="a"]A[elseif mrql='`+q+`' gt="-1" aggregate="name"]B[/conditional]`)
+	}
 	// The built-in examples that run a query of their own (a saved= example
 	// depends on a stored query, and is out of reach).
 	for _, d := range shortcodes.BuiltinDocs() {
@@ -197,6 +214,10 @@ func runTemplateMRQLCheckMatchesRendering(t *testing.T, tc *TestContext) {
 		return shortcodes.Process(context.Background(), markup, *meta, nil, template_filters.BuildQueryExecutor(appCtx))
 	}
 
+	// An author's mistake renders the marker instead of the query error.
+	failed := func(out string) bool {
+		return strings.Contains(out, "mrql-error") || strings.Contains(out, `class="shortcode-error`)
+	}
 	staticErrors, runtimeErrors, outsideShown := 0, 0, 0
 	for _, markup := range corpus {
 		static := false
@@ -206,7 +227,7 @@ func runTemplateMRQLCheckMatchesRendering(t *testing.T, tc *TestContext) {
 			}
 		}
 		unconfined := render(tc.AppCtx, markup)
-		runtime := strings.Contains(unconfined, "mrql-error")
+		runtime := failed(unconfined)
 		if static != runtime {
 			t.Errorf("%s\nstatic error=%t, rendering error=%t: %s", markup, static, runtime, unconfined)
 		}
@@ -214,7 +235,7 @@ func runTemplateMRQLCheckMatchesRendering(t *testing.T, tc *TestContext) {
 			t.Errorf("%s renders pointers: %s", markup, unconfined)
 		}
 		scoped := render(confined, markup)
-		if scopedErr := strings.Contains(scoped, "mrql-error"); scopedErr != static {
+		if scopedErr := failed(scoped); scopedErr != static {
 			t.Errorf("%s\nstatic error=%t, confined rendering error=%t: %s", markup, static, scopedErr, scoped)
 		}
 		if strings.Contains(scoped, "OUTSIDE") {

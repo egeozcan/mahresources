@@ -161,6 +161,9 @@ func filterTypeFieldError(f *FieldExpr) *ValidationError {
 // rejectParamValue rejects a $name parameter placeholder appearing as a value.
 func rejectParamValue(value Node) error {
 	if pr, ok := value.(*ParamRef); ok {
+		if isThisRef(pr.Name) {
+			return thisOutsideShortcodeError(pr)
+		}
 		return &ValidationError{
 			Message: fmt.Sprintf("parameter placeholder $%s is not allowed in a filter expression", pr.Name),
 			Pos:     pr.Pos(),
@@ -180,6 +183,12 @@ func rejectParamValue(value Node) error {
 //
 // Returns *ValidationError on the first invalid field found, or nil if valid.
 func Validate(q *Query) error {
+	// A shortcode binds $this.<name> before it validates; anywhere else there
+	// is no current entity to read.
+	if pr := firstThisRef(q); pr != nil {
+		return thisOutsideShortcodeError(pr)
+	}
+
 	// Determine the effective entity type.
 	entityType := q.EntityType
 	if entityType == EntityUnspecified && q.Where != nil {

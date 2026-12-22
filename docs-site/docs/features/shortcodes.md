@@ -746,6 +746,42 @@ The `scope` attribute limits query results to a group's subtree. By default, it 
 
 An explicit `SCOPE` clause in the MRQL query takes precedence over the attribute.
 
+### The current entity: `$this` {#the-current-entity-this}
+
+A query can use values of the entity the shortcode is rendered for:
+
+| Name | Value |
+|------|-------|
+| `$this.id` | The entity's ID |
+| `$this.name` | Its name |
+| `$this.owner` | The ID of the group that owns it |
+| `$this.category` | The ID of its category, resource category or note type |
+| `$this.meta.<path>` | One text, number or true/false value from its Meta, with a dot path for nested keys |
+
+`$this.owner` and `$this.category` are IDs, not names. Compare them with `owner`, `category`, `noteType` or `id`.
+
+The notes a group owns:
+
+```
+[mrql query='type = note AND owner = $this.id' format="list"]
+```
+
+Every other group with the same client. The default scope is the current group and what it owns, so a query that looks beyond it needs `scope="global"`:
+
+```
+[mrql query='type = group AND meta.client = $this.meta.client AND id != $this.id' scope="global"]
+```
+
+`$this` works in `query=` of `[mrql]` and `[using]`, and in `mrql=` (also `mrql2=` and so on) of `[conditional]` and `[elseif]`. It works wherever a `$name` parameter works: on the right of a comparison, in an `IN` list, and in `HAVING`.
+
+- **Which entity.** Inside an `[mrql]` or `[using]` body, `$this` is the row or target the body renders for. Inside `[each]` it is still the page's entity.
+- **Text stays text.** A group named `-7d` is compared as that name, not as a date, and quotes in a value cannot change the query. Numbers are compared as numbers.
+- **No value.** When the entity has no such Meta key, an empty value, or no owner the viewer can see, the query does not run and the result is empty. `[else]` renders, also when the comparison is `!=`.
+- **A list or an object** in Meta is an error: use a path to one value.
+- **The view-all link** has the values written into the query. A negative number cannot be written in MRQL, so a query that reads one has no link.
+
+`$this` does not work in `[chart]`, `[pivot]`, `[calendar]` or a list header or footer, which has no current entity. A saved query, the `/mrql` page and the `mr` CLI have none either: use a `$name` parameter there.
+
 ### Per-page query budget
 
 Because a category's `Custom*` templates render once per card, an entity-scoped `[mrql]` in a `CustomSummary` runs **one query per card** -- so a list page of many cards can execute many queries. Identical queries within a single render are deduplicated by a per-page cache and cost nothing; each distinct query counts against the per-page budget (`-mrql-page-query-budget`, default 200). Once the budget is spent, further distinct `[mrql]` queries render the standard error box ("inline query budget exceeded (N per page)…") instead of executing, and one warning per page is logged. Raise the flag if a legitimately dense page trips it, or set `0` to disable. See [Advanced configuration](../configuration/advanced.md#inline-mrql-page-query-budget).
@@ -1216,7 +1252,7 @@ For an array of objects, `[item path="..."]` reads a field of each element. Inne
 - on a **note**: the groups it is in and the resources linked to it;
 - on a **group**: its typed [relations](../concepts/relationships.md) to other groups, or, with `kind="links"`, its related groups, resources and notes (the Related Groups, Resources and Notes sections of its page).
 
-Use it to list the entities linked to this one. `[mrql]` is the wrong tool for that: its relation fields match by name, and a template cannot put this entity's ID into a query. Ownership is not a link: read the owner with [`[using rel="owner"]`](#using----switch-to-another-entity), and list what a group owns with `[mrql]`.
+Use it to list the entities linked to this one. `[mrql]` is the wrong tool for that: its relation fields other than `owner` and `parent` match by name, so entities that share a name are mixed up. Ownership is not a link: read the owner with [`[using rel="owner"]`](#using----switch-to-another-entity), and list what a group owns with `[mrql]` and [`$this.id`](#the-current-entity-this).
 
 ```
 [relations]

@@ -28,6 +28,7 @@ var mrqlGroupByConsumers = map[string]string{
 	"mrql/translator_groupby.go":                     "bucketed key discovery",
 	"mrql/translator_statistics.go":                  "statistics SQL: summaries, the new aggregates, BIN and .count keys",
 	"mrql/column_info.go":                            "AggregatedColumnInfo: kind, unit and bin width per output column",
+	"mrql/this.go":                                   "binds $this in COUNT_IF/PERCENT_IF and HAVING, with or without keys (TestBindThisPlaceholders)",
 	"mrql/validator.go":                              "GROUP BY and summary validation",
 	"application_context/mrql_context.go":            "execution paths, default LIMIT, EXPLAIN",
 	"application_context/mass_edit_mrql.go":          "rejects aggregated queries (summaries included)",
@@ -40,6 +41,7 @@ var mrqlGroupByConsumers = map[string]string{
 	"shortcodes/chart_handler.go":                                           "requires one grouping key and numeric aggregates (TestChartRejectsBeforeExecution)",
 	"shortcodes/calendar_handler.go":                                        "rejects GROUP BY and aggregated input",
 	"shortcodes/lint.go":                                                    "[using] query shape lint",
+	"shortcodes/this_query.go":                                              "the empty result of a query $this has no value for: a summary is aggregated, with no row (TestThisMissingValueIsAnEmptyResult)",
 	"shortcodes/pivot_handler.go":                                           "rejects GROUP BY and aggregated input; reads AggregatedColumns",
 }
 

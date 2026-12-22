@@ -2,7 +2,6 @@ package shortcodes
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"html"
 	"strconv"
@@ -116,19 +115,16 @@ func RenderMRQLShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShortcode
 	}
 
 	m := meterFrom(reqCtx)
-	result, err := executor(reqCtx, query, QueryOptions{
+	result, err := runTemplateQuery(reqCtx, executor, query, QueryOptions{
 		SavedName:    saved,
 		Params:       params,
 		Limit:        limit,
 		Buckets:      buckets,
 		ScopeGroupID: scopeGroupID,
 		WantTotal:    slots.mentionsTotal(),
-	})
+	}, ctx)
 	if err != nil {
-		if errors.Is(err, ErrQueryUnavailable) {
-			return unavailableComment(err)
-		}
-		return mrqlErrorHTML(err, inline)
+		return queryFailureHTML("mrql", err, inline)
 	}
 	if !m.alive() {
 		return ""

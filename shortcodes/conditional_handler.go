@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"html"
 	"reflect"
 	"strconv"
 	"strings"
@@ -21,12 +20,12 @@ func resolveConditionalValue(reqCtx context.Context, attrs map[string]string, su
 		scope := resolveScopeKeyword(attr("scope"), ctx)
 		limit := parseIntAttr(attr("limit"), defaultMRQLShortcodeLimit)
 		buckets := parseIntAttr(attr("buckets"), defaultMRQLShortcodeBuckets)
-		result, err := executor(reqCtx, query, QueryOptions{
+		result, err := runTemplateQuery(reqCtx, executor, query, QueryOptions{
 			Params:       params,
 			Limit:        limit,
 			Buckets:      buckets,
 			ScopeGroupID: scope,
-		})
+		}, ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -253,18 +252,12 @@ func RenderConditionalShortcode(reqCtx context.Context, sc Shortcode, ctx MetaSh
 			}
 			ok, err := evaluateConditionSet(reqCtx, guard, ctx, executor)
 			if err != nil {
-				if errors.Is(err, ErrQueryUnavailable) {
-					// Not "no match": no [elseif] or [else] arm may be taken,
-					// so the whole conditional becomes the inert comment.
-					return unavailableComment(err)
-				}
-				if m.Err() != nil {
+				if m.Err() != nil && !errors.Is(err, ErrQueryUnavailable) {
 					return ""
 				}
-				return fmt.Sprintf(
-					`<div class="mrql-results mrql-error text-sm text-red-700 bg-red-50 border border-red-200 rounded-md p-3 font-mono">%s</div>`,
-					html.EscapeString(err.Error()),
-				)
+				// Not "no match": no [elseif] or [else] arm may be taken, so
+				// the failure stands for the whole conditional.
+				return queryFailureHTML("conditional", err, false)
 			}
 			matched = ok
 		}

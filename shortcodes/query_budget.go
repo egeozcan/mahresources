@@ -209,6 +209,10 @@ func budgetCacheKeyMetered(m *renderMeter, query string, opts QueryOptions) (str
 		for k, v := range opts.Params {
 			size += 4*int64(len(k)+len(v)) + 16
 		}
+		for k, v := range opts.This {
+			text, _ := v.(string)
+			size += 4*int64(len(k)+len(text)) + 64
+		}
 		if !m.chargeKey(size) {
 			return "", false
 		}
@@ -228,6 +232,15 @@ func budgetCacheKeyMetered(m *renderMeter, query string, opts QueryOptions) (str
 			}
 			fmt.Fprintf(&b, "|%q=%q", k, opts.Params[k])
 		}
+	}
+	names := make([]string, 0, len(opts.This))
+	for k := range opts.This {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	for _, k := range names {
+		// %#v keeps the kind: the number 5 and the text "5" are two queries.
+		fmt.Fprintf(&b, "|this.%q=%#v", k, opts.This[k])
 	}
 	return b.String(), true
 }

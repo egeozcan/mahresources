@@ -48,7 +48,8 @@ func BucketKeyColumns(q *Query) []string {
 // '$'. Placeholders are only valid in value positions (comparison RHS, IN list
 // items, HAVING comparison RHS, and the same positions inside COUNT_IF /
 // PERCENT_IF conditions), so those are the only positions walked. PERCENTILE's
-// p and BIN's width are structural literals, not parameters.
+// p and BIN's width are structural literals, not parameters. A $this.<name>
+// reference is not a parameter anyone can supply, so it is left out (ThisRefs).
 func ListParams(q *Query) []string {
 	if q == nil {
 		return nil
@@ -56,7 +57,7 @@ func ListParams(q *Query) []string {
 	var names []string
 	seen := map[string]bool{}
 	walkValueNodes(q, func(np *Node) {
-		if pr, ok := (*np).(*ParamRef); ok {
+		if pr, ok := (*np).(*ParamRef); ok && !isThisRef(pr.Name) {
 			if !seen[pr.Name] {
 				seen[pr.Name] = true
 				names = append(names, pr.Name)
@@ -152,7 +153,7 @@ func BindParamsContext(ctx context.Context, q *Query, params map[string]any) err
 		if bindErr != nil {
 			return
 		}
-		if pr, ok := (*np).(*ParamRef); ok {
+		if pr, ok := (*np).(*ParamRef); ok && !isThisRef(pr.Name) {
 			if steps++; steps&0x3f == 0 {
 				if cerr := ctx.Err(); cerr != nil {
 					bindErr = cerr
@@ -204,6 +205,9 @@ func literalWithToken(n Node, tok Token) Node {
 
 func missingParamMessage(names []string) string {
 	if len(names) == 1 {
+		if names[0] == thisName {
+			return "missing parameter $this; for the current entity write one of " + thisNamesText
+		}
 		return "missing parameter $" + names[0]
 	}
 	return "missing parameters: " + strings.Join(dollarize(names), ", ")

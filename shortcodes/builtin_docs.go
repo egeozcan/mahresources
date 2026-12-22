@@ -209,7 +209,7 @@ func builtinDocsBase() []BuiltinDoc {
 			Description: "Runs an MRQL query and renders the results. Provide either an inline query or a saved query name. Set value= for a single inline scalar, or wrap a block body for a custom item template with optional [header]/[footer]/[else] slots. [else] is a divider with no closing tag: write [else]…[/mrql], never [else]…[/else].",
 			IsBlock:     BlockOptional,
 			Attrs: []DocAttr{
-				{Name: "query", Type: "string", Required: false, Description: "Inline MRQL expression. Required unless saved is set."},
+				{Name: "query", Type: "string", Required: false, Description: "Inline MRQL expression. Required unless saved is set. $this.id, $this.name, $this.owner, $this.category and $this.meta.<path> are values of the entity the tag renders for. $this.owner and $this.category are IDs. With no value (no such key, no owner) the query does not run and the result is empty."},
 				{Name: "saved", Type: "string", Required: false, Description: "Name of a saved MRQL query. Required unless query is set."},
 				{Name: "value", Type: "string", Required: false, Description: "Inline scalar mode: renders a single escaped value with no wrapper. Use \"count\" for the result count (returned rows, capped by limit) or a column name from an aggregated result. Conflicts with a block body."},
 				{Name: "format", Type: "enum", Default: "auto", Description: "Result layout, or (with value=) the scalar's format like [property]: date/datetime/time/filesize. Auto-resolves to custom templates when available.", Enum: []string{"table", "list", "compact", "custom"}},
@@ -222,6 +222,8 @@ func builtinDocsBase() []BuiltinDoc {
 			},
 			Examples: []DocExample{
 				{Title: "Inline query", Code: `[mrql query='type = resource AND tags = "draft"' format="list"]`},
+				{Title: "Notes this group owns", Code: `[mrql query='type = note AND owner = $this.id' format="list"]`},
+				{Title: "Others with the same Meta value", Code: `[mrql query='type = group AND meta.client = $this.meta.client AND id != $this.id' scope="global"]`, Notes: "scope=\"global\" looks everywhere; the default scope is this entity's own group and what it owns."},
 				{Title: "Inline count value", Code: `[mrql query='type = resource' value="count"]`, Notes: "Counts returned rows, capped by limit. For a true total use an aggregated count() query or the {total} slot placeholder."},
 				{Title: "Saved query with params", Code: `[mrql saved="recent" param-since="-7d"]`},
 				{Title: "Custom item template (block)", Code: "[mrql query='type = resource LIMIT 3']\n  <div>[property path=\"Name\"]</div>\n[/mrql]"},
@@ -236,7 +238,7 @@ func builtinDocsBase() []BuiltinDoc {
 			Attrs: []DocAttr{
 				{Name: "path", Type: "string", Required: false, Description: "Meta path to test. Provide one of path / field / mrql."},
 				{Name: "field", Type: "string", Required: false, Description: "Entity field name to test. Provide one of path / field / mrql."},
-				{Name: "mrql", Type: "string", Required: false, Description: "MRQL query whose result count (or aggregate) is tested. Provide one of path / field / mrql."},
+				{Name: "mrql", Type: "string", Required: false, Description: "MRQL query whose result count (or aggregate) is tested. Provide one of path / field / mrql. $this.id and the other $this values work as in [mrql query=]."},
 				{Name: "eq", Type: "string", Required: false, Description: "Condition: value equals this."},
 				{Name: "neq", Type: "string", Required: false, Description: "Condition: value does not equal this."},
 				{Name: "gt", Type: "number", Required: false, Description: "Condition: value is greater than this."},
@@ -437,7 +439,7 @@ func builtinDocsBase() []BuiltinDoc {
 				{Name: "id-item", Type: "string", Required: false, Description: "Dot-path into the current [each] element or [relations] entry holding the target's ID (a number or a numeric string), e.g. EntityID in a [relations] body; \".\" is the element itself, for an [each] over a list of IDs."},
 				{Name: "type-item", Type: "string", Required: false, Description: "With id-item only, in place of type: dot-path into the element holding the target's type, e.g. EntityType in a [relations] body. A value other than group, resource or note renders the [else] branch."},
 				{Name: "rel", Type: "enum", Required: false, Description: "A group related to this entity: owner (the group that owns it) or root (the top of its ownership chain). Same meaning as [link to=].", Enum: []string{"owner", "root"}},
-				{Name: "query", Type: "string", Required: false, Description: "MRQL query whose first result is the target. Name the entity type, and add ORDER BY so the first result is a stable one. GROUP BY is not allowed."},
+				{Name: "query", Type: "string", Required: false, Description: "MRQL query whose first result is the target. Name the entity type, and add ORDER BY so the first result is a stable one. GROUP BY is not allowed. $this.id and the other $this values work as in [mrql query=]."},
 				{Name: "scope", Type: "enum", Default: "entity", Description: "With query only: group subtree to scope the query to, as on [mrql]: entity, parent, root, global, or a numeric group ID. Lookups by ID ignore it.", Enum: []string{"entity", "parent", "root", "global"}},
 				{Name: "param-", Type: "string", Wildcard: true, Description: "With query only: binds an MRQL $name placeholder, e.g. param-name=\"Index\" binds $name."},
 			},

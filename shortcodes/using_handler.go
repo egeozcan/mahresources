@@ -2,7 +2,6 @@ package shortcodes
 
 import (
 	"context"
-	"errors"
 	"math"
 	"strconv"
 	"strings"
@@ -79,14 +78,11 @@ func renderUsingBlock(reqCtx context.Context, sc Shortcode, ctx MetaShortcodeCon
 		return renderElse()
 	}
 
-	result, err := executor(reqCtx, query, opts)
+	result, err := runTemplateQuery(reqCtx, executor, query, opts, ctx)
 	if err != nil {
-		if errors.Is(err, ErrQueryUnavailable) {
-			// Not "no target": taking [else] would render as if the entity did
-			// not exist.
-			return unavailableComment(err)
-		}
-		return mrqlErrorHTML(err, false)
+		// Not "no target": taking [else] would render as if the entity did
+		// not exist.
+		return queryFailureHTML("using", err, false)
 	}
 	if !meterFrom(reqCtx).alive() {
 		return ""

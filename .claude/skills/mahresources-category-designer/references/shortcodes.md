@@ -222,6 +222,18 @@ Scope behavior:
 - For Resources and Notes, `scope=entity` means the owner group's subtree.
 - An explicit `SCOPE` clause inside the MRQL query takes precedence.
 
+Values of the current entity in a query (`query=` of `[mrql]` and `[using]`, `mrql=` of `[conditional]` and `[elseif]`): `$this.id`, `$this.name`, `$this.owner` (the owner group's ID), `$this.category` (the ID of the category, resource category or note type) and `$this.meta.<path>` (one text, number or boolean).
+
+```html
+[mrql query='type = note AND owner = $this.id' format="list"]
+[mrql query='type = group AND meta.client = $this.meta.client AND id != $this.id' scope="global"]
+```
+
+- Inside an `[mrql]` or `[using]` body it is the row or target; inside `[each]` still the page's entity.
+- No value (missing key, empty text, no owner) means an empty result, also under `!=`: `[else]` renders.
+- A list or object is an error. So is `$this` in `[chart]`, `[pivot]`, `[calendar]`, a list header or footer, or a saved query.
+- Looking beyond the current group needs `scope="global"`.
+
 Use `[mrql]` in `CustomHeader` or `CustomSidebar` for "recent related items", "children by type", "open tasks", or rollups.
 
 ### `[lazy]` and `[details]`
@@ -343,7 +355,7 @@ Reach for it when a template needs fields from a related entity, typically the o
 
 ### `[relations]`
 
-**The shortcode for "list the entities linked to this one".** On a resource: its groups and notes. On a note: its groups and resources. On a group: its **typed relations** (GroupRelations) by default, or with `kind="links"` its related groups, resources and notes. Do not use `[mrql]` for this: MRQL relation fields match by name and a template cannot put this entity's ID into a query. Ownership is not a link: the owner is `[using rel="owner"]`, what a group owns is `[mrql]`.
+**The shortcode for "list the entities linked to this one".** On a resource: its groups and notes. On a note: its groups and resources. On a group: its **typed relations** (GroupRelations) by default, or with `kind="links"` its related groups, resources and notes. Do not use `[mrql]` for this: MRQL relation fields other than `owner` and `parent` match by name, so entities that share a name are mixed up. Ownership is not a link: the owner is `[using rel="owner"]`, what a group owns is `[mrql query='type = note AND owner = $this.id']`.
 
 `kind`: `typed` (group default), `links` (resource and note default: every link kind it has), or one of `groups`, `resources`, `notes`. A kind the entity lacks (typed on a resource or note, resources on a resource, notes on a note) renders a comment. Output is nested native lists, one run per relation type or link kind (labelled `Groups`, `Resources`, `Notes`), each entry a link to the far entity with its category, resource category or note type in parentheses. `limit` 1–100, default 20, caps all runs together.
 

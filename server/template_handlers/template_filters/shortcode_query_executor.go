@@ -95,7 +95,11 @@ func executeMRQLForShortcode(reqCtx context.Context, appCtx mrqlShortcodeRunner,
 	if err != nil {
 		return nil, err
 	}
-	// Bind $name placeholders (from param-<name> shortcode attrs) before validation.
+	// $this values first, as typed literals; what is left are $name placeholders
+	// (from param-<name> shortcode attrs), bound before validation.
+	if err := mrql.BindThis(parsed, opts.This); err != nil {
+		return nil, err
+	}
 	if err := mrql.BindParams(parsed, shortcodeParamsToAny(opts.Params)); err != nil {
 		return nil, err
 	}
@@ -128,10 +132,16 @@ func executeMRQLForShortcode(reqCtx context.Context, appCtx mrqlShortcodeRunner,
 	// Inline queries get the scope spliced at the grammatically correct position
 	// (SCOPE must precede GROUP BY / ORDER BY / LIMIT / OFFSET), which a naive
 	// append would break.
+	//
+	// $this is written out as literals, since /mrql has no entity to read; a
+	// value with no literal form leaves no query to link to.
 	linkQuery := actualQuery
 	linkSavedID := savedID
-	if !explicitScope && scopeGroupID != 0 && scopeGroupID != mrql.UnresolvedScopeSentinel {
-		linkQuery = mrql.InsertScopeClause(actualQuery, scopeGroupID)
+	if len(opts.This) > 0 {
+		linkQuery, _ = mrql.InlineThis(actualQuery, opts.This)
+	}
+	if linkQuery != "" && !explicitScope && scopeGroupID != 0 && scopeGroupID != mrql.UnresolvedScopeSentinel {
+		linkQuery = mrql.InsertScopeClause(linkQuery, scopeGroupID)
 		linkSavedID = 0
 	}
 

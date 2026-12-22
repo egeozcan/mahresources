@@ -263,6 +263,9 @@ func (l *Lexer) readRelDate(start int) Token {
 // ([a-zA-Z_][a-zA-Z0-9_]*). The token Value holds the name without the leading
 // '$'; Length covers the full "$name" span. A lone '$' or '$' followed by a
 // non-identifier character is a lexer error (TokenIllegal).
+//
+// $this alone may carry a dotted path ($this.id, $this.meta.camera); its Value
+// is "this.id". See this.go.
 func (l *Lexer) readParam(start int) Token {
 	l.pos++ // consume '$'
 	nameStart := l.pos
@@ -272,6 +275,14 @@ func (l *Lexer) readParam(start int) Token {
 	}
 	for l.pos < len(l.input) && isWordChar(l.input[l.pos]) {
 		l.pos++
+	}
+	if l.input[nameStart:l.pos] == thisName {
+		for l.pos+1 < len(l.input) && l.input[l.pos] == '.' && isWordChar(l.input[l.pos+1]) {
+			l.pos++ // consume '.'
+			for l.pos < len(l.input) && isWordChar(l.input[l.pos]) {
+				l.pos++
+			}
+		}
 	}
 	return Token{Type: TokenParam, Value: l.input[nameStart:l.pos], Pos: start, Length: l.pos - start}
 }
