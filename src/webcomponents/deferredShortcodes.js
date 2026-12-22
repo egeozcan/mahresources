@@ -220,6 +220,7 @@ function overlaps(a, b) {
 // beforeSwap, when given, runs immediately before the new markup replaces the old,
 // and only for a swap that lands. It is the last moment the content being thrown
 // away can still be inspected, which is when [autorefresh] reads what has focus.
+// It is handed the new markup, and returning false keeps the old content.
 //
 // Resolves true when the swap was applied and false when it was abandoned, so the
 // caller does not report success for a result nobody saw. Rejects when the fetch
@@ -258,7 +259,7 @@ export function reloadInto(host, contentEl, token, isStale, beforeSwap) {
       // content is right here in a way it would not be on first reveal, where
       // refusing would leave nothing at all.
       if (!entityIsCurrent(contentEl, entity)) return false;
-      if (typeof beforeSwap === 'function') beforeSwap();
+      if (typeof beforeSwap === 'function' && beforeSwap(html) === false) return false;
       const tabSelections = captureTabSelections(contentEl);
       contentEl.innerHTML = html;
       restoreTabSelections(contentEl, tabSelections);

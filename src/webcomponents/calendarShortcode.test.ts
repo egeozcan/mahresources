@@ -45,8 +45,8 @@ function mount(month = 'March 2026') {
 
 // reloadInto as it behaves when a swap lands: beforeSwap, then the new markup.
 function landing(html: string) {
-  reloadInto.mockImplementation(async (host: HTMLElement, content: HTMLElement, _token: string, _stale: any, beforeSwap: () => void) => {
-    beforeSwap();
+  reloadInto.mockImplementation(async (host: HTMLElement, content: HTMLElement, _token: string, _stale: any, beforeSwap: (html: string) => boolean) => {
+    if (beforeSwap(html) === false) return false;
     content.innerHTML = html;
     return true;
   });
