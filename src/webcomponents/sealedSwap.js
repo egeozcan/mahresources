@@ -14,7 +14,7 @@
 // has other markup in between.
 
 import { reloadInto } from './deferredShortcodes.js';
-import { parkFocus } from '../utils/focus.js';
+import { focusedElement, parkFocus } from '../utils/focus.js';
 
 function announce(message, assertive = false) {
   if (typeof window.mahAnnounce === 'function') window.mahAnnounce(message, { assertive });
@@ -59,13 +59,15 @@ export class SealedSwapElement extends HTMLElement {
   // The old page is still on screen.
   _failed(button) {
     this._busy = false;
-    if (button.isConnected) button.focus();
+    if (button.isConnected && !focusedElement()) button.focus();
     announce(this.constructor.failure, true);
   }
 
   async _navigate(token, direction, button) {
     let refused = false;
     let applied;
+    // A reader who moved on while the page was loading keeps their place.
+    let hadFocus = false;
     try {
       // A page morph keeps this host but rewrites its tokens; the response for
       // the old page must not land over the new one.
@@ -77,6 +79,8 @@ export class SealedSwapElement extends HTMLElement {
         const response = document.createElement('template');
         response.innerHTML = html;
         refused = !Array.from(response.content.children).some((el) => el.localName === this.localName);
+        const focused = focusedElement();
+        hadFocus = !focused || this.contains(focused);
         return !refused;
       });
     } catch (e) {
@@ -96,11 +100,13 @@ export class SealedSwapElement extends HTMLElement {
 
     const fresh = this.querySelector(`:scope > ${this.localName}`);
     this.replaceWith(fresh);
-    const same = Array.from(fresh.querySelectorAll(`button[${this.constructor.navAttr}="${direction}"]`)).find(
-      (b) => b.closest(this.localName) === fresh,
-    );
-    if (same) same.focus();
-    else parkFocus(fresh.focusTarget());
+    if (hadFocus) {
+      const same = Array.from(fresh.querySelectorAll(`button[${this.constructor.navAttr}="${direction}"]`)).find(
+        (b) => b.closest(this.localName) === fresh,
+      );
+      if (same) same.focus();
+      else parkFocus(fresh.focusTarget());
+    }
     const status = fresh.statusText();
     if (status) announce(status);
   }

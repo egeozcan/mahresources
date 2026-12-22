@@ -20,8 +20,9 @@ const CLIENT_OWNED_CHILDREN_TAGS = new Set([
 // Elements that want to re-derive state once morph has finished patching them.
 // That is everything above, plus server-owned subtrees that need to re-check
 // the button name ([reload]), restore tab state ([tabs]), or repaint a busy
-// button ([action]) after the incoming markup lands.
-const MORPH_AWARE_TAGS = new Set([...CLIENT_OWNED_CHILDREN_TAGS, 'RELOAD-SHORTCODE', 'TABS-SHORTCODE', 'ACTION-SHORTCODE']);
+// button ([action]), or tell two page bars apart ([mrql pager="true"]) after the
+// incoming markup lands.
+const MORPH_AWARE_TAGS = new Set([...CLIENT_OWNED_CHILDREN_TAGS, 'RELOAD-SHORTCODE', 'TABS-SHORTCODE', 'ACTION-SHORTCODE', 'MRQL-PAGER']);
 
 function hasClientOwnedChildren(el) {
   return el?.nodeType === 1 && (CLIENT_OWNED_CHILDREN_TAGS.has(el.tagName) || el.hasAttribute?.('data-morph-client-owned'));
