@@ -13,7 +13,7 @@ import (
 func scopeConditionOptions(db *gorm.DB, allowedRoot uint) TranslateOptions {
 	return TranslateOptions{
 		VisibleRootID: allowedRoot,
-		ResolveScopeCondition: func(_ context.Context, cond *ScopeCondition) ([]uint, error) {
+		ResolveScopeCondition: func(_ context.Context, _ *Query, cond *ScopeCondition) ([]uint, error) {
 			return ResolveScopeCondition(cond, db, allowedRoot)
 		},
 	}
@@ -54,9 +54,10 @@ func checkScopeConditionRows(t *testing.T, db *gorm.DB) {
 		{`type = group AND scope != "Work"`, 0, []uint{1, 3, 5}},
 		{`type = group AND scope NOT IN ("Work", "Archive")`, 0, []uint{1, 5}},
 		// Confined to Work: rows outside are cut off by the caller's own scope,
-		// which this translation leaves out, so an owner outside reads as none.
+		// which this translation leaves out, so they match neither way.
 		{`type = resource AND scope = "Sub-Work"`, 2, []uint{6}},
-		{`type = resource AND scope != "Sub-Work"`, 2, []uint{1, 2, 3, 4, 5}},
+		{`type = resource AND scope != "Sub-Work"`, 2, []uint{3}},
+		{`type = resource AND scope NOT IN ("Work", "Sub-Work")`, 2, []uint{}},
 	} {
 		q := parseValidated(t, c.query)
 		opts := scopeConditionOptions(db, c.root)
@@ -292,22 +293,92 @@ func TestCompleteScopeCondition(t *testing.T) {
 	forbidSuggestions(t, `type = resource COUNT(`, "scope")
 }
 
-// A filter with one scope condition gives the planner the subtree's IDs.
-func TestScopeConditionInlinesOneSubtree(t *testing.T) {
+// A filter with a few scope conditions gives the planner the subtrees' IDs.
+func TestScopeConditionInlinesSubtrees(t *testing.T) {
 	db := setupTestDB(t)
+	conditions := func(n int) string {
+		return `type = resource AND (scope = "Work"` + strings.Repeat(` OR scope = "Work"`, n-1) + `)`
+	}
 	opts := scopeConditionOptions(db, 0)
-	opts.ResolveSubtree = func(context.Context, uint) ([]uint, bool) { return []uint{2, 4}, true }
-	for query, want := range map[string]bool{
-		`type = resource AND scope = "Work"`:                        true,
-		`type = resource AND scope != "Work"`:                       false,
-		`type = resource AND (scope = "Work" OR scope = "Archive")`: false,
+	groups := []uint{2, 4}
+	var asked [][]uint
+	opts.ResolveSubtree = func(_ context.Context, roots []uint) ([]uint, bool) {
+		asked = append(asked, roots)
+		return groups, true
+	}
+	const list = "resources.owner_id IN (?,?)"
+	for query, want := range map[string]int{
+		`type = resource AND scope = "Work"`:                        1,
+		`type = resource AND scope != "Work"`:                       0,
+		`type = resource AND scope NOT IN ("Work", "Archive")`:      0,
+		`type = resource AND scope IN ("Work", "Archive")`:          1,
+		`type = resource AND (scope = "Work" OR scope = "Archive")`: 2,
+		conditions(maxHintedScopeConditions):                        maxHintedScopeConditions,
+		conditions(maxHintedScopeConditions + 1):                    0,
 	} {
 		sql := explainFlat(t, db, query, EntityResource, opts).SQL
-		if got := strings.Contains(sql, "resources.owner_id IN (?,?)"); got != want {
-			t.Errorf("%s: subtree inlined = %v, want %v: %s", query, got, want, sql)
+		if got := strings.Count(sql, list); got != want {
+			t.Errorf("%s: %d lists, want %d: %s", query, got, want, sql)
 		}
 		if !strings.Contains(sql, "WITH RECURSIVE") {
 			t.Errorf("%s: the CTE must decide membership: %s", query, sql)
+		}
+	}
+
+	// One read for the groups of one list.
+	asked = nil
+	explainFlat(t, db, `type = resource AND scope IN ("Work", "Archive")`, EntityResource, opts)
+	if !reflect.DeepEqual(asked, [][]uint{{2, 3}}) {
+		t.Errorf("asked for %v, want the subtrees of 2 and 3 together", asked)
+	}
+
+	// The statement as a whole names a bounded number of groups.
+	groups = make([]uint, maxHintedScopeGroups/2)
+	if got := len(explainFlat(t, db, conditions(3), EntityResource, opts).Vars); got > maxHintedScopeGroups+20 {
+		t.Errorf("%d bind values", got)
+	}
+}
+
+// PostgreSQL may test each row that a confined caller cannot see against the
+// whole subtree, so a row without a visible owner must fail first. For a caller
+// who sees all, a row without an owner is outside every scope.
+func TestNegatedScopeConditionShape(t *testing.T) {
+	db := setupTestDB(t)
+	for _, c := range []struct {
+		root uint
+		et   EntityType
+		want string
+	}{
+		{0, EntityResource, "(resources.owner_id IS NULL OR resources.owner_id NOT IN (WITH RECURSIVE"},
+		{0, EntityNote, "(notes.owner_id IS NULL OR notes.owner_id NOT IN (WITH RECURSIVE"},
+		{0, EntityGroup, "groups.id NOT IN (WITH RECURSIVE"},
+		{1, EntityResource, " THEN resources.owner_id END) IS NOT NULL AND (CASE WHEN resources.owner_id IN ("},
+		{1, EntityNote, " THEN notes.owner_id END) IS NOT NULL AND (CASE WHEN notes.owner_id IN ("},
+		{1, EntityGroup, "groups.id NOT IN (WITH RECURSIVE"},
+	} {
+		for _, condition := range []string{`scope != "Work"`, `scope NOT IN ("Work", "Sub-Work")`} {
+			sql := explainFlat(t, db, `type = `+c.et.String()+` AND `+condition, c.et, scopeConditionOptions(db, c.root)).SQL
+			if !strings.Contains(sql, c.want) || (c.root != 0 && strings.Contains(sql, "IS NULL OR")) {
+				t.Errorf("%s of a %s within %d: want %q in %s", condition, c.et, c.root, c.want, sql)
+			}
+		}
+	}
+}
+
+// The list names the column itself for a confined caller too, whose owner_id is
+// otherwise read through a CASE that no index serves.
+func TestScopeConditionListUsesTheColumn(t *testing.T) {
+	db := setupTestDB(t)
+	opts := scopeConditionOptions(db, 1)
+	opts.ResolveSubtree = func(context.Context, []uint) ([]uint, bool) { return []uint{2, 4}, true }
+	for et, want := range map[EntityType]string{
+		EntityResource: " AND resources.owner_id IN (?,?)",
+		EntityNote:     " AND notes.owner_id IN (?,?)",
+		EntityGroup:    " AND groups.id IN (?,?)",
+	} {
+		sql := explainFlat(t, db, `type = `+et.String()+` AND scope = "Work"`, et, opts).SQL
+		if !strings.Contains(sql, want) {
+			t.Errorf("%s: want %q in %s", et, want, sql)
 		}
 	}
 }

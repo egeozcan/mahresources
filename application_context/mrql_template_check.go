@@ -113,7 +113,7 @@ func CheckTemplateMRQLContext(ctx context.Context, query string, opts shortcodes
 		FTSAvailable: &fts,
 		// Whether a scope condition's groups exist is decided when the query
 		// runs, as for the SCOPE clause.
-		ResolveScopeCondition: func(context.Context, *mrql.ScopeCondition) ([]uint, error) { return []uint{0}, nil },
+		ResolveScopeCondition: func(context.Context, *mrql.Query, *mrql.ScopeCondition) ([]uint, error) { return []uint{0}, nil },
 	}
 	switch {
 	case parsed.GroupBy != nil && len(parsed.GroupBy.Aggregates) > 0:

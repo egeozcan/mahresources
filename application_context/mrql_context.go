@@ -164,7 +164,13 @@ func (ctx *MahresourcesContext) CheckMRQLFilter(entity mrql.EntityType, expr str
 	if err := mrql.Validate(parsed); err != nil {
 		return newMRQLFilterError(err)
 	}
-	if _, err := mrql.TranslateWithOptions(parsed, ctx.db, ctx.mrqlTranslateOptions()); err != nil {
+	_, err = withMRQLFilterBound(ctx, entity, expr, func(ctx *MahresourcesContext) (*gorm.DB, error) {
+		return mrql.TranslateWithOptions(parsed, ctx.db, ctx.mrqlTranslateOptions())
+	})
+	if stopped := (*MRQLFilterError)(nil); errors.As(err, &stopped) {
+		return stopped
+	}
+	if err != nil {
 		return newMRQLFilterError(err)
 	}
 	return nil
@@ -482,8 +488,8 @@ const maxInlinedScopeGroups = 1000
 
 // mrqlScopeSubtreeResolver returns the resolver for one set of translate
 // options (mrql.TranslateOptions.ResolveSubtree). It reads the subtree with
-// mrql.SubtreeCTE, the definition the CTE filter uses, under the query's own
-// context, and remembers each root's answer, so a bucketed GROUP BY that
+// mrql.SubtreesCTE, the definition the CTE filter uses, under the query's own
+// context, and remembers each answer, so a bucketed GROUP BY that
 // translates once per bucket reads the subtree once. On an error, or past
 // maxInlinedScopeGroups, it declines and the CTE filters alone.
 func (ctx *MahresourcesContext) mrqlScopeSubtreeResolver() mrql.SubtreeResolver {
@@ -492,22 +498,23 @@ func (ctx *MahresourcesContext) mrqlScopeSubtreeResolver() mrql.SubtreeResolver 
 		ok  bool
 	}
 	var mu sync.Mutex
-	seen := map[uint]answer{}
-	return func(reqCtx context.Context, root uint) ([]uint, bool) {
+	seen := map[string]answer{}
+	return func(reqCtx context.Context, roots []uint) ([]uint, bool) {
 		mu.Lock()
 		defer mu.Unlock()
-		if a, hit := seen[root]; hit {
+		key := fmt.Sprint(roots)
+		if a, hit := seen[key]; hit {
 			return a.ids, a.ok
 		}
 		var ids []uint
 		a := answer{}
-		if err := ctx.db.WithContext(reqCtx).Raw(mrql.SubtreeCTE+" LIMIT ?", root, maxInlinedScopeGroups+1).Scan(&ids).Error; err == nil && len(ids) <= maxInlinedScopeGroups {
+		if err := ctx.db.WithContext(reqCtx).Raw(mrql.SubtreesCTE+" LIMIT ?", roots, maxInlinedScopeGroups+1).Scan(&ids).Error; err == nil && len(ids) <= maxInlinedScopeGroups {
 			if ids == nil {
 				ids = []uint{}
 			}
 			a = answer{ids: ids, ok: true}
 		}
-		seen[root] = a
+		seen[key] = a
 		return a.ids, a.ok
 	}
 }

@@ -35,7 +35,7 @@ func (ctx *MahresourcesContext) MRQLHintMessages(reqCtx context.Context, parsed 
 }
 
 // unknownNameHints checks every name the query compares exactly against the
-// names the principal can see: one statement per table, and one or two more per
+// names the principal can see: a few statements per table, and a few more per
 // name that is missing. more is the closing "and N more", if any.
 func (ctx *MahresourcesContext) unknownNameHints(reqCtx context.Context, parsed *mrql.Query) (hints, more []mrql.Hint) {
 	type nameKey struct {

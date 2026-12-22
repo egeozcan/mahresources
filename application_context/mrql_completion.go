@@ -277,9 +277,11 @@ func (c *mrqlCompleter) groups(w mrql.ValueWanted) ([]mrql.Suggestion, error) {
 		return nil, nil
 	}
 	out := newMRQLSuggester(w)
-	sql, args := c.groupQuery(w.Prefix, out.fetchLimit())
 	var rows []mrqlGroupName
-	err := c.read(func(db *gorm.DB) error { return db.Raw(sql, args...).Scan(&rows).Error })
+	err := c.read(func(db *gorm.DB) (err error) {
+		rows, err = c.groupNames(db, w.Prefix, out.fetchLimit())
+		return err
+	})
 	for _, row := range rows {
 		label := ""
 		if row.Parent != nil {

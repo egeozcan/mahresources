@@ -87,6 +87,8 @@ func pickerHTTPError(w http.ResponseWriter, err error) {
 	status := http.StatusInternalServerError
 	if errors.Is(err, query_models.ErrEntityPickerInput) {
 		status = http.StatusBadRequest
+	} else if isMRQLFilterError(err) {
+		status = mrqlFilterErrorStatus(err)
 	}
 	http.Error(w, http.StatusText(status), status)
 }

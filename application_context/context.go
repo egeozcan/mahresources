@@ -503,6 +503,9 @@ type MahresourcesContext struct {
 	// there": callerContext() reads r.Context() off it so a hook wait can be
 	// abandoned when the client goes away.
 	currentRequest *http.Request
+	// listRequest is what the MRQL filter of one list request shares. nil on a
+	// context that serves no request.
+	listRequest *mrqlListRequest
 	// principal is the authenticated identity for this (request-scoped) context.
 	// Set by WithRequest/WithPrincipal. nil on the singleton context, which is
 	// treated as an unrestricted "system" caller (background workers, migrations).
@@ -1463,6 +1466,7 @@ func (ctx *MahresourcesContext) WithRequest(r *http.Request) any {
 	// Create a shallow copy to avoid modifying the original
 	ctxCopy := *ctx
 	ctxCopy.currentRequest = r
+	ctxCopy.listRequest = newMRQLListRequest(r.Context())
 	ctxCopy.revisionSource = revisionSourceForRequest(r)
 	// Carry the authenticated principal and apply group-subtree scoping so that
 	// write handlers (which already route through WithRequest) are confined to a

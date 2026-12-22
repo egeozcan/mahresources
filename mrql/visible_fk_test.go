@@ -28,7 +28,7 @@ func TestNoRawGroupFKReadWhenConfined(t *testing.T) {
 	db := setupTestDB(t)
 	const root = 7
 	opts := TranslateOptions{VisibleRootID: root, ScopeGroupID: root}
-	opts.ResolveScopeCondition = func(context.Context, *ScopeCondition) ([]uint, error) { return []uint{root}, nil }
+	opts.ResolveScopeCondition = func(context.Context, *Query, *ScopeCondition) ([]uint, error) { return []uint{root}, nil }
 	tc := &translateContext{visibleRoot: root}
 
 	queries := []string{
@@ -77,7 +77,7 @@ func TestNoRawGroupFKReadWhenConfined(t *testing.T) {
 		}
 		sql = strings.ReplaceAll(sql, tc.visibleGroupIDs(), "VISIBLE_IDS")
 		sql = strings.ReplaceAll(sql, scopeCTE, "SCOPE_IDS")
-		sql = strings.ReplaceAll(sql, strings.Replace(subtreesCTE, "IN ?", "IN (?)", 1), "SCOPE_IDS")
+		sql = strings.ReplaceAll(sql, strings.Replace(SubtreesCTE, "IN ?", "IN (?)", 1), "SCOPE_IDS")
 		sql = caseFK.ReplaceAllString(sql, "GROUP_FK")
 		sql = walks.ReplaceAllString(sql, "WALK")
 		for _, re := range allowed {

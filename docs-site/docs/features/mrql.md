@@ -86,13 +86,13 @@ Submitting sets `?mrql=<expr>` on the same list URL and ANDs the filter with eve
 
 The bar additionally accepts a trailing `ORDER BY`, which it applies as the list's own sort rather than passing to the filter; a sort key the list cannot express is dropped. `ORDER BY` is rejected on the `mrql=` API parameter and on `--mrql`.
 
-An invalid expression fails closed: the page renders an error banner and zero results, never the unfiltered list, so a broken filter cannot widen a following bulk action.
+An invalid expression fails closed: the page renders an error banner and zero results, never the unfiltered list, so a broken filter cannot widen a following bulk action. A filter that takes longer than the [MRQL query timeout](../configuration/advanced.md#mrql-query-timeout) is stopped and fails the same way.
 
 Each bar has an **Edit in MRQL editor** link that opens `/mrql?q=type = <entity> AND (<expr>)`, graduating the current filter to the full editor where ordering, limits, grouping, and saving become available.
 
 ### JSON API
 
-The list endpoints accept the same filter grammar as an `mrql` query parameter: `GET /v1/resources`, `GET /v1/notes`, and `GET /v1/groups` take `mrql=<expr>`. An invalid expression returns HTTP 400 with a positioned error.
+The list endpoints accept the same filter grammar as an `mrql` query parameter: `GET /v1/resources`, `GET /v1/notes`, and `GET /v1/groups` take `mrql=<expr>`. An invalid expression returns HTTP 400 with a positioned error. A filter that takes longer than the MRQL query timeout returns HTTP 504.
 
 ### CLI
 

@@ -3,8 +3,6 @@ package mrql
 import (
 	"context"
 	"fmt"
-	"strconv"
-	"strings"
 
 	"gorm.io/gorm"
 )
@@ -35,34 +33,11 @@ func resolveScope(q *Query, db *gorm.DB, allowedRoot uint) (uint, error) {
 	if v, ok := q.Scope.Value.(*NumberLiteral); ok && v.Value == 0 {
 		return 0, nil
 	}
-	return resolveScopeValue(q.Scope.Value, db, allowedRoot, "SCOPE <id>")
-}
-
-// resolveScopeValue finds the group a scope value names. byID is how the caller
-// writes a scope by ID, for the message about an ambiguous name.
-func resolveScopeValue(value Node, db *gorm.DB, allowedRoot uint, byID string) (uint, error) {
-	groups := db.Table("groups")
-	if allowedRoot > 0 {
-		groups = ApplyScopeCTE(groups, EntityGroup, allowedRoot)
+	lookup := NewScopeLookup(allowedRoot)
+	if err := lookup.load(db, []Node{q.Scope.Value}); err != nil {
+		return 0, err
 	}
-	switch v := value.(type) {
-	case *NumberLiteral:
-		id := uint(v.Value)
-		var count int64
-		if err := groups.Where("groups.id = ?", id).Count(&count).Error; err != nil {
-			return 0, fmt.Errorf("scope resolution failed: %w", err)
-		}
-		if count == 0 {
-			return 0, scopeNotFound(fmt.Sprintf("id %d", id), v.Token, allowedRoot)
-		}
-		return id, nil
-
-	case *StringLiteral:
-		return resolveScopeByName(v, groups, allowedRoot, byID)
-
-	default:
-		return 0, fmt.Errorf("unexpected scope value type: %T", value)
-	}
+	return lookup.group(q.Scope.Value, "SCOPE <id>")
 }
 
 // scopeNotFound says a group does not exist. For a confined caller the message
@@ -106,69 +81,13 @@ func CheckScopeLiteral(q *Query) error {
 }
 
 // ScopeContains reports whether candidate is allowedRoot or one of its
-// descendants using the same bounded recursive CTE as query scoping.
+// descendants, by the same definition of a subtree as query scoping.
 func ScopeContains(db *gorm.DB, allowedRoot, candidate uint) (bool, error) {
 	if allowedRoot == 0 || candidate == 0 {
 		return false, nil
 	}
-	var count int64
-	err := ApplyScopeCTE(db.Table("groups"), EntityGroup, allowedRoot).
-		Where("groups.id = ?", candidate).
-		Count(&count).Error
-	return count > 0, err
-}
-
-// resolveScopeByName resolves a named scope. allowedRoot, when non-zero, is the
-// confined caller's scope root: its parent lies outside the subtree, so the
-// ambiguity diagnostic leaves that one parent out (#158).
-func resolveScopeByName(v *StringLiteral, groups *gorm.DB, allowedRoot uint, byID string) (uint, error) {
-	type scopeMatch struct {
-		ID         uint
-		Name       string
-		CategoryID *uint
-		OwnerID    *uint
-	}
-
-	var matches []scopeMatch
-	err := groups.
-		Select("groups.id, groups.name, groups.category_id, groups.owner_id").
-		Where("LOWER(groups.name) = LOWER(?)", v.Value).
-		Find(&matches).Error
-	if err != nil {
-		return 0, fmt.Errorf("scope resolution failed: %w", err)
-	}
-
-	if len(matches) == 0 {
-		missing := scopeNotFound(strconv.Quote(v.Value), v.Token, allowedRoot)
-		missing.MissingName = v.Value
-		if strings.EqualFold(v.Value, "root") {
-			// A word of the shortcodes' scope attribute, but a name in a query.
-			missing.Message += `; for the current root group use the attribute scope="root"`
-		}
-		return 0, missing
-	}
-
-	if len(matches) == 1 {
-		return matches[0].ID, nil
-	}
-
-	var lines []string
-	for _, m := range matches {
-		line := fmt.Sprintf("  - id=%d", m.ID)
-		if m.CategoryID != nil {
-			line += fmt.Sprintf(", categoryId=%d", *m.CategoryID)
-		}
-		if m.OwnerID != nil && (allowedRoot == 0 || m.ID != allowedRoot) {
-			line += fmt.Sprintf(", parentId=%d", *m.OwnerID)
-		}
-		lines = append(lines, line)
-	}
-	return 0, &ScopeError{
-		Message: fmt.Sprintf("ambiguous scope %q: found %d groups:\n%s\nUse %s to specify which group.",
-			v.Value, len(matches), strings.Join(lines, "\n"), byID),
-		Pos:    v.Token.Pos,
-		Length: v.Token.Length,
-	}
+	within, err := GroupsWithin(db, allowedRoot, []uint{candidate})
+	return within[candidate], err
 }
 
 // UnresolvedScopeSentinel is a scope ID that guarantees empty results.
@@ -239,11 +158,11 @@ func scopeOwnerColumn(entityType EntityType) string {
 	return entityTableName(entityType) + ".owner_id"
 }
 
-// SubtreeResolver returns the IDs of the group subtree rooted at root, root
+// SubtreeResolver returns the IDs of the groups in the subtrees of roots, roots
 // included. ok=false means "no hint": the CTE alone filters. An empty list with
-// ok=true means the root does not exist, which matches nothing, as the CTE
+// ok=true means that no root exists, which matches nothing, as the CTE
 // would.
-type SubtreeResolver func(ctx context.Context, root uint) (ids []uint, ok bool)
+type SubtreeResolver func(ctx context.Context, roots []uint) (ids []uint, ok bool)
 
 // applyScope restricts db to the scope subtree with ApplyScopeCTE and, when
 // opts.ResolveSubtree supplies the subtree's group IDs, also names them inline.
@@ -262,7 +181,7 @@ func applyScope(db *gorm.DB, entityType EntityType, opts TranslateOptions) *gorm
 	if db.Statement != nil && db.Statement.Context != nil {
 		ctx = db.Statement.Context
 	}
-	ids, ok := opts.ResolveSubtree(ctx, opts.ScopeGroupID)
+	ids, ok := opts.ResolveSubtree(ctx, []uint{opts.ScopeGroupID})
 	if !ok {
 		return scoped
 	}
