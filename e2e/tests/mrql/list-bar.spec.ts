@@ -162,11 +162,11 @@ test.describe('MRQL list-page filter bar', () => {
     await form.locator('input[name="EndDateBefore"]').fill('2026-08-31');
     await form.locator('input[name="Shared"]').check();
     await expect(bar).toHaveValue(
-      'startDate >= "2026-07-01" AND endDate <= "2026-08-31" AND shared = true',
+      'startDate >= "2026-07-01" AND endDate < "2026-08-31" AND shared = true',
     );
 
     await bar.fill(
-      'startDate <= "2026-07-31" AND endDate >= "2026-08-01" AND shared = true ' +
+      'startDate < "2026-07-31" AND endDate >= "2026-08-01" AND shared = true ' +
       'ORDER BY meta.rating DESC, name ASC',
     );
     await expect(form.locator('input[name="StartDateBefore"]')).toHaveValue('2026-07-31');

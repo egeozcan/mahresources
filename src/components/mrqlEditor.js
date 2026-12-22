@@ -4,6 +4,9 @@ import { focusOn, parkFocus } from '../utils/focus.js';
 import { noteListRender } from '../utils/listContainer.js';
 import { askToConfirm } from './confirmDialog.js';
 
+// A number with an optional unit suffix (MB, KB, GB), or a relative date: -7d, +2w.
+export const MRQL_NUMBER = /^[-+]?\d+(\.\d+)?\s*(MB|KB|GB|TB|ms|[smhdwy])?/i;
+
 export function mrqlEditor() {
   return {
     view: null,
@@ -337,8 +340,7 @@ export function mrqlEditor() {
             return 'string';
           }
 
-          // Numbers (with optional unit suffix like MB, KB, GB, d, h, m)
-          if (stream.match(/^-?\d+(\.\d+)?\s*(MB|KB|GB|TB|ms|[smhdwy])?/i)) {
+          if (stream.match(MRQL_NUMBER)) {
             return 'number';
           }
 

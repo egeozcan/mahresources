@@ -6,13 +6,15 @@ import { createLiveRegion } from '../utils/ariaLiveRegion.js';
 // applying one (mirrors the CodeMirror completer's matchBefore on /mrql).
 const WORD_RE = /[a-zA-Z_.]*$/;
 
+// The sidebar compares a "before" field with the start of that day, so it is <:
+// in MRQL, <= "2026-07-14" includes the whole of the 14th.
 const FORM_FIELDS = {
     resource: {
         Name: ['name', 'contains'], Description: ['description', 'contains'],
         OriginalName: ['originalName', 'contains'], Hash: ['hash', 'equals'],
         ContentType: ['contentType', 'contains'], OriginalLocation: ['originalLocation', 'contains'],
         ResourceCategoryId: ['category', 'number'],
-        CreatedBefore: ['created', '<='], CreatedAfter: ['created', '>='],
+        CreatedBefore: ['created', '<'], CreatedAfter: ['created', '>='],
         MinWidth: ['width', '>=number'], MaxWidth: ['width', '<=number'],
         MinHeight: ['height', '>=number'], MaxHeight: ['height', '<=number'],
         tags: ['tags', 'relation'], groups: ['groups', 'relation'],
@@ -21,15 +23,15 @@ const FORM_FIELDS = {
     note: {
         Name: ['name', 'contains'], Description: ['description', 'contains'],
         NoteTypeId: ['noteType', 'number'],
-        StartDateBefore: ['startDate', '<='], StartDateAfter: ['startDate', '>='],
-        EndDateBefore: ['endDate', '<='], EndDateAfter: ['endDate', '>='],
+        StartDateBefore: ['startDate', '<'], StartDateAfter: ['startDate', '>='],
+        EndDateBefore: ['endDate', '<'], EndDateAfter: ['endDate', '>='],
         Shared: ['shared', 'boolean'],
         tags: ['tags', 'relation'], groups: ['groups', 'relation'],
         ownerId: ['owner', 'relation'],
     },
     group: {
         Name: ['name', 'contains'], Description: ['description', 'contains'],
-        URL: ['url', 'contains'], CreatedBefore: ['created', '<='], CreatedAfter: ['created', '>='],
+        URL: ['url', 'contains'], CreatedBefore: ['created', '<'], CreatedAfter: ['created', '>='],
         categories: ['category', 'number'], tags: ['tags', 'relation'],
         notes: ['notes', 'relation'], resources: ['resources', 'relation'],
         groups: ['children', 'relation'], ownerId: ['parent', 'relation'],
@@ -444,7 +446,7 @@ function isWordAt(query, i, word) {
 
 // The one value a BETWEEN bound is: a string, number, relative date,
 // parameter, function call or bare identifier.
-const BETWEEN_BOUND = /^\s*(?:"(?:[^"\\]|\\[\s\S])*"|-?[\w$][\w.]*(?:\(\))?)\s*$/;
+const BETWEEN_BOUND = /^\s*(?:"(?:[^"\\]|\\[\s\S])*"|[-+]?[\w$][\w.]*(?:\(\))?)\s*$/;
 
 function hasTopLevelOr(query) {
     let depth = 0, quoted = false, escaped = false, found = false;
@@ -700,6 +702,10 @@ export function mrqlToFormValues(entity, query) {
             value = unquoteMRQL(literal.trim());
             if (value === null) return { compatible: false, values };
             kind = op === '=' ? 'equals' : op;
+            // The sidebar's date inputs hold a day, not a month, year or time.
+            if ((op === '<' || op === '>=') && !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+                return { compatible: false, values };
+            }
         }
         if (entity === 'group' && field === 'name' && kind === 'equals') {
             values.set('Name', [exactGroupNameFormValue(value)]);
