@@ -265,13 +265,19 @@ func checkPivotRunsOneAggregateStatement(t *testing.T, tc *TestContext) {
 		case strings.Contains(sql, "GROUP BY"):
 			// Postgres binds the limit; SQLite inlines it.
 			grouped = append(grouped, sql+" -- "+fmt.Sprint(tx.Statement.Vars...))
-		case strings.HasPrefix(sql, "SELECT count(*) FROM") && strings.Contains(sql, "WITH RECURSIVE"):
-			scopeChecks++
 		}
 	}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = tc.DB.Callback().Query().Remove(name) })
+	if err := tc.DB.Callback().Row().After("gorm:row").Register(name, func(tx *gorm.DB) {
+		if strings.HasPrefix(tx.Statement.SQL.String(), "WITH RECURSIVE ancestors(") {
+			scopeChecks++
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tc.DB.Callback().Row().Remove(name) })
 	tpl := fmt.Sprintf(`[pivot query="type = note" rows="meta.status" cols="owner" scope="%d"]`, f.root.ID)
 	deferredHTML(t, tc, scoped, "group", f.root.ID, tpl+tpl)
 	if scopeChecks != 1 {
