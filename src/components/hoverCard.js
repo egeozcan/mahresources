@@ -8,6 +8,8 @@
 //   - Hoverable:   the popover itself can be hovered without it disappearing.
 //   - Persistent:  it stays until hover/focus leaves BOTH trigger and popover.
 // The trigger gets role/aria wiring (aria-describedby → the tooltip) while open.
+// A finger cannot hover: after a touch, mouseover and focus open nothing until a
+// mouse or pen really moves or a key is pressed.
 // The appear transition is suppressed under prefers-reduced-motion.
 
 import { abortableFetch } from '../index.js';
@@ -307,6 +309,20 @@ export function setupHoverCard() {
 
   // --- Delegated listeners -------------------------------------------------
 
+  // After a tap the browser sends a mouseover too, and the page may put the focus on
+  // the next link of a list. The preview then covered what the next tap was for.
+  // Only pointermove says that a mouse is back: pointerover comes with those as well.
+  let touched = false;
+
+  function onPointer(e) {
+    if (e.pointerType === 'touch') {
+      touched = true;
+      cancelOpen();
+    } else {
+      touched = false;
+    }
+  }
+
   function triggerFrom(target) {
     if (!target || typeof target.closest !== 'function') return null;
     const el = target.closest(TRIGGER_SELECTOR);
@@ -315,6 +331,7 @@ export function setupHoverCard() {
   }
 
   function onMouseOver(e) {
+    if (touched) return;
     const t = triggerFrom(e.target);
     if (t) scheduleOpen(t, HOVER_DELAY);
   }
@@ -332,6 +349,7 @@ export function setupHoverCard() {
   }
 
   function onFocusIn(e) {
+    if (touched) return;
     const t = triggerFrom(e.target);
     if (t) scheduleOpen(t, FOCUS_DELAY);
   }
@@ -342,6 +360,7 @@ export function setupHoverCard() {
   }
 
   function onKeyDown(e) {
+    touched = false;
     if (e.key === 'Escape' && (currentKey || displayedKey)) close();
   }
 
@@ -369,6 +388,8 @@ export function setupHoverCard() {
     }
   }
 
+  document.addEventListener('pointerdown', onPointer, true);
+  document.addEventListener('pointermove', onPointer, true);
   document.addEventListener('mouseover', onMouseOver);
   document.addEventListener('mouseout', onMouseOut);
   // Keyboard focus opens (shorter delay); blur closes with the same grace.
@@ -385,6 +406,8 @@ export function setupHoverCard() {
 
   return function teardownHoverCard() {
     close();
+    document.removeEventListener('pointerdown', onPointer, true);
+    document.removeEventListener('pointermove', onPointer, true);
     document.removeEventListener('mouseover', onMouseOver);
     document.removeEventListener('mouseout', onMouseOut);
     document.removeEventListener('focusin', onFocusIn, true);

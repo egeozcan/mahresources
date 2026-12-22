@@ -87,6 +87,12 @@ type EntityWriter interface {
 	UpdateNote(id uint, opts map[string]any) (map[string]any, error)
 	PatchNote(id uint, opts map[string]any) (map[string]any, error)
 	DeleteNote(id uint) error
+	// Note blocks. opts carries content and state, each a decoded JSON table; a
+	// key left out takes the block type's default on create and keeps its stored
+	// value on update. Both are written or neither is.
+	CreateNoteBlock(noteID uint, opts map[string]any) (map[string]any, error)
+	UpdateNoteBlock(id uint, opts map[string]any) (map[string]any, error)
+	DeleteNoteBlock(id uint) error
 	CreateTag(opts map[string]any) (map[string]any, error)
 	UpdateTag(id uint, opts map[string]any) (map[string]any, error)
 	PatchTag(id uint, opts map[string]any) (map[string]any, error)
@@ -1030,7 +1036,15 @@ func (pm *PluginManager) registerDbModule(L *lua.LState, mahMod *lua.LTable, gra
 			id := checkEntityID(L, 1)
 			optsTbl := L.CheckTable(2)
 			checkEntityIDOpts(L, 2, optsTbl)
-			opts := luaTableToGoMap(optsTbl)
+			conv := newLuaConversion()
+			opts := luaTableToGoMapDepth(optsTbl, 0, conv)
+			if conv.Truncated() {
+				// A block's content is stored whole: writing the part that fit
+				// would lose the rest of what was there.
+				L.Push(lua.LNil)
+				L.Push(lua.LString(fmt.Sprintf("options table is too large (more than %d values)", maxLuaConversionNodes)))
+				return 2
+			}
 			result, err := fn(w, id, opts)
 			InvalidateMRQLCache(pm.luaContext(L))
 			if err != nil {
@@ -1083,6 +1097,15 @@ func (pm *PluginManager) registerDbModule(L *lua.LState, mahMod *lua.LTable, gra
 	registerIdOptsWriter("update_note", func(w EntityWriter, id uint, o map[string]any) (map[string]any, error) { return w.UpdateNote(id, o) })
 	registerIdOptsWriter("patch_note", func(w EntityWriter, id uint, o map[string]any) (map[string]any, error) { return w.PatchNote(id, o) })
 	registerDelete("delete_note", func(w EntityWriter, id uint) error { return w.DeleteNote(id) })
+
+	// NoteBlock (create takes the note's id first)
+	registerIdOptsWriter("create_note_block", func(w EntityWriter, noteID uint, o map[string]any) (map[string]any, error) {
+		return w.CreateNoteBlock(noteID, o)
+	})
+	registerIdOptsWriter("update_note_block", func(w EntityWriter, id uint, o map[string]any) (map[string]any, error) {
+		return w.UpdateNoteBlock(id, o)
+	})
+	registerDelete("delete_note_block", func(w EntityWriter, id uint) error { return w.DeleteNoteBlock(id) })
 
 	// Tag
 	registerOptsWriter("create_tag", func(w EntityWriter, o map[string]any) (map[string]any, error) { return w.CreateTag(o) })

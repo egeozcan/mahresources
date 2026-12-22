@@ -105,6 +105,27 @@ test.describe('Hover-card previews', () => {
     await expect(page.locator(POPOVER)).toBeHidden();
   });
 
+  test('a tap opens no preview when the page then moves the focus to a link', async ({ browser, baseURL }) => {
+    const context = await browser.newContext({ baseURL, hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+    const phone = await context.newPage();
+    await gotoList(phone);
+    // As a list does that takes a row away and puts the focus on the next one.
+    await phone.evaluate((id) => {
+      const button = document.createElement('button');
+      button.textContent = 'Take away';
+      button.style.cssText = 'position:fixed;top:50%;left:0;z-index:9999;padding:1rem';
+      button.addEventListener('click', () => setTimeout(() => {
+        document.querySelector<HTMLElement>(`.card-title a[href="/group?id=${id}"]`)!.focus({ preventScroll: true });
+      }, 50));
+      document.body.append(button);
+    }, groupId);
+    await phone.getByRole('button', { name: 'Take away' }).tap();
+    await expect(titleLink(phone)).toBeFocused();
+    await phone.waitForTimeout(900); // longer than either delay and the fetch
+    await expect(phone.locator(POPOVER)).toBeHidden();
+    await context.close();
+  });
+
   test('opens next to a clamped title, not below its hidden lines', async ({ page, apiClient }) => {
     // A long unbroken name (a URL, as resource names often are) wraps to many
     // lines inside the inline title link, and .card-title clamps it to two.

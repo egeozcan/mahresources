@@ -72,6 +72,10 @@ func goToLuaValueDepth(L *lua.LState, v any, depth int) lua.LValue {
 			tbl.RawSetInt(i+1, goToLuaValueDepth(L, item, depth+1))
 		}
 		return tbl
+	case JSONArray:
+		tbl := goToLuaValueDepth(L, []any(val), depth).(*lua.LTable)
+		markJSONArray(L, tbl)
+		return tbl
 	default:
 		// GORM's scan into []map[string]any hands back pointers for the map's
 		// values — empirically *interface{} wrapping the real scalar — because

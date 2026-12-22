@@ -57,14 +57,18 @@ func (pm *PluginManager) registerJsonModule(L *lua.LState, mahMod *lua.LTable) {
 			L.ArgError(1, "array must contain only consecutive integer keys starting at 1")
 			return 0
 		}
-		metatable := L.NewTable()
-		metatable.RawSetString(luaJSONArrayMarker, lua.LTrue)
-		tbl.Metatable = metatable
+		markJSONArray(L, tbl)
 		L.Push(tbl)
 		return 1
 	}))
 
 	mahMod.RawSetString("json", jsonMod)
+}
+
+func markJSONArray(L *lua.LState, tbl *lua.LTable) {
+	metatable := L.NewTable()
+	metatable.RawSetString(luaJSONArrayMarker, lua.LTrue)
+	tbl.Metatable = metatable
 }
 
 // luaValueToGoForJson converts a Lua value to a Go value suitable for JSON marshaling.
@@ -123,4 +127,33 @@ func luaTableToGoForJson(tbl *lua.LTable) any {
 		}
 	})
 	return result
+}
+
+// JSONArray is a JSON array that reaches Lua carrying mah.json.array's marker,
+// so it is still an array when the plugin hands the table back, even empty.
+type JSONArray []any
+
+// DecodeJSONForLua decodes a stored JSON document that a plugin may read, change
+// and write back, with every array in it a JSONArray. Invalid JSON decodes to nil.
+func DecodeJSONForLua(raw []byte) any {
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return nil
+	}
+	return markArrays(v)
+}
+
+func markArrays(v any) any {
+	switch val := v.(type) {
+	case map[string]any:
+		for k, item := range val {
+			val[k] = markArrays(item)
+		}
+	case []any:
+		for i, item := range val {
+			val[i] = markArrays(item)
+		}
+		return JSONArray(val)
+	}
+	return v
 }
