@@ -1230,9 +1230,21 @@ POST /v1/mrql/complete
 | Field | Type | Description |
 |-------|------|-------------|
 | `query` | string | Partial MRQL query |
-| `cursor` | integer | Cursor position in the query string |
+| `cursor` | integer | Cursor position in the query, in UTF-16 units (a JavaScript string index) |
+| `entityType` | string | `resource`, `note` or `group`, with `filter` |
+| `filter` | boolean | The query is a bare filter for `entityType`, as in the list pages |
 
-Returns context-aware completion suggestions for the cursor position.
+Returns context-aware completion suggestions for the cursor position. Where a name from the library fits, such as a tag or a Meta key, the suggestions are the names the caller may see, at most 20:
+
+```json
+{
+  "suggestions": [
+    { "value": "\"vacation\"", "type": "value", "from": 7, "to": 11 }
+  ]
+}
+```
+
+`from` and `to` are the range in the query, in UTF-16 units, that `value` replaces. It covers the quotes. A suggestion without them replaces the word before the cursor. See [Autocompletion](/features/mrql#autocompletion).
 
 ### Explain Query
 

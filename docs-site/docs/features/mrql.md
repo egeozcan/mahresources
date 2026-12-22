@@ -22,12 +22,36 @@ MRQL (Mahresources Query Language) is a structured query language for searching 
 
 Navigate to `/mrql` in the web UI. The page provides:
 
-- A syntax-highlighted editor with autocompletion (`Ctrl+Space`)
+- A syntax-highlighted editor with [autocompletion](#autocompletion) (`Ctrl+Space`)
 - Real-time validation with inline error markers
 - **Run** button or `Ctrl+Enter` to execute
 - **Save** to persist a query for later reuse
 - **Saved Queries** panel listing all stored queries
 - **Recent Queries** history (the last 20, saved to your account and shared across browsers)
+
+## Autocompletion
+
+The `/mrql` editor and the filter bar on the list pages complete fields, operators and keywords, and also the names in your library. Type `tags = "va` and the list offers `"vacation"`. Choose with the arrow keys and Enter. The quotes are added for you.
+
+| Where you type | What is offered |
+|---|---|
+| `tags` | Tags |
+| `category`, `noteType` | Categories, resource categories or note types, depending on the entity type. The query needs `type =` first, except for `noteType`. |
+| `owner`, `parent`, `children`, `groups`, `SCOPE`, and `name` on groups | Groups, with the parent group beside the name |
+| `contentType` | Content types in use |
+| `meta.` | Meta keys: first those in the MetaSchemas of the entity's categories, then those found in recent items |
+| A value of a `meta.` field | Values the schema lists, `true` and `false`, then short texts found in recent items |
+
+This also works behind a relation, as in `owner.tags` or `owner.meta.status`, after `!=`, and inside `IN (...)`. After `~` and `!~`, names that contain `*`, `?` or `\` are left out, because these are wildcards or escapes there.
+
+Limits:
+
+- At most 20 names are shown. Keep typing to narrow the list. Upper and lower case do not matter, except that SQLite treats `Ü` and `ü` as different letters in tag and group names.
+- Meta keys and values from recent items are a sample. A rare key can be missing from the list and still work in a query.
+- Content types and Meta suggestions can be up to one minute old.
+- A lookup that takes longer than 150 ms is dropped. The list then shows only fields, operators and keywords.
+- Names of resources and notes are not offered.
+- A user limited to a group is offered only what they can see. Tags, categories and note types are the same for everyone.
 
 ## Natural-Language Generation
 
@@ -37,7 +61,7 @@ Generated MRQL is parsed, validated, and linted locally, then shown with an expl
 
 ## Filtering List Pages
 
-The `/resources`, `/notes`, and `/groups` list pages carry a single-line MRQL filter bar above the list. Type a bare filter expression. The entity type is implied by the page, so you write only the conditions:
+The `/resources`, `/notes`, and `/groups` list pages carry a single-line MRQL filter bar above the list. Type a bare filter expression. The entity type is implied by the page, so you write only the conditions. It has the same [autocompletion](#autocompletion) as the editor:
 
 ```
 tags = "vacation" AND created > -30d
