@@ -684,7 +684,7 @@ Embeds MRQL query results inline. Executes a query and renders the results in on
 |-----------|----------|---------|-------------|
 | `query` | Yes* | -- | MRQL query expression (e.g., `type = resource AND tags = "photos"`) |
 | `saved` | Yes* | -- | Name of a saved MRQL query to execute |
-| `value` | No | -- | [Inline scalar mode](#inline-scalar-value): renders a single escaped value with no wrapper. `count` for the result count, or a column name from an aggregated result. Conflicts with a block body |
+| `value` | No | -- | [Inline scalar mode](#inline-scalar-value): renders a single escaped value with no wrapper. `total` for the number of matches, `count` for the number of returned rows (at most `limit`), or a column name from an aggregated result. Conflicts with a block body |
 | `format` | No | auto | Render format: `table`, `list`, `compact`, `custom`, or empty for auto. With `value=`, one of the [value formats](#value-formats) for the scalar |
 | `layout` | No | -- | Custom Go time layout for a `value=` time scalar (e.g., `Jan 2, 2006`). Wins over `date`/`datetime`/`time` and reshapes `unix` |
 | `limit` | No | `20` | Maximum number of results |
@@ -700,7 +700,8 @@ Embeds MRQL query results inline. Executes a query and renders the results in on
 `value=` turns `[mrql]` into an inline scalar: it renders a single escaped text value with **no wrapper `<div>`**, usable mid-sentence.
 
 ```html
-<p>Uploads this week: <strong>[mrql query="type = resource AND created > -7d" value="count" limit="100"]</strong> (at most 100 are counted)</p>
+<p>Uploads this week: <strong>[mrql query="type = resource AND created > -7d" value="total"]</strong></p>
+<p>[mrql query="type = resource" value="total" format="plural" one="file" other="files"] in this project</p>
 ```
 
 Pick the row a scalar reads with `ORDER BY` on an aggregated query: `value=` reads the first row. A `LIMIT` in the query text is replaced by the shortcode's `limit` attribute, so leave it out. This gives the largest file size across all resources, in bytes:
@@ -709,6 +710,7 @@ Pick the row a scalar reads with `ORDER BY` on an aggregated query: `value=` rea
 <p>Largest file: [mrql query="type = resource GROUP BY contentType MAX(fileSize) ORDER BY max_fileSize DESC" value="max_fileSize"] bytes</p>
 ```
 
+- `value="total"` -- every match the viewer may see. `limit`, and a `LIMIT` or `OFFSET` in the query, do not change it. It needs a query that lists entities. On an aggregated query `total` is a column name like any other, so without a column of that name it is an error, and so it is on a bucketed query.
 - `value="count"` -- the flat item count, the bucket count (bucketed), or the row count (aggregated; a summary has one row, so this is 1, or 0 when `HAVING` or `LIMIT 0` removed it). It is never read as a column, so a summary's `COUNT()` needs an `AS` name (see the caution below).
 - `value="<column>"` -- `Rows[0][<column>]` from an aggregated result (the same contract as `aggregate=` on `[conditional]`). A column has no meaning on a non-aggregated result and renders empty.
 - `format=` / `layout=` post-process the value with the [value formats](#value-formats) (e.g. `format="filesize"` on a byte count, `format="date"` on a timestamp column, `format="compact"` on a count).
@@ -716,7 +718,7 @@ Pick the row a scalar reads with `ORDER BY` on an aggregated query: `value=` rea
 - A `value=` shortcode with a block body is a lint error; the body is ignored at render time.
 
 :::caution `value="count"` is capped by `limit`
-`value="count"` counts the **returned** rows, so it is bounded by `limit` (default 20). For a true total, use the `{total}` placeholder in a [block slot](#totals-and-the-view-all-link). Do not try an aggregated `COUNT()` with `value=`: its output key is `count`, and `value="count"` reads the number of rows, so you get the number of groups (for a summary, 1) instead of the count. Name the column, `COUNT() AS n`, and read `value="n"`.
+`value="count"` counts the **returned** rows, so it is bounded by `limit` (default 20). For a true total, write `value="total"`, or use the `{total}` placeholder in a [block slot](#totals-and-the-view-all-link). Do not try an aggregated `COUNT()` with `value=`: its output key is `count`, and `value="count"` reads the number of rows, so you get the number of groups (for a summary, 1) instead of the count. Name the column, `COUNT() AS n`, and read `value="n"`.
 :::
 
 ### Render Formats
@@ -1003,7 +1005,7 @@ Conditionally renders content based on a metadata value, entity field, or query 
 | `field` | No* | -- | Entity struct field name (e.g., `Name`, `CreatedAt`) |
 | `mrql` | No* | -- | MRQL query expression; result is used as the condition value |
 | `scope` | No | `entity` | Scope for MRQL queries: `entity`, `parent`, `root`, `global`, or a numeric group ID |
-| `aggregate` | No* | -- | Column name for aggregated MRQL results. *Required when the `mrql` source returns aggregated rows; the block renders an error if it is unset |
+| `aggregate` | No* | -- | Column name for aggregated MRQL results. `total` on a query that lists entities compares the number of matches. *Required when the `mrql` source returns aggregated rows; the block renders an error if it is unset |
 | `limit` | No | `20` | Result limit for the `mrql` condition source |
 | `buckets` | No | `5` | Bucket count for a grouped `mrql` condition source |
 | `param-*` | No | -- | Wildcard family that binds an MRQL `$name` placeholder for the `mrql` condition source (e.g. `param-tag="x"`) |
@@ -1139,7 +1141,15 @@ More operators, one per use:
 [/conditional]
 ```
 
-The condition counts at most `limit` results (default 20). A threshold test is exact only when `limit` is above the threshold: to test for more than 100, set `limit="101"`, because a count of 101 means "more than 100". Each `mrql=` condition runs a query when the page renders, so wrap it in `[lazy]` on list pages.
+The condition counts at most `limit` results (default 20), so `gt="20"` is never true. The linter reports a threshold the limit makes unreachable. Add `aggregate="total"` to compare the number of matches instead:
+
+```
+[conditional mrql='type = note AND tags = "todo"' aggregate="total" gt="100"]
+  <p>Time to tidy up</p>
+[/conditional]
+```
+
+Each `mrql=` condition runs a query when the page renders, so wrap it in `[lazy]` on list pages.
 
 ## `[link]` -- Detail-page URLs
 
@@ -2432,7 +2442,8 @@ Owned by [using rel="owner"]<a href="[link]">[property path="Name"]</a>[else]no 
 - **Unquoted values with spaces.** The value stops at the first space and the rest is dropped without an error. Quote it (see [Quoting](#quoting)).
 - **`value=` with a block body.** The body is ignored at render time, and the linter reports it as an error.
 - **`[item]` outside its item branch.** `[item]` renders only directly in the item branch of `[each]` or `[relations]`. It renders nothing in `[else]` or inside another block shortcode such as `[conditional]`, `[mrql]`, `[using]`, `[tabs]`, `[lazy]` or `[details]`.
-- **Counting with `value="count"`.** It counts returned rows, capped by `limit`. Use `{total}` for the real number.
+- **Counting with `value="count"`.** It counts returned rows, capped by `limit`. Use `value="total"`, or `{total}` in a slot, for the real number.
+- **`LIMIT` in an `[mrql]` query.** The shortcode's `limit` attribute (default 20) replaces it. Write `limit="5"`, not `LIMIT 5`. The linter warns about it.
 - **Per-card queries on a list page.** Every card runs an entity-scoped `[mrql]` in `CustomSummary`. Wrap it in `[lazy]` so the query runs only for cards on screen.
 - **Per-card values in CSS.** A `CustomCSS` slot is rendered once per category per page, so on a list page its `[meta]` values come from the first entity of that category in the list.
 - **Meta in a script, style or unquoted attribute.** Escaping does not protect these contexts. See [Inline values inside HTML attributes](#inline-values-inside-html-attributes) for the list.

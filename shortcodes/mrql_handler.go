@@ -115,14 +115,18 @@ func RenderMRQLShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShortcode
 	}
 
 	m := meterFrom(reqCtx)
-	result, err := runTemplateQuery(reqCtx, executor, query, QueryOptions{
+	opts := QueryOptions{
 		SavedName:    saved,
 		Params:       params,
 		Limit:        limit,
 		Buckets:      buckets,
 		ScopeGroupID: scopeGroupID,
 		WantTotal:    slots.mentionsTotal(),
-	}, ctx)
+	}
+	if value == totalKey {
+		opts = totalOptions(opts)
+	}
+	result, err := runTemplateQuery(reqCtx, executor, query, opts, ctx)
 	if err != nil {
 		return queryFailureHTML("mrql", err, inline)
 	}
@@ -136,6 +140,11 @@ func RenderMRQLShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShortcode
 
 	if inline {
 		scalar := extractScalarFromResult(result, value)
+		if value == totalKey {
+			if scalar, err = totalFromResult(result); err != nil {
+				return queryFailureHTML("mrql", err, inline)
+			}
+		}
 		return html.EscapeString(formatJSONScalarObserved(ctx, scalar, ctx.valueSpec(sc.Attrs).aggregate()))
 	}
 

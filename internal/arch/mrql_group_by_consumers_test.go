@@ -41,6 +41,7 @@ var mrqlGroupByConsumers = map[string]string{
 	"shortcodes/chart_handler.go":                                           "requires one grouping key and numeric aggregates (TestChartRejectsBeforeExecution)",
 	"shortcodes/calendar_handler.go":                                        "rejects GROUP BY and aggregated input",
 	"shortcodes/lint.go":                                                    "[using] query shape lint",
+	"shortcodes/mrql_total.go":                                              "total is a column of any aggregated query, a summary included; LIMIT lint skips a summary (TestMRQLTotalOnGroupedQueries, TestLintMRQLCounts)",
 	"shortcodes/this_query.go":                                              "the empty result of a query $this has no value for: a summary is aggregated, with no row (TestThisMissingValueIsAnEmptyResult)",
 	"shortcodes/pivot_handler.go":                                           "rejects GROUP BY and aggregated input; reads AggregatedColumns",
 }

@@ -104,6 +104,10 @@ type LintOptions struct {
 	// warning, with one wording for "missing" and "not yours", so lint cannot be
 	// used to enumerate plugins. nil disables the check. Lint memoizes it.
 	ActionExists func(plugin, name string) bool
+	// SavedQuery, when non-nil, returns the text of a saved MRQL query, or false
+	// when there is none. It lets lint see a LIMIT that [mrql saved=] replaces.
+	// nil skips that check.
+	SavedQuery func(name string) (string, bool)
 	// Context, when set, cancels the lint. A lint that is cancelled or runs past
 	// its work allowance reports one error issue instead of its findings.
 	Context context.Context
@@ -653,6 +657,14 @@ func lintText(input string, opts LintOptions) []LintIssue {
 				// saved query alone is the only one left unchecked.
 				start, end := attrOffsetW(w, tk, "query")
 				check(tk.attrs["query"], checkOptions(tk.attrs, ""), start, end, "query")
+				text := tk.attrs["query"]
+				if saved := tk.attrs["saved"]; text == "" && saved != "" && opts.SavedQuery != nil {
+					start, end = attrOffsetW(w, tk, "saved")
+					text, _ = opts.SavedQuery(saved)
+				}
+				if strings.TrimSpace(text) != "" {
+					lintMRQLCount(tk.attrs, text, func(severity, msg string) { add(start, end, severity, msg) })
+				}
 			case "using":
 				start, end := attrOffsetW(w, tk, "query")
 				check(tk.attrs["query"], MRQLCheckOptions{This: true, Params: sharedParams, Limit: 1}, start, end, "query")
@@ -672,6 +684,7 @@ func lintText(input string, opts LintOptions) []LintIssue {
 				forEachConditionalQuery(tk.attrs, func(attr, suffix string) {
 					start, end := attrOffsetW(w, tk, attr)
 					check(tk.attrs[attr], checkOptions(tk.attrs, suffix), start, end, attr)
+					lintConditionCount(tk.attrs, suffix, func(severity, msg string) { add(start, end, severity, msg) })
 				})
 				// [elseif] is a divider, not a token, but its guard runs.
 				if inner, ok := condInner[tk.start]; ok {
@@ -691,6 +704,7 @@ func lintText(input string, opts LintOptions) []LintIssue {
 						forEachConditionalQuery(branch.Attrs, func(attr, suffix string) {
 							start, end := attrOffsetW(w, guard, attr)
 							check(branch.Attrs[attr], mrqlCheckOptionsWith(branch.Attrs, suffix, guardParams), start, end, "[elseif] "+attr)
+							lintConditionCount(branch.Attrs, suffix, func(severity, msg string) { add(start, end, severity, msg) })
 						})
 					}
 				}

@@ -476,7 +476,7 @@ Unlike the other slots, both are processed with **the category/type itself as th
 <div class="cat-dashboard">
   <h2>[property path="Name"]</h2>
   <p>[property path="Description"]</p>
-  <p><strong>[mrql query="type = group" value="count"]</strong> groups in this instance</p>
+  <p><strong>[mrql query="type = group" value="total"]</strong> groups in this instance</p>
 </div>
 ```
 

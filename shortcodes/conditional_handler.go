@@ -20,23 +20,30 @@ func resolveConditionalValue(reqCtx context.Context, attrs map[string]string, su
 		scope := resolveScopeKeyword(attr("scope"), ctx)
 		limit := parseIntAttr(attr("limit"), defaultMRQLShortcodeLimit)
 		buckets := parseIntAttr(attr("buckets"), defaultMRQLShortcodeBuckets)
-		result, err := runTemplateQuery(reqCtx, executor, query, QueryOptions{
+		opts := QueryOptions{
 			Params:       params,
 			Limit:        limit,
 			Buckets:      buckets,
 			ScopeGroupID: scope,
-		}, ctx)
+		}
+		agg := attr("aggregate")
+		if agg == totalKey {
+			opts = totalOptions(opts)
+		}
+		result, err := runTemplateQuery(reqCtx, executor, query, opts, ctx)
 		if err != nil {
 			return nil, err
 		}
 		if result == nil {
 			return nil, nil
 		}
+		if agg == totalKey {
+			return totalFromResult(result)
+		}
 		// Aggregated results need an explicit column to test; other modes fold to
 		// a count. extractScalarFromResult is the shared value-extraction helper
 		// (also used by inline [mrql value=]), so the two can never drift apart.
 		if result.Mode == "aggregated" {
-			agg := attr("aggregate")
 			if agg == "" {
 				return nil, fmt.Errorf("mrql aggregated results require aggregate=\"column_name\" attribute")
 			}
