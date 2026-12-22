@@ -338,6 +338,30 @@
                         <pre class="mt-1 bg-stone-50 border border-stone-200 rounded p-2 text-[11px] leading-relaxed whitespace-pre-wrap break-words"><code>[using type="resource" id-path="cover"][similar label="Lookalikes of the cover"][/using]</code></pre>
                     </div>
                     <div>
+                        <code class="bg-stone-100 px-1 rounded">[thumbnail]</code>
+                        &mdash; the preview picture of the current resource, with its name as alt text. The size is a height and the width follows the picture. No link of its own: wrap it in [link]. It works only on a resource, so here use it in an [mrql] body over resources or in [using type="resource" …].
+                        <br><span class="text-stone-600 ml-4">
+                            <b class="text-stone-500">size</b>="sm|md|lg" (48, 96 or 200 px high)
+                            &middot; <b class="text-stone-500">height</b>="16–1024"
+                            &middot; <b class="text-stone-500">alt</b>="alt text; empty for decoration"
+                        </span>
+                        <pre class="mt-1 bg-stone-50 border border-stone-200 rounded p-2 text-[11px] leading-relaxed whitespace-pre-wrap break-words"><code>[mrql query='type = resource AND contentType ~ "image/*"' limit="12"][link][thumbnail size="sm"][/link][/mrql]</code></pre>
+                    </div>
+                    <div>
+                        <code class="bg-stone-100 px-1 rounded">[gallery]</code>
+                        &mdash; the images this group owns and the ones linked to it, newest first, in square tiles that open in the lightbox, which steps through this gallery only. One page-query budget unit. With query, the images a query finds in the group and everything below it.
+                        <br><span class="text-stone-600 ml-4">
+                            <b class="text-stone-500">query</b>="MRQL finding resources"
+                            &middot; <b class="text-stone-500">scope</b>="entity|parent|root|global|id" (with query)
+                            &middot; <b class="text-stone-500">limit</b>="1–60" (12)
+                            &middot; <b class="text-stone-500">size</b>="sm|md|lg"
+                            &middot; <b class="text-stone-500">label</b>="accessible name"
+                            &middot; <b class="text-stone-500">default</b>="text when empty"
+                        </span>
+                        <pre class="mt-1 bg-stone-50 border border-stone-200 rounded p-2 text-[11px] leading-relaxed whitespace-pre-wrap break-words"><code>[gallery]
+[gallery limit="24" size="lg" default="No photos yet"]</code></pre>
+                    </div>
+                    <div>
                         <code class="bg-stone-100 px-1 rounded">[calendar]</code>
                         &mdash; one month as a grid (Monday first) of the entities an MRQL filter matches, placed by a date field: each day's count, a link to that day's list and up to 3 linked titles, with Prev/Next buttons that change the month in place. One page-query budget unit (two for a month of more than 100), so prefer CustomSidebar or CustomHeader to a per-card slot.
                         <br><span class="text-stone-600 ml-4">

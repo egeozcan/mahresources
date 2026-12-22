@@ -354,6 +354,12 @@ func processWithDepth(reqCtx context.Context, input string, ctx MetaShortcodeCon
 				// Share pages run no queries: comment, not the raw text.
 				replacement = shortcodeComment("similar unavailable in this context")
 			}
+		case sc.Name == "thumbnail":
+			replacement = RenderThumbnailShortcode(renderCtx, sc, ctx)
+		case sc.Name == "gallery":
+			// Renders the "unavailable" comment without a lister
+			// (WithGalleryLister) or, with query=, without an executor.
+			replacement = RenderGalleryShortcode(renderCtx, sc, ctx, executor)
 		case sc.Name == "calendar":
 			if executor != nil {
 				replacement = RenderCalendarShortcode(renderCtx, sc, ctx, executor)

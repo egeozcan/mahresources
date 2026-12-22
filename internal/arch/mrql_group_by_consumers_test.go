@@ -39,6 +39,7 @@ var mrqlGroupByConsumers = map[string]string{
 	"server/template_handlers/template_filters/shortcode_query_executor.go": "[mrql] shortcode execution",
 	"shortcodes/chart_handler.go":                                           "requires one grouping key and numeric aggregates (TestChartRejectsBeforeExecution)",
 	"shortcodes/calendar_handler.go":                                        "rejects GROUP BY and aggregated input",
+	"shortcodes/gallery_handler.go":                                         "rejects GROUP BY and aggregated input (TestGalleryProblemsMatchLint)",
 	"shortcodes/lint.go":                                                    "[using] query shape lint",
 	"shortcodes/pivot_handler.go":                                           "rejects GROUP BY and aggregated input; reads AggregatedColumns",
 }

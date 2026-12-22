@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"html"
-	"net/url"
 	"strconv"
 	"strings"
 
@@ -209,8 +208,8 @@ func writeSimilarItem(b *strings.Builder, item QueryResultItem, targetID uint, t
 	fmt.Fprintf(b, `<li class="flex flex-col items-center gap-0.5">`)
 	fmt.Fprintf(b, `<a href="/resource?id=%d" class="block rounded %s">`, item.EntityID, similarFocus)
 	fmt.Fprintf(b,
-		`<img src="/v1/resource/preview?id=%d&amp;width=%d&amp;height=%d&amp;v=%s" width="%d" height="%d" loading="lazy" decoding="async" alt="%s" class="rounded object-cover %s bg-stone-100">`,
-		item.EntityID, size.px, size.px, html.EscapeString(url.QueryEscape(hash)), size.px, size.px, html.EscapeString(alt), size.class)
+		`<img src="%s" width="%d" height="%d" loading="lazy" decoding="async" alt="%s" class="rounded object-cover %s bg-stone-100">`,
+		html.EscapeString(resourcePreviewURL(item.EntityID, size.px, size.px, hash)), size.px, size.px, html.EscapeString(alt), size.class)
 	b.WriteString(`</a>`)
 	b.WriteString(badge)
 	fmt.Fprintf(b,

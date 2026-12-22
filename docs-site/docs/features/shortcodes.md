@@ -15,7 +15,7 @@ Shortcodes are bracket-delimited expressions embedded in the custom template slo
 
 The parser recognizes these patterns:
 
-- **Built-in inline:** `[meta ...]`, `[datetime ...]`, `[pills ...]`, `[property ...]`, `[item ...]`, `[partial ...]`, `[calendar ...]`, `[chart ...]`, `[calc ...]`, `[similar ...]`, `[adjacent ...]`, `[inspect ...]`
+- **Built-in inline:** `[meta ...]`, `[datetime ...]`, `[pills ...]`, `[property ...]`, `[item ...]`, `[partial ...]`, `[calendar ...]`, `[chart ...]`, `[calc ...]`, `[similar ...]`, `[thumbnail ...]`, `[gallery ...]`, `[adjacent ...]`, `[inspect ...]`
 - **Built-in block:** `[conditional ...]...[/conditional]`, `[each ...]...[/each]`, `[lazy]...[/lazy]`, `[details ...]...[/details]`, `[autorefresh ...]...[/autorefresh]`, `[using ...]...[/using]`, `[comment]...[/comment]`
 - **Built-in inline or block:** `[mrql ...]` or `[mrql ...]...[/mrql]`, `[link ...]` or `[link ...]...[/link]`, `[reload ...]` or `[reload ...]...[/reload]`
 - **Plugin:** `[plugin:plugin-name:shortcode-name ...]`, inline or as a block closed by `[/plugin:plugin-name:shortcode-name]`
@@ -61,6 +61,8 @@ Attribute values can be double-quoted, single-quoted, or unquoted. When a key ap
 | `[using]` | Block | Render the body with another group, resource or note as the entity |
 | `[adjacent]` | Inline | Previous/next links to the entity's siblings or Series |
 | `[similar]` | Inline | Thumbnails of perceptually similar resources, with tier, distance and a compare link |
+| `[thumbnail]` | Inline | The preview picture of the current resource |
+| `[gallery]` | Inline | Square tiles of a group's or note's images, or of a query's, that open in the lightbox |
 | `[calendar]` | Inline | Month grid of entities by a date field, with titles, day links and month navigation |
 | `[pivot]` | Inline | Cross-tab of two fields with a count or sum per cell, totals and count links |
 | `[chart]` | Inline | Plot grouped MRQL results as [bars, a time series or a histogram](#chart----interactive-charts), with a data table |
@@ -908,7 +910,7 @@ A query without a `type` filter can return mixed entity types (resources, notes,
 ```
 [mrql query='tags = "featured"' limit="12"]
   [conditional field="ContentType" not-empty="true"]
-    <figure><img src="/v1/resource/preview?id=[property path='ID']&amp;height=200" alt="[property path='Name']"></figure>
+    <figure>[thumbnail size="lg"]</figure>
   [else]
     <p class="font-medium">[property path="Name"]</p>
   [/conditional]
@@ -917,17 +919,18 @@ A query without a `type` filter can return mixed entity types (resources, notes,
 
 #### More examples
 
-Photo gallery from a query:
+Pictures from a query, each linked to its resource page and captioned with its size:
 
 ```html
 [mrql query='type = resource AND contentType ~ "image/*"' limit="12" scope="entity"]
-  <a href="/resource?id=[property path='ID']" class="block">
-    <img src="/v1/resource/preview?id=[property path='ID']&amp;height=128"
-         alt="[property path='Name']"
-         class="w-full h-32 object-cover rounded-md" />
-  </a>
+  <figure>
+    [link][thumbnail height="128"][/link]
+    <figcaption>[property path="FileSize" format="filesize"]</figcaption>
+  </figure>
 [/mrql]
 ```
+
+For plain tiles that open in the lightbox, use [`[gallery]`](#gallery----image-tiles-with-the-lightbox).
 
 Bucketed by owner, each item rendered as a custom card:
 
@@ -1784,7 +1787,7 @@ A lookup by `id`, `id-path`, `id-prop` or `rel` searches globally: the `[mrql]` 
 [/using]
 
 [using type="resource" id="42"]
-  <img src="/v1/resource/preview?id=[property path='ID']" alt="[property path='Name']">
+  [thumbnail size="lg"]
 [/using]
 
 [using query='type = note AND name = $name ORDER BY created DESC' param-name="Index"]
@@ -1991,6 +1994,99 @@ The lightbox renders `CustomLightbox` (or, when that is empty, `CustomSidebar`) 
 `[similar]` cannot be used inside a `[reload]` button face.
 
 `similar` is now a reserved shortcode name: text written as `[similar …]` in an existing template renders the strip (or an error marker on a group or note) instead of showing as text.
+
+## `[thumbnail]` -- The Resource's Picture
+
+`[thumbnail]` shows the preview picture of the current resource. It works on a resource, inside an `[mrql]` body whose query finds resources, and inside `[using type="resource" ...]`.
+
+```
+[thumbnail]
+[mrql query='type = resource AND contentType ~ "image/*"' limit="12"][link][thumbnail size="sm"][/link][/mrql]
+[using type="resource" id-path="cover_id"][thumbnail size="lg" alt="Cover"][/using]
+```
+
+### Attributes
+
+| Attribute | Required | Default | Description |
+|-----------|----------|---------|-------------|
+| `size` | No | `md` | The height: `sm` is 48 px, `md` 96 px, `lg` 200 px. |
+| `height` | No | | An exact height in pixels, a whole number from 16 to 1024. Not together with `size`. |
+| `alt` | No | the resource's name | The alt text. `alt=""` marks the picture as decoration, for one that sits next to the name. |
+
+An invalid `size` or `height` renders an error marker, and the linter reports the same message.
+
+### Output
+
+```html
+<img class="mr-thumbnail" src="/v1/resource/preview?id=7&amp;height=96&amp;v=..." alt="Beach"
+     height="96" width="128" loading="lazy" decoding="async" style="height:96px">
+```
+
+- The size is a height, and the width follows the picture. `[similar]` and `[gallery]` crop to a square of the same edge instead. The `width` attribute is there only when the resource's dimensions are known.
+- It has no link. Wrap it in `[link]` for one. The linter warns when a `[link]` holds nothing but a `[thumbnail alt=""]`, because that link has no accessible name.
+- A resource with a blank name gets the alt text "Resource 7". A file with no preview shows the placeholder picture.
+- The server makes previews of at most 600 by 600 px, so a taller `height` scales that picture up.
+- It looks nothing up and does not count toward the [per-page query budget](#per-page-query-budget).
+
+On a group, a note or a list header it renders an error marker. In an `[mrql]` body, add `type = resource` to the query, or test `[conditional field="ContentType" not-empty="true"]` first. Hover cards show it. On share pages it renders `<!-- mr:thumbnail unavailable in this context -->`.
+
+`thumbnail` is now a reserved shortcode name: text written as `[thumbnail ...]` in an existing template renders the picture, or an error marker, instead of showing as text.
+
+## `[gallery]` -- Image Tiles with the Lightbox
+
+`[gallery]` shows a group's or a note's images as square tiles. Clicking a tile opens it in the lightbox, which steps through the images of this gallery only. Closing the lightbox puts focus back on the tile.
+
+```
+[gallery]
+[gallery limit="24" size="lg" default="No photos yet"]
+[gallery query="type = resource" scope="global" label="Latest images"]
+```
+
+### Attributes
+
+| Attribute | Required | Default | Description |
+|-----------|----------|---------|-------------|
+| `query` | On a resource, and in list headers and footers | | An MRQL query whose images are shown instead of the entity's own. |
+| `scope` | No | `entity` | With `query` only: `entity`, `parent`, `root`, `global` or a group ID, as on `[mrql]`. |
+| `limit` | No | `12` | The most images shown, a whole number from 1 to 60. |
+| `size` | No | `md` | The edge of each square tile: `sm` is 48 px, `md` 96 px, `lg` 200 px. |
+| `label` | No | `Gallery` | The accessible name of the list of tiles. |
+| `default` | No | | Text shown when there is no image. Unset, an empty gallery renders nothing. |
+
+`[gallery]` has no body. For a layout of your own, use `[mrql]` with [`[thumbnail]`](#thumbnail----the-resources-picture). To list linked files as text, use `[relations kind="resources"]`.
+
+### Which images
+
+- On a **group**: the images it owns and the images linked to it, each once. Images of its subgroups are not included.
+- On a **note**: the images linked to it.
+- On a **resource**, and in `CustomListHeader` and `CustomListFooter`, there are none, so `query` is required. For the lookalikes of a resource use `[similar]`.
+
+The newest come first.
+
+### With `query=`
+
+The query replaces the entity's own images. Images are always the only results kept, and `type = resource` may be left out. With `query=`, the default scope is the group and everything below it, not only its own images. On a resource or a note, that group is its owner.
+
+`SCOPE` and `ORDER BY` are allowed. `GROUP BY`, aggregates, `LIMIT`, `OFFSET` and `$parameters` are not; use the `limit` attribute. Without an `ORDER BY` the newest come first.
+
+### More images than the limit
+
+A line under the tiles says "Showing 12 of 87". With `query=` it also has a "View all" link to the full result on the MRQL page. For an entity's own images the count stops at 1000 and the line says "more than 1000".
+
+### Where it renders
+
+- On display pages and cards, in list headers, `CustomMRQLResult`, `[lazy]` and `[details]` bodies and the template previews the tiles open the lightbox. Without JavaScript a tile's link opens the file.
+- In the lightbox's own info panel the tiles link to the resource pages, because the lightbox is already open.
+- In a hover card the pictures have no links.
+- On share pages it renders `<!-- mr:gallery unavailable in this context -->`. Without `query=` it renders the same comment in the entity picker and, for a group-confined viewer, in the output of `POST /v1/mrql?render=1`.
+- It cannot be used inside a `[reload]` button face.
+
+### Scoping and cost
+
+- Images are read as the viewer. A group-confined user or guest only sees images inside their subtree, and the count leaves hidden ones out.
+- Each `[gallery]` counts one unit of the [per-page query budget](#per-page-query-budget) and runs under the MRQL query timeout. A lookup that was refused, timed out or failed renders an error, never the empty state.
+
+`gallery` is now a reserved shortcode name: text written as `[gallery ...]` in an existing template renders the tiles, or an error marker, instead of showing as text.
 
 ## `[calendar]` -- Month grid of dated entities
 
