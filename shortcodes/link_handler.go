@@ -24,7 +24,7 @@ func RenderLinkShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShortcode
 	url, ok := resolveLinkURL(sc.Attrs["to"], ctx)
 
 	if sc.IsBlock {
-		inner := processWithDepth(reqCtx, sc.InnerContent, ctx, renderer, executor, depth+1)
+		inner := processWithDepth(context.WithValue(reqCtx, linkBodyKey{}, true), sc.InnerContent, ctx, renderer, executor, depth+1)
 		if !ok {
 			return inner
 		}
@@ -35,6 +35,14 @@ func RenderLinkShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShortcode
 		return ""
 	}
 	return html.EscapeString(url)
+}
+
+// linkBodyKey marks the render of a [link] body. An <a> cannot hold another, so
+// a shortcode made of links refuses to expand there.
+type linkBodyKey struct{}
+
+func withinLinkBody(reqCtx context.Context) bool {
+	return reqCtx.Value(linkBodyKey{}) != nil
 }
 
 // resolveLinkURL maps the to= target to a detail-page URL using the entity

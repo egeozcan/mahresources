@@ -150,7 +150,7 @@ func builtinDocsBase() []BuiltinDoc {
 		{
 			Name:        "property",
 			Syntax:      `[property path="..."]`,
-			Description: "Renders a scalar property of the entity itself (a struct field such as Name or Description), HTML-escaped by default. The path may traverse related structs and slices with dot notation (e.g. Owner.Name, Tags.0.Name). Detail pages and cards already have the owner and tags. Inside [mrql] and [using], an Owner, Tags or (for resources) Series path loads that relation for all results in one step, for one unit of the page query budget; Groups, Notes and Resources are never loaded there, use [relations]. A relation that could not be loaded renders a visible error, never the default.",
+			Description: "Renders a scalar property of the entity itself (a struct field such as Name or Description), HTML-escaped by default. The path may traverse related structs and slices with dot notation (e.g. Owner.Name, Tags.0.Name). An Owner, Tags or (for resources) Series path that the page has not loaded loads that relation in one step for all cards of the page, or in [mrql] and [using] for all results, for one unit of the page query budget; Groups, Notes and Resources are never loaded there, use [relations]. A relation that could not be loaded renders a visible error, never the default.",
 			IsBlock:     BlockNo,
 			Attrs: []DocAttr{
 				{Name: "path", Type: "string", Required: true, Description: "Entity field name or dot path, e.g. Name, Owner.Name, or Tags.0.Name."},

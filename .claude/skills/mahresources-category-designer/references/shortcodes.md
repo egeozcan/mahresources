@@ -103,7 +103,7 @@ Notes:
 - Output is escaped unless `raw=true`.
 - Times render as RFC3339 unless `format`/`layout` is set.
 - Slices join with `, `.
-- `Owner.Name`, `Owner.Category.Name` and `Tags` (with `format="list"`) work on the entity's page, on cards, and in `[mrql]` and `[using]` bodies, where each relation loads once for all results. `Groups`, `Notes` and `Resources` are never loaded there: use `[relations]`. A relation that could not be loaded renders an error element, so keep these paths out of HTML attributes.
+- `Owner.Name`, `Owner.Category.Name` and `Tags` (with `format="list"`) work on the entity's page, on cards, and in `[mrql]` and `[using]` bodies, where a relation the page has not loaded loads once for all cards or results. `Groups`, `Notes` and `Resources` are never loaded there: use `[relations]`. A relation that could not be loaded renders an error element, so keep these paths out of HTML attributes.
 
 Use `[property]` when the data is not in `Meta`.
 
@@ -248,7 +248,7 @@ Renders its body when a condition holds, with `[elseif …]` and `[else]` branch
 
 - Operators: `eq`, `neq`, `gt`, `lt`, `gte`, `lte` (numbers), `in`, `contains`, `matches`, `empty`, `not-empty`, and for dates `before`, `after`, `on`.
 - Dates take `today`, `yesterday`, `tomorrow`, a signed offset (`-7d`, `+2w`, `-6m`, `+1y`; `m` is months), a date, and, for `before` and `after`, `now` or a time (`2026-05-01T14:00`). Days compare calendar days on the server's clock, for timestamps too; `now` compares the moment, and a date-only value is then the whole day. Never use `gt`/`lt` or `eq="today"` for dates. A missing value or text that is not an ISO date matches nothing.
-- `item="done"` reads the current `[each]` element or `[relations]` entry, `item="."` the element itself. `path=` in a loop still reads the page's Meta. `[item]`, `[calc]` with `item`, `[using id-item]` and nested `[conditional]`s in the branches see the same element. It works directly in the loop's item branch, before its `[else]`; elsewhere, for example in `[lazy]` or `[tabs]`, it is an error.
+- `item="done"` reads the current `[each]` element or `[relations]` entry, `item="."` the element itself. `path=` in a loop still reads the page's Meta. `[item]`, `[calc]` with `item`, `[using id-item]` and nested `[conditional]`s in the branches see the same element. A `[partial]` in the loop sees no element. It works directly in the loop's item branch, before its `[else]`; elsewhere, for example in `[lazy]` or `[tabs]`, it is an error.
 
 ```html
 [conditional path="due" before="today"]Overdue[elseif path="due" on="today"]Due today[/conditional]

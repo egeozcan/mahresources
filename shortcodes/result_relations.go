@@ -67,11 +67,16 @@ type ResultRelations struct {
 }
 
 type relationLoads struct {
-	rows []RelationRow
+	// rows is the list the relations load for. It is asked for on the first
+	// load, so finding the rows may cost something too.
+	rows func() []RelationRow
+	has  func() map[RelationKey]bool // the keys of rows
 	read RelationReader
 
 	mu    sync.Mutex
 	calls map[string]*relationCall
+	// others are the loads of rows that are not in the list, each on its own.
+	others map[RelationKey]*relationLoads
 }
 
 // relationCall is one relation of one result: done closes when values and err
@@ -86,9 +91,47 @@ type relationCall struct {
 // NewResultRelations returns the relations of rows. A row listed twice (an
 // entity in two buckets) is read once.
 func NewResultRelations(rows []RelationRow, read RelationReader) *ResultRelations {
-	return &ResultRelations{relationLoads: &relationLoads{
-		rows: uniqueRelationRows(rows), read: read, calls: map[string]*relationCall{},
-	}}
+	return NewLazyRelations(func() []RelationRow { return rows }, read)
+}
+
+// NewLazyRelations is NewResultRelations over rows that are only collected when
+// a template asks for a relation. It serves the cards of a page as it does the
+// rows of a result.
+func NewLazyRelations(rows func() []RelationRow, read RelationReader) *ResultRelations {
+	return &ResultRelations{relationLoads: newRelationLoads(rows, read)}
+}
+
+func newRelationLoads(rows func() []RelationRow, read RelationReader) *relationLoads {
+	unique := sync.OnceValue(func() []RelationRow { return uniqueRelationRows(rows()) })
+	return &relationLoads{
+		rows: unique,
+		has: sync.OnceValue(func() map[RelationKey]bool {
+			has := make(map[RelationKey]bool, len(unique()))
+			for _, row := range unique() {
+				has[row.RelationKey] = true
+			}
+			return has
+		}),
+		read:  read,
+		calls: map[string]*relationCall{},
+	}
+}
+
+// loadsOf returns the loads that cover row: the shared ones, or for a row the
+// list does not have, ones of its own.
+func (l *relationLoads) loadsOf(row RelationRow) *relationLoads {
+	if l.has()[row.RelationKey] {
+		return l
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.others[row.RelationKey] == nil {
+		if l.others == nil {
+			l.others = map[RelationKey]*relationLoads{}
+		}
+		l.others[row.RelationKey] = newRelationLoads(func() []RelationRow { return []RelationRow{row} }, l.read)
+	}
+	return l.others[row.RelationKey]
 }
 
 // AttachRelations gives every row of result one shared ResultRelations.
@@ -136,16 +179,32 @@ func (r *ResultRelations) Filtered(see func(ctx context.Context, value any) (any
 }
 
 // resolve walks the leading part of path that names loadable relations of row.
-// It returns the last related value and the rest of the path. handled is false
+// What row's entity already carries is used as it is. It returns the last related value and the rest of the path. handled is false
 // when path does not start with one. A nil value with handled set is a relation
 // the row does not have, or one the viewer may not see.
-func (r *ResultRelations) resolve(ctx context.Context, row RelationKey, path string) (value any, rest string, handled bool, err error) {
+func (r *ResultRelations) resolve(ctx context.Context, row RelationRow, path string) (value any, rest string, handled bool, err error) {
 	relation, rest := splitLoadableRelation(path)
 	if r == nil || relation == "" || relation == "Series" && row.EntityType != "resource" {
 		return nil, path, false, nil
 	}
-	value, err = r.value(ctx, row, relation)
+	if value, ok := carriedRelation(row.Entity, relation); ok {
+		return value, rest, true, nil
+	}
+	covering := &ResultRelations{relationLoads: r.loadsOf(row), see: r.see, fail: r.fail}
+	value, err = covering.value(ctx, row.RelationKey, relation)
 	return value, rest, true, err
+}
+
+// carriedRelation follows relation over what entity already has loaded.
+func carriedRelation(entity any, relation string) (any, bool) {
+	for _, name := range strings.Split(relation, ".") {
+		next, ok := loadedRelation(entity, name)
+		if !ok {
+			return nil, false
+		}
+		entity = next
+	}
+	return entity, true
 }
 
 // value is row's value of relation, as this ResultRelations' templates see it;
@@ -232,7 +291,7 @@ func (l *relationLoads) run(ctx context.Context, relation string, call *relation
 }
 
 func (l *relationLoads) load(ctx context.Context, relation string) (map[RelationKey]any, error) {
-	name, subjects := relation, make(map[RelationKey]RelationRow, len(l.rows))
+	name, subjects := relation, make(map[RelationKey]RelationRow, len(l.rows()))
 	if cut := strings.LastIndexByte(relation, '.'); cut >= 0 && loadableRelations[relation] {
 		// A relation of a related record: its rows are the records the step
 		// before loaded.
@@ -247,14 +306,14 @@ func (l *relationLoads) load(ctx context.Context, relation string) (map[Relation
 			}
 		}
 	} else {
-		for _, row := range l.rows {
+		for _, row := range l.rows() {
 			subjects[row.RelationKey] = row
 		}
 	}
 
 	values := make(map[RelationKey]any, len(subjects))
 	var missing []RelationRow
-	for _, row := range l.rows {
+	for _, row := range l.rows() {
 		subject, ok := subjects[row.RelationKey]
 		if !ok {
 			continue
@@ -320,11 +379,11 @@ func (ctx MetaShortcodeContext) requestContext() context.Context {
 	return context.Background()
 }
 
-// property resolves a [property] path on the context's entity. On a row of a
-// query result it loads the relations the path crosses. An error means a
+// property resolves a [property] path on the context's entity. On a card or a row
+// of a query result it loads the relations the path crosses. An error means a
 // relation could not be read, which is neither "none" nor an empty value.
 func (ctx MetaShortcodeContext) property(path string) (reflect.Value, bool, error) {
-	value, rest, handled, err := ctx.Relations.resolve(ctx.requestContext(), RelationKey{ctx.EntityType, ctx.EntityID}, path)
+	value, rest, handled, err := ctx.Relations.resolve(ctx.requestContext(), RelationRow{RelationKey{ctx.EntityType, ctx.EntityID}, ctx.Entity}, path)
 	if err != nil {
 		return reflect.Value{}, false, fmt.Errorf("could not load the related records: %w", err)
 	}

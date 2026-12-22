@@ -263,8 +263,8 @@ func TestResultLists(t *testing.T) { runResultLists(t, setupResultRelationsTest(
 func TestTagNameExists(t *testing.T) { runTagNameExists(t, setupResultRelationsTest(t)) }
 
 func runTagNameExists(t *testing.T, ctx *MahresourcesContext) {
-	createRows(t, ctx.db, &models.Tag{Name: "Urgent"}, &models.Tag{Name: "Über"})
-	for name, want := range map[string]bool{"Urgent": true, "URGENT": true, "Über": true, "Urg%": false, "missing": false} {
+	createRows(t, ctx.db, &models.Tag{Name: "Urgent"}, &models.Tag{Name: "Über"}, &models.Tag{Name: "ÉTÉ 2026"})
+	for name, want := range map[string]bool{"Urgent": true, "URGENT": true, "Über": true, "über": true, "ÜBER": true, "été 2026": true, "uber": false, "Urg%": false, "missing": false} {
 		if got, err := ctx.TagNameExists(name); err != nil || got != want {
 			t.Errorf("%s: %v, %v; want %v", name, got, err, want)
 		}

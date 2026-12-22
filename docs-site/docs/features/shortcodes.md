@@ -322,9 +322,9 @@ Renders a struct field value from the entity object itself (not metadata). Uses 
 - `Tags.0.Name` indexes into a slice (a purely numeric segment); an out-of-range index renders empty.
 - A `nil` pointer, missing field, or out-of-range index anywhere along the path renders empty (or the `default`).
 
-Detail pages and list cards already have the entity's `Owner` with its `Category`, and its `Tags`, so these paths cost nothing there. For notes and groups the owner's own `Owner` is there too; on a resource's page or card `Owner.Owner` renders empty.
+What the page has already loaded costs nothing. That is an entity's `Owner` with its `Category`, and its `Tags`, on its own page and on the cards of a list page.
 
-The results of a query load them on demand. In an `[mrql]` body, a Custom MRQL Result and a `[using]` body, the first `Owner`, `Tags` or (for resources) `Series` path loads that relation for **every** result in one step:
+Everything else loads on demand. The first `Owner`, `Tags` or (for resources) `Series` path loads that relation in one step for **all** cards of the page, such as the cards a detail page shows for sub-groups, notes and related resources. In an `[mrql]` body, a Custom MRQL Result and a `[using]` body it loads for all results in one step:
 
 ```
 [mrql query='type = note AND tags = "todo"']
@@ -332,11 +332,11 @@ The results of a query load them on demand. In an `[mrql]` body, a Custom MRQL R
 [/mrql]
 ```
 
-- These steps exist: `Owner`, `Owner.Category`, `Owner.Owner`, `Owner.Owner.Category`, `Tags` and `Series`. Each takes one unit of the [per-page query budget](#per-page-query-budget) for the whole result, however many rows it has. A result whose template names none of them costs nothing extra, and a repeated query reuses what was loaded.
+- These steps exist: `Owner`, `Owner.Category`, `Owner.Owner`, `Owner.Owner.Category`, `Tags` and `Series`. Each takes one unit of the [per-page query budget](#per-page-query-budget) for all cards or for the whole result, however many there are. Templates that name none of them cost nothing extra, and a repeated query reuses what was loaded.
 - `Groups`, `Notes` and `Resources` can be long lists and are never loaded in a query result or `[using]`. Use [`[relations]`](#relations----relations-and-links) there. The linter points this out.
 - An owner the viewer may not see looks like no owner, so `default` renders.
 - When a relation could not be loaded (the page's query budget is used up, a timeout, a database error), the path renders a visible error element and never `default`. Keep such paths out of HTML attributes.
-- Anywhere else, a related struct the page did not load renders empty.
+- Any other related struct the page did not load renders empty. On public share pages nothing is loaded on demand.
 
 ### Formatting
 
@@ -1150,7 +1150,7 @@ To say "not tagged", leave the first branch empty:
 - One name per attribute. A comma is part of the name. Write a second name as `tag2="paid"`: both must match, or either one with `combine="any"`.
 - It mixes with other numbered conditions: `tag="urgent" path2="status" eq2="open"`.
 - `tag` takes no operator and no second source with the same number. That, and an empty name, render an error marker. The linter reports both, and warns about a tag that does not exist.
-- In query results and `[using]`, the tags load once for all results, for one unit of the [per-page query budget](#per-page-query-budget). When they could not be loaded, no branch renders, not even `[else]`: the whole block becomes the error.
+- Where the tags are not loaded yet (cards on a detail page, query results, `[using]`), they load once for all cards or results, for one unit of the [per-page query budget](#per-page-query-budget). When they could not be loaded, no branch renders, not even `[else]`: the whole block becomes the error.
 - On public share pages the block renders a comment and no branch, because tags are not shared.
 - MRQL on SQLite ignores case only for the letters A to Z. There, `tags = "über"` in a query does not match a tag named `Über`, and `tag="über"` does.
 
@@ -1181,7 +1181,7 @@ Inside `[each]` and `[relations]`, `item=` tests the current element. It takes t
 - Every operator, `[elseif item=…]`, `item2` and `combine` work as for the other sources, and the sources can be mixed.
 - `path=` reads the page's Meta inside a loop too, so `path="done"` does not test the element. When the MetaSchema shows that the page has no such property, the editor suggests `item=`.
 - In every branch, `[item]`, `[calc]` with `item`, `[using id-item=…]` and a nested `[conditional]` read the same element.
-- It works where `[item]` does: directly in the loop's item branch, before the loop's `[else]`, and in a `[conditional]` there. Anywhere else, and with an empty `item=""`, the block renders an error marker, and the editor reports it.
+- It works where `[item]` does: directly in the loop's item branch, before the loop's `[else]`, and in a `[conditional]` there. Anywhere else, a `[partial]` in the loop included, and with an empty `item=""`, the block renders an error marker, and the editor reports it.
 - A missing key counts as empty. For a list or an object use only `empty`, `not-empty` and `contains`.
 - `item=` runs no query and works on share pages. An `mrql=` condition inside a loop runs once per element.
 
@@ -1574,7 +1574,7 @@ Expands a reusable template partial by name. Partials are managed under **Templa
 
 ### How It Works
 
-The partial's content is rendered with the **current entity context**, so its own `[meta]`, `[conditional]`, `[mrql]`, and `[each]` shortcodes resolve against the entity that includes it. An unknown name renders an HTML comment (`<!-- partial "x" not found -->`) rather than leaking the raw shortcode. Self- and mutually-referential partials terminate at the recursion depth limit.
+The partial's content is rendered with the **current entity context**, so its own `[meta]`, `[conditional]`, `[mrql]`, and `[each]` shortcodes resolve against the entity that includes it. It does not see the element of a loop around it: in a `[partial]` inside `[each]` or `[relations]`, `[item]` renders empty and `item=` renders an error marker. Put markup that reads the element directly in the loop. An unknown name renders an HTML comment (`<!-- partial "x" not found -->`) rather than leaking the raw shortcode. Self- and mutually-referential partials terminate at the recursion depth limit.
 
 ### Example
 
@@ -2257,7 +2257,7 @@ On a group, a note or a list header it renders an error marker. In an `[mrql]` b
 | `label` | No | `Gallery` | The accessible name of the list of tiles. |
 | `default` | No | | Text shown when there is no image. Unset, an empty gallery renders nothing. |
 
-`[gallery]` has no body. For a layout of your own, use `[mrql]` with [`[thumbnail]`](#thumbnail----the-resources-picture). To list linked files as text, use `[relations kind="resources"]`.
+`[gallery]` has no body, and cannot stand inside `[link]` or a `[reload]` button, because its tiles are links. For a layout of your own, use `[mrql]` with [`[thumbnail]`](#thumbnail----the-resources-picture). To list linked files as text, use `[relations kind="resources"]`.
 
 ### Which images
 

@@ -115,6 +115,16 @@ func TestConditionalItemMistakes(t *testing.T) {
 	}
 }
 
+// A partial renders against the page's entity, so neither [item] nor item= has an
+// element there, and the error says so.
+func TestConditionalItemInAPartial(t *testing.T) {
+	ctx := WithPartialResolver(context.Background(), func(string) (string, bool) {
+		return `[item path="title"][conditional item="done" eq="true"]x[/conditional]`, true
+	})
+	got := html.UnescapeString(Process(ctx, `[each path="tasks" limit="1"][partial name="row"][/each]`, tasksCtx(), nil, nil))
+	assert.Contains(t, got, "item= only works inside [each] or [relations], and not in a [partial] there")
+}
+
 func TestConditionalItemLint(t *testing.T) {
 	const schema = `{"type":"object","properties":{"status":{"type":"string"},"tasks":{"type":"array"}}}`
 	lint := func(src, schema string) []LintIssue {
