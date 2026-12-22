@@ -80,10 +80,11 @@ func isDateBucketField(f *FieldExpr, entityType EntityType) bool {
 }
 
 // dateBucketWhereError is the error for date bucket pseudo-fields used outside
-// GROUP BY.
+// GROUP BY. A comparison with the period itself does what was meant.
 func dateBucketWhereError(f *FieldExpr) *ValidationError {
+	period := map[string]string{"day": `"2026-07-14"`, "week": "THIS_WEEK()", "month": `"2026-07"`, "year": `"2026"`}[f.Parts[1].Value]
 	return &ValidationError{
-		Message: `date bucket fields are only valid in GROUP BY; use a date range in WHERE (created >= "2026-07-01" AND created < "2026-08-01")`,
+		Message: fmt.Sprintf("date bucket fields are only valid in GROUP BY; in a filter use %s = %s", f.Parts[0].Value, period),
 		Pos:     f.Pos(),
 		Length:  len(f.Name()),
 	}
@@ -597,6 +598,9 @@ func validateNode(node Node, entityType EntityType) error {
 			if err := validateValueType(n.Field, n.Value, entityType); err != nil {
 				return err
 			}
+			if err := validateDateValue(n.Field, n.Operator, n.Value, entityType); err != nil {
+				return err
+			}
 		}
 		return nil
 
@@ -661,11 +665,15 @@ func validateNode(node Node, entityType EntityType) error {
 		if err := validateFieldExpr(n.Field, entityType); err != nil {
 			return err
 		}
-		if _, named := namedIDField(n.Field, entityType); named {
-			for _, v := range n.Values {
+		_, named := namedIDField(n.Field, entityType)
+		for _, v := range n.Values {
+			if named {
 				if err := validateLookupValue(n.Field, Token{Type: TokenIn}, v); err != nil {
 					return err
 				}
+			}
+			if err := validateDateValue(n.Field, Token{Type: TokenEq}, v, entityType); err != nil {
+				return err
 			}
 		}
 		return nil
@@ -902,12 +910,12 @@ func validateValueType(field *FieldExpr, value Node, entityType EntityType) erro
 		}
 	case FieldDateTime:
 		// DateTime fields accept strings (date literals), relative dates, and functions
-		switch value.(type) {
+		switch withYearText(value).(type) {
 		case *StringLiteral, *RelDateLiteral, *FuncCall:
 			// ok
 		default:
 			return &ValidationError{
-				Message: fmt.Sprintf("field %q is a datetime; use a date string, relative date (-7d), or function (NOW())", fieldName),
+				Message: fmt.Sprintf("field %q is a datetime; use a date string, relative date (-7d, +7d), or function (NOW(), TODAY())", fieldName),
 				Pos:     value.Pos(),
 				Length:  0,
 			}
@@ -1733,7 +1741,7 @@ func validateHavingValue(hc *HavingComparison, entityType EntityType) error {
 		return nil
 	case *StringLiteral, *RelDateLiteral, *FuncCall:
 		if allowDateValue {
-			return nil
+			return validateDateValue(hc.Agg.Field, hc.Operator, hc.Value, entityType)
 		}
 	}
 

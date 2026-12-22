@@ -130,6 +130,7 @@ type NumberLiteral struct {
 	Value float64
 	Unit  string // "", "kb", "mb", "gb"
 	Raw   int64  // value converted to base unit (bytes for file sizes)
+	Text  string // the text of a string parameter that was read as a number, "" otherwise
 }
 
 func (n *NumberLiteral) nodeType() string { return "NumberLiteral" }
@@ -145,17 +146,18 @@ type BooleanLiteral struct {
 func (b *BooleanLiteral) nodeType() string { return "BooleanLiteral" }
 func (b *BooleanLiteral) Pos() int         { return b.Token.Pos }
 
-// RelDateLiteral is a relative date like -7d, -3m, -1y.
+// RelDateLiteral is a relative date like -7d, -3m, +1y.
 type RelDateLiteral struct {
 	Token  Token
 	Amount int
 	Unit   string // "d", "w", "m", "y"
+	Future bool   // written with +
 }
 
 func (r *RelDateLiteral) nodeType() string { return "RelDateLiteral" }
 func (r *RelDateLiteral) Pos() int         { return r.Token.Pos }
 
-// FuncCall represents a date function like NOW(), START_OF_DAY(), etc.
+// FuncCall represents a date function like NOW(), START_OF_DAY(), TODAY(), etc.
 type FuncCall struct {
 	Token Token
 	Name  string

@@ -255,7 +255,7 @@ func TestBindParams_RelDateResolvesToTime(t *testing.T) {
 		t.Fatalf("expected RelDateLiteral, got %#v", cmp.Value)
 	}
 	// Sanity: resolves to a time roughly 7 days ago.
-	got := resolveRelativeDate(rd)
+	got := resolveRelativeDate(rd, time.Now())
 	if got.After(time.Now()) {
 		t.Fatalf("relative date resolved into the future: %v", got)
 	}

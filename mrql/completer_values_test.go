@@ -141,9 +141,10 @@ func TestComplete_CursorCountsUTF16Units(t *testing.T) {
 }
 
 func TestComplete_DottedAndNegatedFields(t *testing.T) {
-	// A meta key called "created" holds any value; a relation's date is a date.
-	if got := Complete(`meta.created = `, 100); hasSuggestion(got, "-7d") {
-		t.Errorf("date suggestions for a meta key: %v", got)
+	// A meta key called "created" holds any value, so a plain value comes first;
+	// a relation's date is a date.
+	if got := Complete(`meta.created = `, 100); len(got) == 0 || got[0].Value != `"value"` {
+		t.Errorf("a meta key offers no plain value first: %v", got)
 	}
 	if got := Complete(`type = resource AND owner.created > `, 100); !hasSuggestion(got, "-7d") {
 		t.Errorf("no date suggestions for owner.created: %v", got)

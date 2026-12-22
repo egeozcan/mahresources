@@ -163,6 +163,5 @@ func (tc *translateContext) scalarLeafClause(col string, op Token, val interface
 	if matchesLookupName(fd, op, val) {
 		return tc.lookupNameClause(col, fd, op, val)
 	}
-	clause, bound := tc.buildScalarClause(col, op, val, fd)
-	return clause, []interface{}{bound}
+	return tc.buildScalarClause(col, op, val, fd)
 }

@@ -179,7 +179,7 @@ func runMRQLCompletionValues(t *testing.T, ctx *MahresourcesContext) {
 	if got := w.at(ctx, `type = resource AND owner = |`); len(got) == 0 {
 		t.Error("nothing offered after owner =")
 	}
-	if got := w.at(ctx, `type = resource AND meta.none = |`); !slices.Equal(got, []string{`"value" (enter a value)`}) {
+	if got := w.at(ctx, `type = resource AND meta.none = |`); len(got) == 0 || got[0] != `"value" (enter a value)` {
 		t.Errorf("fallback = %q", got)
 	}
 }

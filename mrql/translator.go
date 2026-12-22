@@ -66,6 +66,11 @@ type TranslateOptions struct {
 	// index set has been verified by the caller. Nil keeps the ordinary numeric
 	// expression, avoiding index-specific predicate overhead before indexes exist.
 	ReadyMetadataIndexes []MetadataIndex
+
+	// Now is the clock that relative dates and date functions read. The zero
+	// value reads it once, when the translation starts, so the two ends of a
+	// range and a COUNT_IF condition agree. Its location is the server's zone.
+	Now time.Time
 }
 
 // defaultSimilarityThreshold mirrors similarityThresholds()'s fallback in
@@ -230,6 +235,9 @@ type translateContext struct {
 // carrying the option-derived SIMILAR TO state. Shared by the flat and
 // GROUP BY translation entry points.
 func newTranslateContext(db *gorm.DB, entityType EntityType, q *Query, opts TranslateOptions) *translateContext {
+	if opts.Now.IsZero() {
+		opts.Now = time.Now()
+	}
 	tc := &translateContext{
 		db:                  db,
 		entityType:          entityType,
@@ -457,24 +465,27 @@ func (tc *translateContext) wrapChainSubqueries(steps []fkStep, innerWhere strin
 
 // buildScalarClause builds a single-column comparison clause with appropriate
 // case-insensitivity and LIKE handling.
-func (tc *translateContext) buildScalarClause(qualifiedCol string, op Token, val interface{}, fd FieldDef) (string, interface{}) {
+func (tc *translateContext) buildScalarClause(qualifiedCol string, op Token, val interface{}, fd FieldDef) (string, []interface{}) {
+	if isDateOperand(val) {
+		return tc.dateClause(qualifiedCol, op, val)
+	}
 	if op.Type == TokenLike || op.Type == TokenNotLike {
 		likePattern := tc.likePattern(val)
 		likeOp := tc.likeOperator()
 		if op.Type == TokenNotLike {
 			likeOp = "NOT " + likeOp
 		}
-		return qualifiedCol + " " + likeOp + " ? ESCAPE '\\'", likePattern
+		return qualifiedCol + " " + likeOp + " ? ESCAPE '\\'", []interface{}{likePattern}
 	}
 	sqlOp := tc.sqlOperator(op)
 	// Case-insensitive equality for string and non-numeric meta fields
 	if (fd.Type == FieldString || fd.Type == FieldMeta) && (op.Type == TokenEq || op.Type == TokenNeq) {
 		if fd.Type == FieldMeta && isNumericValue(val) {
-			return qualifiedCol + " " + sqlOp + " ?", val
+			return qualifiedCol + " " + sqlOp + " ?", []interface{}{val}
 		}
-		return "LOWER(" + qualifiedCol + ") " + sqlOp + " LOWER(?)", val
+		return "LOWER(" + qualifiedCol + ") " + sqlOp + " LOWER(?)", []interface{}{val}
 	}
-	return qualifiedCol + " " + sqlOp + " ?", val
+	return qualifiedCol + " " + sqlOp + " ?", []interface{}{val}
 }
 
 // translateFKChainScalar translates a chained traversal ending in a scalar field
@@ -613,7 +624,7 @@ func (tc *translateContext) translateChainedComparison(db *gorm.DB, expr *Compar
 		subFd, _ = LookupField(EntityGroup, leaf)
 	}
 
-	val, err := tc.resolveValue(expr.Value, subFd)
+	val, err := tc.resolveDateValue(expr.Value, expr.Operator, subFd)
 	if err != nil {
 		return nil, err
 	}
@@ -663,7 +674,7 @@ func (tc *translateContext) translateChainedMetaComparison(db *gorm.DB, expr *Co
 
 	// Resolve the comparison value
 	metaFd := FieldDef{Name: "meta." + strings.Join(segments, "."), Type: FieldMeta, Column: "meta." + strings.Join(segments, ".")}
-	val, err := tc.resolveValue(expr.Value, metaFd)
+	val, err := tc.resolveDateValue(expr.Value, expr.Operator, metaFd)
 	if err != nil {
 		return nil, err
 	}
@@ -796,7 +807,7 @@ func (tc *translateContext) buildRecursiveMatchSubquery(expr *ComparisonExpr) (s
 			return "", nil, &TranslateError{Message: err.Error(), Pos: parts[2].Pos}
 		}
 		metaFd := FieldDef{Name: "meta." + strings.Join(segments, "."), Type: FieldMeta, Column: "meta." + strings.Join(segments, ".")}
-		val, err := tc.resolveValue(expr.Value, metaFd)
+		val, err := tc.resolveDateValue(expr.Value, expr.Operator, metaFd)
 		if err != nil {
 			return "", nil, err
 		}
@@ -817,7 +828,7 @@ func (tc *translateContext) buildRecursiveMatchSubquery(expr *ComparisonExpr) (s
 		return "", nil, &TranslateError{Message: fmt.Sprintf("unknown field %q for %s", leaf, parts[0].Value), Pos: parts[len(parts)-1].Pos}
 	}
 
-	val, err := tc.resolveValue(expr.Value, subFd)
+	val, err := tc.resolveDateValue(expr.Value, expr.Operator, subFd)
 	if err != nil {
 		return "", nil, err
 	}
@@ -845,6 +856,9 @@ func (tc *translateContext) buildRecursiveMatchSubquery(expr *ComparisonExpr) (s
 // It receives pre-built JSON and text expressions so it works with both
 // single keys and subpaths.
 func (tc *translateContext) buildMetaClause(comparisonExpr string, textExpr string, op Token, val interface{}, isNumericVal, indexedNumeric bool) (string, []interface{}) {
+	if isDateOperand(val) {
+		return tc.dateClause(textExpr, op, val)
+	}
 	if op.Type == TokenLike || op.Type == TokenNotLike {
 		likePattern := tc.likePattern(val)
 		likeOp := tc.likeOperator()
@@ -1170,7 +1184,7 @@ func (tc *translateContext) translateComparisonExpr(db *gorm.DB, expr *Compariso
 	}
 
 	// Resolve the comparison value to a Go value
-	val, err := tc.resolveValue(expr.Value, fd)
+	val, err := tc.resolveDateValue(expr.Value, expr.Operator, fd)
 	if err != nil {
 		return nil, err
 	}
@@ -1192,6 +1206,10 @@ func (tc *translateContext) translateComparisonExpr(db *gorm.DB, expr *Compariso
 	if matchesLookupName(fd, expr.Operator, val) {
 		sql, vals := tc.lookupNameClause(column, fd, expr.Operator, val)
 		return db.Where(sql, vals...), nil
+	}
+	if isDateOperand(val) {
+		clause, vals := tc.dateClause(column, expr.Operator, val)
+		return db.Where(clause, vals...), nil
 	}
 
 	if expr.Operator.Type == TokenLike || expr.Operator.Type == TokenNotLike {
@@ -1596,7 +1614,7 @@ func (tc *translateContext) translateInExpr(db *gorm.DB, expr *InExpr) (*gorm.DB
 
 	values := make([]interface{}, len(expr.Values))
 	for i, v := range expr.Values {
-		resolved, err := tc.resolveValue(v, fd)
+		resolved, err := tc.resolveDateValue(v, Token{Type: TokenEq}, fd)
 		if err != nil {
 			return nil, err
 		}
@@ -1616,6 +1634,9 @@ func (tc *translateContext) translateInExpr(db *gorm.DB, expr *InExpr) (*gorm.DB
 			return nil, &TranslateError{Message: err.Error()}
 		}
 		jsonExpr := tc.metaJsonExpr(segments)
+		if clause, vals, ok := tc.dateInClause(jsonExpr, expr.Negated, values, fd); ok {
+			return db.Where(clause, vals...), nil
+		}
 		// Case-insensitive IN for string meta values
 		hasStrings := false
 		for _, v := range values {
@@ -1649,6 +1670,9 @@ func (tc *translateContext) translateInExpr(db *gorm.DB, expr *InExpr) (*gorm.DB
 	if lookupNameTables[fd.Column] != "" && hasStringValue(values) {
 		sql, vals := tc.lookupNamesClause(column, fd, expr.Negated, values)
 		return db.Where(sql, vals...), nil
+	}
+	if clause, vals, ok := tc.dateInClause(column, expr.Negated, values, fd); ok {
+		return db.Where(clause, vals...), nil
 	}
 
 	if fd.Type == FieldString {
@@ -1915,9 +1939,9 @@ func (tc *translateContext) resolveValue(node Node, fd FieldDef) (interface{}, e
 	case *BooleanLiteral:
 		return v.Value, nil
 	case *RelDateLiteral:
-		return resolveRelativeDate(v), nil
+		return resolveRelativeDate(v, tc.opts.Now), nil
 	case *FuncCall:
-		return resolveFunction(v)
+		return resolveFunction(v, tc.opts.Now)
 	default:
 		return nil, &TranslateError{
 			Message: fmt.Sprintf("unsupported value type %T", node),
@@ -1926,49 +1950,17 @@ func (tc *translateContext) resolveValue(node Node, fd FieldDef) (interface{}, e
 	}
 }
 
-// resolveRelativeDate converts a relative date literal to a time.Time.
-func resolveRelativeDate(rd *RelDateLiteral) time.Time {
-	now := time.Now()
-	switch rd.Unit {
-	case "d":
-		return now.AddDate(0, 0, -rd.Amount)
-	case "w":
-		return now.AddDate(0, 0, -rd.Amount*7)
-	case "m":
-		return now.AddDate(0, -rd.Amount, 0)
-	case "y":
-		return now.AddDate(-rd.Amount, 0, 0)
-	default:
-		return now
-	}
-}
-
-// resolveFunction resolves a function call (NOW, START_OF_DAY, etc.) to a time.Time.
-func resolveFunction(fc *FuncCall) (time.Time, error) {
-	now := time.Now()
-	// The name from the lexer includes "()" (e.g. "NOW()"), strip it
-	name := strings.ToUpper(strings.TrimSuffix(fc.Name, "()"))
-
-	switch name {
-	case "NOW":
+// resolveFunction resolves NOW() and START_OF_*() to an instant. The functions
+// that name a period are resolved by resolveDateValue.
+func resolveFunction(fc *FuncCall, now time.Time) (time.Time, error) {
+	if funcName(fc) == "NOW" {
 		return now, nil
-	case "START_OF_DAY":
-		return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()), nil
-	case "START_OF_WEEK":
-		weekday := int(now.Weekday())
-		if weekday == 0 {
-			weekday = 7
-		}
-		monday := now.AddDate(0, 0, -(weekday - 1))
-		return time.Date(monday.Year(), monday.Month(), monday.Day(), 0, 0, 0, 0, now.Location()), nil
-	case "START_OF_MONTH":
-		return time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location()), nil
-	case "START_OF_YEAR":
-		return time.Date(now.Year(), 1, 1, 0, 0, 0, 0, now.Location()), nil
-	default:
-		return time.Time{}, &TranslateError{
-			Message: fmt.Sprintf("unknown function %q", fc.Name),
-		}
+	}
+	if p, ok := namedPeriod(startFunctions[funcName(fc)], now); ok {
+		return dayStart(p.start, now.Location()), nil
+	}
+	return time.Time{}, &TranslateError{
+		Message: fmt.Sprintf("unknown function %q", fc.Name),
 	}
 }
 
@@ -2936,6 +2928,11 @@ func (tc *translateContext) buildHavingClause(q *Query, node Node) (string, []in
 		if err != nil {
 			return "", nil, err
 		}
+		if isDateOperand(val) {
+			// Only MIN and MAX take a date, and they bind nothing themselves.
+			clause, vals := tc.dateClause(expr, n.Operator, val)
+			return clause, vals, nil
+		}
 		return expr + " " + tc.sqlOperator(n.Operator) + " ?", append(vars, val), nil
 
 	default:
@@ -2956,7 +2953,7 @@ func (tc *translateContext) resolveHavingValue(hc *HavingComparison) (interface{
 			fd = f
 		}
 	}
-	return tc.resolveValue(hc.Value, fd)
+	return tc.resolveDateValue(hc.Value, hc.Operator, fd)
 }
 
 // resolveAggregateColumn converts a field name to its SQL column expression.

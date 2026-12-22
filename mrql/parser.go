@@ -750,18 +750,51 @@ func (p *parser) parseValue() (Node, error) {
 		// Bare identifier: treat as string value. TokenHaving keeps the word
 		// "having" usable as a bare value (e.g. name = having).
 		p.lexer.Next()
+		if p.lexer.Peek().Type == TokenLParen {
+			return nil, unknownFunctionError(tok)
+		}
 		if strings.EqualFold(tok.Value, "true") || strings.EqualFold(tok.Value, "false") {
 			return &BooleanLiteral{Token: tok, Value: strings.EqualFold(tok.Value, "true")}, nil
 		}
 		return &StringLiteral{Token: tok, Value: tok.Value}, nil
 
 	default:
+		if err := p.relDateUnitError(tok); err != nil {
+			return nil, err
+		}
 		return nil, &ParseError{
 			Message: fmt.Sprintf("expected value (string, number, date, function, or identifier), got %q", tok.Value),
 			Pos:     tok.Pos,
 			Length:  tok.Length,
 		}
 	}
+}
+
+// unknownFunctionError is the error for a value written name(...): no value
+// can be followed by "(", so it was meant as a function.
+func unknownFunctionError(tok Token) *ParseError {
+	name := strings.ToUpper(tok.Value)
+	msg := fmt.Sprintf("unknown function %s(); the date functions are %s", name, functionList())
+	if isFunctionName(name) {
+		msg = fmt.Sprintf("%s takes nothing in its parentheses; write %s()", name, name)
+	}
+	return &ParseError{Message: msg, Pos: tok.Pos, Length: tok.Length}
+}
+
+// relDateUnitError explains a signed number that is no relative date because
+// its unit is missing or is the hour. nil means tok is something else.
+func (p *parser) relDateUnitError(tok Token) error {
+	if tok.Type != TokenIllegal || len(tok.Value) < 2 || (tok.Value[0] != '-' && tok.Value[0] != '+') {
+		return nil
+	}
+	if rest := p.lexer.input[tok.Pos+tok.Length:]; rest != "" && (rest[0] == 'h' || rest[0] == 'H') {
+		return &ParseError{Message: "hours are not supported; the smallest unit is a day (d)", Pos: tok.Pos, Length: tok.Length + 1}
+	}
+	if tok.Value[0] == '-' {
+		return nil
+	}
+	v := tok.Value
+	return &ParseError{Message: fmt.Sprintf("%q needs a unit: %sd, %sw, %sm (months) or %sy", v, v, v, v, v), Pos: tok.Pos, Length: tok.Length}
 }
 
 // parseScope = "SCOPE" (NUMBER | STRING)
@@ -1412,7 +1445,7 @@ func sizeUnitBytes(unit string) float64 {
 // parseRelDateLiteral parses a TokenRelDate like "-7d" into a RelDateLiteral.
 func parseRelDateLiteral(tok Token) (*RelDateLiteral, error) {
 	s := tok.Value // e.g. "-7d"
-	if len(s) < 3 || s[0] != '-' {
+	if len(s) < 3 || (s[0] != '-' && s[0] != '+') {
 		return nil, &ParseError{
 			Message: fmt.Sprintf("invalid relative date %q", tok.Value),
 			Pos:     tok.Pos,
@@ -1422,7 +1455,7 @@ func parseRelDateLiteral(tok Token) (*RelDateLiteral, error) {
 
 	// last char is the unit
 	unitChar := strings.ToLower(string(s[len(s)-1]))
-	numStr := s[1 : len(s)-1] // strip '-' and unit
+	numStr := s[1 : len(s)-1] // strip the sign and unit
 
 	amount, err := strconv.Atoi(numStr)
 	if err != nil {
@@ -1437,6 +1470,7 @@ func parseRelDateLiteral(tok Token) (*RelDateLiteral, error) {
 		Token:  tok,
 		Amount: amount,
 		Unit:   unitChar,
+		Future: s[0] == '+',
 	}, nil
 }
 

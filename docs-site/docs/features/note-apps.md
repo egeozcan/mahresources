@@ -82,6 +82,8 @@ A query grant is refused when its query:
 - compares a `$param` against a field that is not also in `fields`, so a visitor can only probe values they are shown;
 - projects, filters on or sorts by `meta.<key>` where `<key>` is a `private` field of a collection grant the query could reach (same note, or a group inside the query's scope). A filter counts with any operator and a fixed value too (`meta.secret = "x"`, `IN`, `IS EMPTY`, under `NOT` or `OR`): the rows that match would show the value even though the key is dropped from every row.
 
+A date in a `string` param works as in any query: with `created <= $until`, `"2026-07-14"` includes that whole day, and `"2026-07"` and `"2026"` are a whole month and year. A date that does not exist is refused with a message on the param. Functions and relative dates such as `TODAY()` and `+7d` can be written in the query, but not given by a visitor.
+
 Visitor-supplied values are bound as values, never spliced into the query text. `%` and `_` in a `~` match are literal.
 
 A query grant is live: it returns whatever matches at the time a visitor looks. Anyone who can add a matching note adds a row, with no new approval. The approval covers the query and its scope, not the rows.

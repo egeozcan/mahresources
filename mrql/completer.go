@@ -168,6 +168,8 @@ var relDateSuggestions = []Suggestion{
 	{Value: "-30d", Type: "rel_date", Label: "30 days ago"},
 	{Value: "-3m", Type: "rel_date", Label: "3 months ago"},
 	{Value: "-1y", Type: "rel_date", Label: "1 year ago"},
+	{Value: "+7d", Type: "rel_date", Label: "7 days from now"},
+	{Value: "+30d", Type: "rel_date", Label: "30 days from now"},
 }
 
 // funcSuggestions are date functions suggested after a date field.
@@ -253,8 +255,10 @@ func recursiveSubFieldSuggestions() []Suggestion {
 
 // dateFieldNames is the set of field names that hold date/time values.
 var dateFieldNames = map[string]bool{
-	"created": true,
-	"updated": true,
+	"created":   true,
+	"updated":   true,
+	"startdate": true,
+	"enddate":   true,
 }
 
 // Complete returns the static autocompletion suggestions for the given query
@@ -976,7 +980,7 @@ func suggestionsForContext(prefix string, tokens []Token, entityType EntityType,
 			(len(tokens) < 2 || tokens[len(tokens)-2].Type != TokenDot) {
 			return sharedOperatorSuggestions(operators)
 		}
-		return operators
+		return operatorSuggestionsFor(fieldNameEndingAt(tokens, len(tokens)-1))
 	}
 
 	// After SCOPE: the clause's group, or the condition's operator. Directly after
@@ -1075,20 +1079,17 @@ func valuesuggestions(tokens []Token, entityType EntityType) []Suggestion {
 		return []Suggestion{scopeValueSuggestion}
 	}
 
-	// Date fields, also behind a relation (owner.created) → suggest relative
-	// dates + functions. A meta key called "created" is not one.
-	leaf := fieldName[strings.LastIndex(fieldName, ".")+1:]
-	if dateFieldNames[strings.ToLower(leaf)] && !strings.HasPrefix(fieldName, "meta.") && !strings.Contains(fieldName, ".meta.") {
-		var suggs []Suggestion
-		suggs = append(suggs, relDateSuggestions...)
-		suggs = append(suggs, funcSuggestions...)
-		return suggs
-	}
-
 	// Generic hint.
-	return []Suggestion{
-		{Value: `"value"`, Type: "value", Label: "enter a value"},
+	value := []Suggestion{{Value: `"value"`, Type: "value", Label: "enter a value"}}
+
+	// Date fields, and meta keys that may hold a date → suggest dates.
+	switch {
+	case isDateFieldName(fieldName):
+		return dateValueSuggestions(tokens[len(tokens)-1])
+	case isMetaFieldName(fieldName):
+		return append(value, dateValueSuggestions(tokens[len(tokens)-1])...)
 	}
+	return value
 }
 
 // extractFieldBeforeOperator scans backwards through tokens to find the field
@@ -1106,6 +1107,12 @@ func extractFieldBeforeOperator(tokens []Token) string {
 	if opIdx <= 0 {
 		return ""
 	}
-	parts, _ := fieldPathEnding(tokens, fieldEndBefore(tokens, opIdx))
+	return fieldNameEndingAt(tokens, fieldEndBefore(tokens, opIdx))
+}
+
+// fieldNameEndingAt returns the simple or dotted field name (meta.key,
+// owner.created) whose last part is tokens[i], or "" if there is none.
+func fieldNameEndingAt(tokens []Token, i int) string {
+	parts, _ := fieldPathEnding(tokens, i)
 	return strings.Join(parts, ".")
 }

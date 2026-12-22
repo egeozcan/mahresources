@@ -143,6 +143,10 @@ func shapeNode(h hash.Hash, node Node, comparisonField string) {
 	case *RelDateLiteral:
 		shapeWrite(h, "literal", "relative-date")
 		shapeWrite(h, "relative-date-unit", strings.ToLower(n.Unit))
+		if n.Future {
+			// Only for the newer form, so older fingerprints stay as they are.
+			shapeWrite(h, "relative-date-future", "true")
+		}
 	case *FuncCall:
 		shapeWrite(h, "function", strings.ToUpper(n.Name))
 	case *ParamRef:

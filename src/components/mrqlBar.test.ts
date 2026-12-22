@@ -267,8 +267,8 @@ describe('MRQL list form synchronization', () => {
         values.set('Shared', '1');
         const query = formValuesToMRQL('note', values);
         expect(query).toBe(
-            'startDate <= "2026-07-31" AND startDate >= "2026-07-01" AND ' +
-            'endDate <= "2026-08-31" AND endDate >= "2026-08-01" AND shared = true',
+            'startDate < "2026-07-31" AND startDate >= "2026-07-01" AND ' +
+            'endDate < "2026-08-31" AND endDate >= "2026-08-01" AND shared = true',
         );
         const translated = mrqlToFormValues('note', query);
         expect(translated.compatible).toBe(true);
@@ -278,6 +278,24 @@ describe('MRQL list form synchronization', () => {
         expect(translated.values.get('EndDateAfter')).toEqual(['2026-08-01']);
         expect(translated.values.get('Shared')).toEqual(['1']);
         expect(mrqlToFormValues('note', 'shared = false').compatible).toBe(false);
+    });
+
+    test('a "before" date leaves its own day out, as the sidebar does', () => {
+        for (const entity of ['resource', 'group']) {
+            const values = new FormData();
+            values.set('CreatedBefore', '2026-07-14');
+            expect(formValuesToMRQL(entity, values)).toBe('created < "2026-07-14"');
+            expect(mrqlToFormValues(entity, 'created < "2026-07-14"').values.get('CreatedBefore')).toEqual(['2026-07-14']);
+        }
+        // The sidebar has no field for these.
+        for (const query of [
+            'created <= "2026-07-14"', 'created > "2026-07-14"', 'created = "2026-07-14"',
+            'created < "2026-07"', 'created >= "2026"', 'created >= "2026-07-14T10:00"',
+            'created >= TODAY()', 'created < +7d',
+        ]) {
+            expect(mrqlToFormValues('resource', query).compatible, query).toBe(false);
+        }
+        expect(mrqlToFormValues('note', 'endDate < "2026-07-14" AND startDate >= "2026-07-01"').compatible).toBe(true);
     });
 
     // Issue #240: /notes?Shared=false lists only unshared notes, which the
@@ -1655,6 +1673,7 @@ describe('MRQL editor handoff and NamePrefix handling', () => {
             'width BETWEEN 1 AND 5 AND height BETWEEN 2 AND 5',
             'width NOT BETWEEN 1 AND 5 AND height not between 2 and 5',
             'created Between -7d AND NOW() AND updated BETWEEN -30d AND NOW()',
+            'meta.due BETWEEN +1d AND +7d AND meta.start BETWEEN +2d AND +7d',
             'name BETWEEN "a" AND "m" AND meta.code BETWEEN "b"AND"m"',
             String.raw`name BETWEEN "a\" AND" AND "m" AND meta.code BETWEEN "b" AND "m"`,
             'meta.n BETWEEN $lo AND $hi AND meta.m BETWEEN 0 AND $hi',

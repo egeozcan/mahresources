@@ -87,8 +87,8 @@ func (l *Lexer) scan() Token {
 		return l.readNumber(start)
 	}
 
-	// Relative dates: -Nd, -Nw, -Nm, -Ny
-	if ch == '-' && l.pos+1 < len(l.input) && isDigit(l.input[l.pos+1]) {
+	// Relative dates: -Nd, -Nw, -Nm, -Ny and their future forms +Nd, ...
+	if (ch == '-' || ch == '+') && l.pos+1 < len(l.input) && isDigit(l.input[l.pos+1]) {
 		return l.readRelDate(start)
 	}
 
@@ -238,9 +238,9 @@ func (l *Lexer) readNumber(start int) Token {
 	return Token{Type: TokenNumber, Value: val, Pos: start, Length: l.pos - start}
 }
 
-// readRelDate reads a relative date token like -7d, -30d, -3m, -1y, -2w.
+// readRelDate reads a relative date token like -7d, -30d, -3m, +1y, +2w.
 func (l *Lexer) readRelDate(start int) Token {
-	l.pos++ // consume '-'
+	l.pos++ // consume the sign
 	for l.pos < len(l.input) && isDigit(l.input[l.pos]) {
 		l.pos++
 	}
@@ -358,8 +358,7 @@ func (l *Lexer) readWord(start int) Token {
 
 	// Check if it's a function call: word followed by "()"
 	if l.pos+1 < len(l.input) && l.input[l.pos] == '(' && l.input[l.pos+1] == ')' {
-		funcName := upper
-		if isFunctionName(funcName) {
+		if isFunctionName(upper) {
 			l.pos += 2 // consume "()"
 			val := l.input[start:l.pos]
 			return Token{Type: TokenFunc, Value: val, Pos: start, Length: l.pos - start}
@@ -419,19 +418,6 @@ var aggregateKeywords = map[string]TokenType{
 // or meta key named bin keeps working.
 var groupKeyKeywords = map[string]TokenType{
 	"BIN": TokenBin,
-}
-
-// knownFunctions is the set of recognized built-in function names (uppercase).
-var knownFunctions = map[string]bool{
-	"NOW":            true,
-	"START_OF_DAY":   true,
-	"START_OF_WEEK":  true,
-	"START_OF_MONTH": true,
-	"START_OF_YEAR":  true,
-}
-
-func isFunctionName(upper string) bool {
-	return knownFunctions[upper]
 }
 
 func isDigit(ch byte) bool {
