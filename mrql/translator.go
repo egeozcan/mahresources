@@ -638,6 +638,10 @@ func (tc *translateContext) translateChainedComparison(db *gorm.DB, expr *Compar
 		subFd, _ = LookupField(EntityGroup, leaf)
 	}
 
+	isTags := subFd.Type == FieldRelation && subFd.Column == "tags"
+	if isTags {
+		subFd.Type = FieldString // compared by name only
+	}
 	val, err := tc.resolveDateValue(expr.Value, expr.Operator, subFd)
 	if err != nil {
 		return nil, err
@@ -646,7 +650,7 @@ func (tc *translateContext) translateChainedComparison(db *gorm.DB, expr *Compar
 	steps := tc.buildTraversalChain(parts)
 
 	// Handle relation sub-fields: tags
-	if subFd.Type == FieldRelation && subFd.Column == "tags" {
+	if isTags {
 		return tc.translateFKChainTag(db, steps, expr.Operator, val)
 	}
 
@@ -845,13 +849,17 @@ func (tc *translateContext) buildRecursiveMatchSubquery(expr *ComparisonExpr) (s
 		return "", nil, &TranslateError{Message: fmt.Sprintf("unknown field %q for %s", leaf, parts[0].Value), Pos: parts[len(parts)-1].Pos}
 	}
 
+	isTags := subFd.Type == FieldRelation && subFd.Column == "tags"
+	if isTags {
+		subFd.Type = FieldString // compared by name only
+	}
 	val, err := tc.resolveDateValue(expr.Value, expr.Operator, subFd)
 	if err != nil {
 		return "", nil, err
 	}
 
 	// Tags leaf: M = groups that carry the (positively) matching tag.
-	if subFd.Type == FieldRelation && subFd.Column == "tags" {
+	if isTags {
 		var tagClause string
 		var tagVal interface{}
 		if posOp.Type == TokenLike {
@@ -1657,8 +1665,9 @@ func (tc *translateContext) translateInExpr(db *gorm.DB, expr *InExpr) (*gorm.DB
 		if clause, vals, ok := tc.dateInClause(jsonExpr, expr.Negated, values, fd); ok {
 			return db.Where(clause, vals...), nil
 		}
-		// Case-insensitive IN for string meta values
-		hasStrings := false
+		// Case-insensitive IN for string meta values. PostgreSQL reads every
+		// meta value as text.
+		hasStrings := tc.isPostgres()
 		for _, v := range values {
 			if _, ok := v.(string); ok {
 				hasStrings = true
@@ -1924,6 +1933,9 @@ func (tc *translateContext) translateTextSearch(db *gorm.DB, expr *TextSearchExp
 
 // resolveValue converts an AST value node to a Go value suitable for SQL parameters.
 func (tc *translateContext) resolveValue(node Node, fd FieldDef) (interface{}, error) {
+	if text, ok := literalText(node, fd); ok {
+		return text, nil
+	}
 	switch v := node.(type) {
 	case *StringLiteral:
 		return v.Value, nil
@@ -1949,6 +1961,28 @@ func (tc *translateContext) resolveValue(node Node, fd FieldDef) (interface{}, e
 			Pos:     node.Pos(),
 		}
 	}
+}
+
+// literalText is a number or boolean compared with a text column, as the text
+// it was written as: PostgreSQL refuses to bind anything else beside such a
+// column. A relation keeps a number, which is an ID there.
+func literalText(node Node, fd FieldDef) (string, bool) {
+	switch v := node.(type) {
+	case *NumberLiteral:
+		if fd.Type != FieldString {
+			return "", false
+		}
+		if v.Text != "" {
+			return v.Text, true
+		}
+		if v.Token.Type == TokenNumber {
+			return v.Token.Value, true
+		}
+		return strconv.FormatFloat(v.Value, 'f', -1, 64), true
+	case *BooleanLiteral:
+		return strconv.FormatBool(v.Value), fd.Type == FieldString || fd.Type == FieldRelation
+	}
+	return "", false
 }
 
 // resolveFunction resolves NOW() and START_OF_*() to an instant. The functions
@@ -2896,6 +2930,12 @@ func (tc *translateContext) buildHavingClause(q *Query, node Node) (string, []in
 		if err != nil {
 			return "", nil, err
 		}
+		if isNumericValue(val) && isMetaExtreme(n.Agg) {
+			// MIN and MAX of a meta key are text on PostgreSQL, and text sorts
+			// after every number on SQLite. A number is compared with the
+			// smallest or largest number.
+			expr = fmt.Sprintf("%s(%s)", n.Agg.Name, tc.numericMetaExpr(metaSubpathSegments(n.Agg.Field.Name())))
+		}
 		if isDateOperand(val) {
 			// Only MIN and MAX take a date, and they bind nothing themselves.
 			clause, vals := tc.dateClause(expr, n.Operator, val)
@@ -2911,12 +2951,17 @@ func (tc *translateContext) buildHavingClause(q *Query, node Node) (string, []in
 	}
 }
 
+func isMetaExtreme(agg AggregateFunc) bool {
+	return (agg.Name == "MIN" || agg.Name == "MAX") && agg.Field != nil && strings.HasPrefix(agg.Field.Name(), "meta.")
+}
+
 // resolveHavingValue resolves a HAVING comparison value using the aggregate
 // field's definition, so size units convert to bytes for fileSize and date
 // values resolve through the relative-date/function resolvers.
 func (tc *translateContext) resolveHavingValue(hc *HavingComparison) (interface{}, error) {
 	fd := FieldDef{Type: FieldNumber}
-	if hc.Agg.Field != nil {
+	// A count is a number whatever it counts.
+	if hc.Agg.Field != nil && hc.Agg.Name != "COUNT" && hc.Agg.Name != "PERCENT" {
 		if f, ok := LookupField(tc.entityType, hc.Agg.Field.Name()); ok {
 			fd = f
 		}

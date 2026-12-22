@@ -369,6 +369,8 @@ created IN (THIS_MONTH(), "2025-12")
 
 With `>` the period itself is left out: `created > "2026-01-01"` starts on 2 January. Use `>=` to include it. A date that does not exist, such as `"2026-13"`, is an error.
 
+A date with a time is one moment, not a period: `created < "2026-07-14T09:30"`. On `created` and `updated` a time zone counts, so `"2026-07-14T09:30:00+02:00"` and `"2026-07-14T07:30:00Z"` are the same moment. `startDate` and `endDate` store no zone, and one written after the time is ignored there.
+
 :::note Changed behavior
 Queries with `<=`, `>`, `=`, `!=`, `IN` or a `BETWEEN` upper bound and a date without a time used to compare with midnight at the start of that day. `created <= "2026-07-14"` left out everything written during the 14th, and `created = "2026-07-14"` matched next to nothing. `>=` and `<` are unchanged. Saved queries follow the new rule. To keep the old upper bound, write `<` instead of `<=`.
 :::
@@ -789,7 +791,7 @@ tags = "urgent" LIMIT 30                      # across all types
 TEXT ~ "quarterly review" LIMIT 30            # full-text across all types
 ```
 
-Results are returned grouped by entity type (resources, then notes, then groups). `ORDER BY`, `LIMIT`, and `OFFSET` apply globally across the merged result set. Cross-entity sorting supports `name`, `created`, `updated`, and `RANDOM()`, which draws a sample proportional to how many of each type matched. Any other `ORDER BY` field is accepted but has no effect on the merged order.
+Results are returned grouped by entity type (resources, then notes, then groups). `ORDER BY`, `LIMIT`, and `OFFSET` apply globally across the merged result set. Cross-entity sorting supports every common field that can be sorted (`id`, `name`, `description`, `created`, `updated`, `guid`, `meta.<key>`). Equal values are ordered by type and then by ID, so pages neither repeat nor miss a row. `ORDER BY RANDOM()` draws a sample proportional to how many of each type matched.
 
 ## Saved Queries
 
@@ -1066,7 +1068,7 @@ plugin `mah.db.mrql_query`, supply `param-<name>` attributes / a `params` table.
 query would run **without executing it**. The reported SQL reflects what would
 actually run: the default `LIMIT` is applied, `SCOPE` is resolved, and RBAC forced
 scoping is included. A flat single-entity query yields one statement; a
-cross-entity query yields one per entity table; aggregated `GROUP BY` or a summary yields one;
+cross-entity query yields one per entity table, and with `ORDER BY` runs one more to merge their order; aggregated `GROUP BY` or a summary yields one;
 bucketed `GROUP BY` shows the key-discovery query and notes the per-bucket fan-out.
 
 ```bash

@@ -207,6 +207,7 @@ type = resource GROUP BY owner COUNT() HAVING MAX(created) <= "2026-06-30"
 | `NOW()` | now |
 | `START_OF_DAY()` `START_OF_WEEK()` `START_OF_MONTH()` `START_OF_YEAR()` | the first instant of today, this week, month or year |
 | `"2026-07-14T10:00"` | that date and time |
+| `"2026-07-14T10:00+02:00"` | that date and time in the zone, `Z` for UTC. `startDate` and `endDate` ignore the zone |
 
 On a datetime field these are moments. `created > -7d` is the last 7 times 24 hours, while `created >= LAST_WEEK()` starts on a Monday at midnight. Hours are not supported, and `m` is months. A month offset keeps the day of the month: one month after 31 January is 3 March (2 March in a leap year).
 
@@ -540,7 +541,7 @@ TEXT ~ "quarterly review"
 ```
 
 - Only the fields common to all three types are allowed: `id`, `name`, `description`, `created`, `updated`, `tags`, `guid`, `meta.<key>`, `TEXT`.
-- `ORDER BY` accepts `name`, `created`, `updated`.
+- `ORDER BY` accepts these fields too, except `tags` and `TEXT`. Equal values are ordered by type, then by ID.
 - `GROUP BY`, aggregates and summaries are rejected (they need an explicit `type =`).
 - Results are grouped by entity type in the response: resources, then notes, then groups.
 
