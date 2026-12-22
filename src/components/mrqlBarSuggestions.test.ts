@@ -1,0 +1,106 @@
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { mrqlBar } from './mrqlBar.js';
+
+type Suggestion = { value: string; type: string; label?: string; from?: number; to?: number };
+
+const ranged = (from: number, to: number, ...names: string[]): Suggestion[] =>
+    names.map((name) => ({ value: JSON.stringify(name), type: 'value', from, to }));
+
+function barWithInput(query: string, cursor: number) {
+    const bar = mrqlBar({ entity: 'resource' }) as any;
+    const input = {
+        selectionStart: cursor,
+        focus: vi.fn(),
+        setSelectionRange(pos: number) { this.selectionStart = pos; },
+    };
+    bar.$refs = { input };
+    bar.$nextTick = (callback: () => void) => callback();
+    bar._liveRegion = { announce: vi.fn() };
+    bar.scheduleValidate = vi.fn();
+    bar.query = query;
+    const type = (text: string) => {
+        bar.query = bar.query.slice(0, input.selectionStart) + text + bar.query.slice(input.selectionStart);
+        input.selectionStart += text.length;
+        bar.onInput();
+    };
+    return { bar, input, type };
+}
+
+function serve(suggestions: Suggestion[]) {
+    const fetch = vi.fn(async (_url: string, _init: RequestInit) => ({ ok: true, json: async () => ({ suggestions }) }));
+    vi.stubGlobal('fetch', fetch);
+    return fetch;
+}
+
+afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+});
+
+describe('MRQL bar value suggestions', () => {
+    test('replaces the range the server gives, quotes included', async () => {
+        const query = 'name = "Ü" AND tags = "va" AND width > 5';
+        const { bar, input } = barWithInput(query, query.indexOf('va"') + 2);
+        const start = query.indexOf('"va"');
+        const fetch = serve(ranged(start, start + 4, 'vacation', 'a "van"'));
+
+        await bar.fetchSuggestions();
+
+        // The cursor goes out as the browser counts it, in UTF-16 units.
+        expect(JSON.parse(fetch.mock.calls[0][1].body as string).cursor).toBe(start + 3);
+        // The word at the cursor does not filter what the server matched.
+        expect(bar.suggestions).toHaveLength(2);
+        bar.applySuggestion(1);
+        expect(bar.query).toBe('name = "Ü" AND tags = "a \\"van\\"" AND width > 5');
+        expect(input.selectionStart).toBe(start + '"a \\"van\\""'.length);
+        expect(bar.open).toBe(false);
+    });
+
+    test('text typed before the next list arrives narrows the list and is replaced with it', async () => {
+        vi.useFakeTimers();
+        const { bar, type } = barWithInput('tags = "va', 10);
+        serve(ranged(7, 10, 'vacation', 'valuation'));
+        await bar.fetchSuggestions();
+
+        type('l');
+        expect(bar.suggestions.map((s: Suggestion) => s.value)).toEqual(['"valuation"']);
+        expect(bar.open).toBe(true);
+        bar.onEnter({ preventDefault: vi.fn() });
+        expect(bar.query).toBe('tags = "valuation"');
+    });
+
+    test('Enter never replaces typed text with a name that does not fit it', async () => {
+        vi.useFakeTimers();
+        const { bar, type } = barWithInput('tags = ', 7);
+        serve(ranged(7, 7, 'vacation'));
+        await bar.fetchSuggestions();
+        expect(bar.open).toBe(true);
+
+        type('"beach"');
+        const preventDefault = vi.fn();
+        bar.onEnter({ preventDefault });
+        expect(bar.query).toBe('tags = "beach"');
+        expect(preventDefault).not.toHaveBeenCalled();
+    });
+
+    test('a request still waiting does not reopen the list after a choice', async () => {
+        vi.useFakeTimers();
+        const { bar, type } = barWithInput('tags = "va', 10);
+        const fetch = serve(ranged(7, 10, 'vacation'));
+        await bar.fetchSuggestions();
+        type('c');
+        bar.applySuggestion(0);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(bar.open).toBe(false);
+    });
+
+    test('suggestions without a range still replace the word being typed', async () => {
+        const { bar } = barWithInput('ta', 2);
+        serve([{ value: 'tags', type: 'field' }, { value: 'width', type: 'field' }]);
+        await bar.fetchSuggestions();
+        expect(bar.suggestions.map((s: Suggestion) => s.value)).toEqual(['tags']);
+        bar.applySuggestion(0);
+        expect(bar.query).toBe('tags');
+    });
+});

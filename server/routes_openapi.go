@@ -2600,8 +2600,15 @@ reported via the X-MRQL-Default-Limit-Applied response header.`,
 		Description: `Returns completion suggestions for the MRQL token at the given cursor offset.
 
 Request body fields:
-  - query  (string, required)
-  - cursor (integer)          — byte offset in the query`,
+  - query      (string, required)
+  - cursor     (integer) — cursor position in the query, in UTF-16 units (a JavaScript string index)
+  - entityType (string)  — resource, note or group, with filter
+  - filter     (boolean) — the query is a bare filter for entityType, as in the list pages
+
+Where a tag, group, category, note type, content type, Meta key or Meta value can stand,
+the suggestions are the real names the caller may see, at most 20. Each of these carries
+from and to, the UTF-16 range in the query that its value replaces. A suggestion without
+them replaces the word before the cursor.`,
 		Tags:                 mrqlTag,
 		RequestContentTypes:  []openapi.ContentType{openapi.ContentTypeJSON, openapi.ContentTypeForm},
 		ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeJSON},

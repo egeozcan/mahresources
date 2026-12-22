@@ -186,6 +186,7 @@ test.describe('MRQL Page', () => {
 test.describe('MRQL Docs Panel', () => {
   const expectedHeadings = [
     'Syntax Overview',
+    'Autocompletion',
     'Entity Types',
     'Common Fields',
     'Resource Fields',

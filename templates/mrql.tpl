@@ -33,6 +33,10 @@
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto">name ~ "search term" AND tags = "important" [SCOPE id] [GROUP BY field [COUNT() SUM(f)]] ORDER BY created DESC LIMIT 20</pre>
             </div>
             <div>
+                <h3 class="font-semibold text-stone-700">Autocompletion</h3>
+                <p class="text-xs">While you type a value, the editor offers the names in your library: tags, groups, categories, note types, content types, and Meta keys and values. Type <code class="bg-stone-200 px-1 rounded">tags = "va</code>, choose with the arrow keys and press Enter. <kbd>Ctrl+Space</kbd> opens the list. Meta suggestions come from the schemas and from recent items, so a rare key can be missing.</p>
+            </div>
+            <div>
                 <h3 class="font-semibold text-stone-700">Entity Types</h3>
                 <p class="text-xs">Filter by entity type with <code class="bg-stone-200 px-1 rounded">type = resource|note|group</code>. Omit for cross-entity search.</p>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = resource AND name ~ "photo"</code></pre>

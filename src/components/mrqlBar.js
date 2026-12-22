@@ -748,6 +748,7 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
         _namePrefixEdited: false,
         _onFormData: null,
         suggestions: [],
+        _suggestionsFor: '', // the query the suggestions were fetched for
         selectedIndex: -1,
         open: false,
         _completeTimer: null,
@@ -806,6 +807,7 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
         },
 
         onInput() {
+            this.narrowSuggestions();
             this.scheduleComplete();
             this.scheduleValidate();
             clearTimeout(this._formSyncTimer);
@@ -1204,11 +1206,13 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
                 let sugg = data.suggestions || [];
                 // Narrow to the token currently being typed (the server returns
                 // the full candidate list; the client filters, as /mrql does).
+                // Real names carry the range they replace and come matched.
                 const word = this.currentWord(cursor);
                 if (word) {
                     const lw = word.toLowerCase();
-                    sugg = sugg.filter((s) => s.value.toLowerCase().startsWith(lw));
+                    sugg = sugg.filter((s) => s.from !== undefined || s.value.toLowerCase().startsWith(lw));
                 }
+                this._suggestionsFor = querySnapshot;
                 this.suggestions = sugg.slice(0, 20);
                 this.open = this.suggestions.length > 0;
                 this.selectedIndex = this.open ? 0 : -1;
@@ -1261,6 +1265,31 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
             }
         },
 
+        // Suggestions with a range were made for the query as it was. Until the
+        // next list arrives, keep those that still fit the typed text and let
+        // their range take it in, so that Enter never replaces something else.
+        narrowSuggestions() {
+            const previous = this._suggestionsFor;
+            this._suggestionsFor = this.query;
+            const range = this.suggestions[0];
+            if (!range || range.from === undefined) return;
+            const { from } = range;
+            const to = range.to + this.query.length - previous.length;
+            const cursor = this.cursorPos();
+            const sameStart = this.query.slice(0, from) === previous.slice(0, from);
+            const text = (literal) => literal.replace(/^"/, '').toLowerCase();
+            const typed = text(this.query.slice(from, cursor));
+            const kept = sameStart && cursor >= from && to >= cursor
+                ? this.suggestions.filter((s) => text(s.value).startsWith(typed))
+                : [];
+            if (kept.length === 0) {
+                this.closeSuggestions();
+                return;
+            }
+            this.suggestions = kept.map((s) => ({ ...s, to }));
+            this.selectedIndex = this.open ? 0 : -1;
+        },
+
         navigateDown() {
             if (this.suggestions.length === 0) return;
             this.open = true;
@@ -1290,9 +1319,11 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
             const cursor = this.cursorPos();
             const before = this.query.slice(0, cursor);
             const wordMatch = before.match(WORD_RE);
-            const start = cursor - (wordMatch ? wordMatch[0].length : 0);
-            const after = this.query.slice(cursor);
-            this.query = this.query.slice(0, start) + s.value + after;
+            const start = s.from ?? cursor - (wordMatch ? wordMatch[0].length : 0);
+            const end = s.to ?? cursor;
+            // A request still waiting would open the list again over the result.
+            clearTimeout(this._completeTimer);
+            this.query = this.query.slice(0, start) + s.value + this.query.slice(end);
             this.closeSuggestions();
             this.$nextTick(() => {
                 const pos = start + s.value.length;

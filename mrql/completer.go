@@ -7,6 +7,10 @@ type Suggestion struct {
 	Value string `json:"value"`
 	Type  string `json:"type"`            // "field", "operator", "keyword", "entity_type", "value", "function", "rel_date"
 	Label string `json:"label,omitempty"` // human-readable label
+	// From and To are the range in the query that Value replaces, in UTF-16
+	// units. Without them Value replaces the word being typed.
+	From *int `json:"from,omitempty"`
+	To   *int `json:"to,omitempty"`
 }
 
 // operators is the full set of comparison operators.
@@ -194,34 +198,37 @@ var dateFieldNames = map[string]bool{
 	"updated": true,
 }
 
-// Complete returns autocompletion suggestions for the given query string at the
-// specified cursor position.  Only the substring query[:cursor] is analysed so
-// that suggestions are relative to where the user is currently typing.
+// Complete returns the static autocompletion suggestions for the given query
+// string at the specified cursor position. See CompleteAt.
 func Complete(query string, cursor int) []Suggestion {
-	// Clamp cursor to valid range.
-	if cursor < 0 {
-		cursor = 0
-	}
-	if cursor > len(query) {
-		cursor = len(query)
-	}
+	return CompleteAt(query, cursor).Suggestions
+}
 
+// CompleteAt returns the autocompletion for the given query string at the
+// specified cursor position, counted in UTF-16 units as browsers count it.
+// Only the text before the cursor is analysed so that suggestions are relative
+// to where the user is currently typing.
+func CompleteAt(query string, cursor int) Completion {
 	if len(query) > MaxQueryBytes {
-		return []Suggestion{}
+		return Completion{Suggestions: []Suggestion{}}
 	}
+	cursor = byteOffset(query, cursor)
 	prefix := query[:cursor]
 
 	// Tokenise the prefix.
 	tokens, limitErr := tokeniseAll(prefix)
 	if limitErr != nil {
-		return []Suggestion{}
+		return Completion{Suggestions: []Suggestion{}}
 	}
 
 	// Determine the entity type from the prefix so we can narrow field lists.
 	entityType := detectEntityType(tokens)
 
 	// Determine context from the last meaningful token(s).
-	return suggestionsForContext(prefix, tokens, entityType, cursor)
+	return Completion{
+		Suggestions: suggestionsForContext(prefix, tokens, entityType, cursor),
+		Wanted:      wantedValue(query, tokens, entityType, cursor),
+	}
 }
 
 // tokeniseAll runs the lexer over input until EOF and returns all tokens
@@ -755,6 +762,11 @@ func suggestionsForContext(prefix string, tokens []Token, entityType EntityType,
 		}
 	}
 
+	// Inside "IN (" — suggest values.
+	if (last.Type == TokenLParen || last.Type == TokenComma) && valueOperator(tokens) >= 0 {
+		return valuesuggestions(tokens, entityType)
+	}
+
 	// After AND / OR / NOT / "(" — suggest fields.
 	switch last.Type {
 	case TokenAnd, TokenOr, TokenNot, TokenLParen:
@@ -973,8 +985,10 @@ func valuesuggestions(tokens []Token, entityType EntityType) []Suggestion {
 		return entityTypeSuggestions
 	}
 
-	// Date fields → suggest relative dates + functions.
-	if dateFieldNames[strings.ToLower(fieldName)] {
+	// Date fields, also behind a relation (owner.created) → suggest relative
+	// dates + functions. A meta key called "created" is not one.
+	leaf := fieldName[strings.LastIndex(fieldName, ".")+1:]
+	if dateFieldNames[strings.ToLower(leaf)] && !strings.HasPrefix(fieldName, "meta.") && !strings.Contains(fieldName, ".meta.") {
 		var suggs []Suggestion
 		suggs = append(suggs, relDateSuggestions...)
 		suggs = append(suggs, funcSuggestions...)
@@ -1002,21 +1016,6 @@ func extractFieldBeforeOperator(tokens []Token) string {
 	if opIdx <= 0 {
 		return ""
 	}
-
-	// The field is the identifier(s) immediately before the operator.
-	// It may be a simple name or a dotted name (meta.key).
-	prev := tokens[opIdx-1]
-	if prev.Type == TokenIdentifier || prev.Type == TokenKwType {
-		// Simple field name.
-		return prev.Value
-	}
-	// Could be second part of a dotted name (e.g. "meta.key" → last part is "key").
-	if opIdx >= 3 && prev.Type == TokenIdentifier {
-		dot := tokens[opIdx-2]
-		base := tokens[opIdx-3]
-		if dot.Type == TokenDot && (base.Type == TokenIdentifier || base.Type == TokenKwType) {
-			return base.Value + "." + prev.Value
-		}
-	}
-	return ""
+	parts, _ := fieldPathEnding(tokens, fieldEndBefore(tokens, opIdx))
+	return strings.Join(parts, ".")
 }
