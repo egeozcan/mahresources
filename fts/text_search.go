@@ -2,6 +2,7 @@ package fts
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -91,8 +92,8 @@ func (s TextSearch) LikeFilter(op string, columns []string) (string, []interface
 	return "(" + strings.Join(all, " AND ") + ")", args
 }
 
-// postgresTextMatch is one "vector @@ query" of a search. The query holds a
-// single "?" for arg.
+// postgresTextMatch is one "vector @@ query" of a search. Every "?" of the query
+// takes arg.
 type postgresTextMatch struct {
 	vector string
 	// rankVector is the vector a match is scored on.
@@ -120,17 +121,22 @@ func prefixTextMatch(config EntityFTSConfig, text string) postgresTextMatch {
 }
 
 // prefixTSQuery is the tsquery for the words that start with the one bound to
-// its "?". The parser splits that word as it splits stored text ("covid-1" is
+// each "?". The parser splits that word as it splits stored text ("covid-1" is
 // "covid" and "-1"), but it keeps a file name with an extension whole, so
-// "img_0" is also tried unsplit, for "img_001.jpg". Lexemes are quoted, since
-// one can hold a character that is tsquery syntax (a URL's "&"), and cut to 500
-// characters, since a longer one than 2 kB is an error.
-var prefixTSQuery = `COALESCE((SELECT '(' || string_agg(` + quotedPrefixLexeme("part.lexeme") + `, ' & ') || ') | ' || ` +
-	quotedPrefixLexeme("lower(typed.word)") + `
-	FROM (SELECT ?::text AS word) typed, unnest(to_tsvector('simple', typed.word)) part
-	GROUP BY typed.word), '')::tsquery`
+// "img_0" is also tried unsplit, for "img_001.jpg".
+//
+// It holds only immutable functions and no subquery, so the planner folds it to
+// a constant and estimates its rows from the statistics of the vector. Behind a
+// subquery it guesses, and can walk a created_at index and build the vector of
+// every row to find none. The text of a stripped tsvector is its lexemes, quoted
+// as a tsquery quotes them and one space apart ('-1' 'covid'); a lexeme holds no
+// space of its own.
+var prefixTSQuery = `COALESCE('(' || replace(NULLIF(strip(to_tsvector('simple'::regconfig, ?::text))::text, ''), ''' ''', ''':* & ''') || ':*) | ' || ` +
+	quotedPrefixLexeme("lower(?::text)") + `, '')::tsquery`
 
-// quotedPrefixLexeme is SQL for expr as a quoted tsquery prefix, 'expr':*.
+// quotedPrefixLexeme is SQL for expr as a quoted tsquery prefix, 'expr':*. It is
+// quoted, since a word can hold a character that is tsquery syntax (a URL's
+// "&"), and cut to 500 characters, since one longer than 2 kB is an error.
 // quote_literal would answer a backslash with an E string, which tsquery does
 // not read; no stored lexeme holds one, so a space, just as absent, replaces it.
 func quotedPrefixLexeme(expr string) string {
@@ -172,6 +178,11 @@ func (s TextSearch) postgresMatches(tableName string) (whole *postgresTextMatch,
 	return whole, prefixes
 }
 
+// HasPrefix reports whether the search holds a word start ("foo*").
+func (s TextSearch) HasPrefix() bool {
+	return slices.ContainsFunc(s, func(w TextWord) bool { return w.Prefix })
+}
+
 // PostgresFilter is the condition that finds the search in tableName, using the
 // search_vector column and, for prefix words, the unstemmed index.
 func (s TextSearch) PostgresFilter(tableName string) (string, []interface{}) {
@@ -182,7 +193,9 @@ func (s TextSearch) PostgresFilter(tableName string) (string, []interface{}) {
 	var all []string
 	var args []interface{}
 	add := func(match postgresTextMatch) string {
-		args = append(args, match.arg)
+		for range strings.Count(match.query, "?") {
+			args = append(args, match.arg)
+		}
 		return match.vector + " @@ " + match.query
 	}
 	if whole != nil {
@@ -210,7 +223,7 @@ func (s TextSearch) PostgresRank(tableName string) string {
 	var ranks []string
 	add := func(match postgresTextMatch) {
 		ranks = append(ranks, fmt.Sprintf("ts_rank(%s, %s)",
-			match.rankVector, strings.Replace(match.query, "?", postgresLiteral(match.arg), 1)))
+			match.rankVector, strings.ReplaceAll(match.query, "?", postgresLiteral(match.arg))))
 	}
 	if whole != nil {
 		add(*whole)

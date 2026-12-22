@@ -77,6 +77,9 @@ func runLinkedFieldCases(t *testing.T, db *gorm.DB) {
 		{`type = group AND resources.contentType = "application/pdf"`, "Work"},
 		{`type = group AND ownResources.category = "Scans"`, "Work"},
 		{`type = group AND ownResources.category != "Scans"`, "Archive,Photos,Sub-Work,Vacation"},
+		// photo_album.png has no owner, which must not hide the groups.
+		{`type = group AND ownResources.contentType !~ "image/*"`, "Archive,Photos,Sub-Work,Work"},
+		{`type = group AND ownResources != "photo_album.png"`, "Archive,Photos,Sub-Work,Vacation,Work"},
 		{`type = group AND ownNotes.noteType = 3`, "Vacation"},
 		{`type = group AND ownNotes.noteType IS NULL`, "Archive,Photos,Sub-Work,Work"},
 		{`type = group AND ownNotes.meta.priority = "low" ORDER BY ownNotes.count`, "Work"},

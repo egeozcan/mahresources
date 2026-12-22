@@ -110,8 +110,11 @@ func runCategoryNameCases(t *testing.T, db *gorm.DB) {
 	t.Helper()
 	seedCategoryNames(t, db)
 	for _, c := range categoryNameCases {
-		if got := mrqlRowNames(t, db, c.query, TranslateOptions{}); got != c.want {
-			t.Errorf("%s\n got %s\nwant %s", c.query, got, c.want)
+		// Looked up inside the query, and before it.
+		for i, opts := range []TranslateOptions{{}, {FindIDs: dbFinder(db, nil)}} {
+			if got := mrqlRowNames(t, db, c.query, opts); got != c.want {
+				t.Errorf("%s, %d\n got %s\nwant %s", c.query, i, got, c.want)
+			}
 		}
 	}
 

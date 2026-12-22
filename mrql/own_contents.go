@@ -28,22 +28,20 @@ func (tc *translateContext) ownedRows(table string) string {
 // operator means that no owned row matches, so a group that owns nothing
 // satisfies it.
 func (tc *translateContext) translateOwnedComparison(db *gorm.DB, table string, op Token, val interface{}) *gorm.DB {
-	exists := "EXISTS"
-	if op.Type == TokenNeq || op.Type == TokenNotLike {
-		exists = "NOT EXISTS"
-	}
 	match, bound := tc.relatedMatch("o", op, val)
-	return db.Where(exists+" (SELECT 1 "+tc.ownedRows(table)+" AND "+match+")", bound)
+	return db.Where(tc.ownsMatching(table, op.Type == TokenNeq || op.Type == TokenNotLike, match), bound)
 }
 
 // translateOwnedIn is translateOwnedComparison for a list of names and IDs.
 func (tc *translateContext) translateOwnedIn(db *gorm.DB, table string, negated bool, values []interface{}) *gorm.DB {
 	match, vals := relatedInList("o", values)
-	exists := "EXISTS"
-	if negated {
-		exists = "NOT EXISTS"
-	}
-	return db.Where(exists+" (SELECT 1 "+tc.ownedRows(table)+" AND ("+match+"))", vals...)
+	return db.Where(tc.ownsMatching(table, negated, match), vals...)
+}
+
+// ownsMatching tests whether the group owns a row that match, a condition on
+// the alias "o", accepts.
+func (tc *translateContext) ownsMatching(table string, negated bool, match string) string {
+	return tc.namedByRow(negated, tc.tableName+".id", "o.owner_id", tc.visibleTable(table)+" o", "("+match+")")
 }
 
 // relatedInList is the test of a related row, under alias a, against a list of

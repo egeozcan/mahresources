@@ -466,6 +466,7 @@ func (ctx *MahresourcesContext) mrqlTranslateOptions() mrql.TranslateOptions {
 		FTSAvailable:          &ftsAvailable,
 		ReadyMetadataIndexes:  readyIndexes,
 		ResolveSubtree:        ctx.mrqlScopeSubtreeResolver(),
+		FindIDs:               ctx.mrqlIDFinder(),
 		ResolveScopeCondition: ctx.mrqlScopeConditionResolver(),
 		// One query is translated once per entity type and once per bucket;
 		// all of them read this clock.

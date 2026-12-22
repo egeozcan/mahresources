@@ -35,6 +35,13 @@ type TranslateOptions struct {
 	// so the executor supplies this; EXPLAIN-only callers may leave it nil.
 	ResolveSubtree SubtreeResolver
 
+	// FindIDs, when set, reads the rows that a condition names before the
+	// query runs, so the query can name their IDs. The planner knows how many
+	// rows carry an ID, but guesses for a subquery and for the start of a
+	// word, and a wrong guess makes it walk a whole table in sort order.
+	// Without it, or when it declines, the condition stays in the query.
+	FindIDs IDFinder
+
 	// ResolveScopeCondition returns the groups a scope condition in the filter
 	// names. Without it such a condition is an error, so a caller that forgets
 	// it cannot run the query with the condition left out.
@@ -790,7 +797,10 @@ func (tc *translateContext) translateRecursiveComparison(db *gorm.DB, expr *Comp
 }
 
 // recursiveSet selects the IDs of the groups below the groups of mSub, for the
-// root "ancestors", or above them, for "descendants".
+// root "ancestors", or above them, for "descendants". DISTINCT also tells
+// PostgreSQL that the list is short: it expects a recursion to give many times
+// the rows of its table, and reads a NOT IN list it thinks too long for a hash
+// table again for every row.
 func recursiveSet(root, mSub string) string {
 	if root == "ancestors" {
 		// strict descendants of M
@@ -799,7 +809,7 @@ func recursiveSet(root, mSub string) string {
 				"SELECT g.id, 0 FROM groups g WHERE g.owner_id IN (%s) "+
 				"UNION ALL "+
 				"SELECT c.id, a.depth + 1 FROM groups c JOIN _mrql_anc a ON c.owner_id = a.id WHERE a.depth < %d"+
-				") SELECT id FROM _mrql_anc",
+				") SELECT DISTINCT id FROM _mrql_anc",
 			mSub, recursiveDepthGuard)
 	}
 	// strict ancestors of M
@@ -808,7 +818,7 @@ func recursiveSet(root, mSub string) string {
 			"SELECT g.owner_id, 0 FROM groups g WHERE g.id IN (%s) AND g.owner_id IS NOT NULL "+
 			"UNION ALL "+
 			"SELECT p.owner_id, d.depth + 1 FROM groups p JOIN _mrql_desc d ON p.id = d.id WHERE p.owner_id IS NOT NULL AND d.depth < %d"+
-			") SELECT id FROM _mrql_desc",
+			") SELECT DISTINCT id FROM _mrql_desc",
 		mSub, recursiveDepthGuard)
 }
 
@@ -1924,6 +1934,14 @@ func (tc *translateContext) translateTextSearch(db *gorm.DB, expr *TextSearchExp
 
 	if tc.isPostgres() {
 		filter, args := search.PostgresFilter(tc.tableName)
+		if search.HasPrefix() {
+			// PostgreSQL takes at least 1 row in 200 for each word start it has
+			// not seen, however rare it is.
+			ids, ok := tc.findIDs(fmt.Sprintf("SELECT %s.id FROM %s WHERE %s", tc.tableName, tc.tableName, filter), args...)
+			if ok {
+				return db.Where(inIDs(tc.tableName+".id", ids)), nil
+			}
+		}
 		return db.Where(filter, args...), nil
 	}
 

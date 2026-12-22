@@ -2,6 +2,7 @@ package mrql
 
 import (
 	"fmt"
+	"strings"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -59,25 +60,25 @@ func (tc *translateContext) translateSeveralRowsBetween(db *gorm.DB, f *FieldExp
 	if err != nil {
 		return nil, err
 	}
-	base := tc.groupFK(tc.tableName + ".owner_id")
-	if tc.entityType == EntityGroup {
-		base = tc.tableName + ".id"
-	}
-	matching := fmt.Sprintf("SELECT %s.%%s FROM %s %s WHERE (?)", linkedAlias, tc.visibleTable("groups"), linkedAlias)
-	var set string
+	l := tc.linkedAlias()
+	from := tc.visibleTable("groups") + " " + l
+	base, found := tc.groupFK(tc.tableName+".owner_id"), ""
 	switch root := f.Parts[0].Value; {
 	case recursiveRoots[root]:
-		set = recursiveSet(root, fmt.Sprintf(matching, "id"))
+		if tc.entityType == EntityGroup {
+			base = tc.tableName + ".id"
+		}
+		found = base + " IN (" + recursiveSet(root, fmt.Sprintf("SELECT %s.id FROM %s WHERE (?)", l, from)) + ")"
 	case root == "children":
 		base = tc.tableName + ".id"
-		set = fmt.Sprintf(matching, "owner_id") + " AND " + linkedAlias + ".owner_id IS NOT NULL"
+		found = tc.namedByRow(false, base, l+".owner_id", from, "(?)")
 	default: // owner and parent
-		base = tc.groupFK(tc.tableName + ".owner_id")
-		set = fmt.Sprintf(matching, "id")
+		found = tc.namedByRow(false, base, l+".id", from, "(?)")
 	}
-	// Without the NULL test, NOT would leave out a row that has no owner.
-	return db.Where(clause.Expr{
-		SQL:  fmt.Sprintf("(%s IS NOT NULL AND %s IN (%s))", base, base, set),
-		Vars: []interface{}{match},
-	}), nil
+	// A row without an owner compares NULL with the list, which NOT keeps. The
+	// EXISTS of PostgreSQL is never NULL, and is a join only when it stands alone.
+	if !strings.HasPrefix(found, "EXISTS") {
+		found = fmt.Sprintf("(%s IS NOT NULL AND %s)", base, found)
+	}
+	return db.Where(clause.Expr{SQL: found, Vars: []interface{}{match}}), nil
 }

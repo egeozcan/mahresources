@@ -75,51 +75,61 @@ func matchesLookupName(fd FieldDef, op Token, val interface{}) bool {
 	return isString || op.Type == TokenLike || op.Type == TokenNotLike
 }
 
-// lookupNameClause compares col, the ID column of fd, by name. The clause is
-// never NULL: a row without a category matches no name, so it is false for the
-// positive operators and true for the negated ones and under NOT.
+// lookupNameClause compares col, the ID column of fd, by name.
 func (tc *translateContext) lookupNameClause(col string, fd FieldDef, op Token, val interface{}) (string, []interface{}) {
-	table := lookupNameTables[fd.Column]
-	var match string
-	var vals []interface{}
 	switch op.Type {
 	case TokenLike, TokenNotLike:
 		name := "LOWER(ln.name) LIKE LOWER(?)"
 		if tc.isPostgres() {
 			name = "ln.name ILIKE ?"
 		}
-		match = fmt.Sprintf("%s IN (SELECT ln.id FROM %s ln WHERE %s ESCAPE '\\')", col, table, name)
-		vals = []interface{}{tc.likePattern(val)}
+		return tc.lookupClause(col, fd, op.Type == TokenNotLike, name+" ESCAPE '\\'", []interface{}{tc.likePattern(val)}, nil, nil)
 	case TokenEq, TokenNeq:
 		return tc.lookupNamesClause(col, fd, op.Type == TokenNeq, []interface{}{val})
 	default:
 		return "1 = 0", nil // no order by name; the validator refuses it
 	}
-	if op.Type == TokenNotLike {
-		return "(" + col + " IS NULL OR NOT " + match + ")", vals
-	}
-	return "(" + col + " IS NOT NULL AND " + match + ")", vals
 }
 
 // lookupNamesClause tests col for membership in a list of names and IDs that
 // holds at least one name.
 func (tc *translateContext) lookupNamesClause(col string, fd FieldDef, negated bool, values []interface{}) (string, []interface{}) {
 	names, ids := splitNamesAndIDs(values)
-	vals := names
+	var digits []uint
 	for _, name := range names {
 		if id, ok := digitsID(name.(string)); ok {
-			ids = append(ids, id)
+			digits = append(digits, uint(id))
 		}
 	}
-	match := fmt.Sprintf("%s IN (SELECT ln.id FROM %s ln WHERE %s)", col, lookupNameTables[fd.Column], nameInList("ln.name", len(names)))
+	return tc.lookupClause(col, fd, negated, nameInList("ln.name", len(names)), names, digits, ids)
+}
+
+// lookupClause tests whether col names a row of the lookup table that match, a
+// condition on the alias "ln", accepts, or is one of digits or ids. The clause
+// is never NULL: a row without a category matches no name, so it is false for
+// the positive operators and true for the negated ones and under NOT.
+//
+// The matching rows are read first when the caller can do so. The planner has
+// no idea which category a subquery will name and assumes one of average size,
+// so for a small or unknown one it would walk every row in sort order.
+func (tc *translateContext) lookupClause(col string, fd FieldDef, negated bool, match string, vals []interface{}, digits []uint, ids []interface{}) (string, []interface{}) {
+	rows := fmt.Sprintf("SELECT ln.id FROM %s ln WHERE %s", lookupNameTables[fd.Column], match)
+	var tests []string
+	if found, ok := tc.findIDs(rows, vals...); ok {
+		tests, vals = append(tests, inIDs(col, append(found[:len(found):len(found)], digits...))), nil
+	} else {
+		tests = append(tests, col+" IN ("+rows+")")
+		if len(digits) > 0 {
+			tests = append(tests, inIDs(col, digits))
+		}
+	}
 	if len(ids) > 0 {
-		match = "(" + match + " OR " + col + " IN (?))"
-		vals = append(vals, ids)
+		tests, vals = append(tests, col+" IN (?)"), append(vals, ids)
 	}
 	if negated {
-		return "(" + col + " IS NULL OR NOT " + match + ")", vals
+		return "(" + col + " IS NULL OR NOT (" + strings.Join(tests, " OR ") + "))", vals
 	}
-	return "(" + col + " IS NOT NULL AND " + match + ")", vals
+	return "(" + col + " IS NOT NULL AND (" + strings.Join(tests, " OR ") + "))", vals
 }
 
 // digitsID is the ID a string of only digits stands for.

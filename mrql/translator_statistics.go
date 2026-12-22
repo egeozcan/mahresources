@@ -301,15 +301,15 @@ func (tc *translateContext) aggregateSQL(q *Query, agg AggregateFunc) (string, [
 		return pgFloat8(part) + " * 100 / NULLIF((?), 0)", []any{den}, alias, nil
 
 	case "COUNT_IF", "PERCENT_IF":
-		ids, err := tc.conditionIDs(agg)
+		test, bound, err := tc.conditionTest(agg)
 		if err != nil {
 			return "", nil, "", err
 		}
-		matched := fmt.Sprintf("COUNT(CASE WHEN %s.id IN (?) THEN 1 END)", tc.tableName)
+		matched := "COUNT(CASE WHEN " + test + " THEN 1 END)"
 		if agg.Name == "COUNT_IF" {
-			return matched, []any{ids}, alias, nil
+			return matched, []any{bound}, alias, nil
 		}
-		return pgFloat8(matched) + " * 100 / NULLIF(COUNT(*), 0)", []any{ids}, alias, nil
+		return pgFloat8(matched) + " * 100 / NULLIF(COUNT(*), 0)", []any{bound}, alias, nil
 	}
 	return "", nil, "", &TranslateError{Message: fmt.Sprintf("unsupported aggregate %s", agg.Name), Pos: agg.Token.Pos}
 }
@@ -407,16 +407,51 @@ func (tc *translateContext) countDistinctSQL(f *FieldExpr) string {
 	return fmt.Sprintf("(COUNT(DISTINCT %s) + COUNT(DISTINCT %s) + COUNT(DISTINCT %s))", number, str, boolean)
 }
 
+// conditionTest is the test COUNT_IF / PERCENT_IF makes on each row, with one
+// placeholder for bound: whether the row is in the id subquery. PostgreSQL
+// tests the condition on the row itself. It would read an id list too long for
+// a hash table in work_mem again for every row, and most rows can meet a
+// condition. A text search stays a subquery: only an index makes it fast.
+func (tc *translateContext) conditionTest(agg AggregateFunc) (test string, bound any, err error) {
+	text := false
+	walkGeneratedNode(agg.Condition, func(n Node) {
+		if _, ok := n.(*TextSearchExpr); ok {
+			text = true
+		}
+	})
+	if !tc.isPostgres() || text {
+		ids, err := tc.conditionIDs(agg)
+		return tc.tableName + ".id IN (?)", ids, err
+	}
+	fresh := tc.conditionContext(agg)
+	db, err := fresh.translateNode(fresh.db, agg.Condition)
+	if err != nil {
+		return "", nil, err
+	}
+	match, ok := whereOf(db)
+	if !ok {
+		return "", nil, &TranslateError{Message: "cannot translate the condition of " + agg.Name, Pos: agg.Token.Pos}
+	}
+	return "(?)", match, nil
+}
+
+// conditionContext is the context a condition of COUNT_IF / PERCENT_IF is
+// translated in, a fresh one exactly like that of a WHERE clause.
+func (tc *translateContext) conditionContext(agg AggregateFunc) *translateContext {
+	base := tc.db.Session(&gorm.Session{NewDB: true})
+	fresh := newTranslateContext(base, tc.entityType, &Query{Where: agg.Condition, EntityType: tc.entityType}, tc.opts)
+	fresh.inAggregate = true
+	return fresh
+}
+
 // conditionIDs builds the id subquery of COUNT_IF / PERCENT_IF:
 // SELECT <table>.id FROM <table> WHERE <condition>, translated by a fresh
 // context exactly like a WHERE clause. Scope comes from the confinement
 // callback on the subquery's own table and visibleTable for anything it joins,
 // the same way the PERCENT denominator gets it.
 func (tc *translateContext) conditionIDs(agg AggregateFunc) (*gorm.DB, error) {
-	base := tc.db.Session(&gorm.Session{NewDB: true})
-	fresh := newTranslateContext(base, tc.entityType, &Query{Where: agg.Condition, EntityType: tc.entityType}, tc.opts)
-	fresh.inAggregate = true
-	db := base.Table(fresh.tableName).Select(fresh.tableName + ".id")
+	fresh := tc.conditionContext(agg)
+	db := fresh.db.Table(fresh.tableName).Select(fresh.tableName + ".id")
 	db, err := fresh.translateNode(db, agg.Condition)
 	if err != nil {
 		return nil, err
