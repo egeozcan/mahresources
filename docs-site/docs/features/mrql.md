@@ -218,7 +218,7 @@ fileSize NOT BETWEEN 1mb AND 10mb
 created BETWEEN -30d AND NOW()
 ```
 
-`f BETWEEN a AND b` is exactly `(f >= a AND f <= b)`.
+`f BETWEEN a AND b` is exactly `(f >= a AND f <= b)`. When the upper bound is a day, month or year, all of it is included: the first example contains everything from 30 June 2024.
 
 ### Existence Checks
 
@@ -291,9 +291,47 @@ name ~ "what\\?*"                 # starts with "what?"
 originalName ~ "C:\\\\Users\\\\*"    # starts with C:\Users\
 ```
 
-## Relative Dates
+## Dates
 
-Use relative date literals in datetime comparisons to express time offsets from the current moment:
+### Days, Months and Years
+
+A date without a time is a whole day, month or year. This works on `created` and `updated`, and on `startDate` and `endDate` of notes.
+
+```
+created = "2026-07-14"         # on 14 July
+created = "2026-07"            # in July
+created = "2026"               # in 2026
+created <= "2026-07-14"        # through the end of 14 July
+created > "2026-07"            # from 1 August
+created != "2026"              # in any other year
+```
+
+Functions name the periods around today, in the server's time zone:
+
+| Function | Period |
+|----------|--------|
+| `TODAY()` `YESTERDAY()` `TOMORROW()` | A day |
+| `THIS_WEEK()` `LAST_WEEK()` `NEXT_WEEK()` | A week, Monday to Sunday |
+| `THIS_MONTH()` `LAST_MONTH()` `NEXT_MONTH()` | A calendar month |
+| `THIS_YEAR()` `LAST_YEAR()` `NEXT_YEAR()` | A calendar year |
+
+```
+created = LAST_WEEK()                       # Monday to Sunday of last week
+created >= LAST_WEEK()                      # since Monday of last week, this week included
+updated = YESTERDAY()
+endDate BETWEEN TODAY() AND NEXT_WEEK()
+created IN (THIS_MONTH(), "2025-12")
+```
+
+With `>` the period itself is left out: `created > "2026-01-01"` starts on 2 January. Use `>=` to include it. A date that does not exist, such as `"2026-13"`, is an error.
+
+:::note Changed behavior
+Queries with `<=`, `>`, `=`, `!=`, `IN` or a `BETWEEN` upper bound and a date without a time used to compare with midnight at the start of that day. `created <= "2026-07-14"` left out everything written during the 14th, and `created = "2026-07-14"` matched next to nothing. `>=` and `<` are unchanged. Saved queries follow the new rule. To keep the old upper bound, write `<` instead of `<=`.
+:::
+
+### Relative Dates and Moments
+
+A relative date is an offset from the current moment. `-` goes back and `+` goes forward:
 
 | Literal | Meaning |
 |---------|---------|
@@ -301,17 +339,8 @@ Use relative date literals in datetime comparisons to express time offsets from 
 | `-2w` | 2 weeks ago |
 | `-3m` | 3 months ago |
 | `-1y` | 1 year ago |
-| `-30d` | 30 days ago |
-
-```
-created > -7d                  # created in the last 7 days
-updated < -1y                  # not updated in over a year
-created >= -3m AND created <= -1m   # created 1-3 months ago
-```
-
-## Date Functions
-
-Use built-in functions for date boundaries:
+| `+7d` | 7 days from now |
+| `+3m` | 3 months from now |
 
 | Function | Returns |
 |----------|---------|
@@ -322,10 +351,30 @@ Use built-in functions for date boundaries:
 | `START_OF_YEAR()` | Midnight of January 1 of the current year |
 
 ```
-created >= START_OF_WEEK()     # created this week
+created > -7d                  # created in the last 7 days, to the minute
+updated < -1y                  # not updated in over a year
+created >= -3m AND created <= -1m   # created 1-3 months ago
+endDate >= NOW() AND endDate <= +7d # ends within 7 days
 updated < START_OF_MONTH()     # not updated this month
-created >= START_OF_YEAR()     # created this year
 ```
+
+The units are days, weeks, months and years. There are no hours.
+
+### Dates in Metadata
+
+A date in `meta.<key>` is text such as `2026-12-22` or `2026-12-22T15:00`. Date functions and relative dates compare it as a date:
+
+```
+meta.due < NOW()               # overdue
+meta.due = TODAY()             # due today, with or without a time
+meta.due BETWEEN TODAY() AND +7d
+```
+
+- On metadata, `+7d`, `-7d` and `START_OF_*()` are whole days.
+- `NOW()` is the current time. A value without a time stands for its whole day, so a task due today is not overdue until tomorrow.
+- A missing key, a number and any other text never match, also with `!=`.
+- A typed date is compared as plain text: `meta.due <= "2026-12-22"` leaves out `2026-12-22T15:00`, and `meta.due <= TODAY()` includes it.
+- A stored time is compared as written. A zone suffix such as `Z` is not converted.
 
 ## File Size Units
 
@@ -904,7 +953,7 @@ placeholders, then supply values at run time.
   unusual tag string that matches nothing.
 - **Value coercion mirrors the lexer.** A supplied string behaves as if typed at
   that position: a bare number (`42`, `10mb`), a relative date (`-7d`), or a date
-  function (`NOW()`) is parsed as that literal; anything else becomes a plain
+  function (`TODAY()`) is parsed as that literal; anything else becomes a plain
   string. Force a string by wrapping in quotes (CLI: `--param n='"42"'`).
 - **Every placeholder must be supplied.** A missing value is a 400 error listing
   the missing name; an unknown/extra parameter is also rejected (typo protection).

@@ -109,7 +109,7 @@ When value has no `*` or `?`, it's automatically treated as substring (`*pattern
 | `BETWEEN ... AND ...` | Inclusive range (both ends) | `created BETWEEN "2024-01-01" AND "2024-06-30"` |
 | `NOT BETWEEN ... AND ...` | Outside the range | `fileSize NOT BETWEEN 1mb AND 10mb` |
 
-`f BETWEEN a AND b` is exactly `(f >= a AND f <= b)`. Works on dates, numbers (with size units), strings, and `meta.<key>`; bounds may be relative dates, `NOW()`, or `$params`.
+`f BETWEEN a AND b` is exactly `(f >= a AND f <= b)`. A day, month or year as `b` is included to its end. Works on dates, numbers (with size units), strings, and `meta.<key>`; bounds may be relative dates, `NOW()`, or `$params`.
 
 ### Set Operations
 
@@ -137,24 +137,38 @@ When value has no `*` or `?`, it's automatically treated as substring (`*pattern
 
 Use parentheses for explicit grouping: `(type = resource OR type = note) AND created > -7d`.
 
-## Relative Dates
+## Dates
+
+### Whole Periods
+
+On `created`, `updated`, `startDate` and `endDate`, a date without a time is the whole period it names: `"2026-07-14"`, `"2026-07"`, `"2026"`, or a function.
+
+| Function | Period |
+|----------|--------|
+| `TODAY()` `YESTERDAY()` `TOMORROW()` | A day |
+| `THIS_WEEK()` `LAST_WEEK()` `NEXT_WEEK()` | Monday to Sunday |
+| `THIS_MONTH()` `LAST_MONTH()` `NEXT_MONTH()` | A calendar month |
+| `THIS_YEAR()` `LAST_YEAR()` `NEXT_YEAR()` | A calendar year |
+
+`=` is during it, `!=` outside it, `>=` since its start, `<` before it, `<=` through its end, `>` after its end. So `created = "2026-07"` is July, `created <= "2026-07-14"` includes the 14th and `created > "2026-01-01"` starts on 2 January.
+
+### Moments
 
 | Literal | Meaning |
 |---------|---------|
-| `-7d` | 7 days ago |
-| `-2w` | 2 weeks ago |
-| `-3m` | 3 months ago |
-| `-1y` | 1 year ago |
-
-### Date Functions
-
-| Function | Returns |
-|----------|---------|
+| `-7d` `-2w` `-3m` `-1y` | That long ago |
+| `+7d` `+2w` `+3m` `+1y` | That long from now |
 | `NOW()` | Current timestamp |
 | `START_OF_DAY()` | Midnight of today |
 | `START_OF_WEEK()` | Midnight of this week's Monday |
 | `START_OF_MONTH()` | Midnight of the 1st of this month |
 | `START_OF_YEAR()` | Midnight of January 1 of this year |
+
+There are no hour units.
+
+### Metadata Dates
+
+`meta.<key>` compares ISO dates with these functions and offsets: `meta.due < NOW()` is overdue, `meta.due BETWEEN TODAY() AND +7d` is due soon. There `+7d`, `-7d` and `START_OF_*()` are whole days. A value that is not an ISO date never matches. A typed string stays plain text: use `meta.due <= TODAY()`, not `meta.due <= "2026-12-22"`, when values may hold a time.
 
 ## File Size Units
 

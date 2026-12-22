@@ -51,7 +51,7 @@ editable at runtime as `mrql_default_limit`.
 | `~` | Contains / wildcard pattern (case-insensitive) | `name ~ "project*"`, `contentType ~ "image"` |
 | `!~` | Negated pattern match | `contentType !~ "image"` |
 | `~*` / `!~*` | Case-insensitive POSIX regex match / negation (**PostgreSQL only**) | `name ~* "^IMG_[0-9]{4}"` |
-| `BETWEEN ... AND ...` | Inclusive range (also `NOT BETWEEN`) | `created BETWEEN "2024-01-01" AND "2024-06-30"`, `fileSize NOT BETWEEN 1mb AND 10mb` |
+| `BETWEEN ... AND ...` | Inclusive range (also `NOT BETWEEN`); a day, month or year as the upper bound is included to its end | `created BETWEEN "2024-01-01" AND "2024-06-30"`, `fileSize NOT BETWEEN 1mb AND 10mb` |
 | `IS EMPTY` / `IS NOT EMPTY` | Value is empty/null or has content | `description IS NOT EMPTY` |
 | `IS NULL` / `IS NOT NULL` | Meta key absent / present | `meta.rating IS NOT NULL` |
 | `IN (...)` / `NOT IN (...)` | Set membership | `contentType IN ("image/png", "image/jpeg")` |
@@ -88,6 +88,8 @@ type = resource AND meta.license IS NULL
 type = resource GROUP BY meta.camera_model LIMIT 10
 ```
 
+A metadata date is text in ISO form (`2026-12-22`, `2026-12-22T15:00`). To compare it as a date, use a [date function or a relative date](#dates-on-metadata).
+
 ## Case Sensitivity and Escaping
 
 All string comparisons and pattern matches are case-insensitive, so `name = "Report"` also matches `report` and `REPORT`.
@@ -108,16 +110,85 @@ type = resource AND notes.count >= 1 ORDER BY tags.count DESC
 
 `owner` and `parent` are single references and cannot be counted -- use `owner IS NULL` / `parent IS NULL` instead. `IN`, `IS EMPTY`, and `~` are not supported on `.count`.
 
-## Relative Dates
+## Dates
 
-| Literal | Meaning |
+These apply to the datetime fields `created` and `updated`, and `startDate` and `endDate` on notes.
+
+### Days, Months and Years
+
+A date without a time is the whole period it names.
+
+| Written | Names |
 |---|---|
-| `-7d` | 7 days ago |
-| `-2w` | 2 weeks ago |
-| `-3m` | 3 months ago |
-| `-1y` | 1 year ago |
+| `"2026-07-14"` | that day |
+| `"2026-07"` | that month |
+| `"2026"` | that year |
+| `TODAY()` `YESTERDAY()` `TOMORROW()` | that day |
+| `THIS_WEEK()` `LAST_WEEK()` `NEXT_WEEK()` | that week, Monday to Sunday |
+| `THIS_MONTH()` `LAST_MONTH()` `NEXT_MONTH()` | that calendar month |
+| `THIS_YEAR()` `LAST_YEAR()` `NEXT_YEAR()` | that calendar year |
 
-Functions: `NOW()`, `START_OF_DAY()`, `START_OF_WEEK()`, `START_OF_MONTH()`, `START_OF_YEAR()`.
+| Comparison | Matches |
+|---|---|
+| `= P` | during P |
+| `!= P` | outside P. A row without a date never matches |
+| `>= P` | since the start of P |
+| `< P` | before P |
+| `<= P` | through the end of P |
+| `> P` | after the end of P |
+| `BETWEEN P AND Q` | from the start of P through the end of Q |
+| `IN (P, Q)` | during any of them. `NOT IN` is outside all of them |
+
+```
+type = resource AND created = "2026-07"
+type = resource AND created = LAST_WEEK()
+type = note AND updated >= YESTERDAY()
+type = note AND endDate BETWEEN TODAY() AND NEXT_WEEK()
+type = resource AND created IN ("2024", "2026-07-14")
+type = resource GROUP BY owner COUNT() HAVING MAX(created) <= "2026-06-30"
+```
+
+- `created > "2026-01-01"` starts on 2 January. Use `>=` to include 1 January.
+- `created >= LAST_WEEK()` includes this week. `created = LAST_WEEK()` does not.
+- A date that does not exist, such as `"2026-13"` or `"2026-02-30"`, is an error.
+- Functions use the server's time zone and need their parentheses. All dates in one query read the clock once.
+- A typed date begins and ends at midnight. On SQLite that is midnight in the time zone each timestamp was stored in. On PostgreSQL it is midnight in the database session's time zone.
+
+### Moments
+
+| Written | Names |
+|---|---|
+| `-7d` `-2w` `-3m` `-1y` | that long ago |
+| `+7d` `+2w` `+3m` `+1y` | that long from now |
+| `NOW()` | now |
+| `START_OF_DAY()` `START_OF_WEEK()` `START_OF_MONTH()` `START_OF_YEAR()` | the first instant of today, this week, month or year |
+| `"2026-07-14T10:00"` | that date and time |
+
+On a datetime field these are moments. `created > -7d` is the last 7 times 24 hours, while `created >= LAST_WEEK()` starts on a Monday at midnight. Hours are not supported, and `m` is months. A month offset keeps the day of the month: one month after 31 January is 3 March (2 March in a leap year).
+
+```
+type = note AND endDate >= NOW() AND endDate <= +7d
+type = resource AND created > -30d
+```
+
+### Dates on Metadata
+
+`meta.<key>` holds text. Date functions and relative dates compare only with a value that is an ISO date, alone or followed by a time. A missing key, a number and any other text never match, also with `!=`.
+
+| Written | Names |
+|---|---|
+| `TODAY()`, `LAST_WEEK()` and the other period functions | the same period as above |
+| `+7d`, `-3m` and `START_OF_MONTH()` and the like | the whole day they fall on |
+| `NOW()` | the current time for a value with a time. A value without a time is a whole day, so a task due today is not before `NOW()` |
+
+```
+type = note AND meta.due < NOW()
+type = note AND meta.due BETWEEN TODAY() AND +7d
+type = note AND meta.due = THIS_WEEK()
+```
+
+- `meta.due <= TODAY()` includes `2026-12-22T15:00` on that day. The typed string in `meta.due <= "2026-12-22"` is compared as plain text, and `2026-12-22T15:00` sorts after it.
+- A stored time is compared as written. A zone suffix such as `Z` or `+02:00` is not converted.
 
 ## File Size Units
 
@@ -257,7 +328,7 @@ type = resource GROUP BY tags.count COUNT()
 
 ### Date Buckets
 
-Group a datetime field (`created`, `updated`, and on notes `startDate`, `endDate`) by calendar period with a dotted suffix: `.day` (`YYYY-MM-DD`), `.week` (`YYYY-MM-DD`, Monday of the week), `.month` (`YYYY-MM`), `.year` (`YYYY`). Bucket labels sort chronologically. Buckets are calendar periods in **UTC** on both databases. Valid only in `GROUP BY` (both modes) and as its `ORDER BY` key. Use date ranges in the filter expression instead.
+Group a datetime field (`created`, `updated`, and on notes `startDate`, `endDate`) by calendar period with a dotted suffix: `.day` (`YYYY-MM-DD`), `.week` (`YYYY-MM-DD`, Monday of the week), `.month` (`YYYY-MM`), `.year` (`YYYY`). Bucket labels sort chronologically. Buckets are calendar periods in **UTC** on both databases. Valid only in `GROUP BY` (both modes) and as its `ORDER BY` key. In the filter expression, compare the field with the period itself: `created = "2026-07"`.
 
 ```
 type = note GROUP BY created.month COUNT() ORDER BY created.month ASC
@@ -394,7 +465,7 @@ type = "resource" GROUP BY contentType COUNT() HAVING COUNT() > $min
 ```
 
 - Binding is value-level (bind placeholders), never string interpolation -- injection-safe.
-- A supplied string coerces like a typed literal (`-7d`, `10mb`, `NOW()`, quoted-string unwraps); otherwise a plain string. Force a string with quotes: `--param n='"42"'`.
+- A supplied string coerces like a typed literal (`-7d`, `+7d`, `10mb`, `TODAY()`, quoted-string unwraps); otherwise a plain string. Force a string with quotes: `--param n='"42"'`.
 - Every placeholder must be supplied (missing → 400); unknown params rejected. Case-sensitive.
 
 ```bash

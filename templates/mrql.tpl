@@ -139,7 +139,7 @@
             </div>
             <div>
                 <h3 class="font-semibold text-stone-700">Ranges (BETWEEN)</h3>
-                <p class="text-xs"><code class="bg-stone-200 px-1 rounded">field BETWEEN lo AND hi</code> / <code class="bg-stone-200 px-1 rounded">field NOT BETWEEN lo AND hi</code> match an inclusive range. Bounds may be numbers (including file-size units), dates, relative dates, or date functions.</p>
+                <p class="text-xs"><code class="bg-stone-200 px-1 rounded">field BETWEEN lo AND hi</code> / <code class="bg-stone-200 px-1 rounded">field NOT BETWEEN lo AND hi</code> match an inclusive range. A day, month or year as the upper bound is included to its end. Bounds may be numbers (including file-size units), dates, relative dates, or date functions.</p>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = resource AND fileSize BETWEEN 1mb AND 10mb</code></pre>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = resource AND created BETWEEN -30d AND NOW()</code></pre>
             </div>
@@ -150,15 +150,24 @@
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = resource AND NOT tags = "archived"</code></pre>
             </div>
             <div>
+                <h3 class="font-semibold text-stone-700">Days, Months and Years</h3>
+                <p class="text-xs">A date without a time is the whole period: <code class="bg-stone-200 px-1 rounded">"2026-07-14"</code>, <code class="bg-stone-200 px-1 rounded">"2026-07"</code> or <code class="bg-stone-200 px-1 rounded">"2026"</code>. <code class="bg-stone-200 px-1 rounded">TODAY()</code>, <code class="bg-stone-200 px-1 rounded">YESTERDAY()</code> and <code class="bg-stone-200 px-1 rounded">TOMORROW()</code> name a day. <code class="bg-stone-200 px-1 rounded">THIS_</code>, <code class="bg-stone-200 px-1 rounded">LAST_</code> or <code class="bg-stone-200 px-1 rounded">NEXT_</code> before <code class="bg-stone-200 px-1 rounded">WEEK()</code>, <code class="bg-stone-200 px-1 rounded">MONTH()</code> or <code class="bg-stone-200 px-1 rounded">YEAR()</code> names a week (from Monday), month or year.</p>
+                <p class="text-xs mt-1"><code class="bg-stone-200 px-1 rounded">=</code> during, <code class="bg-stone-200 px-1 rounded">!=</code> outside, <code class="bg-stone-200 px-1 rounded">&gt;=</code> since its start, <code class="bg-stone-200 px-1 rounded">&lt;</code> before it, <code class="bg-stone-200 px-1 rounded">&lt;=</code> through its end, <code class="bg-stone-200 px-1 rounded">&gt;</code> after its end.</p>
+                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = resource AND created = LAST_WEEK()</code></pre>
+                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = resource AND created &lt;= "2026-07"</code></pre>
+            </div>
+            <div>
                 <h3 class="font-semibold text-stone-700">Relative Dates</h3>
                 <p class="text-xs">
                     <code class="bg-stone-200 px-1 rounded">-Nd</code> days,
                     <code class="bg-stone-200 px-1 rounded">-Nw</code> weeks,
                     <code class="bg-stone-200 px-1 rounded">-Nm</code> months,
-                    <code class="bg-stone-200 px-1 rounded">-Ny</code> years.
+                    <code class="bg-stone-200 px-1 rounded">-Ny</code> years ago.
+                    With <code class="bg-stone-200 px-1 rounded">+</code> they count from now: <code class="bg-stone-200 px-1 rounded">+7d</code>.
                 </p>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto">created > -7d</pre>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto">updated < -1y</pre>
+                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = note AND endDate BETWEEN NOW() AND +7d</code></pre>
             </div>
             <div>
                 <h3 class="font-semibold text-stone-700">Date Functions</h3>
@@ -168,7 +177,10 @@
                     <code class="bg-stone-200 px-1 rounded">START_OF_WEEK()</code>,
                     <code class="bg-stone-200 px-1 rounded">START_OF_MONTH()</code>,
                     <code class="bg-stone-200 px-1 rounded">START_OF_YEAR()</code>
+                    are moments.
+                    On <code class="bg-stone-200 px-1 rounded">meta.&lt;key&gt;</code> dates, <code class="bg-stone-200 px-1 rounded">NOW()</code> is the current time and the others are whole days.
                 </p>
+                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = note AND meta.due &lt; NOW()</code></pre>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto">created >= START_OF_WEEK()</pre>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto">created >= START_OF_YEAR() AND updated < START_OF_MONTH()</pre>
             </div>

@@ -12,6 +12,23 @@ runs with `-auth`.
 mr mrql 'type = resource AND contentType ~ "image" AND created > -7d ORDER BY created DESC LIMIT 50'
 ```
 
+**Files added in a given week or month**
+
+```bash
+mr mrql 'type = resource AND created = LAST_WEEK() ORDER BY created DESC LIMIT 100'
+mr mrql 'type = resource AND created = "2026-07" ORDER BY created DESC LIMIT 100'
+```
+
+A date without a time is the whole day, month or year. `=` is during it, `>=` since its
+start and `<=` through its end.
+
+**Overdue tasks, and tasks due in the next 7 days**
+
+```bash
+mr mrql 'type = note AND meta.due < NOW() LIMIT 100'
+mr mrql 'type = note AND meta.due BETWEEN TODAY() AND +7d LIMIT 100'
+```
+
 **Big files, largest first**
 
 ```bash
