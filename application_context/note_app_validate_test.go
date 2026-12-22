@@ -435,6 +435,11 @@ func TestValidateAppGrants_QueryRules(t *testing.T) {
 			c["mrql"] = "type = note AND owner.name = $q"
 			c["fields"] = []any{"id", "name"}
 		}, "grants[0].config.mrql", "owner.name"},
+		{"impossible date", func(c map[string]any) {
+			c["mrql"] = "type = note AND created >= $since"
+			c["fields"] = []any{"id", "created"}
+			c["params"] = []any{map[string]any{"name": "since", "type": "string", "default": "2026-13"}}
+		}, "grants[0].config.mrql", "is not a date"},
 		{"field outside allow-list", func(c map[string]any) { c["fields"] = []any{"id", "name", "owner.name"} }, "grants[0].config.fields[2]", "allowed"},
 		{"field guid", func(c map[string]any) { c["fields"] = []any{"id", "name", "guid"} }, "grants[0].config.fields[2]", "allowed"},
 		{"meta key invalid", func(c map[string]any) { c["fields"] = []any{"id", "name", "meta.a-b"} }, "grants[0].config.fields[2]", "allowed"},
@@ -497,6 +502,16 @@ func TestValidateAppGrants_QueryAllowedShapes(t *testing.T) {
 				map[string]any{"name": "a", "type": "string", "default": "2020-01-01"},
 				map[string]any{"name": "b", "type": "string", "default": "2030-01-01"},
 			}
+		},
+		"dates and periods": func(c map[string]any) {
+			c["mrql"] = "type = note AND created >= $since AND updated IN (TODAY(), YESTERDAY()) AND meta.due <= +7d"
+			c["fields"] = []any{"id", "created", "meta.due"}
+			c["params"] = []any{map[string]any{"name": "since", "type": "string", "default": "2026-07"}}
+		},
+		"date param with an empty default": func(c map[string]any) {
+			c["mrql"] = "type = note AND created >= $since"
+			c["fields"] = []any{"id", "created"}
+			c["params"] = []any{map[string]any{"name": "since", "type": "string"}}
 		},
 		"total": func(c map[string]any) { c["total"] = true },
 		"no params": func(c map[string]any) {

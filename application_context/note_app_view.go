@@ -462,6 +462,22 @@ func prepareAppQuery(q *AppQueryConfig, params map[string]any, page int) (*mrql.
 	return parsed, nil
 }
 
+// appQueryParamProblem returns the param whose bound value err is about, and
+// why: "2026-13" given for a date. name is "" when the query itself is at fault.
+func appQueryParamProblem(q *AppQueryConfig, err error) (name, msg string) {
+	var ve *mrql.ValidationError
+	if !errors.As(err, &ve) || ve.Pos < 0 || ve.Pos >= len(q.MRQL) || q.MRQL[ve.Pos] != '$' {
+		return "", ""
+	}
+	at := q.MRQL[ve.Pos+1:]
+	for _, p := range q.Params {
+		if strings.HasPrefix(at, p.Name) && len(p.Name) == ve.Length-1 {
+			return p.Name, "Not a valid value: " + ve.Message + "."
+		}
+	}
+	return "", ""
+}
+
 // noteAppRunQuery runs a query grant on this (derived, scoped) context and
 // builds the response from the allow-list. The rows are built field by field; a
 // model is never serialized. A projected meta.<key> that is private in an
@@ -470,6 +486,9 @@ func prepareAppQuery(q *AppQueryConfig, params map[string]any, page int) (*mrql.
 func (ctx *MahresourcesContext) noteAppRunQuery(r context.Context, q *AppQueryConfig, params map[string]any, page int) (map[string]any, *NoteAppError) {
 	parsed, err := prepareAppQuery(q, params, page)
 	if err != nil {
+		if name, msg := appQueryParamProblem(q, err); name != "" {
+			return nil, errAppInvalid(map[string]string{"params." + name: msg})
+		}
 		return nil, errAppUnavailable("query no longer validates")
 	}
 	private, err := ctx.noteAppPrivateMetaKeys(q.ScopeGroupID, q.Scope == AppScopeEverything)
