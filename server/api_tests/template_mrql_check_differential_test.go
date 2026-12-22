@@ -56,6 +56,10 @@ var mrqlDifferentialQueries = map[string][]string{
 		`type = note AND TEXT ~ "plan"`, `type = resource AND tags.count = 0`, `type = note AND groups.count >= 1`,
 		`type = resource AND SIMILAR TO resource(1) ORDER BY distance ASC`, `type = resource AND SIMILAR TO resource(1) WITHIN 2`,
 	},
+	"dates": {
+		`type = resource AND created = "2026-07"`, `type = note AND startDate <= "2026-07-14"`, `type = resource AND created IN (TODAY(), "2025")`,
+		`type = note AND endDate BETWEEN TODAY() AND +7d`, `type = note AND meta.due < NOW()`, `type = resource AND owner.created = LAST_WEEK()`,
+	},
 	"ordering and paging": {
 		`type = resource ORDER BY name ASC LIMIT 5`, `type = note ORDER BY created DESC, name ASC`, `type = resource ORDER BY RANDOM() LIMIT 5`,
 		`type = note AND TEXT ~ "plan" ORDER BY RANK`, `type = group ORDER BY resources.count DESC`, `type = resource LIMIT 5 OFFSET 2`,
@@ -70,6 +74,7 @@ var mrqlDifferentialQueries = map[string][]string{
 	},
 	"errors": {
 		`type = resource AND`, `type = "book"`, `type = group AND parent = $self`, `type = resource AND width = "wide"`,
+		`type = note AND created = "2026-13"`, `type = note AND created = LAST_QUARTER()`, `type = note AND created > +7`,
 		`contentType ~ "image/*"`, `type = note AND meta.due-date > "2026-01-01"`, `type = resource SCOPE 1.5`, `type = note AND HAS tags`,
 	},
 }
@@ -78,6 +83,7 @@ var mrqlDifferentialQueries = map[string][]string{
 var mrqlDifferentialFeatures = []string{
 	"GROUP BY", "COUNT()", "HAVING", "SUM(", "AVG(", "MIN(", "MAX(", "created.month", "BETWEEN", "NOT BETWEEN", "RANDOM()", "RANK", "SIMILAR TO", "WITHIN",
 	"ancestors.", "descendants.", "parent.", "owner.", "children.", ".count", "IS EMPTY", "IS NOT EMPTY", "IS NULL", " IN (", "NOT IN (",
+	"TODAY()", "+7d", "NOW()", `= "2026-07"`,
 	"~*", "!~", "TEXT ~", "meta.", " OR ", "NOT ", "ORDER BY", "LIMIT", "OFFSET", "SCOPE",
 }
 

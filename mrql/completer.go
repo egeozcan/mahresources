@@ -128,6 +128,8 @@ var relDateSuggestions = []Suggestion{
 	{Value: "-30d", Type: "rel_date", Label: "30 days ago"},
 	{Value: "-3m", Type: "rel_date", Label: "3 months ago"},
 	{Value: "-1y", Type: "rel_date", Label: "1 year ago"},
+	{Value: "+7d", Type: "rel_date", Label: "7 days from now"},
+	{Value: "+30d", Type: "rel_date", Label: "30 days from now"},
 }
 
 // funcSuggestions are date functions suggested after a date field.
@@ -190,8 +192,10 @@ func recursiveSubFieldSuggestions() []Suggestion {
 
 // dateFieldNames is the set of field names that hold date/time values.
 var dateFieldNames = map[string]bool{
-	"created": true,
-	"updated": true,
+	"created":   true,
+	"updated":   true,
+	"startdate": true,
+	"enddate":   true,
 }
 
 // Complete returns autocompletion suggestions for the given query string at the
@@ -892,7 +896,7 @@ func suggestionsForContext(prefix string, tokens []Token, entityType EntityType,
 			(len(tokens) < 2 || tokens[len(tokens)-2].Type != TokenDot) {
 			return sharedOperatorSuggestions(operators)
 		}
-		return operators
+		return operatorSuggestionsFor(fieldNameEndingAt(tokens, len(tokens)-1))
 	}
 
 	// After an operator — decide what value to suggest.
@@ -973,18 +977,17 @@ func valuesuggestions(tokens []Token, entityType EntityType) []Suggestion {
 		return entityTypeSuggestions
 	}
 
-	// Date fields → suggest relative dates + functions.
-	if dateFieldNames[strings.ToLower(fieldName)] {
-		var suggs []Suggestion
-		suggs = append(suggs, relDateSuggestions...)
-		suggs = append(suggs, funcSuggestions...)
-		return suggs
-	}
-
 	// Generic hint.
-	return []Suggestion{
-		{Value: `"value"`, Type: "value", Label: "enter a value"},
+	value := []Suggestion{{Value: `"value"`, Type: "value", Label: "enter a value"}}
+
+	// Date fields, and meta keys that may hold a date → suggest dates.
+	switch {
+	case isDateFieldName(fieldName):
+		return dateValueSuggestions(tokens[len(tokens)-1])
+	case isMetaFieldName(fieldName):
+		return append(value, dateValueSuggestions(tokens[len(tokens)-1])...)
 	}
+	return value
 }
 
 // extractFieldBeforeOperator scans backwards through tokens to find the field
@@ -1003,20 +1006,24 @@ func extractFieldBeforeOperator(tokens []Token) string {
 		return ""
 	}
 
-	// The field is the identifier(s) immediately before the operator.
-	// It may be a simple name or a dotted name (meta.key).
-	prev := tokens[opIdx-1]
-	if prev.Type == TokenIdentifier || prev.Type == TokenKwType {
-		// Simple field name.
-		return prev.Value
+	if tokens[opIdx].Type == TokenIn && tokens[opIdx-1].Type == TokenNot {
+		opIdx-- // field NOT IN
 	}
-	// Could be second part of a dotted name (e.g. "meta.key" → last part is "key").
-	if opIdx >= 3 && prev.Type == TokenIdentifier {
-		dot := tokens[opIdx-2]
-		base := tokens[opIdx-3]
-		if dot.Type == TokenDot && (base.Type == TokenIdentifier || base.Type == TokenKwType) {
-			return base.Value + "." + prev.Value
-		}
+	return fieldNameEndingAt(tokens, opIdx-1)
+}
+
+// fieldNameEndingAt returns the simple or dotted field name (meta.key,
+// owner.created) whose last part is tokens[i], or "" if there is none.
+func fieldNameEndingAt(tokens []Token, i int) string {
+	isPart := func(i int) bool {
+		return i >= 0 && (tokens[i].Type == TokenIdentifier || tokens[i].Type == TokenKwType)
 	}
-	return ""
+	if !isPart(i) {
+		return ""
+	}
+	name := tokens[i].Value
+	for ; i >= 2 && tokens[i-1].Type == TokenDot && isPart(i-2); i -= 2 {
+		name = tokens[i-2].Value + "." + name
+	}
+	return name
 }

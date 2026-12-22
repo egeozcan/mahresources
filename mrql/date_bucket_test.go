@@ -30,7 +30,7 @@ func TestDateBucketValidation(t *testing.T) {
 		})
 	}
 
-	whereErr := `date bucket fields are only valid in GROUP BY; use a date range in WHERE (created >= "2026-07-01" AND created < "2026-08-01")`
+	whereErr := `date bucket fields are only valid in GROUP BY; in a filter use `
 
 	invalid := []struct {
 		name       string
@@ -38,8 +38,8 @@ func TestDateBucketValidation(t *testing.T) {
 		entityType EntityType
 		wantSubstr string
 	}{
-		{"bucket in WHERE", `created.month = "2026-07"`, EntityResource, whereErr},
-		{"bucket in WHERE comparison", `updated.year > 2020`, EntityResource, whereErr},
+		{"bucket in WHERE", `created.month = "2026-07"`, EntityResource, whereErr + `created = "2026-07"`},
+		{"bucket in WHERE comparison", `updated.year > 2020`, EntityResource, whereErr + `updated = "2026"`},
 		{"bucket in WHERE IN", `created.month IN ("2026-07")`, EntityResource, whereErr},
 		{"bucket in WHERE IS", `created.month IS EMPTY`, EntityResource, whereErr},
 		{"bucket order by without group by", `type = "resource" ORDER BY created.month ASC`, EntityResource, whereErr},

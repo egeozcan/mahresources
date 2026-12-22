@@ -309,6 +309,8 @@ func coerceStringParam(s string, tok Token) Node {
 	lex := NewLexer(s)
 	first := lex.Next()
 	second := lex.Next()
+	// An error about the value belongs at the placeholder.
+	first.Pos, first.Length = tok.Pos, tok.Length
 	if second.Type == TokenEOF {
 		switch first.Type {
 		case TokenString:
@@ -316,6 +318,7 @@ func coerceStringParam(s string, tok Token) Node {
 			return &StringLiteral{Token: tok, Value: first.Value}
 		case TokenNumber:
 			if nl, err := parseNumberLiteral(first); err == nil {
+				nl.Text = s
 				return nl
 			}
 		case TokenRelDate:
