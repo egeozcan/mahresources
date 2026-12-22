@@ -12,6 +12,7 @@ import (
 
 	"mahresources/auth"
 	"mahresources/models"
+	"mahresources/mrql"
 )
 
 // countAllStatements counts every read ctx runs, whatever the table.
@@ -269,4 +270,131 @@ func runTagNameExists(t *testing.T, ctx *MahresourcesContext) {
 			t.Errorf("%s: %v, %v; want %v", name, got, err, want)
 		}
 	}
+}
+
+// readStatements returns the SQL of every read run makes on db, values inlined.
+func readStatements(t *testing.T, db *gorm.DB, run func() error) []string {
+	t.Helper()
+	var seen []string
+	name := fmt.Sprintf("test:read_sql_%d", stmtCounterSeq.Add(1))
+	record := func(db *gorm.DB) {
+		if !db.DryRun { // building a subquery is not a read
+			seen = append(seen, db.Dialector.Explain(db.Statement.SQL.String(), db.Statement.Vars...))
+		}
+	}
+	if err := db.Callback().Query().After("gorm:query").Register(name, record); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Callback().Row().After("gorm:row").Register(name, record); err != nil {
+		t.Fatal(err)
+	}
+	err := run()
+	_ = db.Callback().Query().Remove(name)
+	_ = db.Callback().Row().Remove(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return seen
+}
+
+type confinedRead struct {
+	name          string
+	table, column string // where the listed rows are found
+	sql           string
+}
+
+// confinedReads returns the statement of every relation column, listed and
+// counted, over 500 rows of each type, and of the owners' read, as a principal
+// confined to group 1 runs them.
+func confinedReads(t *testing.T, ctx *MahresourcesContext) []confinedRead {
+	t.Helper()
+	guest := ctx.WithPrincipal(&auth.Principal{Role: models.RoleGuest, ScopeGroupID: ptrUint(1)})
+	ids := make([]uint, 500)
+	for i := range ids {
+		ids[i] = uint(i + 1)
+	}
+	var out []confinedRead
+	read := func(name, table, column string, run func() error) {
+		statements := readStatements(t, ctx.db, run)
+		if len(statements) != 1 {
+			t.Fatalf("%s: %d statements, want 1", name, len(statements))
+		}
+		out = append(out, confinedRead{name, table, column, statements[0]})
+	}
+	for _, entityType := range mrql.AllEntityTypes {
+		rows := make([]ResultRow, len(ids))
+		for i, id := range ids {
+			rows[i] = ResultRow{entityType.String(), id}
+		}
+		for _, field := range []string{"groups", "notes", "resources", "children", "ownResources", "ownNotes"} {
+			link, ok := mrql.LookupRelationLink(entityType, field)
+			if !ok {
+				continue
+			}
+			for suffix, names := range map[string]int{"": 5, ".count": 0} {
+				read(entityType.String()+"."+field+suffix, link.Table, link.EntityColumn, func() error {
+					_, err := guest.ResultLists(context.Background(), field, names, rows)
+					return err
+				})
+			}
+		}
+	}
+	read("owners", "groups", "rowid", func() error {
+		_, err := guest.ResultOwners(context.Background(), ids)
+		return err
+	})
+	return out
+}
+
+// Every confined read starts from the listed rows, by their own column of the
+// link, and checks the scope on what it finds there. Started from the scope it
+// reads every entity of the subtree, however short the list.
+func TestConfinedResultRelationsStartFromTheRows(t *testing.T) {
+	ctx := createTestContextWithPlugins(t, t.TempDir())
+	if err := models.EnsureSupplementalIndexes(ctx.db); err != nil {
+		t.Fatal(err)
+	}
+	if err := models.EnsureResourceListIndexes(ctx.db); err != nil {
+		t.Fatal(err)
+	}
+	check := func(state string) {
+		for _, read := range confinedReads(t, ctx) {
+			plan := sqliteQueryPlan(t, ctx.db, read.sql)
+			first := ""
+			for _, line := range strings.Split(plan, "\n") {
+				if strings.HasPrefix(line, "SEARCH ") || strings.HasPrefix(line, "SCAN ") && !strings.HasPrefix(line, "SCAN CONSTANT") {
+					first = line
+					break
+				}
+			}
+			if !strings.HasPrefix(first, "SEARCH "+read.table+" USING ") || !strings.HasSuffix(first, "("+read.column+"=?)") {
+				t.Errorf("%s (%s) starts with %q, want %s by %s:\n%s", read.name, state, first, read.table, read.column, plan)
+			}
+			// Own contents and the rows share a column with the scope, so the
+			// plan alone does not say which of the two lists it starts from.
+			if !strings.Contains(read.sql, " +") {
+				t.Errorf("%s (%s) leaves the scope open to an index: %s", read.name, state, read.sql)
+			}
+		}
+	}
+	check("no statistics")
+
+	numbers := func(n int) string {
+		return fmt.Sprintf("(WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<%d) SELECT i FROM c)", n)
+	}
+	for _, sql := range []string{
+		"INSERT INTO groups (id, name, owner_id) SELECT i, 'g'||i, CASE WHEN i > 1 THEN 1 + i/10 END FROM " + numbers(20000),
+		"INSERT INTO notes (id, name, owner_id) SELECT i, 'n'||i, 1 + i%2000 FROM " + numbers(8000),
+		"INSERT INTO resources (id, name, owner_id, resource_category_id) SELECT i, 'r'||i, 1 + i%2000, 1 FROM " + numbers(30000),
+		"INSERT INTO groups_related_resources (group_id, resource_id) SELECT 1 + i%2000, i FROM " + numbers(20000),
+		"INSERT INTO groups_related_notes (group_id, note_id) SELECT 1 + i%2000, i FROM " + numbers(8000),
+		"INSERT INTO resource_notes (note_id, resource_id) SELECT 1 + i%8000, i FROM " + numbers(16000),
+		"ANALYZE",
+		"ANALYZE sqlite_master", // loads the new statistics
+	} {
+		if err := ctx.db.Exec(sql).Error; err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	check("analyzed")
 }

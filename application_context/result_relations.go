@@ -27,7 +27,7 @@ func (ctx *MahresourcesContext) ResultOwners(reqCtx context.Context, ids []uint)
 	cond, arg := idSetCondition(db, "groups.id", ids, 1)
 	db = db.Where(cond, arg)
 	if forced {
-		db = mrql.ApplyScopeCTE(db, mrql.EntityGroup, root)
+		db = mrql.ApplyScopeCTEToListed(db, mrql.EntityGroup, root)
 	}
 	var groups []*models.Group
 	if err := db.Find(&groups).Error; err != nil {
@@ -174,10 +174,10 @@ func (ctx *MahresourcesContext) ResultLists(reqCtx context.Context, field string
 		if relatedType, scoped := relatedEntityTypes[related]; related != link.Table && (names > 0 || forced && scoped) {
 			list = list.Joins("JOIN " + related + " ON " + related + ".id = " + link.Table + "." + link.RelatedColumn)
 			if forced && scoped {
-				list = mrql.ApplyScopeCTE(list, relatedType, root)
+				list = mrql.ApplyScopeCTEToListed(list, relatedType, root)
 			}
 		} else if forced && scoped {
-			list = mrql.ApplyScopeCTE(list, relatedType, root)
+			list = mrql.ApplyScopeCTEToListed(list, relatedType, root)
 		}
 		columns, filter := "x.entity_id, '' AS name, x.total, 1 AS pos", ""
 		if names > 0 {

@@ -216,10 +216,27 @@ const scopeCTE = SubtreeCTE
 // column there is ambiguous.
 // When scopeGroupID doesn't exist, the CTE returns zero rows = no results.
 func ApplyScopeCTE(db *gorm.DB, entityType EntityType, scopeGroupID uint) *gorm.DB {
-	if entityType == EntityGroup {
-		return db.Where(fmt.Sprintf("groups.id IN (%s)", scopeCTE), scopeGroupID)
+	return db.Where(fmt.Sprintf("%s IN (%s)", scopeOwnerColumn(entityType), scopeCTE), scopeGroupID)
+}
+
+// ApplyScopeCTEToListed is ApplyScopeCTE for a statement that lists the rows it
+// reads, or the rows they are linked to. SQLite cannot count the subtree, so it
+// may start from every entity in it and look for the listed ones there. The
+// unary + takes the scope out of its choice of index and keeps it on the list.
+func ApplyScopeCTEToListed(db *gorm.DB, entityType EntityType, scopeGroupID uint) *gorm.DB {
+	column := scopeOwnerColumn(entityType)
+	if db.Dialector.Name() != "postgres" {
+		column = "+" + column
 	}
-	return db.Where(fmt.Sprintf("%s.owner_id IN (%s)", entityTableName(entityType), scopeCTE), scopeGroupID)
+	return db.Where(fmt.Sprintf("%s IN (%s)", column, scopeCTE), scopeGroupID)
+}
+
+// scopeOwnerColumn is the column that places an entity in the group tree.
+func scopeOwnerColumn(entityType EntityType) string {
+	if entityType == EntityGroup {
+		return "groups.id"
+	}
+	return entityTableName(entityType) + ".owner_id"
 }
 
 // SubtreeResolver returns the IDs of the group subtree rooted at root, root
