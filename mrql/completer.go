@@ -286,6 +286,10 @@ func CompleteAt(query string, cursor int) Completion {
 		return Completion{Suggestions: []Suggestion{}}
 	}
 
+	if endsInNumberUnit(prefix, tokens) {
+		return Completion{Suggestions: []Suggestion{}}
+	}
+
 	// Determine the entity type from the prefix so we can narrow field lists.
 	entityType := detectEntityType(tokens)
 

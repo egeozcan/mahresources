@@ -249,6 +249,29 @@ func endsCondition(tokens []Token) bool {
 	return endsUnquotedValue(tokens)
 }
 
+// endsInNumberUnit reports whether prefix ends in letters written directly
+// behind a number, as in -1m or 5mb. They are a unit, not the start of a word.
+func endsInNumberUnit(prefix string, tokens []Token) bool {
+	n := len(tokens)
+	if n == 0 || !isLetter(prefix[len(prefix)-1]) {
+		return false
+	}
+	last := tokens[n-1]
+	if last.Type == TokenNumber || last.Type == TokenRelDate {
+		return true
+	}
+	// Without a valid unit the letters are a token of their own.
+	if n == 1 || last.Pos == 0 || !isLetter(prefix[last.Pos]) {
+		return false
+	}
+	before := tokens[n-2]
+	if before.Pos+before.Length != last.Pos {
+		return false
+	}
+	return before.Type == TokenNumber || before.Type == TokenRelDate ||
+		before.Type == TokenIllegal && isDigit(prefix[last.Pos-1])
+}
+
 // scopeReadings tells what the SCOPE at the end of tokens can be. After a
 // connective only a condition is possible, after a finished filter only the
 // clause, and at the start of a query both.

@@ -5,13 +5,16 @@ import { noteListRender } from '../utils/listContainer.js';
 import { askToConfirm } from './confirmDialog.js';
 import { createLiveRegion } from '../utils/ariaLiveRegion.js';
 import { createMRQLHints } from '../utils/mrqlHints.js';
-import { followsFinishedPart, insertText } from '../utils/mrqlSuggestions.js';
+import { followsFinishedPart, insertText, stillTyping, writtenOption } from '../utils/mrqlSuggestions.js';
 
 // The CodeMirror completion result for the server's suggestions. wordFrom is
 // where the word at the cursor starts, before the text up to the cursor.
 export function completionResult(suggestions, wordFrom, before = '') {
   if (!suggestions || suggestions.length === 0) return null;
-  const optional = followsFinishedPart(suggestions, before.slice(wordFrom));
+  // Inside the closing quote a finished name is still a choice: accepting it
+  // takes the cursor behind the quote.
+  const optional = followsFinishedPart(suggestions, before.slice(wordFrom))
+    || writtenOption(suggestions, before.slice(suggestions[0].from ?? wordFrom)) >= 0;
   const result = {
     from: wordFrom,
     // Findings 22 and 160: this used to be `label: s.label || s.value`.
@@ -502,9 +505,15 @@ export function mrqlEditor() {
           {
             // The completion keymap comes first, but declines while a newer list
             // loads or has only just opened. A line break is not what Enter on a
-            // highlighted option means.
+            // highlighted option means, unless the text has moved on from it.
             key: 'Enter',
-            run: (view) => Boolean(view.dom.querySelector('.cm-tooltip-autocomplete [aria-selected]')),
+            run(view) {
+              const option = view.dom.querySelector('.cm-tooltip-autocomplete [aria-selected]');
+              if (!option) return false;
+              if (!option.closest('.cm-tooltip-autocomplete-disabled')) return true;
+              return stillTyping(view.state.sliceDoc(0, view.state.selection.main.head),
+                option.querySelector('.cm-completionLabel').textContent);
+            },
           },
           ...closeBracketsKeymap,
           ...defaultKeymap,
@@ -517,7 +526,8 @@ export function mrqlEditor() {
           if (options[0]?.optional && options !== currentCompletions(update.startState)
             && selectedCompletionIndex(update.state) === 0) {
             // CodeMirror highlights the first option of every new list. Enter
-            // after a finished condition starts a line; the arrow keys choose.
+            // after a finished condition or word starts a line; the arrow keys
+            // choose.
             queueMicrotask(() => self.view?.dispatch({ effects: setSelectedCompletion(-1) }));
           }
           if (update.docChanged) {
