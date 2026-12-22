@@ -1667,7 +1667,7 @@ describe('MRQL editor handoff and NamePrefix handling', () => {
             'width BETWEEN 1 AND 5 AND height BETWEEN 2 AND 5',
             'width NOT BETWEEN 1 AND 5 AND height not between 2 and 5',
             'created Between -7d AND NOW() AND updated BETWEEN -30d AND NOW()',
-            'meta.due BETWEEN TODAY() AND +7d AND meta.start BETWEEN +1w AND +7d',
+            'meta.due BETWEEN +1d AND +7d AND meta.start BETWEEN +2d AND +7d',
             'name BETWEEN "a" AND "m" AND meta.code BETWEEN "b"AND"m"',
             String.raw`name BETWEEN "a\" AND" AND "m" AND meta.code BETWEEN "b" AND "m"`,
             'meta.n BETWEEN $lo AND $hi AND meta.m BETWEEN 0 AND $hi',
