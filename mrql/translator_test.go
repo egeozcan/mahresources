@@ -65,6 +65,8 @@ type testNote struct {
 	Description string
 	Meta        string `gorm:"type:JSON"`
 	OwnerID     *uint  `gorm:"index"`
+	StartDate   *time.Time
+	EndDate     *time.Time
 }
 
 func (testNote) TableName() string { return "notes" }

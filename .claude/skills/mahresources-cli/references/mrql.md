@@ -111,7 +111,7 @@ When value has no `*` or `?`, it's automatically treated as substring (`*pattern
 | `BETWEEN ... AND ...` | Inclusive range (both ends) | `created BETWEEN "2024-01-01" AND "2024-06-30"` |
 | `NOT BETWEEN ... AND ...` | Outside the range | `fileSize NOT BETWEEN 1mb AND 10mb` |
 
-`f BETWEEN a AND b` is exactly `(f >= a AND f <= b)`. A day, month or year as `b` is included to its end. Works on dates, numbers (with size units), strings, and `meta.<key>`; bounds may be relative dates, `NOW()`, or `$params`.
+`f BETWEEN a AND b` is the same as `(f >= a AND f <= b)`. On a field that reads several rows (`notes.startDate`, `children.created`, `ancestors.` and `descendants.`), both bounds must hold for one of those rows, and `NOT BETWEEN` means that no row is in the range. A day, month or year as `b` is included to its end. Works on dates, numbers (with size units), strings, and `meta.<key>`; bounds may be relative dates, `NOW()`, or `$params`.
 
 ### Set Operations
 

@@ -634,7 +634,7 @@ func (p *parser) parseBetween(field *FieldExpr, notTok *Token) (Node, error) {
 	fieldHi := &FieldExpr{Parts: field.Parts}
 	lower := &ComparisonExpr{Field: field, Operator: gteTok, Value: lo}
 	upper := &ComparisonExpr{Field: fieldHi, Operator: lteTok, Value: hi}
-	andExpr := &BinaryExpr{Left: lower, Operator: andSynth, Right: upper}
+	andExpr := &BinaryExpr{Left: lower, Operator: andSynth, Right: upper, Between: true}
 
 	if notTok != nil {
 		return &NotExpr{Token: *notTok, Expr: andExpr}, nil

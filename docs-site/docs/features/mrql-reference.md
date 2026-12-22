@@ -456,6 +456,7 @@ type = group AND ownResources.meta.rating >= 4
 - **Two conditions may be met by two different linked items.** `notes.noteType = "Meeting" AND notes.tags = "urgent"` finds a resource attached to an ordinary meeting note and to an urgent shopping list. It does not ask for one note that is both.
 - `notes.startDate IS NULL` is true when some linked note has no start date, or when there is no linked note. `IS NOT NULL` is true when some linked note has one. For "no linked items at all" use `notes IS EMPTY`.
 - Only one step: `groups.owner.name` is an error. Tags have only a name, so write `tags = "x"`, not `tags.name = "x"`.
+- `BETWEEN` is one condition: `notes.startDate BETWEEN "2024" AND "2026"` asks for one note that starts in that range, and `NOT BETWEEN` for no such note. `children.`, `descendants.` and `ancestors.` work the same way.
 - Filter only. To sort or group, use the number of links: `ORDER BY notes.count DESC`.
 - A user confined to a group's subtree matches only linked items they can see.
 
