@@ -111,9 +111,11 @@ The fixes of round 2 have tests but were not read by an independent reviewer: th
 - `BETWEEN` on `children.`, `descendants.`, `ancestors.` and linked fields asks one row to meet both bounds.
 - `startDate` and `endDate` compare as typed clock time on both databases, whatever the server's zone.
 - A number in `IN` on a relation field is an ID, as after `=`.
+- `meta.x IN (5)` compares numbers, as `meta.x = 5` does. On SQLite it no longer finds `true` or, in a mixed list, the text `"5"`.
 - `TEXT ~` on SQLite no longer reads `OR` and `NOT` as operators, and text without a letter or digit matches nothing.
 - A query over several types sorts in the database, so its order is that of a single type, and `[mrql]` keeps that order.
 - List filters stop at the MRQL query timeout (504) or when the client leaves (408). A timeline has that limit for each bucket.
+- A paragraph of Markdown that holds a block shortcode is split around it, so `[tabs]`, `[calendar]` and `[autorefresh]` work in descriptions too.
 - `gallery` and `thumbnail` are now names of built-in shortcodes.
 
 ### Known and left alone
@@ -121,4 +123,6 @@ The fixes of round 2 have tests but were not read by an independent reviewer: th
 - `name ~ "über"` misses "Über" on SQLite, because `LOWER` folds ASCII only.
 - `tags !~ "*a*"` with very many matching links times out on PostgreSQL, as before.
 - For a user limited to 50,000 groups, a list filter with a thousand scope IDs reaches the time limit on PostgreSQL.
+- Typed text that is no date (`created = "soon"`) returns PostgreSQL's own error text and matches nothing on SQLite.
+- The linter does not check a saved partial in the context of the template that uses it.
 - A NUL byte in a string returns PostgreSQL's own error text.
