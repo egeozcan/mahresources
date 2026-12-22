@@ -136,9 +136,10 @@ func TestGalleryQuery(t *testing.T) {
 func TestComposeGalleryQuery(t *testing.T) {
 	const img, newest = ` AND contentType ~ "image/*"`, ` ORDER BY created DESC, id DESC`
 	for query, want := range map[string]string{
-		`type = resource`:            `(type = resource)` + img + newest,
-		`tags = "a" OR name ~ "b*"`:  `type = resource AND (tags = "a" OR name ~ "b*")` + img + newest,
-		`type = "resource" SCOPE 12`: `(type = "resource")` + img + ` SCOPE 12` + newest,
+		`type = resource`:                               `(type = resource)` + img + newest,
+		`tags = "a" OR name ~ "b*"`:                     `type = resource AND (tags = "a" OR name ~ "b*")` + img + newest,
+		`type = resource AND scope != "Trash" SCOPE 12`: `(type = resource AND scope != "Trash")` + img + ` SCOPE 12` + newest,
+		`type = "resource" SCOPE 12`:                    `(type = "resource")` + img + ` SCOPE 12` + newest,
 		`type = resource AND name ~ "ORDER BY x*" SCOPE "A LIMIT 3" ORDER BY name ASC`:   `(type = resource AND name ~ "ORDER BY x*")` + img + ` SCOPE "A LIMIT 3" ORDER BY name ASC`,
 		`type = resource AND SIMILAR TO resource(4) ORDER BY distance ASC`:               `(type = resource AND SIMILAR TO resource(4))` + img + ` ORDER BY distance ASC`,
 		`(type = resource AND name = "a") OR (type = note AND name = "b")`:               `type = resource AND ((type = resource AND name = "a") OR (type = note AND name = "b"))` + img + newest,

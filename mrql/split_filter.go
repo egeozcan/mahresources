@@ -12,7 +12,11 @@ import "strings"
 func SplitFilter(query string) (filter, clauses string) {
 	lex := NewLexer(query)
 	for {
+		condition := scopeConditionNext(lex)
 		tok := lex.Next()
+		if condition {
+			continue
+		}
 		if isAggregateToken(tok.Type) {
 			return strings.TrimSpace(query[:tok.Pos]), strings.TrimSpace(query[tok.Pos:])
 		}
