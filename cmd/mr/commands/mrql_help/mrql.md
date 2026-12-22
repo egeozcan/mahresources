@@ -50,6 +50,11 @@ off at least one more row; the table mode says so on stderr. The
 [MRQL Statistics](https://egeozcan.github.io/mahresources/features/mrql-statistics)
 page defines every statistic.
 
+Notes about the result go to stderr as `Note: ...`, and never change stdout or
+the exit code. A name in the query that does not exist is one of them:
+`tags = "vacaton"` prints no rows and the note `No tag named "vacaton". Did you
+mean "vacation"?`. With `--json` the same texts are in the `warnings` list.
+
 # Example
 
   # Filter, then order and limit

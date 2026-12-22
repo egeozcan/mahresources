@@ -3,6 +3,8 @@ import * as userSettings from '../userSettings.js';
 import { focusOn, parkFocus } from '../utils/focus.js';
 import { noteListRender } from '../utils/listContainer.js';
 import { askToConfirm } from './confirmDialog.js';
+import { createLiveRegion } from '../utils/ariaLiveRegion.js';
+import { createMRQLHints } from '../utils/mrqlHints.js';
 
 export function mrqlEditor() {
   return {
@@ -14,6 +16,10 @@ export function mrqlEditor() {
     showSaveDialog: false,
     executing: false,
     validationError: '',
+    // Advice about a valid query, from the same validation response.
+    hints: [],
+    _hintState: null,
+    _hintRegion: null,
     error: '',
     generationPrompt: '',
     generating: false,
@@ -481,10 +487,13 @@ export function mrqlEditor() {
           if (update.docChanged) {
             self.cancelStaleQueryRequests();
             self.scheduleValidation();
+          } else if (update.selectionSet || update.focusChanged) {
+            self.hints = self._hintState.refresh();
           }
         }),
         EditorView.contentAttributes.of({
           'aria-label': 'MRQL query',
+          'aria-describedby': 'mrql-query-hints',
           'data-language': 'mrql',
         }),
         EditorView.theme({
@@ -493,6 +502,17 @@ export function mrqlEditor() {
           '.cm-content': { minHeight: '120px' },
         }),
       ];
+
+      this._hintRegion = createLiveRegion();
+      this._hintState = createMRQLHints({
+        currentText: () => this.getQuery().trim(),
+        cursor: () => {
+          if (!this.view?.hasFocus) return null;
+          const text = this.getQuery();
+          return this.view.state.selection.main.head - (text.length - text.trimStart().length);
+        },
+        announce: (message) => this._hintRegion.announce(message),
+      });
 
       this.view = new EditorView({
         state: EditorState.create({ doc: '', extensions }),
@@ -578,6 +598,7 @@ export function mrqlEditor() {
       if (!query) {
         this._validateController?.abort();
         this.validationError = '';
+        this.hints = this._hintState?.clear() ?? [];
         return;
       }
 
@@ -600,6 +621,7 @@ export function mrqlEditor() {
         const data = await resp.json();
         if (requestId !== this._validateRequestId || controller.signal.aborted) return;
         this.syncParams(data.params || []);
+        this.hints = (data.valid ? this._hintState?.receive(data.hints, query) : this._hintState?.clear()) ?? [];
         if (data.valid) {
           this.validationError = '';
         } else if (data.errors && data.errors.length > 0) {
@@ -1229,6 +1251,7 @@ export function mrqlEditor() {
       if (this._popstateHandler) {
         window.removeEventListener('popstate', this._popstateHandler);
       }
+      this._hintRegion?.destroy();
       if (this.view) {
         this.view.destroy();
         this.view = null;

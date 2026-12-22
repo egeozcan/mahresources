@@ -96,8 +96,9 @@ type MRQLAPIContext interface {
 	ExecuteMRQLParsed(reqCtx context.Context, parsed *mrql.Query, limit, page int) (*application_context.MRQLResult, error)
 	ExecuteMRQLGrouped(reqCtx context.Context, parsed *mrql.Query) (*application_context.MRQLGroupedResult, error)
 	ExplainMRQLWithOptions(reqCtx context.Context, parsed *mrql.Query, explainOptions application_context.MRQLExplainOptions) (*application_context.MRQLExplainResult, error)
-	ValidateMRQLWithParams(queryStr string) (bool, []map[string]any, []string)
-	ValidateMRQLFilter(entity mrql.EntityType, queryStr string) (bool, []map[string]any)
+	ValidateMRQLWithHints(reqCtx context.Context, queryStr string) application_context.MRQLValidation
+	ValidateMRQLFilter(reqCtx context.Context, entity mrql.EntityType, queryStr string) application_context.MRQLValidation
+	MRQLHintMessages(reqCtx context.Context, parsed *mrql.Query) []string
 	CompleteMRQL(queryStr string, cursor int) []mrql.Suggestion
 	CompleteMRQLFilter(entity mrql.EntityType, queryStr string, cursor int) []mrql.Suggestion
 	LoadMRQLRenderData(reqCtx context.Context, resourceCategoryIDs, noteTypeIDs, categoryIDs, scopeGroupIDs []uint) (*application_context.MRQLRenderData, error)

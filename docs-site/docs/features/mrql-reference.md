@@ -96,6 +96,10 @@ Strings are double-quoted. `\"` is a literal quote and `\\` a literal backslash:
 
 In a `~` or `!~` pattern a backslash also makes the next character literal, so a literal `*`, `?` or backslash in a pattern is written `\\*`, `\\?` or `\\\\`: `name ~ "\\*"` contains a `*`, `name ~ "what\\?*"` starts with `what?`, and `originalName ~ "C:\\\\Users\\\\*"` starts with `C:\Users\`. A backslash at the end of a pattern is a literal backslash.
 
+## Unknown Names
+
+An exact name (`=`, `!=`, `IN`) of a tag, group, category, or note type that does not exist is not an error. The query runs, and its `warnings` say `No tag named "vacaton". Did you mean "vacation"?`. `POST /v1/mrql/validate` returns the same text in `hints`, with its position. The CLI prints it on stderr as `Note: ...`.
+
 ## Relation Counts
 
 Compare how many related entities exist with `<relation>.count` and a comparison operator (`=`, `!=`, `>`, `>=`, `<`, `<=`) against a non-negative integer. Valid on `tags`, `groups`/`group`, `notes`, `resources`, and `children` (groups); also valid as an `ORDER BY` key, as a `GROUP BY` key and as an aggregate argument (`GROUP BY tags.count COUNT()`, `AVG(tags.count)`). A row with no related entities counts as 0.

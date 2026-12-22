@@ -29,6 +29,18 @@ Navigate to `/mrql` in the web UI. The page provides:
 - **Saved Queries** panel listing all stored queries
 - **Recent Queries** history (the last 20, saved to your account and shared across browsers)
 
+### Unknown Names
+
+A query that names a tag, group, category, or note type that does not exist is valid, and usually matches nothing. MRQL tells you about the name and offers the closest one:
+
+```
+No tag named "vacaton". Did you mean "vacation"?
+```
+
+The note shows under the editor and under the filter bar of a list page as you type, once the cursor has left the name. After **Run** it is in the warnings above the results. The command line prints it on stderr as `Note: ...`, and the API returns it in `warnings` when a query runs and in `hints` from `POST /v1/mrql/validate`. It never changes the rows or whether the query is valid.
+
+Names after `=` and `!=`, and in `IN (...)` lists, are checked on `tags`, `owner`, `parent`, `children`, `groups`, `category`, and `noteType`, and on the `name`, `tags`, and `category` of a traversal such as `owner.` or `ancestors.`. Patterns (`~`) and the names of resources and notes are not. A query gets at most five of these notes. If you can see only one part of the archive, a group outside it counts as missing.
+
 ## Natural-Language Generation
 
 When an administrator configures an MRQL provider, model and key at `/admin/settings`, the `/mrql` editor can draft MRQL from a "Describe results" prompt. DeepSeek, OpenRouter, OpenAI, Anthropic and a [custom OpenAI-compatible endpoint](../configuration/runtime-settings.md#custom-openai-compatible-endpoint) are supported. The server sends only the text you type and syntax-only MRQL instructions to the selected provider. It does not send local tag lists, category names, note types, resource categories, saved queries, or database contents.

@@ -1,5 +1,6 @@
 import { selectorRegistry } from '../selector/selectorRegistry.ts';
 import { createLiveRegion } from '../utils/ariaLiveRegion.js';
+import { createMRQLHints } from '../utils/mrqlHints.js';
 
 // The word currently being typed: a run of field-name characters ending at the
 // cursor. Used to filter suggestions and to compute the replacement range when
@@ -739,6 +740,9 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
         // error holds the current inline validation message, seeded from the
         // server fail-closed banner and replaced by client-side validation.
         error,
+        // Advice about a valid expression, from the same validation response.
+        hints: [],
+        _hintState: null,
         // Exact-case resource NamePrefix cannot be expressed in MRQL (whose
         // string predicates are case-insensitive and treat * / ? as wildcards).
         // Track it live so the MRQL editor handoff refuses to broaden the set.
@@ -779,7 +783,20 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
         init() {
             this.syncRawNamePrefixFromElement();
             this._liveRegion = createLiveRegion();
-            this.$nextTick(() => this.initFormSync());
+            this._hintState = createMRQLHints({
+                currentText: () => splitOrderBy(this.query.trim()).filter,
+                cursor: () => {
+                    if (!this.$refs.input || document.activeElement !== this.$refs.input) return null;
+                    return this.cursorPos() - (this.query.length - this.query.trimStart().length);
+                },
+                announce: (message) => this._liveRegion?.announce(message),
+            });
+            this.$nextTick(() => {
+                this.initFormSync();
+                // The page answered an expression from the address. Check it
+                // once, so an empty list can say why.
+                if (value && !this.error) this.validate();
+            });
         },
 
         destroy() {
@@ -1174,6 +1191,18 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
             this._validateTimer = setTimeout(() => this.validate(), 500);
         },
 
+        refreshHints() {
+            this.hints = this._hintState?.refresh() ?? [];
+        },
+
+        // descriptionIds names the messages under the input that describe it.
+        descriptionIds(prefix) {
+            const ids = [];
+            if (this.error) ids.push(prefix + '-error');
+            if (this.hints.length) ids.push(prefix + '-hints');
+            return ids.join(' ') || null;
+        },
+
         cursorPos() {
             return this.$refs.input ? this.$refs.input.selectionStart : this.query.length;
         },
@@ -1228,6 +1257,7 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
             if (!query) {
                 this._validateController?.abort();
                 this.error = '';
+                this.hints = this._hintState?.clear() ?? [];
                 return;
             }
             this._validateController?.abort();
@@ -1245,6 +1275,7 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
                 if (!resp.ok) return;
                 const data = await resp.json();
                 if (requestId !== this._validateRequestId || controller.signal.aborted) return;
+                this.hints = (data.valid ? this._hintState?.receive(data.hints, query) : this._hintState?.clear()) ?? [];
                 if (data.valid) {
                     this.error = '';
                 } else if (data.errors && data.errors.length > 0) {
@@ -1314,6 +1345,7 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
         },
 
         onBlur() {
+            this.refreshHints();
             // Delay so a mousedown on an option registers before the list hides.
             setTimeout(() => this.closeSuggestions(), 150);
         },

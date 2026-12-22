@@ -350,6 +350,12 @@
             <template x-if="validationError">
                 <p class="text-sm text-red-600 font-mono" role="alert" x-text="validationError"></p>
             </template>
+            {# Hints are advice about a valid query. A live region says a new one once, so this list is silent. #}
+            <ul id="mrql-query-hints" x-show="hints.length > 0" x-cloak data-testid="mrql-hints" class="space-y-0.5 text-sm font-mono text-stone-700">
+                <template x-for="hint in hints" :key="hint">
+                    <li><span class="font-semibold">Note:</span> <span x-text="hint"></span></li>
+                </template>
+            </ul>
         </div>
 
         {# Package 4: parameter inputs — one labeled text field per $placeholder. #}
