@@ -815,7 +815,7 @@ The `scope` attribute limits query results to a group's subtree. By default, it 
 
 An explicit `SCOPE` clause in the MRQL query takes precedence over the attribute. A [`scope` condition](./mrql.md#scope-as-a-condition) such as `scope != "Trash"` does not: it narrows the results further, within the attribute's group.
 
-### The current entity: `$this` {#the-current-entity-this}
+### The current entity: `$this`
 
 A query can use values of the entity the shortcode is rendered for:
 
