@@ -9,7 +9,6 @@ func TestLintGeneratedQuery(t *testing.T) {
 	tests := []struct {
 		name      string
 		query     string
-		mutate    func(*Query)
 		wantValid bool
 		wantMsg   string
 	}{
@@ -70,10 +69,9 @@ func TestLintGeneratedQuery(t *testing.T) {
 			wantMsg:   "TEXT search must contain at least one alphanumeric term",
 		},
 		{
-			name:      "string category rejected",
+			name:      "string category allowed",
 			query:     `type = group AND category = "Invoices" LIMIT 50`,
-			wantValid: false,
-			wantMsg:   "category requires a numeric ID in generated MRQL",
+			wantValid: true,
 		},
 		{
 			name:      "numeric category allowed",
@@ -81,41 +79,29 @@ func TestLintGeneratedQuery(t *testing.T) {
 			wantValid: true,
 		},
 		{
-			name:      "category in string rejected",
+			name:      "category in string allowed",
 			query:     `type = group AND category IN ("Invoices", 7) LIMIT 50`,
-			wantValid: false,
-			wantMsg:   "category requires a numeric ID in generated MRQL",
+			wantValid: true,
 		},
 		{
-			name:      "nested category in string rejected",
+			name:      "nested category in string allowed",
 			query:     `type = group AND NOT (category IN ("Archive")) LIMIT 50`,
-			wantValid: false,
-			wantMsg:   "category requires a numeric ID in generated MRQL",
+			wantValid: true,
 		},
 		{
-			name:      "string note type rejected",
+			name:      "string note type allowed",
 			query:     `type = note AND noteType = "Meeting" LIMIT 50`,
-			wantValid: false,
-			wantMsg:   "noteType requires a numeric ID in generated MRQL",
+			wantValid: true,
 		},
 		{
-			name:      "note type in string rejected",
+			name:      "note type in string allowed",
 			query:     `type = note AND noteType IN ("Meeting") LIMIT 50`,
-			wantValid: false,
-			wantMsg:   "noteType requires a numeric ID in generated MRQL",
+			wantValid: true,
 		},
 		{
-			name:      "string resource category rejected",
-			query:     `type = resource AND category = "Scans" LIMIT 50`,
-			mutate:    renameGeneratedLintField("category", "resourceCategory"),
-			wantValid: false,
-			wantMsg:   "resourceCategory requires a numeric ID in generated MRQL",
-		},
-		{
-			name:      "traversal category string rejected",
+			name:      "traversal category string allowed",
 			query:     `type = resource AND owner.category = "Invoices" LIMIT 50`,
-			wantValid: false,
-			wantMsg:   "owner.category requires a numeric ID in generated MRQL",
+			wantValid: true,
 		},
 		{
 			name:      "traversal category numeric allowed",
@@ -163,9 +149,6 @@ func TestLintGeneratedQuery(t *testing.T) {
 			if err := Validate(parsed); err != nil {
 				t.Fatalf("Validate(%q): %v", tc.query, err)
 			}
-			if tc.mutate != nil {
-				tc.mutate(parsed)
-			}
 
 			errs := LintGeneratedQuery(parsed)
 			if tc.wantValid && len(errs) != 0 {
@@ -181,31 +164,5 @@ func TestLintGeneratedQuery(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func renameGeneratedLintField(from, to string) func(*Query) {
-	return func(q *Query) {
-		walkGeneratedLintTestNode(q.Where, func(n Node) {
-			expr, ok := n.(*ComparisonExpr)
-			if !ok || expr.Field.Name() != from {
-				return
-			}
-			expr.Field.Parts[0].Value = to
-		})
-	}
-}
-
-func walkGeneratedLintTestNode(n Node, visit func(Node)) {
-	if n == nil {
-		return
-	}
-	visit(n)
-	switch x := n.(type) {
-	case *BinaryExpr:
-		walkGeneratedLintTestNode(x.Left, visit)
-		walkGeneratedLintTestNode(x.Right, visit)
-	case *NotExpr:
-		walkGeneratedLintTestNode(x.Expr, visit)
 	}
 }

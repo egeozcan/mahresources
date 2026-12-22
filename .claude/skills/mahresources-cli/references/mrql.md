@@ -2,7 +2,7 @@
 
 MRQL is the structured query DSL for mahresources. It runs server-side and returns matching entities (or aggregates). Reach for it instead of `resources list` / `notes list` when you need boolean logic, cross-entity search, relative dates, metadata predicates, group-subtree scoping, traversal across the group hierarchy, or `GROUP BY` aggregation.
 
-> Field types verified against `mrql/fields.go`. Note that `category`, `noteType`, and `owner` are **numeric IDs**, not names — query them as `category = 3`, `owner = 12`. (Some older prose docs mislabel these as strings.) To match a category/owner by *name*, use `SCOPE "Name"` or traversal (`owner.name = "…"`).
+> Field types verified against `mrql/fields.go`. `category`, `noteType` and `owner` match by ID or by name: `category = 3`, `category = "Photos"`, `owner = "Project Alpha"`. Sorting, grouping and `>`/`<` use the ID.
 
 
 ## Query Shape
@@ -48,7 +48,7 @@ Entity type (`type = "..."`) is optional; omitting it triggers **cross-entity mo
 |-------|------|-----------|
 | `groups` / `group` | relation | `=`, `!=`, `~`, `!~`, `IS EMPTY`, `IS NOT EMPTY`, `IN`, `NOT IN` |
 | `owner` | relation | `=`, `!=`, traversal supported |
-| `category` | number | `=`, `!=`, `>`, `>=`, `<`, `<=` |
+| `category` | number | `=`, `!=`, `~`, `!~`, `IN`, `NOT IN` (ID or name), `>`, `>=`, `<`, `<=` (ID) |
 | `contentType` | string | `=`, `!=`, `~`, `!~` |
 | `fileSize` | number | `=`, `!=`, `>`, `>=`, `<`, `<=` (supports `kb`, `mb`, `gb` units) |
 | `width` | number | `=`, `!=`, `>`, `>=`, `<`, `<=` |
@@ -62,15 +62,17 @@ Entity type (`type = "..."`) is optional; omitting it triggers **cross-entity mo
 |-------|------|-----------|
 | `groups` / `group` | relation | `=`, `!=`, `~`, `!~`, `IS EMPTY`, `IS NOT EMPTY`, `IN`, `NOT IN` |
 | `owner` | relation | `=`, `!=`, traversal supported |
-| `noteType` | number | `=`, `!=`, `>`, `>=`, `<`, `<=` |
+| `noteType` | number | `=`, `!=`, `~`, `!~`, `IN`, `NOT IN` (ID or name), `>`, `>=`, `<`, `<=` (ID) |
 
 ### Group-only Fields
 
 | Field | Type | Operators |
 |-------|------|-----------|
-| `category` | number | `=`, `!=`, `>`, `>=`, `<`, `<=` |
+| `category` | number | `=`, `!=`, `~`, `!~`, `IN`, `NOT IN` (ID or name), `>`, `>=`, `<`, `<=` (ID) |
 | `parent` | relation | `=`, `!=`, traversal supported, `IS EMPTY`, `IS NOT EMPTY` |
-| `children` | relation | `=`, `!=`, `~`, `!~`, `IS EMPTY`, `IS NOT EMPTY`, `IN`, `NOT IN` |
+| `children` | relation | `=`, `!=`, `~`, `!~`, `IS EMPTY`, `IS NOT EMPTY` |
+| `ownResources`, `ownNotes` | relation (items the group owns) | `=`, `!=`, `~`, `!~`, `IN`, `NOT IN`, `IS EMPTY`, `IS NOT EMPTY`, `.count` |
+| `resources`, `notes` | relation (related items only) | `=`, `!=`, `~`, `!~`, `IN`, `NOT IN`, `IS EMPTY`, `IS NOT EMPTY`, `.count` |
 
 ## Operators
 
@@ -291,6 +293,20 @@ type = group AND children.parent.tags = "archived"
 - **Meta:** `meta.<key>`
 
 All leaf fields support the same operators as direct access.
+
+## Fields of Linked Items
+
+`notes.`, `groups.` and `resources.` (on groups also `ownResources.` and `ownNotes.`) test one field of the linked items.
+
+```
+type = resource AND notes.noteType = "Meeting"      # files attached to a meeting note
+type = note AND resources.contentType ~ "image/*"
+type = group AND ownNotes.tags = "todo"
+```
+
+- True when at least one linked item matches; `!=`, `!~` and `NOT IN` mean none does.
+- Two conditions may be met by two different linked items.
+- One step only (`groups.owner.name` is invalid), filters only. Sort by `notes.count`.
 
 ## Recursive Hierarchy Traversal
 

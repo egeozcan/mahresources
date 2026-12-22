@@ -38,7 +38,8 @@ var traversalIntermediates = map[string]bool{
 
 // countableRelation returns the FieldDef for fieldName if it is a relation on
 // entityType that supports the .count pseudo-field: junction-backed relations
-// (tags, groups/group, notes, resources) plus children on group.
+// (tags, groups/group, notes, resources) plus children, ownResources and
+// ownNotes on group.
 func countableRelation(entityType EntityType, fieldName string) (FieldDef, bool) {
 	fd, ok := LookupField(entityType, fieldName)
 	if !ok || fd.Type != FieldRelation {
@@ -47,7 +48,7 @@ func countableRelation(entityType EntityType, fieldName string) (FieldDef, bool)
 	if _, isJunction := lookupJunction(entityType, fd.Column); isJunction {
 		return fd, true
 	}
-	if fd.Column == "children" {
+	if fd.Column == "children" || ownedTables[fd.Column] != "" {
 		return fd, true
 	}
 	return FieldDef{}, false
@@ -438,6 +439,9 @@ func isTypeField(f *FieldExpr) bool {
 // validateNode recursively validates all field references within a node.
 // It also validates `type = "..."` values for invalid entity type strings.
 func validateNode(node Node, entityType EntityType) error {
+	if handled, err := validateLinkedNode(node, entityType); handled {
+		return err
+	}
 	switch n := node.(type) {
 	case *BinaryExpr:
 		// For OR branches under an unspecified entity type, each branch may
@@ -579,6 +583,9 @@ func validateNode(node Node, entityType EntityType) error {
 				return err
 			}
 		}
+		if _, named := namedIDField(n.Field, entityType); named && n.Value != nil {
+			return validateLookupValue(n.Field, n.Operator, n.Value)
+		}
 		// Validate value type compatibility with field type
 		if !isTypeField(n.Field) && n.Value != nil {
 			if err := validateValueType(n.Field, n.Value, entityType); err != nil {
@@ -645,7 +652,17 @@ func validateNode(node Node, entityType EntityType) error {
 				}
 			}
 		}
-		return validateFieldExpr(n.Field, entityType)
+		if err := validateFieldExpr(n.Field, entityType); err != nil {
+			return err
+		}
+		if _, named := namedIDField(n.Field, entityType); named {
+			for _, v := range n.Values {
+				if err := validateLookupValue(n.Field, Token{Type: TokenIn}, v); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
 
 	case *IsExpr:
 		// Count pseudo-fields do not support IS EMPTY / IS NULL.
@@ -812,8 +829,12 @@ func validateSortable(f *FieldExpr, entityType EntityType) error {
 		return nil // unknown field already caught by validateFieldExpr
 	}
 	if fd.Type == FieldRelation {
+		msg := fmt.Sprintf("cannot ORDER BY %s: relation fields are not sortable", name)
+		if _, countable := countableRelation(entityType, name); countable {
+			msg += fmt.Sprintf("; sort by %s.count", name)
+		}
 		return &ValidationError{
-			Message: fmt.Sprintf("cannot ORDER BY %s: relation fields are not sortable", name),
+			Message: msg,
 			Pos:     f.Pos(),
 			Length:  len(name),
 		}
@@ -858,21 +879,16 @@ func validateValueType(field *FieldExpr, value Node, entityType EntityType) erro
 
 	switch fd.Type {
 	case FieldNumber:
-		// Number fields only accept numeric values.
-		// FK fields (category, noteType) are typed as FieldNumber but users
-		// may pass string values (which just won't match — no crash). Only
-		// enforce for non-FK numeric fields.
-		isFKField := strings.HasSuffix(fd.Column, "_id")
-		if !isFKField {
-			switch value.(type) {
-			case *NumberLiteral:
-				// ok
-			default:
-				return &ValidationError{
-					Message: fmt.Sprintf("field %q is numeric but got a non-numeric value", fieldName),
-					Pos:     value.Pos(),
-					Length:  0,
-				}
+		// Number fields only accept numeric values. category and noteType also
+		// take a name and are checked by validateLookupValue instead.
+		switch value.(type) {
+		case *NumberLiteral:
+			// ok
+		default:
+			return &ValidationError{
+				Message: fmt.Sprintf("field %q is numeric but got a non-numeric value", fieldName),
+				Pos:     value.Pos(),
+				Length:  0,
 			}
 		}
 	case FieldDateTime:
@@ -945,6 +961,22 @@ func validateFieldExpr(f *FieldExpr, entityType EntityType) error {
 						Length:  len(f.Name()),
 					}
 				}
+			}
+		}
+
+		// A field of linked items has many values per row, so it is only a
+		// filter; validateNode checks it there.
+		if isLinkedField(f) {
+			if _, err := checkLinkedField(f, entityType); err != nil {
+				return err
+			}
+			return linkedFieldKeyError(f)
+		}
+		if prefix == "tags" {
+			return &ValidationError{
+				Message: "tags match by name; use tags = \"x\"",
+				Pos:     f.Pos(),
+				Length:  len(f.Name()),
 			}
 		}
 

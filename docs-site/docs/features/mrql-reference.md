@@ -65,13 +65,50 @@ editable at runtime as `mrql_default_limit`.
 
 **Notes only:** `groups` (alias `group`), `owner`, `noteType`, `startDate`, `endDate`, `shared`, `resources`.
 
-**Groups only:** `category`, `url`, `parent`, `children`, `resources`, `notes`.
+**Groups only:** `category`, `url`, `parent`, `children`, `ownResources`, `ownNotes`, `resources`, `notes`.
 
-Relation fields (`tags`, `groups`/`group`, `notes`, `resources`, `children`) match related entities by name with `=`, `!=`, `~`, `!~` and support `IS [NOT] EMPTY`. The junction-backed relations (`tags`, `groups`/`group`, `notes`, `resources`) additionally support `IN` / `NOT IN`; `children`, `owner`, and `parent` do not.
+Relation fields (`tags`, `groups`/`group`, `notes`, `resources`, `ownResources`, `ownNotes`, `children`) match related entities by name or numeric ID with `=` and `!=`, by name with `~` and `!~`, and support `IS [NOT] EMPTY`. All of them except `children` also support `IN` / `NOT IN`; `owner` and `parent` do not.
+
+### Items in a group and related items
+
+A group has two kinds of resources and notes. Those *in* the group have it as their `owner`. Others are only *related* to it, and usually live in another group.
+
+| Field on a group | Items | Example |
+|---|---|---|
+| `ownResources`, `ownNotes` | in the group: their owner is this group | `ownResources IS EMPTY`, `ownNotes ~ "contract"` |
+| `resources`, `notes` | related to the group, whoever owns them | `resources = "Floor plan"` |
+
+```
+type = group AND ownResources IS EMPTY AND ownNotes IS EMPTY AND children IS EMPTY
+type = group ORDER BY ownResources.count DESC LIMIT 20
+type = group AND ownNotes ~ "contract"
+```
+
+`ownResources` and `ownNotes` look at the group itself, not at its subgroups. `ownResources IN ("a.pdf", 7)` mixes names and IDs. A negated match (`ownNotes != "x"`) includes groups that own nothing. The editor shows a hint when `resources` or `notes` is tested with `IS EMPTY` or `.count` on a group, because the own field is usually the one meant.
 
 `owner` and `parent` accept either form: a number compares the foreign key, and a string matches the referenced group's **name** (`owner = 42` and `owner = "Project Alpha"` both work).
 
-`category` and `noteType` are numeric only. A name there is not an error, it simply matches nothing, so `category = "Photos"` returns an empty result rather than a complaint. Match a category by name through the group instead (`owner.category`, `SCOPE "Name"`).
+`category` and `noteType` match by ID or by name. A number is the ID, a quoted value is the name in any case. The same rules hold after `owner.`, `parent.`, `children.`, `ancestors.` and `descendants.`.
+
+| Written | Matches |
+|---|---|
+| `category = 3` | the category with ID 3 |
+| `category != 3` | every other category; rows with no category are left out |
+| `category = "Photos"` | the category named Photos |
+| `category = "3"` | the category with ID 3, or one named "3" |
+| `category != "Photos"`, `category !~ "photo*"` | everything else, rows with no category included |
+| `category ~ "photo*"` | categories by name pattern |
+| `category IN ("Photos", 7)` | either one; names and IDs can be mixed |
+| `category NOT IN (3, 7)` | every other category; rows with no category are left out |
+| `category NOT IN ("Photos", 7)` | everything else, rows with no category included, as soon as one value is a name |
+
+`>`, `>=`, `<`, `<=` and `BETWEEN` compare IDs; with a name they are an error. Several note types can share a name, and all of them match. `ORDER BY category`, `GROUP BY category` and aggregates use the ID.
+
+```
+type = resource AND category = "Photos" AND created > -30d
+type = note AND noteType IN ("Meeting", "Interview") ORDER BY startDate DESC
+type = group AND descendants.category = "Archive"
+```
 
 Two derived fields behave differently from the rest:
 
@@ -98,11 +135,11 @@ In a `~` or `!~` pattern a backslash also makes the next character literal, so a
 
 ## Relation Counts
 
-Compare how many related entities exist with `<relation>.count` and a comparison operator (`=`, `!=`, `>`, `>=`, `<`, `<=`) against a non-negative integer. Valid on `tags`, `groups`/`group`, `notes`, `resources`, and `children` (groups); also valid as an `ORDER BY` key, as a `GROUP BY` key and as an aggregate argument (`GROUP BY tags.count COUNT()`, `AVG(tags.count)`). A row with no related entities counts as 0.
+Compare how many related entities exist with `<relation>.count` and a comparison operator (`=`, `!=`, `>`, `>=`, `<`, `<=`) against a non-negative integer. Valid on `tags`, `groups`/`group`, `notes`, `resources`, and on groups `children`, `ownResources` and `ownNotes`; also valid as an `ORDER BY` key, as a `GROUP BY` key and as an aggregate argument (`GROUP BY tags.count COUNT()`, `AVG(tags.count)`). A row with no related entities counts as 0.
 
 ```
 type = resource AND tags.count = 0
-type = group AND resources.count >= 100 ORDER BY resources.count DESC
+type = group AND ownResources.count >= 100 ORDER BY ownResources.count DESC
 type = resource AND notes.count >= 1 ORDER BY tags.count DESC
 ```
 
@@ -305,6 +342,32 @@ type = note AND owner.children.name ~ "Sprint*"
 ```
 
 Valid leaf fields after traversal: group scalars (`name`, `description`, `category`, `url`, `id`, `guid`, `created`, `updated`), `tags`, and meta (`meta.<key>`). `parent`, `children` and `owner` are valid as a leaf only with `IS NULL` / `IS NOT NULL` (`owner.parent IS NULL`); comparing them is an error.
+
+### Fields of Linked Items -- `notes.`, `groups.`, `resources.`
+
+Filter by a field of the notes, groups or resources linked to a row: one link, then one field.
+
+| Query about | Links you can start with |
+|---|---|
+| resources | `notes`, `groups` (alias `group`) |
+| notes | `resources`, `groups` (alias `group`) |
+| groups | `resources`, `notes` (related items), `ownResources`, `ownNotes` (items in the group) |
+
+```
+type = resource AND notes.noteType = "Meeting"           # files attached to a meeting note
+type = note AND resources.contentType ~ "image/*"        # notes with a picture
+type = resource AND groups.category = "Projects"
+type = group AND ownNotes.tags = "todo"                  # groups holding a note tagged "todo"
+type = group AND ownResources.meta.rating >= 4
+```
+
+- The field is a plain field of the linked item, `tags`, `category`/`noteType` (by name or ID) or `meta.<key>`, with its usual operators, including `IN`. `shared` is not available through a link.
+- A condition is true when **at least one** linked item matches. A negated one (`!=`, `!~`, `NOT IN`) is true when **no** linked item matches, so a row without links matches it: `notes.noteType != "Meeting"` finds resources with no meeting note.
+- **Two conditions may be met by two different linked items.** `notes.noteType = "Meeting" AND notes.tags = "urgent"` finds a resource attached to an ordinary meeting note and to an urgent shopping list. It does not ask for one note that is both.
+- `notes.startDate IS NULL` is true when some linked note has no start date, or when there is no linked note. `IS NOT NULL` is true when some linked note has one. For "no linked items at all" use `notes IS EMPTY`.
+- Only one step: `groups.owner.name` is an error. Tags have only a name, so write `tags = "x"`, not `tags.name = "x"`.
+- Filter only. To sort or group, use the number of links: `ORDER BY notes.count DESC`.
+- A user confined to a group's subtree matches only linked items they can see.
 
 ### Recursive Traversal -- `ancestors.` / `descendants.`
 

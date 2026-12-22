@@ -29,25 +29,30 @@ var mrqlDifferentialQueries = map[string][]string{
 	},
 	"resource fields": {
 		`type = resource AND groups = "x"`, `type = resource AND group = "x"`, `type = resource AND owner = "x"`,
-		`type = resource AND category = 1`, `type = resource AND contentType ~ "image/*"`, `type = resource AND fileSize > 1mb`,
+		`type = resource AND category = 1`, `type = resource AND category = "Photos"`, `type = resource AND contentType ~ "image/*"`, `type = resource AND fileSize > 1mb`,
 		`type = resource AND width >= 100`, `type = resource AND height < 50`, `type = resource AND originalName ~ "*.jpg"`,
 		`type = resource AND originalLocation ~ "http*"`, `type = resource AND hash = "abc"`, `type = resource AND notes = "x"`,
 		`type = resource AND similarImages IS NOT EMPTY`,
 	},
 	"note fields": {
 		`type = note AND groups = "x"`, `type = note AND group = "x"`, `type = note AND owner.name = "x"`,
-		`type = note AND noteType = 1`, `type = note AND startDate > -7d`, `type = note AND endDate IS NULL`,
+		`type = note AND noteType = 1`, `type = note AND noteType IN ("Meeting", 7)`, `type = note AND startDate > -7d`, `type = note AND endDate IS NULL`,
 		`type = note AND shared IS NOT NULL`, `type = note AND resources IS EMPTY`,
 	},
 	"group fields": {
-		`type = group AND category = 1`, `type = group AND url ~ "https*"`, `type = group AND parent = "x"`,
+		`type = group AND category = 1`, `type = group AND category NOT IN ("x")`, `type = group AND category ~ "p*"`, `type = group AND url ~ "https*"`, `type = group AND parent = "x"`,
 		`type = group AND children IS NOT EMPTY`, `type = group AND resources.count > 0`, `type = group AND notes IS EMPTY`,
+		`type = group AND ownResources = "x"`, `type = group AND ownResources IS EMPTY AND ownNotes IS EMPTY`, `type = group AND ownNotes !~ "x*"`,
+		`type = group AND ownResources IN ("x", 1)`, `type = group AND ownNotes.count >= 1`,
+		`type = resource AND notes.noteType = "x"`, `type = resource AND groups.category != "x"`, `type = resource AND notes.tags = "x"`,
+		`type = note AND resources.contentType ~ "image/*"`, `type = note AND groups.meta.n > 1`, `type = group AND notes.name NOT IN ("x")`,
+		`type = group AND ownResources.category = "x"`, `type = group AND ownNotes.noteType IS NULL`, `type = resource AND notes.name IS NOT NULL`,
 	},
 	"traversal and hierarchy": {
 		`type = group AND parent.name = "x"`, `type = group AND parent.meta.secret = "x"`, `type = group AND parent.tags = "x"`,
 		`type = resource AND owner.parent.name = "x"`, `type = group AND children.name = "x"`, `type = group AND parent.name IS NULL`,
 		`type = group AND ancestors.name = "x"`, `type = group AND descendants.tags = "x"`, `type = resource AND ancestors.meta.region = "eu"`,
-		`type = group AND parent.name != "x"`,
+		`type = group AND parent.name != "x"`, `type = resource AND owner.category != "x"`, `type = group AND descendants.category = "x"`,
 	},
 	"operators": {
 		`type = resource AND tags IN ("a", "b")`, `type = resource AND tags NOT IN ("a")`, `type = note AND name !~ "*draft*"`,
@@ -58,7 +63,7 @@ var mrqlDifferentialQueries = map[string][]string{
 	},
 	"ordering and paging": {
 		`type = resource ORDER BY name ASC LIMIT 5`, `type = note ORDER BY created DESC, name ASC`, `type = resource ORDER BY RANDOM() LIMIT 5`,
-		`type = note AND TEXT ~ "plan" ORDER BY RANK`, `type = group ORDER BY resources.count DESC`, `type = resource LIMIT 5 OFFSET 2`,
+		`type = note AND TEXT ~ "plan" ORDER BY RANK`, `type = group ORDER BY resources.count DESC`, `type = group ORDER BY ownResources.count DESC`, `type = resource LIMIT 5 OFFSET 2`,
 		`type = resource LIMIT 50000`, `type = resource OFFSET 20000`,
 	},
 	"group by": {
@@ -66,18 +71,21 @@ var mrqlDifferentialQueries = map[string][]string{
 		`type = resource GROUP BY hash COUNT() HAVING COUNT() > 1`, `type = resource GROUP BY contentType COUNT() SUM(fileSize) AVG(width)`,
 		`type = group GROUP BY parent.meta.secret COUNT()`, `type = resource GROUP BY owner.parent.name COUNT()`, `name = "x" GROUP BY name`,
 		`type = resource GROUP BY contentType MIN(fileSize) MAX(fileSize)`, `type = note GROUP BY name MIN(meta.score) MAX(meta.score)`,
-		`type = note GROUP BY name MIN(created) MAX(updated)`,
+		`type = note GROUP BY name MIN(created) MAX(updated)`, `type = group GROUP BY ownNotes.count COUNT()`, `type = group GROUP BY ownResources COUNT()`,
 	},
 	"errors": {
 		`type = resource AND`, `type = "book"`, `type = group AND parent = $self`, `type = resource AND width = "wide"`,
 		`contentType ~ "image/*"`, `type = note AND meta.due-date > "2026-01-01"`, `type = resource SCOPE 1.5`, `type = note AND HAS tags`,
+		`type = group AND category > "Photos"`, `type = group ORDER BY ownResources`, `type = resource AND ownNotes IS EMPTY`,
+		`type = resource AND groups.owner.name = "x"`, `type = resource AND tags.name = "x"`, `type = resource AND notes.shared = true`,
+		`type = resource ORDER BY notes.name`, `type = resource AND notes.name IS EMPTY`, `notes.name = "x"`,
 	},
 }
 
 // mrqlDifferentialFeatures are language features the corpus must exercise.
 var mrqlDifferentialFeatures = []string{
 	"GROUP BY", "COUNT()", "HAVING", "SUM(", "AVG(", "MIN(", "MAX(", "created.month", "BETWEEN", "NOT BETWEEN", "RANDOM()", "RANK", "SIMILAR TO", "WITHIN",
-	"ancestors.", "descendants.", "parent.", "owner.", "children.", ".count", "IS EMPTY", "IS NOT EMPTY", "IS NULL", " IN (", "NOT IN (",
+	"ancestors.", "descendants.", "parent.", "owner.", "children.", ".count", "ownResources.count", "IS EMPTY", "IS NOT EMPTY", "IS NULL", " IN (", "NOT IN (",
 	"~*", "!~", "TEXT ~", "meta.", " OR ", "NOT ", "ORDER BY", "LIMIT", "OFFSET", "SCOPE",
 }
 

@@ -226,7 +226,7 @@ Choosing a width: run a summary first (`type = resource COUNT() MIN(fileSize) MA
 
 ## Counting related rows
 
-`<relation>.count` is the number of related rows: `tags.count`, `groups.count`, `notes.count`, `resources.count` and, on groups, `children.count`. It already worked in filters and `ORDER BY`; it is also an aggregate argument and a `GROUP BY` key:
+`<relation>.count` is the number of related rows: `tags.count`, `groups.count`, `notes.count`, `resources.count` and, on groups, `children.count`, `ownResources.count` and `ownNotes.count`. It already worked in filters and `ORDER BY`; it is also an aggregate argument and a `GROUP BY` key:
 
 ```
 type = resource AVG(tags.count)

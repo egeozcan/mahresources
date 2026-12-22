@@ -14,7 +14,7 @@ limit, and optional `GROUP BY` aggregations with `HAVING` -- for example
 `type = resource AND tags = "photo"`,
 `type = resource GROUP BY contentType COUNT()`, or
 `type = resource GROUP BY hash COUNT() HAVING COUNT() > 1`. Relation
-counts (`tags.count = 0`, `resources.count >= 100`) and date buckets
+counts (`tags.count = 0`, `ownResources.count >= 100`) and date buckets
 (`GROUP BY created.month`) are supported as dotted pseudo-fields.
 
 The top-level `mrql` command executes a one-off query supplied as a

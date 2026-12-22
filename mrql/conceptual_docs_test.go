@@ -11,8 +11,8 @@ import (
 // page, but as tables with a declared Type column. Nothing checked it, and it
 // drifted: `category` and `noteType` were typed `string` while holding numeric
 // IDs, and four queryable fields were missing outright. The type column is the
-// valuable half — a reader who believes `category` is a string writes
-// `category = "Photos"`, which is accepted and silently matches nothing.
+// valuable half: a reader who believes `category` is a string would sort it or
+// compare it with > by name, and it orders and groups by ID.
 
 const conceptualPath = "../docs-site/docs/features/mrql.md"
 

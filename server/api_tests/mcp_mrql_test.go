@@ -27,7 +27,7 @@ func TestMCP_MRQLReferenceStatesThisServer(t *testing.T) {
 		"Database: SQLite",
 		"runs with LIMIT",
 		"# Rules",
-		"category and noteType require numeric IDs",
+		"category and noteType match by name in quotes or by numeric ID",
 		"## Operators",
 		"## Fields (by entity type)",
 		"## Parameters -- `$name`",

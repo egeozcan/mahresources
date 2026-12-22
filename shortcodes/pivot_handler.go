@@ -42,7 +42,8 @@ var pivotIDFields = map[string]bool{"id": true, "category": true, "noteType": tr
 
 // pivotMultiValuedColumns are the relations an entity can have several of, so
 // one entity lands in several buckets and adding those buckets up overcounts.
-var pivotMultiValuedColumns = map[string]bool{"tags": true, "groups": true, "notes": true, "resources": true, "children": true}
+var pivotMultiValuedColumns = map[string]bool{"tags": true, "groups": true, "notes": true, "resources": true, "children": true,
+	"own_resources": true, "own_notes": true}
 
 const pivotUnsupportedHint = "use a scalar field, owner, groups, tags, a meta.* path, or a date bucket like created.year"
 

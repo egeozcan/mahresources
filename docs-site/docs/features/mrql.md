@@ -141,7 +141,7 @@ Omit the `type` selector entirely to search all entity types at once (cross-enti
 |-------|------|-------------|
 | `groups` / `group` | relation | Associated groups (match by name) |
 | `owner` | relation | Owner group (match by ID or by name, supports traversal) |
-| `category` | number | Resource category ID. A name here matches nothing rather than erroring |
+| `category` | number | Resource category, by ID or by name (`category = 3`, `category = "Photos"`) |
 | `contentType` | string | MIME type (e.g. `image/png`) |
 | `fileSize` | number | File size in bytes (supports `kb`, `mb`, `gb` units) |
 | `width` | number | Image/video width in pixels |
@@ -158,7 +158,7 @@ Omit the `type` selector entirely to search all entity types at once (cross-enti
 |-------|------|-------------|
 | `groups` / `group` | relation | Associated groups (match by name) |
 | `owner` | relation | Owner group (match by ID or by name, supports traversal) |
-| `noteType` | number | Note type ID. A name here matches nothing rather than erroring |
+| `noteType` | number | Note type, by ID or by name (`noteType IN ("Meeting", 7)`) |
 | `startDate` | datetime | Event start date |
 | `endDate` | datetime | Event end date |
 | `shared` | boolean | Whether the note has a share token. Only `= true` / `!= false` and their inverses |
@@ -168,14 +168,16 @@ Omit the `type` selector entirely to search all entity types at once (cross-enti
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `category` | number | Group category ID. A name here matches nothing rather than erroring |
+| `category` | number | Group category, by ID or by name (`category = "Person"`) |
 | `url` | string | Associated URL |
 | `parent` | relation | Parent group (match by ID or by name) |
 | `children` | relation | Child groups (match by name) |
+| `ownResources` | relation | Resources in this group: the group is their owner (match by name or ID) |
+| `ownNotes` | relation | Notes in this group: the group is their owner (match by name or ID) |
 | `resources` | relation | Related resources (match by name) |
 | `notes` | relation | Related notes (match by name) |
 
-Relation fields also support `.count` comparisons against a non-negative integer -- `tags.count = 0`, `resources.count >= 100` -- with `=`, `!=`, `>`, `>=`, `<`, `<=`, in filters and `ORDER BY`. `owner` and `parent` are single references and cannot be counted (use `IS NULL`).
+Relation fields also support `.count` comparisons against a non-negative integer -- `tags.count = 0`, `ownResources.count >= 100` -- with `=`, `!=`, `>`, `>=`, `<`, `<=`, in filters and `ORDER BY`. `owner` and `parent` are single references and cannot be counted (use `IS NULL`).
 
 ### Comparison Operators
 
@@ -642,6 +644,18 @@ At the end of a traversal chain, you can access these group fields:
 
 Traversal fields follow the same operators as regular fields. Traversal deeper than 8 parts is not supported.
 
+### Fields of Linked Items
+
+`notes.`, `groups.` and `resources.` reach a field of the items linked to a row. On groups, `ownResources.` and `ownNotes.` do the same for the items in the group.
+
+```
+type = resource AND notes.noteType = "Meeting"      # files attached to a meeting note
+type = note AND resources.contentType ~ "image/*"   # notes with a picture
+type = group AND ownNotes.tags = "todo"             # groups holding a note tagged "todo"
+```
+
+A condition is true when at least one linked item matches, and a negated one when none does. Two conditions may be met by two different linked items: `notes.noteType = "Meeting" AND notes.tags = "urgent"` also finds a resource with one meeting note and another urgent note. Linked fields take one step and one field, and work only in filters. See the [reference](./mrql-reference.md) for the details.
+
 ### Recursive Traversal: `ancestors.` / `descendants.`
 
 Multi-level traversal (`parent.parent.name`) requires you to know the depth. When you want to match at *any* depth, use the `ancestors.` and `descendants.` roots, which walk the group hierarchy transitively. They are valid on every entity type.
@@ -775,7 +789,7 @@ type = note AND TEXT ~ "budget forecast" AND created >= -90d ORDER BY created DE
 ### Groups in a specific category added this year
 
 ```
-type = group AND category = 5 AND created >= START_OF_YEAR()
+type = group AND category = "Person" AND created >= START_OF_YEAR()
 ```
 
 ### Resources with metadata rating above threshold

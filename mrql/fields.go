@@ -67,6 +67,9 @@ var groupFields = []FieldDef{
 	{Name: "url", Type: FieldString, Column: "url"},
 	{Name: "parent", Type: FieldRelation, Column: "parent_id"}, // logical name; actual DB column is owner_id (intercepted by translator)
 	{Name: "children", Type: FieldRelation, Column: "children"},
+	// What the group owns, listed before the related items of the same kind.
+	{Name: "ownResources", Type: FieldRelation, Column: "own_resources"},
+	{Name: "ownNotes", Type: FieldRelation, Column: "own_notes"},
 	{Name: "resources", Type: FieldRelation, Column: "resources"},
 	{Name: "notes", Type: FieldRelation, Column: "notes"},
 }

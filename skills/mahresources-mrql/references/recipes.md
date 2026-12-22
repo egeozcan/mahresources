@@ -80,7 +80,13 @@ mr mrql 'type = resource AND SIMILAR TO resource(1234) WITHIN 2 ORDER BY distanc
 **Groups that have grown large**
 
 ```bash
-mr mrql 'type = group AND resources.count >= 100 ORDER BY resources.count DESC LIMIT 25'
+mr mrql 'type = group AND ownResources.count >= 100 ORDER BY ownResources.count DESC LIMIT 25'
+```
+
+**Empty groups** (`resources` and `notes` would test related items instead)
+
+```bash
+mr mrql 'type = group AND ownResources IS EMPTY AND ownNotes IS EMPTY AND children IS EMPTY LIMIT 100'
 ```
 
 **Orphans: resources with no owning group**
@@ -206,6 +212,13 @@ mr mrql 'type = group AND parent.name = "Clients" ORDER BY name ASC'
 
 ```bash
 mr mrql 'type = resource AND ancestors.meta.region = "eu" LIMIT 100'
+```
+
+**Files attached to meeting notes, and notes with a picture**
+
+```bash
+mr mrql 'type = resource AND notes.noteType = "Meeting" LIMIT 100'
+mr mrql 'type = note AND resources.contentType ~ "image/*" LIMIT 100'
 ```
 
 **Groups containing work in progress somewhere below them**
@@ -336,7 +349,7 @@ than a full query and composes with the command's other flags and paging.
 ```bash
 mr resources list --mrql 'tags = "vacation" AND created > -30d'
 mr notes list --mrql 'tags = "todo" AND updated > -7d'
-mr groups list --mrql 'resources.count = 0'
+mr groups list --mrql 'ownResources.count = 0'
 ```
 
 That grammar is the filter expression only: no `ORDER BY`, `LIMIT`, `OFFSET`,

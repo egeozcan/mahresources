@@ -41,22 +41,28 @@ func TestNoRawGroupFKReadWhenConfined(t *testing.T) {
 		`type = group AND children IS EMPTY`, `type = group AND children.count > 1`, `type = group AND parent.children.name = "x"`,
 		`type = group AND ancestors.name = "x"`, `type = resource AND NOT (ancestors.name = "x")`, `type = group AND descendants.tags = "x"`,
 		`type = resource AND groups = "x"`, `type = note AND resources IS NOT EMPTY`, `type = resource AND groups.count > 0`,
+		`type = group AND ownResources IS EMPTY`, `type = group AND ownNotes != "x"`, `type = group AND ownResources IN ("x", 1) ORDER BY ownNotes.count`,
+		`type = group AND ownNotes.name != "x"`, `type = group AND ownResources.category IS NULL`, `type = resource AND notes.name = "x"`,
+		`type = note AND groups.category NOT IN ("x")`, `type = resource AND groups.name IS NULL`,
 	}
 	grouped := []string{
 		`type = group GROUP BY parent COUNT()`, `type = group GROUP BY parent`, `type = group GROUP BY parent.name COUNT()`,
 		`type = group GROUP BY parent.parent.name COUNT()`, `type = resource GROUP BY owner COUNT()`, `type = resource GROUP BY owner.parent.meta.k COUNT()`,
 		`type = group GROUP BY children COUNT()`, `type = note GROUP BY groups COUNT()`, `type = group GROUP BY parent.tags COUNT()`,
+		`type = group GROUP BY ownResources COUNT()`, `type = group GROUP BY ownNotes.count COUNT()`,
 	}
 
 	caseFK := regexp.MustCompile(`\(CASE WHEN ([\w."]+) IN \(SELECT v\.id FROM VISIBLE_groups v\) THEN [\w."]+ END\)`)
 	walks := regexp.MustCompile(`WITH RECURSIVE _mrql_(anc|desc)\(id, depth\) AS \(.*?\) SELECT id FROM _mrql_(anc|desc)`)
 	allowed := []*regexp.Regexp{
-		regexp.MustCompile(`"?(resources|notes|groups)"?\."?owner_id"? IN \(SCOPE_IDS\)`), // the main row's scope
-		regexp.MustCompile(`\bc\.owner_id\b`),                                             // children subqueries read a child's key
-		regexp.MustCompile(`SELECT owner_id FROM groups WHERE owner_id IS NOT NULL`),      // the set of groups that have children
-		regexp.MustCompile(`SELECT _t\d+\.owner_id FROM`),                                 // a children step selects the child's key
-		regexp.MustCompile(`_t\d+\.owner_id IS NOT NULL AND`),                             // ... and drops NULL keys
-		regexp.MustCompile(`ON \w+\.owner_id = [\w."]+\.id`),                              // a reverse join to a child
+		regexp.MustCompile(`"?(resources|notes|groups)"?\."?owner_id"? IN \(SCOPE_IDS\)`),                       // the main row's scope
+		regexp.MustCompile(`\bc\.owner_id\b`),                                                                   // children subqueries read a child's key
+		regexp.MustCompile(`VISIBLE_(resources|notes) o WHERE o\.owner_id = groups\.id`),                        // a visible row the group owns
+		regexp.MustCompile(`SELECT l\.owner_id FROM VISIBLE_(resources|notes) l WHERE l\.owner_id IS NOT NULL`), // the owners of visible rows
+		regexp.MustCompile(`SELECT owner_id FROM groups WHERE owner_id IS NOT NULL`),                            // the set of groups that have children
+		regexp.MustCompile(`SELECT _t\d+\.owner_id FROM`),                                                       // a children step selects the child's key
+		regexp.MustCompile(`_t\d+\.owner_id IS NOT NULL AND`),                                                   // ... and drops NULL keys
+		regexp.MustCompile(`ON \w+\.owner_id = [\w."]+\.id`),                                                    // a reverse join to a child
 		// A forward join whose target is the visible table: an invisible key
 		// joins nothing, so the joined columns are NULL, as for no parent.
 		regexp.MustCompile(`JOIN VISIBLE_groups \w+ ON \w+\.id = [\w."]+\.owner_id`),

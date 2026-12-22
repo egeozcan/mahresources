@@ -93,6 +93,27 @@ var dateBucketSuffixSuggestions = []Suggestion{
 	{Value: "year", Type: "field", Label: "bucket by year"},
 }
 
+// fieldLabels describe the fields whose name alone leaves a question open.
+var fieldLabels = map[EntityType]map[string]string{
+	EntityResource: {
+		"category": "name or ID",
+	},
+	EntityNote: {
+		"noteType": "name or ID",
+	},
+	EntityGroup: {
+		"category":     "name or ID",
+		"ownResources": "resources in this group",
+		"ownNotes":     "notes in this group",
+		"resources":    "related resources",
+		"notes":        "related notes",
+	},
+}
+
+func fieldLabel(entityType EntityType, name string) string {
+	return fieldLabels[entityType][name]
+}
+
 // countFieldSuggestions returns <relation>.count entries for the countable
 // relations of the entity type.
 func countFieldSuggestions(entityType EntityType) []Suggestion {
@@ -103,7 +124,11 @@ func countFieldSuggestions(entityType EntityType) []Suggestion {
 				continue
 			}
 			if _, ok := countableRelation(entityType, fd.Name); ok {
-				suggs = append(suggs, Suggestion{Value: fd.Name + ".count", Type: "field", Label: "relation count"})
+				label := "relation count"
+				if what := fieldLabel(entityType, fd.Name); what != "" {
+					label = "number of " + what
+				}
+				suggs = append(suggs, Suggestion{Value: fd.Name + ".count", Type: "field", Label: label})
 			}
 		}
 	}
@@ -169,6 +194,29 @@ func traversalSubFieldSuggestions(entityType EntityType) []Suggestion {
 	suggestions = append(suggestions, Suggestion{Value: "parent", Type: "field", Label: "parent group traversal"})
 	suggestions = append(suggestions, Suggestion{Value: "children", Type: "field", Label: "child groups traversal"})
 	return suggestions
+}
+
+// linkedSubFieldSuggestions returns the fields of the items behind a relation
+// (notes.noteType, resources.category), or nil for one without fields (tags).
+func linkedSubFieldSuggestions(entityType EntityType, relation string) []Suggestion {
+	link, ok := lookupLinkedRoot(entityType, relation)
+	if !ok {
+		return nil
+	}
+	what := "field of a linked " + link.entity.String()
+	var suggs []Suggestion
+	for _, name := range append(FieldNames(EntityUnspecified), FieldNames(link.entity)...) {
+		fd, ok := LookupField(link.entity, name)
+		if !ok || fd.Type == FieldMeta || fd.Column == shareTokenColumn || (fd.Type == FieldRelation && name != "tags") {
+			continue
+		}
+		label := fieldLabel(link.entity, name)
+		if label == "" {
+			label = what
+		}
+		suggs = append(suggs, Suggestion{Value: name, Type: "field", Label: label})
+	}
+	return append(suggs, Suggestion{Value: "meta.", Type: "field", Label: "meta " + what})
 }
 
 // recursiveSubFieldSuggestions returns leaf-field suggestions for
@@ -306,7 +354,7 @@ func fieldSuggestions(entityType EntityType) []Suggestion {
 	}
 	for _, fd := range extra {
 		if !seen[fd.Name] {
-			suggs = append(suggs, Suggestion{Value: fd.Name, Type: "field"})
+			suggs = append(suggs, Suggestion{Value: fd.Name, Type: "field", Label: fieldLabel(entityType, fd.Name)})
 			seen[fd.Name] = true
 		}
 	}
@@ -358,7 +406,7 @@ func groupByFieldSuggestions(entityType EntityType) []Suggestion {
 	}
 	for _, fd := range extra {
 		if !seen[fd.Name] {
-			suggs = append(suggs, Suggestion{Value: fd.Name, Type: "field"})
+			suggs = append(suggs, Suggestion{Value: fd.Name, Type: "field", Label: fieldLabel(entityType, fd.Name)})
 			seen[fd.Name] = true
 		}
 	}
@@ -792,9 +840,14 @@ func suggestionsForContext(prefix string, tokens []Token, entityType EntityType,
 		case "ancestors", "descendants":
 			return recursiveSubFieldSuggestions()
 		default:
-			// Countable relation dot → count pseudo-field.
+			// Countable relation dot → count pseudo-field, and in a filter the
+			// fields of the linked items.
 			if _, ok := countableRelation(entityType, prev.Value); ok {
-				return []Suggestion{{Value: "count", Type: "field", Label: "relation count"}}
+				suggs := []Suggestion{{Value: "count", Type: "field", Label: "relation count"}}
+				if inCondition || inFilterRegion(tokens) {
+					suggs = append(suggs, linkedSubFieldSuggestions(entityType, prev.Value)...)
+				}
+				return suggs
 			}
 			return metaSubFieldSuggestions
 		}
