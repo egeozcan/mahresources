@@ -75,3 +75,12 @@ func TestDatesWithOtherSessionZonePG(t *testing.T) {
 		}
 	})
 }
+
+func TestWallClockDatesPG(t *testing.T) {
+	db := setupPostgresTestDB(t)
+	for _, session := range []string{"UTC", "Asia/Tokyo", "America/Los_Angeles"} {
+		t.Run(session, func(t *testing.T) {
+			inSession(t, db, session, func(tx *gorm.DB) { runWallClockDates(t, tx) })
+		})
+	}
+}

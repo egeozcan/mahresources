@@ -326,7 +326,12 @@ func runDateParams(t *testing.T, db *gorm.DB, opts TranslateOptions) {
 
 func dateRows(t *testing.T, db *gorm.DB, query string, opts TranslateOptions) []map[string]any {
 	t.Helper()
-	result, err := TranslateGroupBy(shapesQuery(t, query), db.Session(&gorm.Session{NewDB: true}), opts)
+	q := mustParse(t, query)
+	if err := Validate(q); err != nil {
+		t.Fatalf("%s: validate: %v", query, err)
+	}
+	q.EntityType = ExtractEntityType(q)
+	result, err := TranslateGroupBy(q, db.Session(&gorm.Session{NewDB: true}), opts)
 	if err != nil {
 		t.Fatalf("%s: %v", query, err)
 	}

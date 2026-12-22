@@ -1940,9 +1940,9 @@ func (tc *translateContext) resolveValue(node Node, fd FieldDef) (interface{}, e
 	case *BooleanLiteral:
 		return v.Value, nil
 	case *RelDateLiteral:
-		return resolveRelativeDate(v, tc.opts.Now), nil
+		return resolveRelativeDate(v, tc.clock(fd)), nil
 	case *FuncCall:
-		return resolveFunction(v, tc.opts.Now)
+		return resolveFunction(v, tc.clock(fd))
 	default:
 		return nil, &TranslateError{
 			Message: fmt.Sprintf("unsupported value type %T", node),

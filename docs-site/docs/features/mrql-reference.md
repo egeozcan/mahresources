@@ -194,7 +194,9 @@ type = resource GROUP BY owner COUNT() HAVING MAX(created) <= "2026-06-30"
 - `created >= LAST_WEEK()` includes this week. `created = LAST_WEEK()` does not.
 - A date that does not exist, such as `"2026-13"` or `"2026-02-30"`, is an error.
 - Functions use the server's time zone and need their parentheses. All dates in one query read the clock once.
-- A typed date begins and ends at midnight. On SQLite that is midnight in the time zone each timestamp was stored in. On PostgreSQL it is midnight in the database session's time zone.
+- A typed date begins and ends at midnight. For `created` and `updated`, SQLite uses midnight in the time zone each timestamp was stored in, and PostgreSQL uses midnight in the database session's time zone.
+- `startDate` and `endDate` hold the clock time that was typed in the note form. They have no time zone. A typed date, `TODAY()`, `NOW()` and offsets such as `+7d` compare with that clock time, on both databases.
+- `created = "2026-07-14T09:30:00"` matches exactly that second, without a fraction.
 
 ### Moments
 
@@ -454,9 +456,9 @@ type = group AND ownResources.meta.rating >= 4
 - The field is a plain field of the linked item, `tags`, `category`/`noteType` (by name or ID) or `meta.<key>`, with its usual operators, including `IN`. `shared` is not available through a link.
 - A condition is true when **at least one** linked item matches. A negated one (`!=`, `!~`, `NOT IN`) is true when **no** linked item matches, so a row without links matches it: `notes.noteType != "Meeting"` finds resources with no meeting note.
 - **Two conditions may be met by two different linked items.** `notes.noteType = "Meeting" AND notes.tags = "urgent"` finds a resource attached to an ordinary meeting note and to an urgent shopping list. It does not ask for one note that is both.
+- `BETWEEN` is one condition: `notes.startDate BETWEEN "2024" AND "2026"` asks for one note that starts in that range, and `NOT BETWEEN` for no such note. `children.`, `descendants.` and `ancestors.` work the same way.
 - `notes.startDate IS NULL` is true when some linked note has no start date, or when there is no linked note. `IS NOT NULL` is true when some linked note has one. For "no linked items at all" use `notes IS EMPTY`.
 - Only one step: `groups.owner.name` is an error. Tags have only a name, so write `tags = "x"`, not `tags.name = "x"`.
-- `BETWEEN` is one condition: `notes.startDate BETWEEN "2024" AND "2026"` asks for one note that starts in that range, and `NOT BETWEEN` for no such note. `children.`, `descendants.` and `ancestors.` work the same way.
 - Filter only. To sort or group, use the number of links: `ORDER BY notes.count DESC`.
 - A user confined to a group's subtree matches only linked items they can see.
 
