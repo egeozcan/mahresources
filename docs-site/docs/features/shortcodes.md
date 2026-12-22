@@ -964,7 +964,7 @@ Set `link-all="true"` to append a default **"View all →"** link after the resu
 [/mrql]
 ```
 
-The link points at the `/mrql` page and reproduces the same result set, scope included. When the shortcode counts every match (`{total}` or `pager="true"`), the link leaves out the query's `LIMIT` and `OFFSET`, so it shows as many results as were counted:
+The link points at the `/mrql` page and shows every result of the block's query, scope included. It leaves out a `LIMIT` in the query, which the shortcode's `limit` replaces. When the shortcode counts every match (`{total}` or `pager="true"`), it leaves out the `OFFSET` too, so it shows as many results as were counted:
 
 - **Unscoped saved queries** link by ID (`/mrql?saved=<id>`) unless a `LIMIT` or `OFFSET` was left out, preserving the saved-query identity (the name→ID lookup is resolved server-side).
 - **Inline queries** link by their text (`/mrql?q=<query>`). When the shortcode applied a scope (via `scope=` or the default entity scope) and the query has no explicit `SCOPE` clause, a `SCOPE <id>` clause is spliced in at the correct position (before the first of `GROUP BY` / `HAVING` / `ORDER BY` / `LIMIT` / `OFFSET`) so the query stays valid.

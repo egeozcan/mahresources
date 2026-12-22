@@ -65,7 +65,9 @@ func TestShortcodeLintReadsSavedQueryLimit(t *testing.T) {
 	}
 }
 
-// A shortcode that says how many matches there are links to all of them.
+// The link of a block opens what the block shows a part of: without the LIMIT
+// the block's own limit replaced, and from a block that says how many matches
+// there are, all of them.
 func TestViewAllShowsEveryMatchOfACountedQuery(t *testing.T) {
 	tc := SetupTestEnv(t)
 	root := &models.Group{Name: "va-root"}
@@ -82,7 +84,10 @@ func TestViewAllShowsEveryMatchOfACountedQuery(t *testing.T) {
 		{`[mrql scope="global" query='` + text + ` LIMIT 5 OFFSET 1' pager="true" link-all="true"]`, text},
 		{`[mrql query='type = note AND owner = $this.id ORDER BY name LIMIT 5' pager="true" link-all="true"]`, fmt.Sprintf(`type = note AND owner = %d SCOPE %d ORDER BY name`, root.ID, root.ID)},
 		{`[mrql scope="global" query='` + text + ` LIMIT 5' link-all="true"][footer]{total}[/footer][/mrql]`, text},
-		{`[mrql scope="global" query='` + text + ` LIMIT 5' link-all="true"]`, text + ` LIMIT 5`},
+		{`[mrql scope="global" query='` + text + ` LIMIT 1' link-all="true"]`, text},
+		{`[mrql scope="global" query='` + text + ` LIMIT 1 OFFSET 2' link-all="true"]`, text + ` OFFSET 2`},
+		{`[mrql scope="global" query='type = note GROUP BY owner COUNT() LIMIT 1' link-all="true"]`, `type = note GROUP BY owner COUNT()`},
+		{`[mrql scope="global" query='type = note COUNT() LIMIT 1' link-all="true"]`, `type = note COUNT() LIMIT 1`},
 		{`[mrql scope="global" saved="va-saved" pager="true" link-all="true"]`, text},
 	} {
 		out := renderFor(tc.AppCtx, root, c.markup)
@@ -99,13 +104,10 @@ func TestViewAllShowsEveryMatchOfACountedQuery(t *testing.T) {
 			t.Errorf("%s\nlinks to %s\nwant     %s", c.markup, got, c.want)
 		}
 	}
-	for name, id := range map[string]uint{"va-saved": saved.ID, "va-plain": plain.ID} {
-		attrs := `link-all="true"`
-		if name == "va-plain" {
-			attrs += ` pager="true"` // nothing to drop, so the saved query stays named
-		}
-		if out := renderFor(tc.AppCtx, root, `[mrql scope="global" saved="`+name+`" `+attrs+`]`); !strings.Contains(out, fmt.Sprintf(`href="/mrql?saved=%d"`, id)) {
-			t.Errorf("%s: %s", name, out)
+	// Nothing to drop, so the saved query stays named.
+	for _, attrs := range []string{``, ` pager="true"`} {
+		if out := renderFor(tc.AppCtx, root, `[mrql scope="global" saved="va-plain" link-all="true"`+attrs+`]`); !strings.Contains(out, fmt.Sprintf(`href="/mrql?saved=%d"`, plain.ID)) {
+			t.Errorf("va-plain%s: %s", attrs, out)
 		}
 	}
 }

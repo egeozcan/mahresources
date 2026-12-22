@@ -142,10 +142,15 @@ func executeMRQLForShortcode(reqCtx context.Context, appCtx mrqlShortcodeRunner,
 	if len(opts.This) > 0 {
 		linkQuery, _ = mrql.InlineThis(actualQuery, opts.This)
 	}
-	if (opts.Paged || opts.WantTotal) && parsed.GroupBy == nil {
-		// The shortcode says how many matches there are in all; its LIMIT and
-		// OFFSET would make the link show fewer.
-		if all := mrql.DropWindow(linkQuery); all != linkQuery {
+	// The shortcode's own limit replaced the query's LIMIT, so the link leaves it
+	// out too. One that says how many matches there are links to all of them,
+	// without the OFFSET. A summary is one row, which its LIMIT can only cut.
+	if opts.Limit > 0 && !parsed.IsSummary() {
+		all := mrql.DropLimit(linkQuery)
+		if (opts.Paged || opts.WantTotal) && parsed.GroupBy == nil {
+			all = mrql.DropWindow(linkQuery)
+		}
+		if all != linkQuery {
 			linkQuery, linkSavedID = all, 0
 		}
 	}
