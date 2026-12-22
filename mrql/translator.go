@@ -34,6 +34,13 @@ type TranslateOptions struct {
 	// so the executor supplies this; EXPLAIN-only callers may leave it nil.
 	ResolveSubtree SubtreeResolver
 
+	// FindIDs, when set, reads the rows that a condition names before the
+	// query runs, so the query can name their IDs. The planner knows how many
+	// rows carry an ID, but guesses for a subquery and for the start of a
+	// word, and a wrong guess makes it walk a whole table in sort order.
+	// Without it, or when it declines, the condition stays in the query.
+	FindIDs IDFinder
+
 	// ResolveScopeCondition returns the groups a scope condition in the filter
 	// names. Without it such a condition is an error, so a caller that forgets
 	// it cannot run the query with the condition left out.
@@ -1912,6 +1919,14 @@ func (tc *translateContext) translateTextSearch(db *gorm.DB, expr *TextSearchExp
 
 	if tc.isPostgres() {
 		filter, args := search.PostgresFilter(tc.tableName)
+		if search.HasPrefix() {
+			// PostgreSQL takes at least 1 row in 200 for each word start it has
+			// not seen, however rare it is.
+			ids, ok := tc.findIDs(fmt.Sprintf("SELECT %s.id FROM %s WHERE %s", tc.tableName, tc.tableName, filter), args...)
+			if ok {
+				return db.Where(inIDs(tc.tableName+".id", ids)), nil
+			}
+		}
 		return db.Where(filter, args...), nil
 	}
 
