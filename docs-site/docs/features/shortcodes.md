@@ -89,6 +89,23 @@ A `CustomCSS` slot is expanded once per category per page. Its shortcodes resolv
 
 In stylesheets, a bare built-in opener immediately after an ASCII letter, digit, `-`, `_`, `*`, `]`, or `|` is kept as a CSS attribute selector: `form[action]` and `.w[tabs]` work as written. Attributed shortcodes still expand normally. This rule does not apply to `[comment]`, which is stripped before shortcodes are parsed.
 
+### In Descriptions and text blocks
+
+Descriptions and text blocks are Markdown, and Markdown puts text into paragraphs. A shortcode that renders a block, such as `[tabs]`, `[calendar]` or a query with `pager="true"`, is placed outside its paragraph. Text before and after it keeps paragraphs of its own, so the shortcode may stand alone, inside a sentence, or around several paragraphs.
+
+Leave an empty line between a list or table and a closing tag such as `[/tab]` or `[/autorefresh]`. Without it, Markdown puts the tag into the last list item or table row:
+
+```
+[tabs]
+[tab label="To do"]
+
+- Call Bob
+- Pay rent
+
+[/tab]
+[/tabs]
+```
+
 ### Failure markers
 
 A shortcode that cannot be expanded never leaks its raw `[…]` source. Instead, the rendered page carries a diagnosable marker:

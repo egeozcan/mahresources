@@ -19,6 +19,8 @@ Detail-page descriptions process shortcodes. List-preview descriptions do not.
 
 In stylesheets, a bare built-in opener immediately after an ASCII letter, digit, `-`, `_`, `*`, `]`, or `|` stays literal (e.g. `form[action]` and `.w[tabs]`). An attributed shortcode still expands. `[comment]` is stripped before that rule applies.
 
+In a Description or text block (Markdown), a shortcode that renders a block is placed outside the paragraph around it. Leave an empty line between a list or table and a closing tag such as `[/tab]`, or Markdown puts the tag into the last item or row.
+
 Built-in:
 
 ```text
