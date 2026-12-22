@@ -500,7 +500,7 @@ func runMRQLStatisticsStayInsideTheSubtree(t *testing.T, tc *TestContext, rootID
 		conditionReads = 1
 	}
 	for q, reads := range map[string]int{
-		`type = resource GROUP BY contentType COUNT() PERCENT()`:                                            2,
+		`type = resource GROUP BY contentType COUNT() PERCENT()`:                                             2,
 		`type = resource GROUP BY contentType COUNT_IF(tags IS EMPTY) PERCENT_IF(contentType = "image/png")`: conditionReads,
 	} {
 		parsed, err := mrql.Parse(q)
