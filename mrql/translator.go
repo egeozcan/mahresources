@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"mahresources/fts"
+
 	"gorm.io/gorm"
 )
 
@@ -304,6 +306,18 @@ func nodeContainsRegex(node Node) bool {
 		return nodeContainsRegex(n.Expr)
 	case *ComparisonExpr:
 		return isRegexOperator(n.Operator)
+	}
+	return false
+}
+
+// requiresTextMatch reports whether every row the expression selects matches its
+// one TEXT ~ predicate: the predicate is joined to the rest only by AND.
+func requiresTextMatch(node Node) bool {
+	switch n := node.(type) {
+	case *BinaryExpr:
+		return n.Operator.Type == TokenAnd && (requiresTextMatch(n.Left) || requiresTextMatch(n.Right))
+	case *TextSearchExpr:
+		return true
 	}
 	return false
 }
@@ -1799,55 +1813,36 @@ func (tc *translateContext) translateRelationIsEmpty(db *gorm.DB, fd FieldDef, n
 	return db, nil
 }
 
-// translateTextSearch handles TEXT ~ "query" for full-text search.
+// translateTextSearch handles TEXT ~ "query" for full-text search. An empty
+// text is no condition; a text without a letter or digit matches nothing.
 func (tc *translateContext) translateTextSearch(db *gorm.DB, expr *TextSearchExpr) (*gorm.DB, error) {
-	searchTerm := strings.TrimSpace(expr.Value.Value)
-	if searchTerm == "" {
+	if strings.TrimSpace(expr.Value.Value) == "" {
 		return db, nil
+	}
+	search := fts.ParseTextSearch(expr.Value.Value)
+	if len(search) == 0 {
+		return db.Where("1 = 0"), nil
+	}
+
+	if !tc.hasFTS() {
+		op := "LIKE"
+		if tc.isPostgres() {
+			op = "ILIKE"
+		}
+		filter, args := search.LikeFilter(op, []string{tc.tableName + ".name", tc.tableName + ".description"})
+		return db.Where(filter, args...), nil
 	}
 
 	if tc.isPostgres() {
-		if tc.hasFTS() {
-			subquery := fmt.Sprintf(
-				"%s.search_vector @@ plainto_tsquery('english', ?)",
-				tc.tableName,
-			)
-			db = db.Where(subquery, searchTerm)
-		} else {
-			// Fallback: ILIKE search on name and description
-			likePattern := "%" + searchTerm + "%"
-			db = db.Where(
-				fmt.Sprintf("(%s.name ILIKE ? OR %s.description ILIKE ?)",
-					tc.tableName, tc.tableName),
-				likePattern, likePattern,
-			)
-		}
-	} else {
-		// SQLite: use FTS5 MATCH when initialized, otherwise fall back to LIKE.
-		sanitized := sanitizeFTS5(searchTerm)
-		if sanitized == "" {
-			return db, nil
-		}
-		ftsTable := tc.tableName + "_fts"
-
-		if tc.hasFTS() {
-			subquery := fmt.Sprintf(
-				"%s.id IN (SELECT rowid FROM %s WHERE %s MATCH ?)",
-				tc.tableName, ftsTable, ftsTable,
-			)
-			db = db.Where(subquery, sanitized)
-		} else {
-			// Fallback: LIKE search on name and description
-			likePattern := "%" + searchTerm + "%"
-			db = db.Where(
-				fmt.Sprintf("(%s.name LIKE ? ESCAPE '\\' OR %s.description LIKE ? ESCAPE '\\')",
-					tc.tableName, tc.tableName),
-				likePattern, likePattern,
-			)
-		}
+		filter, args := search.PostgresFilter(tc.tableName)
+		return db.Where(filter, args...), nil
 	}
 
-	return db, nil
+	ftsTable := tc.tableName + "_fts"
+	return db.Where(fmt.Sprintf(
+		"%s.id IN (SELECT rowid FROM %s WHERE %s MATCH ?)",
+		tc.tableName, ftsTable, ftsTable,
+	), search.SQLiteMatch()), nil
 }
 
 // resolveValue converts an AST value node to a Go value suitable for SQL parameters.
@@ -2082,54 +2077,41 @@ func (tc *translateContext) resolveOrderByColumn(f *FieldExpr) (string, error) {
 }
 
 // rankOrderExpr builds the inline ORDER BY relevance expression for the single
-// TEXT ~ predicate. It returns "" (nil error) when the term is empty or drops
-// (the predicate drops too), and a TranslateError when the FTS index is
-// unavailable (a rank over a LIKE fallback would silently lie). GORM's Order()
-// takes no bind values, so the term is inlined — safely, per dialect (see below).
+// TEXT ~ predicate, from the same search the predicate matches with. It returns
+// "" (nil error) for a text without words: every row or none matches it, so
+// there is no order. It is a TranslateError when the FTS index is unavailable (a
+// rank over a LIKE fallback would silently lie). GORM's Order() takes no bind
+// values, so the words are inlined as SQL string literals, quoted per dialect.
 func (tc *translateContext) rankOrderExpr() (string, error) {
-	term := strings.TrimSpace(tc.textSearchTarget.Value.Value)
-	if term == "" {
+	search := fts.ParseTextSearch(tc.textSearchTarget.Value.Value)
+	if len(search) == 0 {
 		return "", nil
 	}
-
-	if tc.isPostgres() {
-		if !tc.hasFTS() {
-			return "", &TranslateError{
-				Message: "ORDER BY RANK requires the full-text index (server started with FTS disabled)",
-				Pos:     0,
-			}
-		}
-		// ts_rank of a non-match is 0; negation orders matches (>0) first.
-		// COALESCE covers NULL search_vector rows. The raw term is inlined as a
-		// standard SQL string literal (single quotes doubled);
-		// standard_conforming_strings is on by default, and plainto_tsquery
-		// treats the string as plain text (no tsquery-operator injection).
-		lit := "'" + strings.ReplaceAll(term, "'", "''") + "'"
-		return fmt.Sprintf(
-			"COALESCE(-ts_rank(%s.search_vector, plainto_tsquery('english', %s)), 0)",
-			tc.tableName, lit), nil
-	}
-
-	// SQLite: sanitize the term to the same alphabet the TEXT predicate binds
-	// (translator.go sanitizeFTS5). An empty result drops the ordering, just as
-	// translateTextSearch drops the predicate.
-	sanitized := sanitizeFTS5(term)
-	if sanitized == "" {
-		return "", nil
-	}
-	ftsTable := tc.tableName + "_fts"
 	if !tc.hasFTS() {
 		return "", &TranslateError{
 			Message: "ORDER BY RANK requires the full-text index (server started with FTS disabled)",
 			Pos:     0,
 		}
 	}
+
+	if tc.isPostgres() {
+		// Negation orders the best match first; a row that does not match
+		// scores 0. ts_rank alone is above 0 for a row that holds some of the
+		// words, so the match is tested again where the filter lets such a row
+		// through (the predicate sits under OR or NOT). COALESCE covers NULL
+		// search_vector rows.
+		rank := "-" + search.PostgresRank(tc.tableName)
+		if !requiresTextMatch(tc.query.Where) {
+			rank = "CASE WHEN " + search.PostgresInlineFilter(tc.tableName) + " THEN " + rank + " ELSE 0 END"
+		}
+		return "COALESCE(" + rank + ", 0)", nil
+	}
+
 	// bm25 of a match is negative (smaller = better); the 1e9 sentinel pins
 	// non-matching rows (possible when the TEXT predicate sits under OR/NOT) to
-	// the end in ASC order. The sanitized term's alphabet is [a-zA-Z0-9 .,], so
-	// it cannot contain a quote — inlining inside '...' is injection-safe by
-	// construction (same string the TEXT predicate binds).
-	lit := "'" + sanitized + "'"
+	// the end in ASC order.
+	ftsTable := tc.tableName + "_fts"
+	lit := fts.SQLiteLiteral(search.SQLiteMatch())
 	if tc.visibleRoot != 0 {
 		// bm25 weighs a match by document frequency and average length over the
 		// whole FTS table, so rows a confined principal cannot see would change
@@ -2248,26 +2230,6 @@ func convertMRQLWildcards(s string) string {
 		return "%" + sb.String() + "%"
 	}
 	return sb.String()
-}
-
-// sanitizeFTS5 strips FTS5 operators and special characters from a search string,
-// leaving only safe tokens.
-func sanitizeFTS5(input string) string {
-	// Remove FTS5 special operators: AND, OR, NOT, NEAR, +, -, *, ^, :, (, ), "
-	// Keep only alphanumeric characters, spaces, and basic punctuation
-	var sb strings.Builder
-	for _, r := range input {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-			sb.WriteRune(r)
-		case r == ' ' || r == '\t':
-			sb.WriteRune(' ')
-		case r == '.' || r == ',':
-			sb.WriteRune(r)
-			// Skip: *, +, ^, :, (, ), ", !, ~, etc.
-		}
-	}
-	return strings.TrimSpace(sb.String())
 }
 
 // GroupByResult holds the result of a GROUP BY query.

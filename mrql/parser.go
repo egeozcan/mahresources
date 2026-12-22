@@ -5,6 +5,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"mahresources/fts"
 )
 
 // ParseError is returned for all parse errors. It includes the error message,
@@ -366,7 +368,7 @@ func (p *parser) parsePrimary() (Node, error) {
 	}
 }
 
-// textSearch = "TEXT" "~" STRING
+// textSearch = "TEXT" "~" STRING, of at most MaxTextSearchWords words
 func (p *parser) parseTextSearch() (Node, error) {
 	textTok := p.lexer.Next() // consume TEXT
 
@@ -388,6 +390,9 @@ func (p *parser) parseTextSearch() (Node, error) {
 			Pos:     strTok.Pos,
 			Length:  strTok.Length,
 		}
+	}
+	if len(fts.ParseTextSearch(strTok.Value)) > MaxTextSearchWords {
+		return nil, textSearchLimitError(strTok)
 	}
 
 	return &TextSearchExpr{
