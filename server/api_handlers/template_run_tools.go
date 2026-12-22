@@ -743,7 +743,8 @@ func (e *templateToolExecutor) preview(ctx context.Context, mc *application_cont
 	// Under Privacy mode the preview renders against a masked copy of the entity
 	// and everything loaded with it. The meta context is built from the copy, so
 	// the presentation names it reads (parent and root group names) are masked
-	// too; only IDs are resolved from the database (P14).
+	// too; only IDs are resolved from the database (P14). What the copy does not
+	// carry, as the owner's owner, is loaded by ID and masked in its turn.
 	privacy := e.cfg.Privacy
 	if privacy != nil {
 		masked, merr := privacy.Entity(ctx, entity)
@@ -759,6 +760,7 @@ func (e *templateToolExecutor) preview(ctx context.Context, mc *application_cont
 	if metaCtx == nil {
 		return "", errors.New("could not build the preview context")
 	}
+	metaCtx.Relations = privacy.Relations(template_filters.ModelPreviewRelations(mc, metaCtx))
 	// The scope, parent and root IDs are resolved from the database, beyond the
 	// owners the entity loaded, and [link to="root"] prints them: preserved scalars.
 	privacy.KeepScalar(int64(metaCtx.EntityID))

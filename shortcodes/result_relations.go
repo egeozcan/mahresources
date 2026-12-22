@@ -179,9 +179,10 @@ func (r *ResultRelations) Filtered(see func(ctx context.Context, value any) (any
 }
 
 // resolve walks the leading part of path that names loadable relations of row.
-// What row's entity already carries is used as it is. It returns the last related value and the rest of the path. handled is false
-// when path does not start with one. A nil value with handled set is a relation
-// the row does not have, or one the viewer may not see.
+// What row's entity already carries is used as it is. It returns the last
+// related value and the rest of the path. handled is false when path does not
+// start with one. A nil value with handled set is a relation the row does not
+// have, or one the viewer may not see.
 func (r *ResultRelations) resolve(ctx context.Context, row RelationRow, path string) (value any, rest string, handled bool, err error) {
 	relation, rest := splitLoadableRelation(path)
 	if r == nil || relation == "" || relation == "Series" && row.EntityType != "resource" {

@@ -364,7 +364,7 @@ func (p *TemplatePrivacy) queryItems(ctx context.Context, w *privacyWalk, items 
 		}
 		if it.Relations != nil {
 			if masked[it.Relations] == nil {
-				masked[it.Relations] = p.relations(it.Relations)
+				masked[it.Relations] = p.Relations(it.Relations)
 			}
 			n.Relations = masked[it.Relations]
 		}
@@ -377,9 +377,12 @@ func (p *TemplatePrivacy) queryItems(ctx context.Context, w *privacyWalk, items 
 // loaded, which can carry stored values.
 const privacyRelationFailedText = "details are hidden in Privacy mode"
 
-// relations masks what a result's rows load on demand, as Entity masks the rows
+// Relations masks what templates load on demand, as Entity masks the entities
 // themselves, and hides why a load failed.
-func (p *TemplatePrivacy) relations(r *shortcodes.ResultRelations) *shortcodes.ResultRelations {
+func (p *TemplatePrivacy) Relations(r *shortcodes.ResultRelations) *shortcodes.ResultRelations {
+	if p == nil || r == nil {
+		return r
+	}
 	p.Keep(privacyRelationFailedText)
 	return r.Filtered(p.Entity, func(err error) error {
 		if errors.Is(err, shortcodes.ErrQueryUnavailable) {
