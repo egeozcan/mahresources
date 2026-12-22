@@ -12,7 +12,7 @@ const heightForLines = (lines) => Math.ceil(lines * 1.4 * 14 + 8);
 // The id of the one line that says how to leave a code editor with the keyboard.
 const TAB_HELP_ID = 'editor-tab-help';
 
-export function codeEditor({ mode = 'sql', dbType = 'SQLITE', label = '', shortcodes = false, generate = false, minLines = 0 } = {}) {
+export function codeEditor({ mode = 'sql', dbType = 'SQLITE', label = '', shortcodes = false, generate = false, minLines = 0, entityType = '' } = {}) {
   const minHeight = minLines ? heightForLines(minLines) : MIN_EDITOR_HEIGHT;
   return {
     view: null,
@@ -129,7 +129,7 @@ export function codeEditor({ mode = 'sql', dbType = 'SQLITE', label = '', shortc
             return el ? el.value : '';
           };
           shortcodeExtensions = [
-            ...lintMod.shortcodeLintExtensions(mode, fieldName),
+            ...lintMod.shortcodeLintExtensions(mode, fieldName, entityType),
             ...commentMod.templateCommentExtensions(templateCommentRanges),
             // Override completion with a combined source: shortcode completions
             // inside [ ... ] brackets, delegating to the html/css source elsewhere.

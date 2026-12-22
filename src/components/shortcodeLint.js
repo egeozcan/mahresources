@@ -44,8 +44,9 @@ function toCmSeverity(severity) {
 // mode is the editor's language for the slot being edited. A CustomCSS slot is
 // a stylesheet with no <style> wrapper of its own, so nothing in its text tells
 // the linter that an inline [meta] there lands in CSS — this does. slot is the
-// form field's name: a list header or footer has no current entity.
-export function shortcodeLintExtensions(mode = 'html', slot = '') {
+// form field's name: a list header or footer has no current entity. entityType
+// is what the template renders for: group, resource or note.
+export function shortcodeLintExtensions(mode = 'html', slot = '', entityType = '') {
   const source = async (view) => {
     const doc = view.state.doc.toString();
     if (!doc.trim()) return [];
@@ -55,7 +56,7 @@ export function shortcodeLintExtensions(mode = 'html', slot = '') {
       const resp = await fetch('/v1/shortcodes/lint', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content: doc, mode, slot }),
+        body: JSON.stringify({ content: doc, mode, slot, entityType }),
       });
       if (!resp.ok) return [];
       const data = await resp.json();

@@ -1200,7 +1200,7 @@ Inside `[each]` and `[relations]`, `item=` tests the current element. It takes t
 - Every operator, `[elseif item=…]`, `item2` and `combine` work as for the other sources, and the sources can be mixed.
 - `path=` reads the page's Meta inside a loop too, so `path="done"` does not test the element. When the MetaSchema shows that the page has no such property, the editor suggests `item=`.
 - In every branch, `[item]`, `[calc]` with `item`, `[using id-item=…]` and a nested `[conditional]` read the same element.
-- It works where `[item]` does: directly in the loop's item branch, before the loop's `[else]`, and in a `[conditional]` there. Anywhere else, a `[partial]` in the loop included, and with an empty `item=""`, the block renders an error marker, and the editor reports it.
+- It works where `[item]` does: directly in the loop's item branch, before the loop's `[else]`, and in a `[conditional]` there. Anywhere else, a `[partial]` in the loop included, and with an empty `item=""`, the block renders an error marker. The editor reports it, except for a `[partial]`: it checks a partial's text on its own, not in the places that include it.
 - A missing key counts as empty. For a list or an object use only `empty`, `not-empty` and `contains`.
 - `item=` runs no query and works on share pages. An `mrql=` condition inside a loop runs once per element.
 

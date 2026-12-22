@@ -144,6 +144,9 @@ type shortcodeLintRequest struct {
 	Mode string `json:"mode" schema:"mode"`
 	// Slot is the template field the content is for ("CustomHeader"), if any.
 	Slot string `json:"slot" schema:"slot"`
+	// EntityType is what the template renders for: "group", "resource" or
+	// "note". Without it a shortcode is not checked against that type.
+	EntityType string `json:"entityType" schema:"entityType"`
 }
 
 type shortcodeLintResponse struct {
@@ -172,6 +175,7 @@ func GetShortcodeLintHandler(ctx ShortcodeLintContext) func(http.ResponseWriter,
 			ActionExists:  actionExistsFn(ctx.PluginManager(), auth.PluginActionAccessFor(request.Context(), ctx.PluginAllowsScopedPrincipals)),
 			CSSMode:       strings.EqualFold(req.Mode, "css"),
 			Carrier:       shortcodes.IsCarrierSlot(req.Slot),
+			EntityType:    req.EntityType,
 		})
 		if issues == nil {
 			issues = []shortcodes.LintIssue{}

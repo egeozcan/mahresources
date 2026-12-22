@@ -58,4 +58,15 @@ test.describe('Shortcode lint in category template editors', () => {
       await expect(scope.locator('.cm-lint-marker-error')).toHaveCount(markers);
     }
   });
+
+  test('[thumbnail] is an error for a group and fine for a resource', async ({ page }) => {
+    for (const [path, markers] of [['/category/new', 1], ['/resourceCategory/new', 0]] as const) {
+      await page.goto(path);
+      await page.waitForLoadState('load');
+      await page.locator('.cm-content[aria-label="Custom Header"]').click();
+      const linted = page.waitForResponse((r) => r.url().includes('/v1/shortcodes/lint') && (r.request().postData() || '').includes('[thumbnail]'));
+      await page.keyboard.insertText('[thumbnail]');
+      expect((await (await linted).json()).issues, path).toHaveLength(markers);
+    }
+  });
 });

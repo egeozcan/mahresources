@@ -845,6 +845,7 @@ func validateTemplateContent(target string, in TemplateGenerationInput, slot, co
 		ValidateMRQL: in.ValidateMRQL,
 		CSSMode:      cssMode,
 		Carrier:      shortcodes.IsCarrierSlot(slot),
+		EntityType:   in.EntityType,
 	})
 	issues = append(issues, linted...)
 	if issues == nil {

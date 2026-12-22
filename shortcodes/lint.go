@@ -92,6 +92,10 @@ type LintOptions struct {
 	// Carrier marks content that renders for a category or type rather than for
 	// a group, resource or note (IsCarrierSlot), so $this has nothing to read.
 	Carrier bool
+	// EntityType is the type the content renders for ("group", "resource",
+	// "note"), "" when it is not known. With it, a shortcode that works only on
+	// another type is flagged.
+	EntityType string
 	// PartialExists, when non-nil, reports whether a template partial with that
 	// name exists. A [partial] reference to a name it rejects is flagged
 	// (finding 155: a reference to a partial that does not exist rendered nothing
@@ -388,11 +392,12 @@ func lintText(input string, opts LintOptions) []LintIssue {
 	// [meta] inside these bodies reads another entity (or a query row), whose
 	// schema is not the one being edited, so the schema check skips them.
 	// path= on a [conditional] still reads the page's entity in an [each].
-	var otherContext, otherEntity [][2]int
+	otherEntity := otherEntitySpans(w, lm, input, tokens)
+	if !w.ok() {
+		return nil
+	}
+	var otherContext [][2]int
 	if len(opts.metaProps) > 0 {
-		for _, name := range []string{"using", "mrql"} {
-			otherEntity = append(otherEntity, namedBlockSpans(tokens, name)...)
-		}
 		otherContext = append(append(otherContext, otherEntity...), namedBlockSpans(tokens, "each")...)
 	}
 
@@ -405,9 +410,7 @@ func lintText(input string, opts LintOptions) []LintIssue {
 		return opts.metaProps
 	}
 
-	// Bodies whose entity is a query row or an entity [using] switched to.
 	mrqlSpans := namedBlockSpans(tokens, "mrql")
-	rowContext := append(namedBlockSpans(tokens, "using"), mrqlSpans...)
 
 	// --- Attribute and semantic checks over opener tokens ---
 	zones := &zoneLookups{} // one tz= lookup allowance for the whole pass
@@ -492,6 +495,14 @@ func lintText(input string, opts LintOptions) []LintIssue {
 
 		if valueFormatShortcodes[tk.name] {
 			lintValueFormat(tk, zones, add)
+		}
+
+		onPage := !withinSpans(tk.start, otherEntity)
+		noEntity := opts.Carrier && onPage
+		if onPage {
+			if problem := entityProblem(tk, opts.EntityType, noEntity); problem != "" {
+				add(tk.start, tk.end, SeverityError, problem)
+			}
 		}
 
 		// Name-specific semantic checks.
@@ -641,9 +652,9 @@ func lintText(input string, opts LintOptions) []LintIssue {
 					"[mrql value=…] renders a single value and cannot have a block body; the body is ignored")
 			}
 		case "property":
-			lintRelationPath(w, tk, "path", rowContext, add)
+			lintRelationPath(w, tk, "path", otherEntity, add)
 		case "conditional":
-			lintRelationPath(w, tk, "field", rowContext, add)
+			lintRelationPath(w, tk, "field", otherEntity, add)
 			_, isTag := tk.attrs["tag"]
 			if _, item := tk.attrs["item"]; !item && !isTag &&
 				strings.TrimSpace(tk.attrs["path"]) == "" &&
@@ -679,7 +690,7 @@ func lintText(input string, opts LintOptions) []LintIssue {
 					}
 				}
 			}
-			lintConditionSets(w, lm, tk, condInner[tk.start], bindings[tk.start], pageProps(tk.start), tagExists, add)
+			lintConditionSets(w, lm, tk, condInner[tk.start], bindings[tk.start], noEntity, pageProps(tk.start), tagExists, add)
 			if inner, ok := condInner[tk.start]; ok && w.charge(1+len(inner)/8) && countTopLevelElseM(lm, inner) > 1 {
 				add(tk.start, tk.end, SeverityError,
 					"[conditional] has more than one [else] divider")
@@ -702,7 +713,7 @@ func lintText(input string, opts LintOptions) []LintIssue {
 				if err := opts.ValidateMRQL(query, checkOpts); err != nil {
 					add(start, end, SeverityError, "MRQL error in "+label+": "+err.Error())
 				} else if checkOpts.This {
-					lintThis(query, opts.Carrier && !withinSpans(tk.start, rowContext), pageProps(tk.start), func(severity, msg string) {
+					lintThis(query, noEntity, pageProps(tk.start), func(severity, msg string) {
 						add(start, end, severity, msg)
 					})
 				}

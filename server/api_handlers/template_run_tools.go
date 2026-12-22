@@ -594,6 +594,7 @@ func (e *templateToolExecutor) validation(mc *application_context.MahresourcesCo
 			return err == nil && p != nil, err
 		},
 		MetaSchema: e.cfg.Input.MetaSchema,
+		EntityType: e.cfg.EntityType,
 	}
 }
 

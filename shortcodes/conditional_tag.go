@@ -63,6 +63,16 @@ func tagConditionProblem(attrs map[string]string, suffix string, next int) (attr
 	return "", ""
 }
 
+// tagAttr is the first attribute that tests a tag, "" when none does.
+func tagAttr(attrs map[string]string) string {
+	for _, suffix := range conditionSuffixes(attrs) {
+		if attrs["tag"+suffix] != "" {
+			return "tag" + suffix
+		}
+	}
+	return ""
+}
+
 // lintTagCondition adds the hints for a set without a conditionProblem.
 func lintTagCondition(w *schemaWork, guard token, attrs map[string]string, tagExists func(string) bool, add func(start, end int, severity, msg string)) {
 	report := func(attr, severity, msg string) {

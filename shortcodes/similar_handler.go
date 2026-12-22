@@ -134,7 +134,7 @@ func RenderSimilarShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShortc
 		return shortcodeErrorMarker("similar", "[similar] cannot be used inside a [reload] button face")
 	}
 	if ctx.EntityType != "resource" || ctx.EntityID == 0 {
-		return shortcodeErrorMarker("similar", `[similar] works only on a resource; use [using type="resource" …] to target one`)
+		return shortcodeErrorMarker("similar", similarTypeProblem)
 	}
 
 	result, err := executor(reqCtx, similarQuery(ctx.EntityID, opts.maxDistance), QueryOptions{
