@@ -49,13 +49,6 @@ type shortcodeNode struct {
 	slots       [][2]int
 }
 
-func (n *shortcodeNode) end() int {
-	if n.paired {
-		return n.close.end
-	}
-	return n.open.end
-}
-
 // rendersBlock reports whether a shortcode's own output is block markup.
 func rendersBlock(name string, attrs map[string]string) bool {
 	switch name {
