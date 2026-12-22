@@ -2751,6 +2751,9 @@ syntax-check query attributes).
 
 Request body fields:
   - content (string) — the template text to lint
+  - mode (string) — the language of the text: html or css
+  - slot (string) — the template field it is for, e.g. CustomListHeader, which
+    has no current entity for $this
 
 Response: {"issues": [{"start", "end", "severity" ("error"|"warning"|"info"),
 "message"}]}. Offsets are byte positions into content.`,

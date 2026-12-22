@@ -130,4 +130,56 @@ test.describe('[mrql pager="true"]', () => {
     await expect(lightbox).toBeVisible();
     await expect(panel).toBeVisible();
   });
+
+  test('does not pull focus back from a reader who moved on while the page was loading', async ({ page }) => {
+    await page.goto(`/group?id=${groupId}`);
+    const wrap = page.locator('.tasks-wrap');
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route('**/v1/shortcodes/deferred', async (route) => {
+      if (route.request().postData()?.includes('token')) await held;
+      await route.continue();
+    });
+    await wrap.getByRole('button', { name: 'Next page' }).focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Tab');
+    await page.evaluate(() => ((window as any).__moved = document.activeElement));
+    expect(await wrap.evaluate((el) => el.contains(document.activeElement))).toBe(false);
+    release();
+    await expect(wrap.locator('.pick')).toHaveText(['Task 3', 'Task 4']);
+    expect(await page.evaluate(() => document.activeElement === (window as any).__moved && document.activeElement !== document.body)).toBe(true);
+    await expect(page.locator('[aria-live="polite"]', { hasText: 'Showing 3-4 of 5' })).toHaveCount(1);
+  });
+
+  // The first block that shows a category carries its stylesheet for the page.
+  test('a page of other results leaves the styles later blocks use', async ({ page, apiClient }) => {
+    const stamp = Date.now();
+    const made: { groups: number[]; categories: number[] } = { groups: [], categories: [] };
+    try {
+      const styled = (await apiClient.createCategory(`Pager Styled ${stamp}`, undefined, {
+        CustomMRQLResult: `<span class="pager-styled">[property path="Name"]</span>`,
+        CustomCSS: `.pager-styled { color: rgb(1, 2, 3); }`,
+      })).ID;
+      const list = (filter: string, limit: number) => `[mrql query='type = group AND name ~ "Styled ${stamp} ${filter}" ORDER BY name' scope="global" limit="${limit}" pager="true"]`;
+      const plain = (await apiClient.createCategory(`Pager Plain ${stamp}`, undefined, {
+        CustomHeader: `<div class="first-block">${list('*', 1)}</div><div class="second-block">${list('a', 5)}</div>`,
+      })).ID;
+      made.categories.push(styled, plain);
+      made.groups.push((await apiClient.createGroup({ name: `Styled ${stamp} a`, categoryId: styled })).ID);
+      made.groups.push((await apiClient.createGroup({ name: `Styled ${stamp} b`, categoryId: plain })).ID);
+      const pageGroup = (await apiClient.createGroup({ name: `Page ${stamp}`, categoryId: plain })).ID;
+      made.groups.push(pageGroup);
+
+      await page.goto(`/group?id=${pageGroup}`);
+      const later = page.locator('.second-block .pager-styled');
+      await expect(later).toHaveCSS('color', 'rgb(1, 2, 3)');
+      await page.locator('.first-block').getByRole('button', { name: 'Next page' }).click();
+      await expect(page.locator('.first-block .pager-styled')).toHaveCount(0);
+      await expect(page.locator('.first-block')).toContainText(`Styled ${stamp} b`);
+      await expect(later).toHaveCSS('color', 'rgb(1, 2, 3)');
+    } finally {
+      for (const id of made.groups) await apiClient.deleteGroup(id).catch(() => {});
+      for (const id of made.categories) await apiClient.deleteCategory(id).catch(() => {});
+    }
+  });
 });

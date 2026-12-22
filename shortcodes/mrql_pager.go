@@ -198,7 +198,10 @@ func serializeOpener(name string, attrs map[string]string, setKey, setValue stri
 // lintMRQLPager checks an [mrql] opener's pager= and page=. text is the query
 // it runs, "" when unknown.
 func lintMRQLPager(attrs map[string]string, text string, inReload bool, add func(severity, msg string)) {
-	if attrs["pager"] != "true" {
+	if value := attrs["pager"]; value != "true" {
+		if value != "" && value != "false" {
+			add(SeverityWarning, fmt.Sprintf(`[mrql] pager="%s" does nothing; write pager="true"`, value))
+		}
 		if _, set := attrs["page"]; set {
 			add(SeverityWarning, `[mrql] page= works only with pager="true"`)
 		}

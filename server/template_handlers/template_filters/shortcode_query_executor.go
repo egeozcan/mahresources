@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"mahresources/application_context"
 	"mahresources/models"
@@ -141,6 +142,13 @@ func executeMRQLForShortcode(reqCtx context.Context, appCtx mrqlShortcodeRunner,
 	if len(opts.This) > 0 {
 		linkQuery, _ = mrql.InlineThis(actualQuery, opts.This)
 	}
+	if (opts.Paged || opts.WantTotal) && parsed.GroupBy == nil {
+		// The shortcode says how many matches there are in all; its LIMIT and
+		// OFFSET would make the link show fewer.
+		if all := mrql.DropWindow(linkQuery); all != linkQuery {
+			linkQuery, linkSavedID = all, 0
+		}
+	}
 	if linkQuery != "" && !explicitScope && scopeGroupID != 0 && scopeGroupID != mrql.UnresolvedScopeSentinel {
 		linkQuery = mrql.InsertScopeClause(linkQuery, scopeGroupID)
 		linkSavedID = 0
@@ -191,6 +199,8 @@ func executeMRQLForShortcode(reqCtx context.Context, appCtx mrqlShortcodeRunner,
 		return nil, err
 	}
 
+	restoreResultOrder(qr.Items, result.Order)
+
 	if opts.WantSimilarityDistance {
 		if err := attachSimilarityDistances(reqCtx, appCtx, parsed, qr); err != nil {
 			return nil, err
@@ -208,6 +218,22 @@ func executeMRQLForShortcode(reqCtx context.Context, appCtx mrqlShortcodeRunner,
 	}
 
 	return qr, nil
+}
+
+// restoreResultOrder puts converted items, which come type by type, back into
+// the order of a query over several types.
+func restoreResultOrder(items []shortcodes.QueryResultItem, order []application_context.MRQLEntityIdentity) {
+	if len(order) != len(items) {
+		return
+	}
+	at := make(map[application_context.MRQLEntityIdentity]int, len(order))
+	for i, identity := range order {
+		at[identity] = i
+	}
+	slices.SortFunc(items, func(a, b shortcodes.QueryResultItem) int {
+		return at[application_context.MRQLEntityIdentity{EntityType: a.EntityType, ID: a.EntityID}] -
+			at[application_context.MRQLEntityIdentity{EntityType: b.EntityType, ID: b.EntityID}]
+	})
 }
 
 // attachSimilarityDistances sets each resource item's distance to the query's

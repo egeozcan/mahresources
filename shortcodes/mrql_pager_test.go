@@ -197,3 +197,15 @@ func TestPageIsPartOfTheCacheKey(t *testing.T) {
 	}
 	assert.Len(t, seen, 4)
 }
+
+func TestLintPagerValue(t *testing.T) {
+	for value, want := range map[string]int{"true": 0, "false": 0, "": 0, "TRUE": 1, "1": 1, "yes": 1} {
+		got := 0
+		for _, issue := range Lint(`[mrql query='type = note' pager="`+value+`"]`, LintOptions{Known: KnownFromBuiltins(), ValidateMRQL: func(string, MRQLCheckOptions) error { return nil }}) {
+			if issue.Message == `[mrql] pager="`+value+`" does nothing; write pager="true"` && issue.Severity == SeverityWarning {
+				got++
+			}
+		}
+		assert.Equal(t, want, got, value)
+	}
+}

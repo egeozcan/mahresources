@@ -911,11 +911,7 @@ func validateValueType(field *FieldExpr, value Node, entityType EntityType) erro
 		case *NumberLiteral:
 			// ok
 		default:
-			return &ValidationError{
-				Message: fmt.Sprintf("field %q is numeric but got a non-numeric value", fieldName),
-				Pos:     value.Pos(),
-				Length:  valueToken(value).Length,
-			}
+			return nonNumericValueError(fieldName, value)
 		}
 	case FieldDateTime:
 		// DateTime fields accept strings (date literals), relative dates, and functions
@@ -924,7 +920,7 @@ func validateValueType(field *FieldExpr, value Node, entityType EntityType) erro
 			// ok
 		default:
 			return &ValidationError{
-				Message: fmt.Sprintf("field %q is a datetime; use a date string, relative date (-7d, +7d), or function (NOW(), TODAY())", fieldName),
+				Message: notADateProblem(fieldName),
 				Pos:     value.Pos(),
 				Length:  valueToken(value).Length,
 			}
@@ -932,6 +928,30 @@ func validateValueType(field *FieldExpr, value Node, entityType EntityType) erro
 	}
 	// FieldString, FieldRelation, FieldMeta — accept any value type
 	return nil
+}
+
+// isBoundNonNumber reports whether value is text or a boolean that a $param or
+// $this reference stood for, and fd holds nothing but numbers. SQLite would
+// compare the two and PostgreSQL would fail in words that are not the query's.
+func isBoundNonNumber(value Node, fd FieldDef) bool {
+	if fd.Type != FieldNumber || valueToken(value).Type != TokenParam {
+		return false
+	}
+	switch value.(type) {
+	case *StringLiteral:
+		return lookupNameTables[fd.Column] == ""
+	case *BooleanLiteral:
+		return true
+	}
+	return false
+}
+
+func nonNumericValueError(name string, value Node) error {
+	return &ValidationError{
+		Message: fmt.Sprintf("field %q is numeric but got a non-numeric value", name),
+		Pos:     value.Pos(),
+		Length:  valueToken(value).Length,
+	}
 }
 
 // validateFieldExpr checks that the referenced field (or traversal) is valid for
@@ -1747,6 +1767,9 @@ func validateHavingValue(hc *HavingComparison, entityType EntityType) error {
 
 	switch hc.Value.(type) {
 	case *NumberLiteral:
+		if allowDateValue {
+			return validateDateValue(hc.Agg.Field, hc.Operator, hc.Value, entityType)
+		}
 		return nil
 	case *StringLiteral, *RelDateLiteral, *FuncCall:
 		if allowDateValue {

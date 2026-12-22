@@ -15,7 +15,7 @@ export class MRQLPager extends SealedSwapElement {
   connectedCallback() {
     const first = !this._init;
     super.connectedCallback();
-    if (first && this._init) this._nameBar();
+    if (first && this._init) nameBars();
   }
 
   statusText() {
@@ -30,20 +30,23 @@ export class MRQLPager extends SealedSwapElement {
     return this.querySelector(':scope > nav');
   }
 
-  // Each block is rendered on its own, so the server gives every bar the same
-  // name. Two landmarks with one name cannot be told apart in a list of them,
-  // so a later one is numbered.
-  _nameBar() {
-    const bar = this._bar();
-    if (!bar) return;
-    const taken = new Set(
-      Array.from(document.querySelectorAll(`${TAG} > nav`))
-        .filter((nav) => nav !== bar && nav.parentElement._init)
-        .map((nav) => nav.getAttribute('aria-label')),
-    );
-    let label = LABEL;
+  // A morph gives the bar the server's name back, after this call.
+  refreshFromMorph() {
+    queueMicrotask(nameBars);
+  }
+}
+
+// Each block is rendered on its own, so the server gives every bar the same
+// name. Two landmarks with one name cannot be told apart in a list of them, so
+// a later one is numbered.
+function nameBars() {
+  const taken = new Set();
+  for (const bar of document.querySelectorAll(`${TAG} > nav`)) {
+    if (!bar.parentElement._init) continue;
+    let label = bar.getAttribute('aria-label');
     for (let n = 2; taken.has(label); n++) label = `${LABEL} (${n})`;
-    bar.setAttribute('aria-label', label);
+    taken.add(label);
+    if (label !== bar.getAttribute('aria-label')) bar.setAttribute('aria-label', label);
   }
 }
 

@@ -80,16 +80,19 @@ func CheckThisName(name string) error {
 // BindThis replaces the query's $this references with literals. values is keyed
 // like ThisRefs and holds uint, float64, bool or string. A string becomes a
 // string literal whatever it looks like: an entity named "-7d" is that text,
-// not a date. A reference with no value stays, and Validate refuses it.
+// not a date. Only where the field takes nothing but numbers is a string that
+// writes one read as it. A reference with no value stays, and Validate refuses
+// it.
 func BindThis(q *Query, values map[string]any) error {
 	var err error
-	bindThisNodes(q, func(_ *FieldExpr, pr *ParamRef) Node {
+	entityType := ExtractEntityType(q)
+	bindThisNodes(q, func(field *FieldExpr, pr *ParamRef) Node {
 		value, ok := values[strings.TrimPrefix(pr.Name, thisPrefix)]
 		if !ok || err != nil {
 			return pr
 		}
 		var n Node
-		if n, err = thisLiteral(value, pr.Token); err != nil {
+		if n, err = thisLiteral(value, field, entityType, pr.Token); err != nil {
 			return pr
 		}
 		return n
@@ -97,7 +100,7 @@ func BindThis(q *Query, values map[string]any) error {
 	return err
 }
 
-func thisLiteral(value any, tok Token) (Node, error) {
+func thisLiteral(value any, field *FieldExpr, entityType EntityType, tok Token) (Node, error) {
 	switch v := value.(type) {
 	case uint:
 		return numberLiteralFromFloat(float64(v), tok), nil
@@ -106,6 +109,11 @@ func thisLiteral(value any, tok Token) (Node, error) {
 	case bool:
 		return &BooleanLiteral{Token: tok, Value: v}, nil
 	case string:
+		if fd := thisField(field, entityType); fd.Type == FieldNumber && lookupNameTables[fd.Column] == "" {
+			if n, ok := coerceStringParam(v, tok).(*NumberLiteral); ok {
+				return n, nil
+			}
+		}
 		return &StringLiteral{Token: tok, Value: v}, nil
 	}
 	return nil, fmt.Errorf("unsupported $this value type %T", value)
@@ -135,7 +143,7 @@ func BindThisPlaceholders(q *Query) error {
 		if isSharedFieldExpr(field, entityType) {
 			return &BooleanLiteral{Token: pr.Token, Value: true}
 		}
-		if thisFieldIsNumeric(field, entityType) {
+		if thisField(field, entityType).Type == FieldNumber {
 			return number
 		}
 		return text
@@ -143,22 +151,29 @@ func BindThisPlaceholders(q *Query) error {
 	return nil
 }
 
-// thisFieldIsNumeric reports whether a value compared with field has to be a
-// number. field is nil for a HAVING aggregate without one (COUNT()).
-func thisFieldIsNumeric(field *FieldExpr, entityType EntityType) bool {
+// thisField is the definition of the field a value is compared with, as far as
+// it decides the kind of the value. field is nil for a HAVING aggregate without
+// one (COUNT()), which is a number.
+func thisField(field *FieldExpr, entityType EntityType) FieldDef {
+	number := FieldDef{Type: FieldNumber}
 	if field == nil {
-		return true
+		return number
 	}
 	if len(field.Parts) == 0 || field.Parts[0].Value == "meta" {
-		return false
+		return FieldDef{Type: FieldMeta}
 	}
 	leaf := field.Parts[len(field.Parts)-1].Value
 	if len(field.Parts) > 1 {
+		for _, part := range field.Parts {
+			if part.Value == "meta" {
+				return FieldDef{Type: FieldMeta}
+			}
+		}
 		if leaf == "count" {
-			return true
+			return number
 		}
 		if link, ok := lookupLinkedRoot(entityType, field.Parts[0].Value); ok {
-			return thisFieldIsNumeric(linkedLeaf(field), link.entity)
+			return thisField(linkedLeaf(field), link.entity)
 		}
 		entityType = EntityGroup // a traversal ends on a group field
 	}
@@ -168,10 +183,10 @@ func thisFieldIsNumeric(field *FieldExpr, entityType EntityType) bool {
 	}
 	for _, et := range types {
 		if fd, ok := LookupField(et, leaf); ok {
-			return fd.Type == FieldNumber
+			return fd
 		}
 	}
-	return false
+	return FieldDef{Type: FieldString}
 }
 
 // bindThisNodes replaces each $this reference with what bind returns for it.
@@ -232,10 +247,26 @@ func havingValueField(agg AggregateFunc, entityType EntityType) *FieldExpr {
 	return nil
 }
 
-// InlineThis writes the values into the query text as literals, for a link to
-// a page that has no entity to read. ok is false when the query language cannot
-// write one of them (it has no negative numbers), so there is no such link.
+// InlineThis writes the values into the query text as the literals BindThis
+// binds, for a link to a page that has no entity to read. ok is false when the
+// query language cannot write one of them (it has no negative numbers), so
+// there is no such link.
 func InlineThis(query string, values map[string]any) (string, bool) {
+	parsed, err := Parse(query)
+	if err != nil {
+		return "", false
+	}
+	entityType := ExtractEntityType(parsed)
+	literals := map[int]string{} // by the reference's place in query
+	bindThisNodes(parsed, func(field *FieldExpr, pr *ParamRef) Node {
+		value := values[strings.TrimPrefix(pr.Name, thisPrefix)]
+		if n, err := thisLiteral(value, field, entityType, pr.Token); err == nil {
+			if text, ok := thisLiteralText(value, n); ok {
+				literals[pr.Token.Pos] = text
+			}
+		}
+		return pr
+	})
 	var b strings.Builder
 	last := 0
 	lex := NewLexer(query)
@@ -247,7 +278,7 @@ func InlineThis(query string, values map[string]any) (string, bool) {
 		if tok.Type != TokenParam || !isThisRef(tok.Value) {
 			continue
 		}
-		text, ok := thisLiteralText(values[strings.TrimPrefix(tok.Value, thisPrefix)])
+		text, ok := literals[tok.Pos]
 		if !ok {
 			return "", false
 		}
@@ -263,8 +294,9 @@ func InlineThis(query string, values map[string]any) (string, bool) {
 	return out, true
 }
 
-// thisLiteralText is the source text that reads back as exactly value.
-func thisLiteralText(value any) (string, bool) {
+// thisLiteralText is the source text that reads back as exactly value, which
+// binds as n.
+func thisLiteralText(value any, n Node) (string, bool) {
 	var text string
 	switch v := value.(type) {
 	case uint:
@@ -276,6 +308,9 @@ func thisLiteralText(value any) (string, bool) {
 		tok := NewLexer(text).Next()
 		return text, tok.Type == TokenNumber && tok.Length == len(text)
 	case string:
+		if _, isNumber := n.(*NumberLiteral); isNumber {
+			return strings.TrimSpace(v), true
+		}
 		text = `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(v) + `"`
 		tok := NewLexer(text).Next()
 		return text, tok.Type == TokenString && tok.Value == v && tok.Length == len(text)

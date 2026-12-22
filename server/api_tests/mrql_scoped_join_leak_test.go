@@ -342,7 +342,7 @@ func runMRQLJoinsStayInsideTheSubtree(t *testing.T, tc *TestContext) {
 			"contentType=image/png count=3"},
 		// Cross-entity: the merged order.
 		{`name ~ "inside-r*" ORDER BY name ASC`, "order:" + allRes + ",inside-root", "order:" + allRes + ",inside-root"},
-		{`name ~ "OUTSIDE*" ORDER BY name ASC`, "", "order:OUTSIDE-note,OUTSIDE-O,OUTSIDE-O2,OUTSIDE-P,OUTSIDE-res"},
+		{`name ~ "OUTSIDE*" ORDER BY name ASC`, "", "order:OUTSIDE-O,OUTSIDE-O2,OUTSIDE-P,OUTSIDE-note,OUTSIDE-res"},
 	}
 	for _, c := range cases {
 		t.Run(c.query, func(t *testing.T) {

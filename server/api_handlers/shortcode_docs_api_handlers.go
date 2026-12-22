@@ -142,6 +142,8 @@ type shortcodeLintRequest struct {
 	// CustomCSS slot is a stylesheet with no <style> wrapper of its own, so
 	// nothing in its text says so and the linter has to be told.
 	Mode string `json:"mode" schema:"mode"`
+	// Slot is the template field the content is for ("CustomHeader"), if any.
+	Slot string `json:"slot" schema:"slot"`
 }
 
 type shortcodeLintResponse struct {
@@ -169,6 +171,7 @@ func GetShortcodeLintHandler(ctx ShortcodeLintContext) func(http.ResponseWriter,
 			SavedQuery:    savedQueryTextFn(ctx),
 			ActionExists:  actionExistsFn(ctx.PluginManager(), auth.PluginActionAccessFor(request.Context(), ctx.PluginAllowsScopedPrincipals)),
 			CSSMode:       strings.EqualFold(req.Mode, "css"),
+			Carrier:       shortcodes.IsCarrierSlot(req.Slot),
 		})
 		if issues == nil {
 			issues = []shortcodes.LintIssue{}

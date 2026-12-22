@@ -146,4 +146,78 @@ describe('mrql-pager', () => {
     await settle();
     expect(labels()).toEqual(['Result pages', 'Result pages (2)']);
   });
+
+  it('keeps the names apart when a region around the bars is rendered again', async () => {
+    const region = (page: string) => `<section>${pager(page, { prev: false })}${pager(`${page}0`, { prev: false })}</section>`;
+    show(pager('all of 4', { prev: false }) + region('1-2 of 9'));
+    const names = ['Result pages', 'Result pages (2)', 'Result pages (3)'];
+    expect(labels()).toEqual(names);
+    // As [autorefresh] and [reload] do it.
+    const fresh = document.createElement('template');
+    fresh.innerHTML = region('1-2 of 8');
+    document.querySelector('section')!.replaceChildren(...fresh.content.firstElementChild!.childNodes);
+    expect(labels()).toEqual(names);
+    // As a page morph does it: the elements stay, with the server's names.
+    document.querySelectorAll('nav').forEach((nav) => nav.setAttribute('aria-label', 'Result pages'));
+    pagers().forEach((el) => (el as any).refreshFromMorph(el));
+    await settle();
+    expect(labels()).toEqual(names);
+  });
+
+  describe('when the reader moved on while the page was loading', () => {
+    let answer: (html: string) => void;
+    let fail: (e: Error) => void;
+
+    // The round trip ends only when the test says so.
+    function pending() {
+      reloadInto.mockImplementation((_host: HTMLElement, content: HTMLElement, _token: string, _stale: any, beforeSwap: (html: string) => boolean) =>
+        new Promise((resolve, reject) => {
+          fail = reject;
+          answer = (html) => {
+            if (beforeSwap(html) === false) return resolve(false);
+            content.innerHTML = html;
+            resolve(true);
+          };
+        }));
+    }
+
+    function pressPrevThenLeave() {
+      show(`${pager('5-6 of 9')}<button id="other">Other</button>`);
+      pending();
+      const prev = button(pagers()[0], 'prev');
+      prev.focus();
+      prev.click();
+      const other = document.getElementById('other')!;
+      other.focus();
+      return other;
+    }
+
+    it('leaves focus where they went, and still says what is shown', async () => {
+      const other = pressPrevThenLeave();
+      answer(pager('3-4 of 9'));
+      await settle();
+      expect(pagers()[0].dataset.status).toBe('Showing 3-4 of 9');
+      expect(document.activeElement).toBe(other);
+      expect(announce).toHaveBeenCalledWith('Showing 3-4 of 9', { assertive: false });
+    });
+
+    it.each(['an error marker', 'a lost connection'])('leaves it there after %s too', async (how) => {
+      const other = pressPrevThenLeave();
+      if (how === 'a lost connection') fail(new Error('offline'));
+      else answer('<div class="mrql-error">no such column</div>');
+      await settle();
+      expect(document.activeElement).toBe(other);
+      expect(announce).toHaveBeenCalledWith('Could not load these results', { assertive: true });
+    });
+
+    it('moves it to the new button when they only moved inside the block', async () => {
+      show(pager('5-6 of 9', { body: '<a href="/note?id=1">A note</a>' }));
+      pending();
+      button(pagers()[0], 'next').click();
+      document.querySelector('a')!.focus();
+      answer(pager('7-8 of 9'));
+      await settle();
+      expect(document.activeElement).toBe(button(pagers()[0], 'next'));
+    });
+  });
 });

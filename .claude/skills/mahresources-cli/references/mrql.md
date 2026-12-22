@@ -386,7 +386,7 @@ TEXT ~ "quarterly review"
 
 **Constraints:**
 - Only common fields allowed: `id`, `name`, `description`, `created`, `updated`, `tags`, `meta.<key>`, `TEXT`.
-- `ORDER BY` supports: `name`, `created`, `updated`.
+- `ORDER BY` supports the same fields except `tags` and `TEXT`.
 - `GROUP BY` not supported in cross-entity mode.
 - Results grouped by entity type in response (resources, then notes, then groups).
 

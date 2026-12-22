@@ -827,8 +827,9 @@ Every other group with the same client. The default scope is the current group a
 `$this` works in `query=` of `[mrql]`, `[using]` and `[gallery]`, and in `mrql=` (also `mrql2=` and so on) of `[conditional]` and `[elseif]`. It works wherever a `$name` parameter works: on the right of a comparison, in an `IN` list, and in `HAVING`.
 
 - **Which entity.** Inside an `[mrql]` or `[using]` body, `$this` is the row or target the body renders for. Inside `[each]` it is still the page's entity.
-- **Text stays text.** A group named `-7d` is compared as that name, not as a date, and quotes in a value cannot change the query. Numbers are compared as numbers.
-- **No value.** When the entity has no such Meta key, an empty value, or no owner the viewer can see, the query does not run and the result is empty. `[else]` renders, also when the comparison is `!=`.
+- **Text stays text.** A group named `-7d` is compared as that name, not as a date, and quotes in a value cannot change the query. Numbers are compared as numbers. Text such as `"12"` counts as a number only next to a field that holds numbers, such as `id`, `fileSize` or `tags.count`.
+- **Dates.** A Meta date or date-time can be compared with `created`, `updated`, `startDate` and `endDate` as [in any query](./mrql.md#days-months-and-years). Text that is no date is an error there.
+- **No value.** When the entity has no such Meta key, an empty value, or no owner the viewer can see, the query does not run and the result is empty. `[else]` renders, also when the comparison is `!=`. A query with only aggregates gives what it gives for no matches: 0 for a count, nothing for the rest.
 - **A list or an object** in Meta is an error: use a path to one value.
 - **The view-all link** has the values written into the query. A negative number cannot be written in MRQL, so a query that reads one has no link.
 
@@ -946,9 +947,9 @@ Set `link-all="true"` to append a default **"View all →"** link after the resu
 [/mrql]
 ```
 
-The link points at the `/mrql` page and always reproduces the same result set, scope included:
+The link points at the `/mrql` page and reproduces the same result set, scope included. When the shortcode counts every match (`{total}` or `pager="true"`), the link leaves out the query's `LIMIT` and `OFFSET`, so it shows as many results as were counted:
 
-- **Unscoped saved queries** link by ID (`/mrql?saved=<id>`), preserving the saved-query identity (the name→ID lookup is resolved server-side).
+- **Unscoped saved queries** link by ID (`/mrql?saved=<id>`) unless a `LIMIT` or `OFFSET` was left out, preserving the saved-query identity (the name→ID lookup is resolved server-side).
 - **Inline queries** link by their text (`/mrql?q=<query>`). When the shortcode applied a scope (via `scope=` or the default entity scope) and the query has no explicit `SCOPE` clause, a `SCOPE <id>` clause is spliced in at the correct position (before the first of `GROUP BY` / `HAVING` / `ORDER BY` / `LIMIT` / `OFFSET`) so the query stays valid.
 - **Scoped saved queries** link by text as well (`/mrql?q=…`), because `/mrql?saved=<id>` would open the query globally and lose the scope. The saved-query identity is traded for a correct, scoped result set.
 - Parameterized (`param-*`) queries link with their `$placeholders` unbound; the `/mrql` page renders inputs for the user to fill.
@@ -970,7 +971,8 @@ The link points at the `/mrql` page and always reproduces the same result set, s
 - Results that share a sort value are ordered by ID, so no result is skipped or shown twice while the data stays the same.
 - It costs one unit of the [per-page query budget](#per-page-query-budget) and runs one more `COUNT` query. Each button press is a request with its own budget, checked against what the viewer may see.
 - It needs a query that lists entities. `value=`, `GROUP BY`, aggregates and `ORDER BY RANDOM()` are errors, and so is a pager inside a `[reload]` button.
-- List headers and footers, the live preview and `/mrql` result cards have no buttons. They show "Showing 20 of 143" with a link to the full list. Hover cards show the text without the link.
+- An `[autorefresh]` or `[reload]` around a pager, or a `[lazy]` it sits in, shows the first page again when it renders again. Saving an inline edit does that inside an `[autorefresh]`.
+- List headers and footers, the live preview and the results of `/v1/mrql?render=1` have no buttons. They show "Showing 20 of 143" with a link to the full list. Hover cards show the text without the link.
 - Without JavaScript a link to the full list is shown.
 
 #### Combining with other attributes

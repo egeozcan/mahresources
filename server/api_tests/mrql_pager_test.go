@@ -196,3 +196,31 @@ func TestMRQLPagerStopsAtTheLargestOffset(t *testing.T) {
 		t.Errorf("MaxPagerOffset is %d, the largest interactive OFFSET %d", shortcodes.MaxPagerOffset, application_context.MaxMRQLInteractiveOffset)
 	}
 }
+
+// What the deferred endpoint renders has the edit controls the page would have
+// for the same reader: none for a guest.
+func TestDeferredBodiesAreReadOnlyForGuests(t *testing.T) {
+	tc := setupAuthEnv(t)
+	f := buildPagerFixture(t, tc)
+	guest := &models.User{Username: "pg-guest", Role: models.RoleGuest, ScopeGroupId: &f.inside.ID}
+	mkSim(t, tc, guest)
+	raw, _, err := tc.AppCtx.CreateApiToken(guest.ID, "t", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := roleBearer(t, tc, models.RoleAdmin)
+	for name, markup := range map[string]string{
+		"a [lazy] body": `[meta path="due" editable="true"]`,
+		"a pager":       `[mrql scope="global" query='type = note' limit="3" pager="true"]<i>[property path="Name"]</i>[meta path="due" editable="true"][/mrql]`,
+	} {
+		for bearer, editable := range map[string]bool{"Bearer " + raw: false, admin: true} {
+			out := postDeferredToken(t, tc, bearer, signToken(tc, "group", f.inside.ID, markup), http.StatusOK)
+			if next := submatch(pagerNextToken, out); next != "" {
+				out = postDeferredToken(t, tc, bearer, next, http.StatusOK)
+			}
+			if got := strings.Contains(out, `data-editable="true"`); got != editable || !strings.Contains(out, "<meta-shortcode") {
+				t.Errorf("%s: editable %t, want %t: %s", name, got, editable, out)
+			}
+		}
+	}
+}

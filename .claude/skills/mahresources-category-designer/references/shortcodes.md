@@ -236,7 +236,7 @@ Values of the current entity in a query (`query=` of `[mrql]`, `[using]` and `[g
 ```
 
 - Inside an `[mrql]` or `[using]` body it is the row or target; inside `[each]` still the page's entity.
-- No value (missing key, empty text, no owner) means an empty result, also under `!=`: `[else]` renders.
+- No value (missing key, empty text, no owner) means an empty result, also under `!=`: `[else]` renders, and a summary's count is 0.
 - A list or object is an error. So is `$this` in `[chart]`, `[pivot]`, `[calendar]`, a list header or footer, or a saved query.
 - Looking beyond the current group needs `scope="global"`.
 

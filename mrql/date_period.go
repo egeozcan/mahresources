@@ -226,6 +226,10 @@ func dateValueProblem(name string, fd FieldDef, op Token, value Node) string {
 	}
 	holdsDates := fd.Type == FieldDateTime || fd.Type == FieldMeta
 	switch v := value.(type) {
+	case *NumberLiteral, *BooleanLiteral:
+		if fd.Type == FieldDateTime && !isPatternOperator(op) {
+			return notADateProblem(name)
+		}
 	case *FuncCall:
 		if _, period := periodFunctions[funcName(v)]; period && !holdsDates {
 			return fmt.Sprintf("%s() is a date, but %q is %s", funcName(v), name, fieldTypeName(fd.Type))
@@ -244,7 +248,15 @@ func dateValueProblem(name string, fd FieldDef, op Token, value Node) string {
 		if upper := strings.ToUpper(v.Value); v.Token.Type == TokenIdentifier && isFunctionName(upper) {
 			return fmt.Sprintf("%s needs parentheses: %s()", upper, upper)
 		}
-		if _, _, bad := parseTypedPeriod(v.Value); bad {
+		// PostgreSQL refuses text that is no date and SQLite sorts it as text.
+		// A typed literal is left to them; a bound value is not the author's to
+		// see, so both databases get the same error here.
+		_, period, bad := parseTypedPeriod(v.Value)
+		if !bad && !period && v.Token.Type == TokenParam {
+			_, _, _, ok := parseTypedTime(v.Value)
+			bad = !ok
+		}
+		if bad {
 			return fmt.Sprintf(`%q is not a date; write "2026-07-14", "2026-07" or "2026"`, v.Value)
 		}
 	}
@@ -255,7 +267,8 @@ func patternDateProblem(op Token) string {
 	return fmt.Sprintf("%s compares text and cannot take a date; use =, !=, <, <=, >, >=, BETWEEN or IN", op.Value)
 }
 
-// validateDateValue reports a dateValueProblem at the value.
+// validateDateValue reports a dateValueProblem at the value, or a bound value
+// that is not the number the field needs.
 func validateDateValue(f *FieldExpr, op Token, value Node, entityType EntityType) error {
 	fd, ok := comparedField(f, entityType)
 	if !ok {
@@ -264,7 +277,14 @@ func validateDateValue(f *FieldExpr, op Token, value Node, entityType EntityType
 	if problem := dateValueProblem(f.Name(), fd, op, value); problem != "" {
 		return &ValidationError{Message: problem, Pos: value.Pos(), Length: valueToken(value).Length}
 	}
+	if !isPatternOperator(op) && isBoundNonNumber(value, fd) {
+		return nonNumericValueError(f.Name(), value)
+	}
 	return nil
+}
+
+func notADateProblem(name string) string {
+	return fmt.Sprintf("field %q is a datetime; use a date string, relative date (-7d, +7d), or function (NOW(), TODAY())", name)
 }
 
 // comparedField is the definition of the field a comparison reads: the leaf of
@@ -361,37 +381,66 @@ func (tc *translateContext) resolveDateValue(node Node, op Token, fd FieldDef) (
 
 // timeSuffix matches the time of a typed date: hours and minutes, seconds, a
 // fraction, and a zone.
-var timeSuffix = regexp.MustCompile(`^[T ]([0-9]{2}:[0-9]{2})(:[0-9]{2})?(\.[0-9]+)?(Z|[+-][0-9]{2}:?[0-9]{2})?$`)
+var timeSuffix = regexp.MustCompile(`^[T ]([0-9]{2}:[0-9]{2})(:[0-9]{2})?(\.[0-9]+)?(Z|[+-][0-9]{2}(?::?[0-9]{2})?)?$`)
 
-// typedTimeValue is the operand for a typed string that is no period. PostgreSQL
-// reads a date with a time itself, except on a WallClock field, where a zone
-// means nothing: only the clock time was stored. Any other text is left alone.
-func (tc *translateContext) typedTimeValue(s string, fd FieldDef) interface{} {
+// parseTypedTime reads a date with a time. clock is what it says without its
+// zone, as SQLite writes a timestamp: seconds always, a fraction only when it
+// is not zero. t is that time in the zone, or in UTC when none is written.
+func parseTypedTime(s string) (t time.Time, clock string, zoned, ok bool) {
 	if len(s) <= len(isoDate) || !dateLike.MatchString(s[:len(isoDate)]) {
-		return s
+		return time.Time{}, "", false, false
 	}
-	date := s[:len(isoDate)]
 	m := timeSuffix.FindStringSubmatch(s[len(isoDate):])
-	if m == nil || m[4] != "" && !fd.WallClock {
-		if !tc.isPostgres() && s[len(isoDate)] == 'T' {
-			return date + " " + s[len(isoDate)+1:] // as SQLite writes a timestamp
-		}
-		return s
+	if m == nil {
+		return time.Time{}, "", false, false
 	}
-	seconds, fraction := m[2], strings.TrimRight(m[3], ".0")
+	seconds, fraction, zone := m[2], strings.TrimRight(m[3], ".0"), m[4]
 	if seconds == "" {
 		seconds = ":00"
 	}
-	text := date + " " + m[1] + seconds + fraction
-	if !tc.isPostgres() {
-		return typedTime(text)
-	}
-	if fd.WallClock {
-		if t, err := time.Parse("2006-01-02 15:04:05", text); err == nil {
-			return t
+	clock = s[:len(isoDate)] + " " + m[1] + seconds + fraction
+	for _, layout := range []string{"Z07:00", "Z0700", "Z07"} {
+		if zone == "" {
+			layout = ""
+		}
+		if t, err := time.Parse("2006-01-02 15:04:05"+layout, clock+zone); err == nil {
+			return t, clock, zone != "", true
 		}
 	}
-	return s
+	return time.Time{}, "", false, false
+}
+
+// typedTimeValue is the operand for a typed string that is no period. With a
+// zone it is an instant, except on a WallClock field, where a zone means
+// nothing: only the clock time was stored. Without one PostgreSQL reads it in
+// the session's zone, and SQLite compares it with the clock time it stored. Any
+// other text is left alone.
+func (tc *translateContext) typedTimeValue(s string, fd FieldDef) interface{} {
+	t, clock, zoned, ok := parseTypedTime(s)
+	if !ok {
+		if !tc.isPostgres() && len(s) > len(isoDate) && s[len(isoDate)] == 'T' && dateLike.MatchString(s[:len(isoDate)]) {
+			return s[:len(isoDate)] + " " + s[len(isoDate)+1:]
+		}
+		return s
+	}
+	if fd.WallClock {
+		if tc.isPostgres() {
+			t, _ = time.Parse("2006-01-02 15:04:05", clock)
+			return t
+		}
+		return typedTime(clock)
+	}
+	if tc.isPostgres() {
+		if zoned {
+			return t
+		}
+		return s
+	}
+	if zoned {
+		// SQLite's stored text is in the zone of the server that wrote it.
+		return typedTime(t.In(tc.opts.Now.Location()).Format("2006-01-02 15:04:05.999999999"))
+	}
+	return typedTime(clock)
 }
 
 // isDateOperand reports whether dateClause renders val.
