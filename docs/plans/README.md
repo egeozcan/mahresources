@@ -105,6 +105,7 @@ the code wins. For how the system is actually put together see
 - [2026-12-17-note-editing-ux-gate.md](2026-12-17-note-editing-ux-gate.md)
 - [2026-12-17-note-editing-ux.md](2026-12-17-note-editing-ux.md)
 - [2026-12-17-note-resource-owner-tree-lock.md](2026-12-17-note-resource-owner-tree-lock.md)
+- [2026-12-22-mrql-shortcode-twenty-features.md](2026-12-22-mrql-shortcode-twenty-features.md)
 
 ## Archive
 
