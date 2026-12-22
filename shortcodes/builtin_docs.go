@@ -246,6 +246,9 @@ func builtinDocsBase() []BuiltinDoc {
 				{Name: "in", Type: "string", Required: false, Description: `Condition: value equals one of a comma-separated list, e.g. in="a,b,c".`},
 				{Name: "contains", Type: "string", Required: false, Description: "Condition: value contains this substring."},
 				{Name: "matches", Type: "string", Required: false, Description: "Condition: value matches this Go regular expression. An invalid pattern, or one past the regular expression allowance, evaluates to false."},
+				{Name: "before", Type: "string", Required: false, Description: `Condition: value is a date before this one: today, yesterday, tomorrow, a signed offset (-7d, +2w, -6m, +1y; m is months), a date (2026-05-01), now, or a time (2026-05-01T14:00). All but now and a time are whole days, compared as calendar days on the server's clock.`},
+				{Name: "after", Type: "string", Required: false, Description: `Condition: value is a date after this one. Takes what before takes; after="today" is false for any time today.`},
+				{Name: "on", Type: "string", Required: false, Description: `Condition: value is on this day, whatever its time. Takes what before takes, except now and a time.`},
 				{Name: "empty", Type: "boolean", Required: false, Description: `Condition: value is empty or missing. Write empty="true".`, Enum: []string{"true"}},
 				{Name: "not-empty", Type: "boolean", Required: false, Description: `Condition: value is present and non-empty. Write not-empty="true".`, Enum: []string{"true"}},
 				{Name: "combine", Type: "enum", Default: "all", Description: "How to fold multiple operators and numbered-suffix conditions: all (AND) or any (OR).", Enum: []string{"all", "any"}},
@@ -260,6 +263,8 @@ func builtinDocsBase() []BuiltinDoc {
 				{Title: "Numeric range (AND)", Code: "[conditional path=\"score\" gte=\"1\" lte=\"10\"]\n  In range\n[/conditional]"},
 				{Title: "elseif chain", Code: "[conditional path=\"tier\" eq=\"gold\"]\n  Gold\n[elseif path=\"tier\" eq=\"silver\"]\n  Silver\n[else]\n  Basic\n[/conditional]"},
 				{Title: "With else branch", Code: "[conditional field=\"Name\" eq=\"Draft\"]\n  Draft\n[else]\n  Published\n[/conditional]"},
+				{Title: "Overdue and due today", Code: "[conditional path=\"due\" before=\"today\"]Overdue[elseif path=\"due\" on=\"today\"]Due today[/conditional]", Notes: "A missing value or text that is not a date matches neither."},
+				{Title: "Due within 30 days", Code: "[conditional path=\"warranty_until\" after=\"yesterday\" before=\"+30d\"]Warranty ends soon[/conditional]"},
 			},
 		},
 		{

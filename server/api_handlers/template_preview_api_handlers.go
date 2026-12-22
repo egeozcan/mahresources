@@ -7,6 +7,7 @@ import (
 	"mahresources/auth"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 
 	"mahresources/constants"
@@ -18,6 +19,10 @@ import (
 // previewMRQLLimitCap keeps preview snappy on large deployments by clamping the
 // per-[mrql] result limit — a preview only needs a representative sample.
 const previewMRQLLimitCap = 5
+
+// previewUnreadableDates caps the notes about values a date condition could not
+// read: a loop tests one per element.
+const previewUnreadableDates = 5
 
 type templatePreviewRequest struct {
 	EntityID uint   `json:"entityId" schema:"entityId"`
@@ -53,7 +58,7 @@ type templatePreviewResponse struct {
 	// those pages wrap the Custom* slots in.
 	Entity json.RawMessage `json:"entity"`
 	// Issues are the content buffer's, plus the whole-request notes (the
-	// category mismatch), which index nothing. CSSIssues are the css buffer's.
+	// category mismatch, dates a condition could not read), which index nothing. CSSIssues are the css buffer's.
 	// They are two lists because a LintIssue's Start/End are offsets, and one
 	// list of offsets into two different buffers is not readable by anything
 	// but the pane, which shows severity and message only.
@@ -134,10 +139,21 @@ func GetPreviewTemplateHandler(ctx TemplatePreviewContext, entityType string) fu
 		if !contentIsCSS {
 			contentCtx = shortcodes.WithInspect(reqCtx)
 		}
-		html := shortcodes.Process(contentCtx, req.Content, *metaCtx, renderer, executor)
+		// A date the template's before, after or on cannot read makes the
+		// condition false without a word on the page, so the author is told here.
+		var unreadableDates []shortcodes.LintIssue
+		observeDates := func(ctx context.Context) context.Context {
+			return shortcodes.WithUnreadableDateObserver(ctx, func(message string) {
+				issue := shortcodes.LintIssue{Severity: shortcodes.SeverityInfo, Message: message}
+				if len(unreadableDates) < previewUnreadableDates && !slices.Contains(unreadableDates, issue) {
+					unreadableDates = append(unreadableDates, issue)
+				}
+			})
+		}
+		html := shortcodes.Process(observeDates(contentCtx), req.Content, *metaCtx, renderer, executor)
 		css := ""
 		if req.CSS != "" {
-			css = shortcodes.Process(cssCtx, req.CSS, *metaCtx, renderer, executor)
+			css = shortcodes.Process(observeDates(cssCtx), req.CSS, *metaCtx, renderer, executor)
 		}
 
 		// Piggyback lint issues so the preview pane can show them without a second
@@ -193,6 +209,7 @@ func GetPreviewTemplateHandler(ctx TemplatePreviewContext, entityType string) fu
 				cssIssues = issuesNotAlreadyReported(issues, cssIssues)
 			}
 		}
+		issues = append(issues, unreadableDates...)
 		// Warn (don't fail) when previewing against an entity of a different
 		// category than the one being edited.
 		if req.CategoryID != 0 && entityCategoryID != 0 && req.CategoryID != entityCategoryID {

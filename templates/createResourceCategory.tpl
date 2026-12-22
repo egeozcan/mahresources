@@ -231,15 +231,17 @@
                         <code class="bg-stone-100 px-1 rounded">[conditional path="..." eq="..."]…[/conditional]</code>
                         &mdash; render the inner content only when a condition holds. Test a <b class="text-stone-500">path</b> (Meta), <b class="text-stone-500">field</b> (struct field), or <b class="text-stone-500">mrql</b> result count.
                         <br><span class="text-stone-600 ml-4">
-                            Operators: <span class="font-mono">eq neq gt lt gte lte in contains matches empty not-empty</span>
+                            Operators: <span class="font-mono">eq neq gt lt gte lte in contains matches before after on empty not-empty</span>
                             &middot; <b class="text-stone-500">combine</b>="all"|"any" (AND / OR)
                             &middot; add <b class="text-stone-500">[elseif …]</b> / <b class="text-stone-500">[else]</b> branches
                             &middot; numbered suffixes (<span class="font-mono">path2, eq2…</span>) add conditions
+                            <br><b class="text-stone-500">before</b>, <b class="text-stone-500">after</b> and <b class="text-stone-500">on</b> compare dates: <span class="font-mono">today yesterday tomorrow -7d +2w -6m +1y 2026-05-01</span>; before and after also take <span class="font-mono">now</span> and <span class="font-mono">2026-05-01T14:00</span>
                         </span>
                         <pre class="mt-1 bg-stone-50 border border-stone-200 rounded p-2 text-[11px] leading-relaxed whitespace-pre-wrap break-words"><code>[conditional path="rating" not-empty="true"]
   Rated: [meta path="rating"]
 [/conditional]
-[conditional path="tier" eq="gold"]Gold[elseif path="tier" eq="silver"]Silver[else]Basic[/conditional]</code></pre>
+[conditional path="tier" eq="gold"]Gold[elseif path="tier" eq="silver"]Silver[else]Basic[/conditional]
+[conditional path="due" before="today"]Overdue[elseif path="due" on="today"]Due today[/conditional]</code></pre>
                     </div>
                     <div>
                         <code class="bg-stone-100 px-1 rounded">[each path="arrayPath"]…[item]…[/each]</code>

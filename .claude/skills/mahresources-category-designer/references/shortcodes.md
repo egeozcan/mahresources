@@ -224,6 +224,18 @@ Scope behavior:
 
 Use `[mrql]` in `CustomHeader` or `CustomSidebar` for "recent related items", "children by type", "open tasks", or rollups.
 
+### `[conditional]`
+
+Renders its body when a condition holds, with `[elseif …]` and `[else]` branches. Test exactly one of `path` (Meta), `field` (entity field) or `mrql` (result count, or `aggregate`) per condition; `path2`/`eq2` and so on add conditions, and `combine="any"` makes them "or".
+
+- Operators: `eq`, `neq`, `gt`, `lt`, `gte`, `lte` (numbers), `in`, `contains`, `matches`, `empty`, `not-empty`, and for dates `before`, `after`, `on`.
+- Dates take `today`, `yesterday`, `tomorrow`, a signed offset (`-7d`, `+2w`, `-6m`, `+1y`; `m` is months), a date, and, for `before` and `after`, `now` or a time (`2026-05-01T14:00`). Days compare calendar days on the server's clock, for timestamps too; `now` compares the moment, and a date-only value is then the whole day. Never use `gt`/`lt` or `eq="today"` for dates. A missing value or text that is not an ISO date matches nothing.
+
+```html
+[conditional path="due" before="today"]Overdue[elseif path="due" on="today"]Due today[/conditional]
+[conditional field="CreatedAt" after="-7d"]New[/conditional]
+```
+
 ### `[lazy]` and `[details]`
 
 Both are block shortcodes that **defer server-side rendering** of their body to a small on-demand fetch, keeping expensive shortcodes (especially `[mrql]`) out of the initial page render.

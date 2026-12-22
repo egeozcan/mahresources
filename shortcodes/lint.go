@@ -137,7 +137,7 @@ func KnownFromBuiltins() KnownShortcodes {
 // one must be present. Every operator present must pass (or any, with
 // combine="any"). Shared with the conditional handler so lint and evaluation
 // agree on the operator vocabulary.
-var conditionalOperators = []string{"eq", "neq", "gt", "lt", "gte", "lte", "in", "contains", "matches", "empty", "not-empty"}
+var conditionalOperators = []string{"eq", "neq", "gt", "lt", "gte", "lte", "in", "contains", "matches", "before", "after", "on", "empty", "not-empty"}
 
 // builtinBaseNames is used for near-miss detection of misspelled shortcodes.
 var builtinBaseNames = []string{"meta", "datetime", "pills", "property", "calc", "mrql", "conditional", "link", "each", "item", "partial", "lazy", "details", "reload", "autorefresh", "using", "similar", "calendar", "inspect", "adjacent", "excerpt", "comment", "action", "tabs", "pivot", "chart", "relations"}
@@ -595,7 +595,7 @@ func lintText(input string, opts LintOptions) []LintIssue {
 			}
 			if !hasAnyOperator(tk.attrs) {
 				add(tk.start, tk.end, SeverityError,
-					"[conditional] needs a comparison operator (eq, neq, gt, lt, gte, lte, in, contains, matches, empty, not-empty)")
+					"[conditional] needs a comparison operator (eq, neq, gt, lt, gte, lte, in, contains, matches, before, after, on, empty, not-empty)")
 			}
 			// Invalid regex in any matches operator (matches, matches2, …) is an
 			// error at edit time — at render it silently evaluates to false.
@@ -620,6 +620,7 @@ func lintText(input string, opts LintOptions) []LintIssue {
 					}
 				}
 			}
+			lintConditionSets(w, lm, tk, condInner[tk.start], add)
 			if inner, ok := condInner[tk.start]; ok && w.charge(1+len(inner)/8) && countTopLevelElseM(lm, inner) > 1 {
 				add(tk.start, tk.end, SeverityError,
 					"[conditional] has more than one [else] divider")

@@ -124,6 +124,7 @@ func evaluateConditionSet(reqCtx context.Context, attrs map[string]string, ctx M
 		if err != nil {
 			return false, err
 		}
+		observeUnreadableDate(reqCtx, attrs, suffix, value)
 		fold.add(evaluateConditionM(m, value, attrs, suffix, fold.any))
 	}
 	if err := m.Err(); err != nil {
@@ -200,6 +201,8 @@ func evaluateOperatorM(m *renderMeter, value any, str func() string, op, operand
 			return false
 		}
 		return re.MatchString(str())
+	case "before", "after", "on":
+		return evaluateDateOperator(m.renderNow(), value, op, operand)
 	case "empty":
 		return value == nil || str() == ""
 	case "not-empty":
@@ -239,19 +242,23 @@ func RenderConditionalShortcode(reqCtx context.Context, sc Shortcode, ctx MetaSh
 	if m.Err() != nil {
 		return ""
 	}
-	for i, br := range branches {
+	for i := range branches {
+		if i == 0 {
+			// Branch 0 is guarded by the opening tag's attrs; [elseif] arms by
+			// their own attrs.
+			branches[i].Attrs = sc.Attrs
+		}
+		if _, problem := conditionProblem(branches[i].Attrs); problem != "" {
+			return shortcodeErrorMarker("conditional", problem)
+		}
+	}
+	for _, br := range branches {
 		if !m.alive() {
 			return ""
 		}
 		matched := true
 		if !br.IsElse {
-			// Branch 0 is guarded by the opening tag's attrs; [elseif] arms by
-			// their own attrs.
-			guard := sc.Attrs
-			if i > 0 {
-				guard = br.Attrs
-			}
-			ok, err := evaluateConditionSet(reqCtx, guard, ctx, executor)
+			ok, err := evaluateConditionSet(reqCtx, br.Attrs, ctx, executor)
 			if err != nil {
 				if errors.Is(err, ErrQueryUnavailable) {
 					// Not "no match": no [elseif] or [else] arm may be taken,

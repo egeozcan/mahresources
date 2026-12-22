@@ -980,6 +980,9 @@ Conditionally renders content based on a metadata value, entity field, or query 
 | `in` | No | -- | True when value equals one of a comma-separated list (e.g. `in="a,b,c"`) |
 | `contains` | No | -- | True when value contains this substring |
 | `matches` | No | -- | True when value matches this Go regular expression. An invalid pattern, or one past the regular expression allowance, evaluates to false |
+| `before` | No | -- | True when the value is a date before this one: `today`, `yesterday`, `tomorrow`, a signed offset, a date, `now` or a time. See [Dates](#dates) |
+| `after` | No | -- | True when the value is a date after this one. Takes what `before` takes |
+| `on` | No | -- | True when the value falls on this day. Takes what `before` takes, except `now` and a time |
 | `empty` | No | -- | True when value is nil or empty string. Write `empty="true"`; the value is ignored, so `empty="false"` does not negate it |
 | `not-empty` | No | -- | True when value is non-nil and non-empty. Write `not-empty="true"`; the value is ignored. An empty array counts as non-empty, so use `[each]`'s `[else]` for an empty list |
 | `combine` | No | `all` | How to fold multiple operators and numbered-suffix conditions: `all` (AND) or `any` (OR) |
@@ -1013,6 +1016,34 @@ Nesting `[conditional]` blocks remains the readable way to AND several condition
 **Field**: reads a struct field from the entity object using reflection. Unlike `[property]`, this resolves a single top-level struct field only (`Name`, `ContentType`, `CreatedAt`, ...); it does not follow dot-paths or slice indices (`Owner.Name`, `Tags.0.Name`).
 
 **MRQL**: runs a query and extracts a scalar value. For flat results, the value is the item count. For aggregated results, use the `aggregate` attribute to name the column. For bucketed results, the value is the number of groups.
+
+### Dates
+
+`before`, `after` and `on` read the value and the operand as dates. The other operators do not: `gt` and `lt` compare numbers, so with a date they are always false, and `eq="today"` looks for the word. The editor points out both.
+
+```
+[conditional path="due" before="today"]Overdue[elseif path="due" on="today"]Due today[/conditional]
+
+[conditional path="warranty_until" after="yesterday" before="+30d"]Warranty ends soon[/conditional]
+
+[conditional field="CreatedAt" after="-7d"]New[/conditional]
+
+[conditional path="start" on="today" after="now"]Later today[/conditional]
+```
+
+| Operand | Means |
+|---|---|
+| `today`, `yesterday`, `tomorrow` | That day |
+| `-7d`, `+2w`, `-6m`, `+1y` | The day that far from today. `m` is months. The sign is required. A day the month does not have runs into the next month, as in MRQL: on 31 March, `-1m` is 3 March |
+| `2026-05-01` | That day |
+| `now` | This moment. Not with `on` |
+| `2026-05-01T14:00` | That moment. Seconds and a zone (`2026-05-01T14:00:00Z`) are optional. Not with `on` |
+
+- **Days compare calendar days**, for a date and a timestamp alike. `before="today"` is false for anything today, `on="today"` is true for a timestamp at 10:00 today, and `after="today"` is false for it. This also holds for `field="CreatedAt"`: `after="-7d"` starts the day after the one seven days ago. In MRQL, `created > -7d` is the instant seven days ago instead.
+- **`now` and a time compare moments.** A value with only a date is then the whole day: it is before `now` once the day is over, and after `now` until the day begins. So `before="now"` does not call something due today overdue.
+- **Values** may be a date (`2026-12-22`) or a date with a time, separated by `T` or a space, with or without seconds and a zone. A time without a zone is on the server's clock. A time with a zone is moved to the server's clock first, and then its day is taken.
+- A missing or empty value matches none of the three, and neither does text in another form such as `31.12.2026`. The page says nothing about it; the template editor's live preview names the value.
+- The answer is fixed when the page renders.
 
 ### Else and Elseif Branches
 
@@ -2395,6 +2426,7 @@ Owned by [using rel="owner"]<a href="[link]">[property path="Name"]</a>[else]no 
 - **Closing a divider.** `[/else]` and `[/elseif]` are not closers. They render as literal text. Only `[/conditional]`, `[/each]` and the other block closers take a `[/name]` tag.
 - **Unquoted values with spaces.** The value stops at the first space and the rest is dropped without an error. Quote it (see [Quoting](#quoting)).
 - **`value=` with a block body.** The body is ignored at render time, and the linter reports it as an error.
+- **`gt` or `lt` with a date.** They compare numbers, so with a date they are always false. Use [`before`, `after` and `on`](#dates).
 - **`[item]` outside its item branch.** `[item]` renders only directly in the item branch of `[each]` or `[relations]`. It renders nothing in `[else]` or inside another block shortcode such as `[conditional]`, `[mrql]`, `[using]`, `[tabs]`, `[lazy]` or `[details]`.
 - **Counting with `value="count"`.** It counts returned rows, capped by `limit`. Use `{total}` for the real number.
 - **Per-card queries on a list page.** Every card runs an entity-scoped `[mrql]` in `CustomSummary`. Wrap it in `[lazy]` so the query runs only for cards on screen.
