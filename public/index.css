@@ -5187,6 +5187,65 @@ calendar-shortcode.deferred-reloading {
   outline-offset: 1px;
 }
 
+/* [thumbnail]: the height is inline, the width follows the picture. Inline-block,
+   against the reset's block images, so the pictures of an [mrql] body flow. */
+img.mr-thumbnail {
+  display: inline-block;
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+}
+
+/* [gallery]: square tiles. The img selectors outweigh `.list-container img`,
+   which stretches a card's pictures. */
+.gallery-shortcode {
+  --gallery-tile: 96px;
+  margin: 0.5rem 0;
+}
+.gallery-shortcode--sm {
+  --gallery-tile: 48px;
+}
+.gallery-shortcode--lg {
+  --gallery-tile: 200px;
+}
+.gallery-shortcode__tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.gallery-shortcode__tile {
+  display: block;
+  border-radius: 0.25rem;
+}
+/* 5:1 on the white page and 3.4:1 on the lightbox's dark panel. */
+.gallery-shortcode__tile:focus-visible,
+.gallery-shortcode__more a:focus-visible {
+  outline: 2px solid #b45309;
+  outline-offset: 2px;
+}
+.gallery-shortcode img.gallery-shortcode__image {
+  width: var(--gallery-tile);
+  height: var(--gallery-tile);
+  max-width: 100%;
+  object-fit: cover;
+  border-radius: 0.25rem;
+  background: #f5f5f4;
+}
+.gallery-shortcode__more {
+  margin: 0.25rem 0 0;
+  font-size: 0.875rem;
+  line-height: 1.5rem;
+}
+.gallery-shortcode__more a {
+  display: inline-block;
+  min-height: 1.5rem;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 /* ── WS5 finding 48: small "remove" icon buttons ─────────────────────────────
    The "×" buttons were 9.6x24 (block-editor to-do items) and 8.4x20 (reference
    chips, table columns and rows, entity-picker chips, lightbox tag pills) —

@@ -440,7 +440,11 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 		// them each query shortcode here would run unbudgeted and uncached.
 		reqCtx = application_context.WithMRQLRenderDataCache(reqCtx)
 		reqCtx = shortcodes.WithQueryBudget(reqCtx, appCtx.MRQLPageQueryBudget())
-		reqCtx = shortcodes.WithRelationLister(reqCtx, template_filters.BuildRelationLister(appCtx))
+		reqCtx = template_filters.WithEntityListers(reqCtx, appCtx)
+		if slots == jsonSlotsLightbox {
+			// Before the signer, which seals it into deferred bodies.
+			reqCtx = shortcodes.WithinLightbox(reqCtx)
+		}
 		seal := template_filters.BuildDeferredSigner(reqCtx, appCtx.DeferredSigningKey())
 		reqCtx = shortcodes.WithRefreshSigner(reqCtx, seal)
 		if slots == jsonSlotsLightbox {

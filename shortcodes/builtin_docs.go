@@ -45,7 +45,7 @@ type DocExample struct {
 // BuiltinDoc documents one built-in shortcode (meta, datetime, pills,
 // property, excerpt, calc, mrql, conditional, link, each, item, partial, lazy,
 // details, tabs, reload, autorefresh, action, using, inspect, adjacent,
-// similar, calendar, pivot, chart, relations, comment).
+// similar, thumbnail, gallery, calendar, pivot, chart, relations, comment).
 type BuiltinDoc struct {
 	Name        string          `json:"name"`
 	Syntax      string          `json:"syntax"`
@@ -497,6 +497,41 @@ func builtinDocsBase() []BuiltinDoc {
 				{Title: "Lookalikes of this resource", Code: `[similar]`},
 				{Title: "Only near-certain duplicates", Code: `[similar max-distance="2" limit="12" size="sm" label="Possible duplicates"]`},
 				{Title: "A group's cover image", Code: `[using type="resource" id-path="cover"][similar label="Lookalikes of the cover"][/using]`, Notes: "The strip belongs to the cover resource; a cover the viewer cannot see renders nothing."},
+			},
+		},
+		{
+			Name:        "thumbnail",
+			Syntax:      `[thumbnail size="sm|md|lg"]`,
+			Description: "The preview picture of the current resource, as one image with its name as alt text. The size is a height and the width follows the picture; [similar] and [gallery] crop to a square of the same edge instead. It adds no link: wrap it in [link] for one. It works on a resource, inside an [mrql] body over resources, and inside [using type=\"resource\" …]; on anything else it renders an error. It looks nothing up and costs no query budget. A file with no preview shows the placeholder picture. The server makes previews of at most 600 by 600 px, so a taller height scales that picture up. On share pages it renders an \"unavailable\" comment.",
+			IsBlock:     BlockNo,
+			Attrs: []DocAttr{
+				{Name: "size", Type: "enum", Default: "md", Description: "The height: sm is 48 px, md 96 px, lg 200 px.", Enum: []string{"sm", "md", "lg"}},
+				{Name: "height", Type: "number", Description: "An exact height in pixels, a whole number from 16 to 1024. Not together with size."},
+				{Name: "alt", Type: "string", Description: "The alt text. Unset, it is the resource's name. alt=\"\" marks the picture as decoration, for one that sits next to the name."},
+			},
+			Examples: []DocExample{
+				{Title: "This resource's picture", Code: `[thumbnail]`},
+				{Title: "A row of linked pictures", Code: `[mrql query='type = resource AND contentType ~ "image/*"' limit="12"][link][thumbnail size="sm"][/link][/mrql]`},
+				{Title: "The cover of a group", Code: `[using type="resource" id-path="cover_id"][thumbnail size="lg" alt="Cover"][/using]`, Notes: "cover_id is a Meta field holding a resource ID."},
+			},
+		},
+		{
+			Name:        "gallery",
+			Syntax:      `[gallery]`,
+			Description: "Square tiles of images. Clicking a tile opens it in the lightbox, which steps through the images of this gallery only and gives focus back to the tile when it closes. On a group it shows the images the group owns and the ones linked to it, each once; on a note, the ones linked to the note; newest first. Images of subgroups are not included. query shows the images an MRQL query finds instead; with query=, the default scope is the group and everything below it, not only its own images. When there are more images than limit, a line below says \"Showing 12 of 87\", and with query it links to the full list. Use it for images; [relations kind=\"resources\"] lists linked files as text, and [mrql] with [thumbnail] makes a layout of your own. It costs one unit of the page query budget. Images are read as the viewer, so a group-confined user only sees resources inside their subtree. In a hover card the pictures have no links, and in the lightbox's own info panel they link to their resource pages. On share pages it renders an \"unavailable\" comment, and without query= also in the entity picker, generation-run tools and, for confined viewers, MRQL render=1.",
+			IsBlock:     BlockNo,
+			Attrs: []DocAttr{
+				{Name: "query", Type: "string", Description: "An MRQL query whose images are shown instead of the entity's own. Images are always the only results kept, and type = resource may be left out. SCOPE and ORDER BY are allowed; GROUP BY, LIMIT, OFFSET and $parameters are not. Without ORDER BY the newest come first. Required on a resource and in list headers and footers, which have no images of their own."},
+				{Name: "scope", Type: "enum", Default: "entity", Description: "With query only: group subtree to search, as on [mrql]: entity (the current entity's group), parent, root, global, or a numeric group ID.", Enum: []string{"entity", "parent", "root", "global"}},
+				{Name: "limit", Type: "number", Default: "12", Description: "The most images shown, a whole number from 1 to 60."},
+				{Name: "size", Type: "enum", Default: "md", Description: "The edge of each square tile: sm is 48 px, md 96 px, lg 200 px.", Enum: []string{"sm", "md", "lg"}},
+				{Name: "label", Type: "string", Default: "Gallery", Description: "The accessible name of the list of tiles."},
+				{Name: "default", Type: "string", Description: "Text shown when there is no image. Unset, an empty gallery renders nothing."},
+			},
+			Examples: []DocExample{
+				{Title: "The images of this group or note", Code: `[gallery]`},
+				{Title: "Large tiles with a text for an empty group", Code: `[gallery limit="24" size="lg" default="No photos yet"]`},
+				{Title: "The newest images everywhere, in a list header", Code: `[gallery query="type = resource" scope="global" label="Latest images"]`},
 			},
 		},
 		{

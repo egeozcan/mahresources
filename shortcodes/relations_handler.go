@@ -218,17 +218,7 @@ func RenderRelationsShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShor
 		}
 		got, err := list(reqCtx, req)
 		if err != nil {
-			switch {
-			case errors.Is(err, ErrRelationsUnavailable):
-				return shortcodeComment(relationsUnavailable)
-			case errors.Is(err, ErrRelationsBudget):
-				return shortcodeErrorMarker("relations", strings.TrimPrefix(err.Error(), ErrRelationsBudget.Error()+": "))
-			case errors.Is(err, context.DeadlineExceeded):
-				return shortcodeErrorMarker("relations", "lookup timed out")
-			default:
-				// The lister logged the full error; SQL text stays off the page.
-				return shortcodeErrorMarker("relations", "could not load relations")
-			}
+			return listerErrorHTML("relations", "relations", err)
 		}
 		if !m.alive() {
 			return ""
@@ -314,6 +304,21 @@ func RenderRelationsShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShor
 	}
 	b.WriteString(`</ul></li></ul></div>`)
 	return b.String()
+}
+
+// listerErrorHTML renders a lister's error for the shortcode called name, which
+// was loading what. A lookup that failed never reads as an empty one.
+func listerErrorHTML(name, what string, err error) string {
+	switch {
+	case errors.Is(err, ErrRelationsUnavailable):
+		return shortcodeComment(name + " unavailable in this context")
+	case errors.Is(err, ErrRelationsBudget):
+		return shortcodeErrorMarker(name, strings.TrimPrefix(err.Error(), ErrRelationsBudget.Error()+": "))
+	case errors.Is(err, context.DeadlineExceeded):
+		return shortcodeErrorMarker(name, "lookup timed out")
+	}
+	// The lister logged the full error; SQL text stays off the page.
+	return shortcodeErrorMarker(name, "could not load "+what)
 }
 
 // relationsKindAttr reads kind=. An empty result means unset: the carrier's

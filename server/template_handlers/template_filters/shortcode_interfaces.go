@@ -18,6 +18,7 @@ var (
 	_ MetaScopeResolver      = (*application_context.MahresourcesContext)(nil)
 	_ RelationListerContext  = (*application_context.MahresourcesContext)(nil)
 	_ ResultRelationsContext = (*application_context.MahresourcesContext)(nil)
+	_ EntityListersContext   = (*application_context.MahresourcesContext)(nil)
 )
 
 // PartialResolverContext resolves [partial] references by name.
@@ -66,7 +67,7 @@ type PageRenderContext interface {
 	QueryExecutorContext
 	PartialResolverContext
 	MetaScopeResolver
-	RelationListerContext
+	EntityListersContext
 }
 
 func pageRenderContext(value any) PageRenderContext {

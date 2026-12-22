@@ -246,9 +246,9 @@ func buildMRQLAPIRenderContext(parent context.Context, appCtx mrqlRenderContext,
 	reqCtx = shortcodes.WithPartialResolver(reqCtx, template_filters.BuildPartialResolver(appCtx))
 	reqCtx = shortcodes.WithQueryBudget(reqCtx, appCtx.MRQLPageQueryBudget())
 	// The MRQL render API binds WithMRQLPrincipal, whose handle carries no ORM
-	// scope; the lister answers ErrRelationsUnavailable there for a confined
+	// scope; the listers answer ErrRelationsUnavailable there for a confined
 	// viewer rather than reading unscoped.
-	reqCtx = shortcodes.WithRelationLister(reqCtx, template_filters.BuildRelationLister(appCtx))
+	reqCtx = template_filters.WithEntityListers(reqCtx, appCtx)
 	if deferredSigner {
 		seal := template_filters.BuildDeferredSigner(reqCtx, appCtx.DeferredSigningKey())
 		reqCtx = shortcodes.WithDeferredSigner(reqCtx, seal)

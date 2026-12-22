@@ -106,7 +106,7 @@ Keep **Preview Image** enabled. Use **Detail Preview** for the sidebar and **Car
 
 ```html
 <figure class="recording-still">
-  <img src="/v1/resource/preview?id=[property path='ID']&amp;height=300" loading="lazy" alt="">
+  [thumbnail height="300" alt=""]
   <figcaption>[meta path="duration" inline="true" default="Play recording"]</figcaption>
 </figure>
 ```
@@ -443,6 +443,8 @@ This content sits above the image even when **Detail Preview** replaces it. Swit
 Both slots are expanded **server-side before the JSON response is serialized**, so shortcodes resolve normally even though the lightbox is rendered in the browser.
 
 For photo libraries, [`[similar]`](./shortcodes.md#similar----lookalike-thumbnails) in `CustomLightbox` or `CustomSidebar` puts the image's stored lookalikes, each with a Duplicate or Similar badge and a Compare link, next to the image being reviewed.
+
+On a group or a note, [`[gallery]`](./shortcodes.md#gallery----image-tiles-with-the-lightbox) shows its images as tiles that open in the lightbox.
 
 ## CustomCell
 

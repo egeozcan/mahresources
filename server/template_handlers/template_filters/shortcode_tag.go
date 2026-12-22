@@ -195,10 +195,10 @@ func WrapReloadableRegion(reqCtx context.Context, rendered, raw string, metaCtx 
 // BuildDeferredSigner binds a render's surface restriction to its sealed
 // bodies. Source trust is supplied per body, since slots can differ in trust.
 func BuildDeferredSigner(reqCtx context.Context, key []byte) shortcodes.DeferredSigner {
-	tooltip := shortcodes.IsWithinTooltip(reqCtx)
+	tooltip, lightbox := shortcodes.IsWithinTooltip(reqCtx), shortcodes.IsWithinLightbox(reqCtx)
 	return func(entityType string, entityID uint, body string, untrusted bool) string {
 		return deferredtoken.SealWithContext(key, entityType, entityID, body, deferredtoken.RenderContext{
-			Untrusted: untrusted, WithinTooltip: tooltip,
+			Untrusted: untrusted, WithinTooltip: tooltip, WithinLightbox: lightbox,
 		})
 	}
 }
@@ -237,7 +237,7 @@ func buildPageRenderContext(reqCtx context.Context, appCtx PageRenderContext) co
 		// Page contexts are bound with WithPrincipal, so [adjacent]'s reads
 		// carry the viewer's subtree scope.
 		reqCtx = WithAdjacentResolverFor(reqCtx, appCtx)
-		reqCtx = shortcodes.WithRelationLister(reqCtx, BuildRelationLister(appCtx))
+		reqCtx = WithEntityListers(reqCtx, appCtx)
 	}
 	return reqCtx
 }

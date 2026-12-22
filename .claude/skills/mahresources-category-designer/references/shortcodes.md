@@ -400,6 +400,28 @@ Resources only: on a group or note it renders an error marker, so use `[using ty
 [using type="resource" id-path="cover"][similar label="Lookalikes of the cover"][/using]
 ```
 
+### `[thumbnail]`
+
+The preview picture of the current resource as one `<img>`, with its name as alt text. Attributes: `size` (`sm` 48 px, `md` 96 px default, `lg` 200 px) or `height` (16 to 1024), never both; `alt` (default the name, `alt=""` for decoration). The size is a height and the width follows the picture, where `[similar]` and `[gallery]` crop to a square. It has no link: wrap it in `[link]`, and never pair a lone `alt=""` picture with `[link]`, which leaves the link unnamed. Resources only: on anything else it renders an error marker, so use it in an `[mrql]` body whose query has `type = resource`, or in `[using type="resource" …]`. Free of query budget, allowed inside a `[reload]` face and in the preview replacement slots. An "unavailable" comment on share pages. Prefer it to a hand-written `<img src="/v1/resource/preview?…">`.
+
+```
+[thumbnail]
+[mrql query='type = resource AND contentType ~ "image/*"' limit="12"][link][thumbnail size="sm"][/link][/mrql]
+[using type="resource" id-path="cover_id"][thumbnail size="lg" alt="Cover"][/using]
+```
+
+### `[gallery]`
+
+Square image tiles that open in the lightbox, which steps through this gallery only. On a group: its owned and linked images, each once, without those of subgroups. On a note: its linked images. Newest first. Attributes: `query` (an MRQL query whose images replace the entity's own; `type = resource` may be left out; `SCOPE` and `ORDER BY` allowed, `GROUP BY`, `LIMIT`, `OFFSET` and `$params` not), `scope` (as `[mrql]`, only with `query`; the default is the group and everything below it, not only its own images), `limit` (1 to 60, default 12), `size` (`sm`, `md` default, `lg`, as `[similar]`), `label` (accessible name, default "Gallery"), `default` (text when empty; unset, an empty gallery renders nothing).
+
+A resource and the list header and footer have no images of their own: `query` is required there, and without it they get an error marker. One page-query budget unit each. Hover cards show the pictures without links; the lightbox's info panel links them to their resource pages; share pages render an "unavailable" comment. Inline only: `[gallery]…[/gallery]` is an error. Not allowed inside a `[reload]` face. For a layout of your own, use `[mrql]` with `[thumbnail]`.
+
+```
+[gallery]
+[gallery limit="24" size="lg" default="No photos yet"]
+[gallery query="type = resource" scope="global" label="Latest images"]
+```
+
 ### `[calendar]`
 
 One month as a grid (Monday first) of the entities an MRQL filter matches, placed by a date field. Each non-empty day shows its count as a link to that day's list on `/mrql`, up to 3 linked titles, and "+k more" past that; the caption names the month and total. Prev/Next buttons swap the month in place (display pages, cards, lightbox, deferred bodies; not share pages, the live preview or list headers). Attributes: `mrql` (required; a filter naming exactly one type through a top-level `type = …`, with no `GROUP BY`, `ORDER BY`, `LIMIT`, `OFFSET`, `SCOPE` or `$params`), `date` (`created` default, `updated`, or `meta.<path>`), `month` (`current` default or `YYYY-MM`), `scope` (as `[mrql]`; default the entity's group).

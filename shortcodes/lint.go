@@ -144,7 +144,7 @@ func KnownFromBuiltins() KnownShortcodes {
 var conditionalOperators = []string{"eq", "neq", "gt", "lt", "gte", "lte", "in", "contains", "matches", "empty", "not-empty"}
 
 // builtinBaseNames is used for near-miss detection of misspelled shortcodes.
-var builtinBaseNames = []string{"meta", "datetime", "pills", "property", "calc", "mrql", "conditional", "link", "each", "item", "partial", "lazy", "details", "reload", "autorefresh", "using", "similar", "calendar", "inspect", "adjacent", "excerpt", "comment", "action", "tabs", "pivot", "chart", "relations"}
+var builtinBaseNames = []string{"meta", "datetime", "pills", "property", "calc", "mrql", "conditional", "link", "each", "item", "partial", "lazy", "details", "reload", "autorefresh", "using", "similar", "thumbnail", "gallery", "calendar", "inspect", "adjacent", "excerpt", "comment", "action", "tabs", "pivot", "chart", "relations"}
 
 // looseBracketPattern finds bracket expressions that lead with an identifier,
 // used to detect shortcode-looking brackets that did not parse as real
@@ -332,6 +332,9 @@ func lintText(input string, opts LintOptions) []LintIssue {
 		known, isKnown := opts.Known[tk.name]
 
 		if tk.closing {
+			if tk.name == "gallery" && tk.matched {
+				continue // lintGallery reports it on the opener
+			}
 			if isKnown && known.Block == BlockNo {
 				add(tk.start, tk.end, SeverityError,
 					"["+tk.name+"] is an inline shortcode and cannot have a closing tag")
@@ -385,7 +388,7 @@ func lintText(input string, opts LintOptions) []LintIssue {
 
 	// --- Attribute and semantic checks over opener tokens ---
 	zones := &zoneLookups{} // one tz= lookup allowance for the whole pass
-	for _, tk := range tokens {
+	for i, tk := range tokens {
 		if tk.closing {
 			continue
 		}
@@ -485,6 +488,12 @@ func lintText(input string, opts LintOptions) []LintIssue {
 				add(tk.start, tk.end, SeverityError,
 					"[similar] cannot be used inside a [reload] button face")
 			}
+		case "thumbnail":
+			lintThumbnail(tk, add)
+		case "gallery":
+			lintGallery(w, tk, reloadSpans, add)
+		case "link":
+			lintLinkedThumbnail(input, tokens, i, add)
 		case "calendar":
 			lintCalendar(tk, reloadSpans, add)
 		case "chart":
@@ -679,6 +688,11 @@ func lintText(input string, opts LintOptions) []LintIssue {
 			case "using":
 				start, end := attrOffsetW(w, tk, "query")
 				check(tk.attrs["query"], MRQLCheckOptions{Params: sharedParams, Limit: 1}, start, end, "query")
+			case "gallery":
+				if query, limit, ok := galleryLintQuery(tk.attrs); ok {
+					start, end := attrOffsetW(w, tk, "query")
+					check(query, MRQLCheckOptions{Limit: limit}, start, end, "query")
+				}
 			case "calendar":
 				start, end := attrOffsetW(w, tk, "mrql")
 				for _, q := range calendarLintQueries(tk.attrs) {
