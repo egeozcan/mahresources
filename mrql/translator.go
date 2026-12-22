@@ -26,8 +26,8 @@ func (e *TranslateError) Error() string {
 type TranslateOptions struct {
 	ScopeGroupID uint // resolved scope group ID; 0 = no scope
 
-	// ResolveSubtree, when set, returns the IDs of the group subtree rooted at
-	// ScopeGroupID (root included) so the scope filter can name them inline
+	// ResolveSubtree, when set, returns the IDs of the groups in the subtrees of
+	// some roots (roots included) so a scope filter can name them inline
 	// beside the recursive CTE, whose row count the planner cannot see. The
 	// CTE still decides membership. ok=false adds no list (an error, or a
 	// subtree too large to inline). The translator never runs a query itself,
@@ -212,6 +212,8 @@ type translateContext struct {
 	opts TranslateOptions
 	// inAggregate is set while translating a COUNT_IF / PERCENT_IF condition.
 	inAggregate bool
+	// hintedScopeGroups counts the group IDs scopeConditionGroups has listed.
+	hintedScopeGroups int
 	// query is the query being translated. A PERCENT denominator rebuilds its
 	// FROM, WHERE and joins from it.
 	query *Query

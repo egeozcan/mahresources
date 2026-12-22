@@ -30,6 +30,7 @@ var mrqlGroupByConsumers = map[string]string{
 	"mrql/translator_groupby.go":                     "bucketed key discovery",
 	"mrql/translator_statistics.go":                  "statistics SQL: summaries, the new aggregates, BIN and .count keys",
 	"mrql/column_info.go":                            "AggregatedColumnInfo: kind, unit and bin width per output column",
+	"mrql/scope_condition.go":                        "scope conditions in COUNT_IF/PERCENT_IF and HAVING, with or without keys (TestVisitScopeConditions)",
 	"mrql/this.go":                                   "binds $this in COUNT_IF/PERCENT_IF and HAVING, with or without keys (TestBindThisPlaceholders)",
 	"mrql/validator.go":                              "GROUP BY and summary validation",
 	"mrql/hints_related.go":                          "hints on keys, aggregate arguments and conditions; a summary has no keys (TestRelatedNotOwnHints)",

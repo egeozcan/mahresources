@@ -3,34 +3,27 @@ package application_context
 import (
 	"context"
 	"errors"
-	"sync"
 
 	"mahresources/mrql"
 )
 
 // mrqlScopeConditionResolver returns the resolver for one set of translate
 // options (mrql.TranslateOptions.ResolveScopeCondition). It hides groups
-// outside a confined principal's subtree, whatever handle ctx has, and it
-// remembers each condition's groups, because a bucketed GROUP BY translates the
-// filter once per bucket and a cross-entity query once per entity.
+// outside a confined principal's subtree, whatever handle ctx has. The lookup
+// remembers each group, because a bucketed GROUP BY translates the filter once
+// per bucket, a cross-entity query once per entity, and a list request once
+// per statement (see mrqlListRequest).
 func (ctx *MahresourcesContext) mrqlScopeConditionResolver() mrql.ScopeConditionResolver {
 	root, _, deny := ctx.principalForcedScope()
 	if deny {
 		root = mrql.UnresolvedScopeSentinel
 	}
-	var mu sync.Mutex
-	resolved := map[*mrql.ScopeCondition][]uint{}
-	return func(reqCtx context.Context, cond *mrql.ScopeCondition) ([]uint, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		if ids, ok := resolved[cond]; ok {
-			return ids, nil
-		}
-		ids, err := mrql.ResolveScopeCondition(cond, ctx.db.WithContext(reqCtx), root)
+	lookup := ctx.listRequest.scopeLookup(root)
+	return func(reqCtx context.Context, q *mrql.Query, cond *mrql.ScopeCondition) ([]uint, error) {
+		ids, err := lookup.Condition(ctx.db.WithContext(reqCtx), q, cond)
 		if err != nil {
 			return nil, ctx.suggestScopeGroup(reqCtx, err)
 		}
-		resolved[cond] = ids
 		return ids, nil
 	}
 }

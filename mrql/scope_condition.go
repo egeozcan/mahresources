@@ -104,27 +104,19 @@ func validateScopeCondition(cond *ScopeCondition) error {
 }
 
 // ScopeConditionResolver returns the IDs of the groups a scope condition names.
-// The translator never runs a query itself, so the executor supplies this. An
-// error stops the query, whichever branch the condition is in.
-type ScopeConditionResolver func(ctx context.Context, cond *ScopeCondition) ([]uint, error)
+// The translator never runs a query itself, so the executor supplies this. q is
+// the query cond is part of, so that its conditions can be looked up together.
+// An error stops the query, whichever branch the condition is in.
+type ScopeConditionResolver func(ctx context.Context, q *Query, cond *ScopeCondition) ([]uint, error)
 
 // ResolveScopeCondition resolves the groups of a scope condition as the SCOPE
-// clause resolves its group. allowedRoot, when non-zero, is a confined caller's
-// scope root: a group outside its subtree reads as one that does not exist.
+// clause resolves its group. allowedRoot is as in NewScopeLookup.
 func ResolveScopeCondition(cond *ScopeCondition, db *gorm.DB, allowedRoot uint) ([]uint, error) {
-	ids := make([]uint, 0, len(cond.Values))
-	for _, value := range cond.Values {
-		id, err := resolveScopeValue(value, db, allowedRoot, "scope = <id>")
-		if err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, nil
+	return NewScopeLookup(allowedRoot).Condition(db, nil, cond)
 }
 
-// subtreesCTE is SubtreeCTE for a list of roots.
-var subtreesCTE = strings.Replace(SubtreeCTE, "WHERE id = ?", "WHERE id IN ?", 1)
+// SubtreesCTE is SubtreeCTE for a list of roots.
+var SubtreesCTE = strings.Replace(SubtreeCTE, "WHERE id = ?", "WHERE id IN ?", 1)
 
 // translateScopeCondition tests the row's own group (its owner, or the group
 // itself) against the subtrees of the named groups. A row without an owner is
@@ -141,7 +133,7 @@ func (tc *translateContext) translateScopeCondition(db *gorm.DB, cond *ScopeCond
 	if tc.db.Statement != nil && tc.db.Statement.Context != nil {
 		ctx = tc.db.Statement.Context
 	}
-	roots, err := tc.opts.ResolveScopeCondition(ctx, cond)
+	roots, err := tc.opts.ResolveScopeCondition(ctx, tc.query, cond)
 	if err != nil {
 		return nil, err
 	}
@@ -152,16 +144,29 @@ func (tc *translateContext) translateScopeCondition(db *gorm.DB, cond *ScopeCond
 		group = tc.groupFK(tc.tableName + ".owner_id")
 	}
 	if cond.Negated {
-		sql := group + " NOT IN (" + subtreesCTE + ")"
-		if owned {
+		sql := group + " NOT IN (" + SubtreesCTE + ")"
+		switch {
+		case owned && tc.visibleRoot != 0:
+			// A confined caller's rows all have an owner it can see: its own scope
+			// is ANDed to every query and list. The owner reads as NULL only on a
+			// row that scope removes, and PostgreSQL may compare each of those
+			// with the whole subtree before it does, so they are cut off here.
+			sql = "(" + group + " IS NOT NULL AND " + sql + ")"
+		case owned:
 			sql = "(" + group + " IS NULL OR " + sql + ")"
 		}
 		return db.Where(sql, roots), nil
 	}
-	sql := group + " IN (" + subtreesCTE + ")"
+	sql := group + " IN (" + SubtreesCTE + ")"
 	args := []any{roots}
 	if ids, ok := tc.scopeConditionGroups(ctx, roots); ok {
-		sql += " AND " + group + " IN ?"
+		// The column itself, and not group, so that its index can be used. These
+		// groups are in the subtrees tested above, so nothing hidden passes.
+		column := "id"
+		if owned {
+			column = "owner_id"
+		}
+		sql += " AND " + tc.tableName + "." + column + " IN ?"
 		args = append(args, ids)
 	}
 	if owned {
@@ -170,26 +175,61 @@ func (tc *translateContext) translateScopeCondition(db *gorm.DB, cond *ScopeCond
 	return db.Where("("+sql+")", args...), nil
 }
 
+const (
+	// maxHintedScopeConditions and maxHintedScopeGroups bound what
+	// scopeConditionGroups adds to one statement: a filter can hold hundreds of
+	// conditions, each list costs a read, and bind values are limited.
+	maxHintedScopeConditions = 8
+	maxHintedScopeGroups     = 1000
+)
+
 // scopeConditionGroups lists the groups in the roots' subtrees for the planner,
-// as applyScope does for the SCOPE clause. Only a filter with one scope
-// condition gets the list: a filter can hold hundreds of conditions, and a
-// statement's bind values are limited.
+// as applyScope does for the SCOPE clause. A filter with too many conditions or
+// groups gets no list, or lists for its first conditions only.
 func (tc *translateContext) scopeConditionGroups(ctx context.Context, roots []uint) ([]uint, bool) {
-	if tc.opts.ResolveSubtree == nil || tc.query == nil || tc.inAggregate || len(roots) != 1 || countScopeConditions(tc.query.Where) != 1 {
+	if tc.opts.ResolveSubtree == nil || tc.query == nil || tc.inAggregate || len(roots) > maxHintedScopeGroups ||
+		countScopeConditions(tc.query.Where) > maxHintedScopeConditions {
 		return nil, false
 	}
-	ids, ok := tc.opts.ResolveSubtree(ctx, roots[0])
-	return ids, ok && len(ids) > 0
+	ids, ok := tc.opts.ResolveSubtree(ctx, roots)
+	if !ok || len(ids) == 0 || tc.hintedScopeGroups+len(ids) > maxHintedScopeGroups {
+		return nil, false
+	}
+	tc.hintedScopeGroups += len(ids)
+	return ids, true
 }
 
 func countScopeConditions(node Node) int {
+	n := 0
+	visitScopeConditionsIn(node, func(*ScopeCondition) { n++ })
+	return n
+}
+
+// visitScopeConditions visits the scope conditions of a query: those in its
+// filter and those in a COUNT_IF or PERCENT_IF.
+func visitScopeConditions(q *Query, visit func(*ScopeCondition)) {
+	if q == nil {
+		return
+	}
+	visitScopeConditionsIn(q.Where, visit)
+	if q.GroupBy != nil {
+		for i := range q.GroupBy.Aggregates {
+			visitScopeConditionsIn(q.GroupBy.Aggregates[i].Condition, visit)
+		}
+		visitScopeConditionsIn(q.GroupBy.Having, visit)
+	}
+}
+
+func visitScopeConditionsIn(node Node, visit func(*ScopeCondition)) {
 	switch n := node.(type) {
 	case *BinaryExpr:
-		return countScopeConditions(n.Left) + countScopeConditions(n.Right)
+		visitScopeConditionsIn(n.Left, visit)
+		visitScopeConditionsIn(n.Right, visit)
 	case *NotExpr:
-		return countScopeConditions(n.Expr)
+		visitScopeConditionsIn(n.Expr, visit)
+	case *HavingComparison:
+		visitScopeConditionsIn(n.Agg.Condition, visit)
 	case *ScopeCondition:
-		return 1
+		visit(n)
 	}
-	return 0
 }
