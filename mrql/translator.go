@@ -762,27 +762,7 @@ func (tc *translateContext) translateRecursiveComparison(db *gorm.DB, expr *Comp
 		return nil, err
 	}
 
-	var setSub string
-	if root == "ancestors" {
-		// strict descendants of M
-		setSub = fmt.Sprintf(
-			"WITH RECURSIVE _mrql_anc(id, depth) AS ("+
-				"SELECT g.id, 0 FROM groups g WHERE g.owner_id IN (%s) "+
-				"UNION ALL "+
-				"SELECT c.id, a.depth + 1 FROM groups c JOIN _mrql_anc a ON c.owner_id = a.id WHERE a.depth < %d"+
-				") SELECT id FROM _mrql_anc",
-			mSub, recursiveDepthGuard)
-	} else {
-		// descendants: strict ancestors of M
-		setSub = fmt.Sprintf(
-			"WITH RECURSIVE _mrql_desc(id, depth) AS ("+
-				"SELECT g.owner_id, 0 FROM groups g WHERE g.id IN (%s) AND g.owner_id IS NOT NULL "+
-				"UNION ALL "+
-				"SELECT p.owner_id, d.depth + 1 FROM groups p JOIN _mrql_desc d ON p.id = d.id WHERE p.owner_id IS NOT NULL AND d.depth < %d"+
-				") SELECT id FROM _mrql_desc",
-			mSub, recursiveDepthGuard)
-	}
-
+	setSub := recursiveSet(root, mSub)
 	outerCol := tc.groupFK(tc.tableName + ".owner_id")
 	if tc.entityType == EntityGroup {
 		outerCol = tc.tableName + ".id"
@@ -800,6 +780,29 @@ func (tc *translateContext) translateRecursiveComparison(db *gorm.DB, expr *Comp
 	}
 	db = db.Where(sql, mVal...)
 	return db, nil
+}
+
+// recursiveSet selects the IDs of the groups below the groups of mSub, for the
+// root "ancestors", or above them, for "descendants".
+func recursiveSet(root, mSub string) string {
+	if root == "ancestors" {
+		// strict descendants of M
+		return fmt.Sprintf(
+			"WITH RECURSIVE _mrql_anc(id, depth) AS ("+
+				"SELECT g.id, 0 FROM groups g WHERE g.owner_id IN (%s) "+
+				"UNION ALL "+
+				"SELECT c.id, a.depth + 1 FROM groups c JOIN _mrql_anc a ON c.owner_id = a.id WHERE a.depth < %d"+
+				") SELECT id FROM _mrql_anc",
+			mSub, recursiveDepthGuard)
+	}
+	// strict ancestors of M
+	return fmt.Sprintf(
+		"WITH RECURSIVE _mrql_desc(id, depth) AS ("+
+			"SELECT g.owner_id, 0 FROM groups g WHERE g.id IN (%s) AND g.owner_id IS NOT NULL "+
+			"UNION ALL "+
+			"SELECT p.owner_id, d.depth + 1 FROM groups p JOIN _mrql_desc d ON p.id = d.id WHERE p.owner_id IS NOT NULL AND d.depth < %d"+
+			") SELECT id FROM _mrql_desc",
+		mSub, recursiveDepthGuard)
 }
 
 // buildRecursiveMatchSubquery builds the "matching groups" subquery M for a
@@ -1042,6 +1045,9 @@ func (tc *translateContext) translateSimilarTo(db *gorm.DB, expr *SimilarToExpr)
 
 // translateBinaryExpr handles AND and OR expressions.
 func (tc *translateContext) translateBinaryExpr(db *gorm.DB, expr *BinaryExpr) (*gorm.DB, error) {
+	if f := severalRowsBetween(expr); f != nil {
+		return tc.translateSeveralRowsBetween(db, f, expr)
+	}
 	if expr.Operator.Type == TokenAnd {
 		var err error
 		db, err = tc.translateNode(db, expr.Left)
@@ -1934,9 +1940,9 @@ func (tc *translateContext) resolveValue(node Node, fd FieldDef) (interface{}, e
 	case *BooleanLiteral:
 		return v.Value, nil
 	case *RelDateLiteral:
-		return resolveRelativeDate(v, tc.opts.Now), nil
+		return resolveRelativeDate(v, tc.clock(fd)), nil
 	case *FuncCall:
-		return resolveFunction(v, tc.opts.Now)
+		return resolveFunction(v, tc.clock(fd))
 	default:
 		return nil, &TranslateError{
 			Message: fmt.Sprintf("unsupported value type %T", node),

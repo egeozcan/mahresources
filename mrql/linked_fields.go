@@ -202,8 +202,27 @@ func (tc *translateContext) translateLinked(db *gorm.DB, f *FieldExpr, negated b
 		return nil, &TranslateError{Message: err.(*ValidationError).Message, Pos: f.Pos()}
 	}
 
+	match, err := tc.linkedMatch(link.entity, f, leaf)
+	if err != nil {
+		return nil, err
+	}
+
+	in := "IN"
+	if negated {
+		in = "NOT IN"
+	}
+	return db.Where(clause.Expr{
+		SQL:  fmt.Sprintf("%s.id %s (%s AND (?))", tc.tableName, in, tc.linkedRows(link)),
+		Vars: []interface{}{match},
+	}), nil
+}
+
+// linkedMatch translates a condition on a row of another type, or on another
+// row of this one, that a subquery reads under linkedAlias. f is the whole
+// field, for an error message.
+func (tc *translateContext) linkedMatch(entityType EntityType, f *FieldExpr, leaf Node) (clause.Expression, error) {
 	inner := *tc
-	inner.entityType = link.entity
+	inner.entityType = entityType
 	inner.tableName = linkedAlias
 	match, err := inner.translateNode(tc.db.Session(&gorm.Session{NewDB: true}), leaf)
 	if err != nil {
@@ -213,15 +232,7 @@ func (tc *translateContext) translateLinked(db *gorm.DB, f *FieldExpr, negated b
 	if !ok {
 		return nil, &TranslateError{Message: fmt.Sprintf("cannot translate %s", f.Name()), Pos: f.Pos()}
 	}
-
-	in := "IN"
-	if negated {
-		in = "NOT IN"
-	}
-	return db.Where(clause.Expr{
-		SQL:  fmt.Sprintf("%s.id %s (%s AND (?))", tc.tableName, in, tc.linkedRows(link)),
-		Vars: []interface{}{clause.And(where.Exprs...)},
-	}), nil
+	return clause.And(where.Exprs...), nil
 }
 
 // linkedAlias is the SQL alias of the linked item in the subqueries below.

@@ -11,6 +11,10 @@ type BinaryExpr struct {
 	Left     Node
 	Operator Token // AND, OR
 	Right    Node
+	// Between is set when the node is a BETWEEN: Left is `field >= lo` and Right
+	// is `field <= hi`. Both hold for one row where the field reads several, so
+	// there it is not the same as two conditions joined by AND.
+	Between bool
 }
 
 func (b *BinaryExpr) nodeType() string { return "BinaryExpr" }

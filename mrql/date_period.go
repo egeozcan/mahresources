@@ -27,8 +27,8 @@ import (
 // as midnight UTC so that no clock change can move them to another day.
 type datePeriod struct {
 	start, next time.Time
-	// zone is set for a period that was computed from the server's clock and
-	// is nil for one that was typed.
+	// zone is set for a period that was computed from the server's clock, and
+	// for every period on a WallClock field, where it is UTC.
 	zone *time.Location
 	// meta is set when the period is compared with a meta key's text.
 	meta bool
@@ -39,7 +39,22 @@ type datePeriod struct {
 // due today is not overdue yet.
 type metaMoment struct{ now time.Time }
 
+// typedTime is a typed date with a time on SQLite, written as the text of a
+// timestamp column begins. The stored text goes on with a fraction or a zone.
+type typedTime string
+
 const isoDate = "2006-01-02"
+
+// clock is the time that relative dates and functions count from on a field.
+// On a WallClock field it is the server's clock time, held as that field
+// stores it.
+func (tc *translateContext) clock(fd FieldDef) time.Time {
+	now := tc.opts.Now
+	if fd.WallClock {
+		now = time.Date(now.Year(), now.Month(), now.Day(), now.Hour(), now.Minute(), now.Second(), now.Nanosecond(), time.UTC)
+	}
+	return now
+}
 
 func civilDate(t time.Time) time.Time {
 	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
@@ -253,10 +268,17 @@ func validateDateValue(f *FieldExpr, op Token, value Node, entityType EntityType
 }
 
 // comparedField is the definition of the field a comparison reads: the leaf of
-// a traversal (every traversal ends on a group), a meta key, or the entity's
-// own field.
+// a traversal (every traversal ends on a group), a field of a linked item, a
+// meta key, or the entity's own field.
 func comparedField(f *FieldExpr, entityType EntityType) (FieldDef, bool) {
 	root := f.Parts[0].Value
+	if isLinkedField(f) {
+		link, ok := lookupLinkedRoot(entityType, root)
+		if !ok {
+			return FieldDef{}, false
+		}
+		return comparedField(linkedLeaf(f), link.entity)
+	}
 	if _, fk := traversalRoots[root]; len(f.Parts) >= 2 && (fk || recursiveRoots[root]) {
 		for i, p := range f.Parts[1:] {
 			if p.Value == "meta" {
@@ -277,6 +299,10 @@ func valueToken(value Node) Token {
 		return v.Token
 	case *FuncCall:
 		return v.Token
+	case *NumberLiteral:
+		return v.Token
+	case *BooleanLiteral:
+		return v.Token
 	}
 	return Token{}
 }
@@ -294,6 +320,7 @@ func (tc *translateContext) resolveDateValue(node Node, op Token, fd FieldDef) (
 	if isPatternOperator(op) {
 		return tc.resolveValue(node, fd)
 	}
+	now := tc.clock(fd)
 	meta := fd.Type == FieldMeta
 	day := func(t time.Time) datePeriod {
 		p := dayPeriod(civilDate(t))
@@ -304,28 +331,27 @@ func (tc *translateContext) resolveDateValue(node Node, op Token, fd FieldDef) (
 	case *StringLiteral:
 		if fd.Type == FieldDateTime {
 			if p, ok, _ := parseTypedPeriod(v.Value); ok {
+				if fd.WallClock {
+					p.zone = time.UTC
+				}
 				return p, nil
 			}
-			// SQLite compares the text of its timestamps, which has a space
-			// where an ISO time has a T.
-			if s := v.Value; !tc.isPostgres() && len(s) > len(isoDate) && s[10] == 'T' && dateLike.MatchString(s[:10]) {
-				return s[:10] + " " + s[11:], nil
-			}
+			return tc.typedTimeValue(v.Value, fd), nil
 		}
 	case *RelDateLiteral:
 		if meta {
-			return day(resolveRelativeDate(v, tc.opts.Now)), nil
+			return day(resolveRelativeDate(v, now)), nil
 		}
 	case *FuncCall:
-		if p, ok := namedPeriod(funcName(v), tc.opts.Now); ok {
+		if p, ok := namedPeriod(funcName(v), now); ok {
 			p.meta = meta
 			return p, nil
 		}
 		if meta {
 			if funcName(v) == "NOW" {
-				return metaMoment{tc.opts.Now}, nil
+				return metaMoment{now}, nil
 			}
-			if p, ok := namedPeriod(startFunctions[funcName(v)], tc.opts.Now); ok {
+			if p, ok := namedPeriod(startFunctions[funcName(v)], now); ok {
 				return day(p.start), nil
 			}
 		}
@@ -333,16 +359,51 @@ func (tc *translateContext) resolveDateValue(node Node, op Token, fd FieldDef) (
 	return tc.resolveValue(node, fd)
 }
 
+// timeSuffix matches the time of a typed date: hours and minutes, seconds, a
+// fraction, and a zone.
+var timeSuffix = regexp.MustCompile(`^[T ]([0-9]{2}:[0-9]{2})(:[0-9]{2})?(\.[0-9]+)?(Z|[+-][0-9]{2}:?[0-9]{2})?$`)
+
+// typedTimeValue is the operand for a typed string that is no period. PostgreSQL
+// reads a date with a time itself, except on a WallClock field, where a zone
+// means nothing: only the clock time was stored. Any other text is left alone.
+func (tc *translateContext) typedTimeValue(s string, fd FieldDef) interface{} {
+	if len(s) <= len(isoDate) || !dateLike.MatchString(s[:len(isoDate)]) {
+		return s
+	}
+	date := s[:len(isoDate)]
+	m := timeSuffix.FindStringSubmatch(s[len(isoDate):])
+	if m == nil || m[4] != "" && !fd.WallClock {
+		if !tc.isPostgres() && s[len(isoDate)] == 'T' {
+			return date + " " + s[len(isoDate)+1:] // as SQLite writes a timestamp
+		}
+		return s
+	}
+	seconds, fraction := m[2], strings.TrimRight(m[3], ".0")
+	if seconds == "" {
+		seconds = ":00"
+	}
+	text := date + " " + m[1] + seconds + fraction
+	if !tc.isPostgres() {
+		return typedTime(text)
+	}
+	if fd.WallClock {
+		if t, err := time.Parse("2006-01-02 15:04:05", text); err == nil {
+			return t
+		}
+	}
+	return s
+}
+
 // isDateOperand reports whether dateClause renders val.
 func isDateOperand(val interface{}) bool {
 	switch val.(type) {
-	case datePeriod, metaMoment:
+	case datePeriod, metaMoment, typedTime:
 		return true
 	}
 	return false
 }
 
-// dateClause renders `expr op val` for a datePeriod or a metaMoment. expr is a
+// dateClause renders `expr op val` for a date operand. expr is a
 // datetime expression, or the text of a meta key. The result is a single
 // operand for AND, OR and NOT, and it is NULL for a row without a date, so
 // that neither != nor NOT brings such a row in.
@@ -350,12 +411,19 @@ func (tc *translateContext) dateClause(expr string, op Token, val interface{}) (
 	if m, ok := val.(metaMoment); ok {
 		return tc.metaMomentClause(expr, op, m)
 	}
-	p := val.(datePeriod)
 	x := expr
-	if p.meta {
-		x = tc.metaDateExpr(expr, false)
+	var lo, hi interface{}
+	switch v := val.(type) {
+	case typedTime:
+		// A zone (+ or -) sorts before a dot and a fraction after it, so this
+		// is the stored text of exactly that time.
+		lo, hi = string(v), string(v)+"."
+	case datePeriod:
+		if v.meta {
+			x = tc.metaDateExpr(expr, false)
+		}
+		lo, hi = tc.periodBounds(v)
 	}
-	lo, hi := tc.periodBounds(p)
 	if hi == nil {
 		// The period runs to the end of the calendar: nothing lies after it.
 		switch op.Type {

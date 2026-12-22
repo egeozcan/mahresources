@@ -462,6 +462,9 @@ func (ctx *MahresourcesContext) mrqlTranslateOptions() mrql.TranslateOptions {
 		ReadyMetadataIndexes:  readyIndexes,
 		ResolveSubtree:        ctx.mrqlScopeSubtreeResolver(),
 		ResolveScopeCondition: ctx.mrqlScopeConditionResolver(),
+		// One query is translated once per entity type and once per bucket;
+		// all of them read this clock.
+		Now: time.Now(),
 	}
 	// A confined principal's queries reach only rows it can see, through
 	// joins and subqueries too; one that may see nothing reaches nothing.

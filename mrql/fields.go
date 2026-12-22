@@ -16,6 +16,9 @@ type FieldDef struct {
 	Name   string    // MRQL field name (camelCase)
 	Type   FieldType // how the value is typed
 	Column string    // underlying DB column / relation name
+	// WallClock marks a datetime a person typed: it is stored as if that clock
+	// time were UTC, so it reads the same in every time zone.
+	WallClock bool
 }
 
 // commonFields are available on every entity type.
@@ -55,8 +58,8 @@ var noteFields = []FieldDef{
 	{Name: "group", Type: FieldRelation, Column: "groups"}, // alias
 	{Name: "owner", Type: FieldRelation, Column: "owner_id"},
 	{Name: "noteType", Type: FieldNumber, Column: "note_type_id"},
-	{Name: "startDate", Type: FieldDateTime, Column: "start_date"},
-	{Name: "endDate", Type: FieldDateTime, Column: "end_date"},
+	{Name: "startDate", Type: FieldDateTime, Column: "start_date", WallClock: true},
+	{Name: "endDate", Type: FieldDateTime, Column: "end_date", WallClock: true},
 	{Name: "shared", Type: FieldString, Column: "share_token"},
 	{Name: "resources", Type: FieldRelation, Column: "resources"},
 }

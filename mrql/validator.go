@@ -914,7 +914,7 @@ func validateValueType(field *FieldExpr, value Node, entityType EntityType) erro
 			return &ValidationError{
 				Message: fmt.Sprintf("field %q is numeric but got a non-numeric value", fieldName),
 				Pos:     value.Pos(),
-				Length:  0,
+				Length:  valueToken(value).Length,
 			}
 		}
 	case FieldDateTime:
@@ -926,7 +926,7 @@ func validateValueType(field *FieldExpr, value Node, entityType EntityType) erro
 			return &ValidationError{
 				Message: fmt.Sprintf("field %q is a datetime; use a date string, relative date (-7d, +7d), or function (NOW(), TODAY())", fieldName),
 				Pos:     value.Pos(),
-				Length:  0,
+				Length:  valueToken(value).Length,
 			}
 		}
 	}

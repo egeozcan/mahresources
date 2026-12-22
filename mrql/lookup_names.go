@@ -53,6 +53,7 @@ func validateLookupValue(f *FieldExpr, op Token, value Node) error {
 			return &ValidationError{
 				Message: fmt.Sprintf("%s has no order by name; use = or IN with a name, or an ID with %s", f.Name(), op.Value),
 				Pos:     value.Pos(),
+				Length:  valueToken(value).Length,
 			}
 		}
 		return nil
@@ -60,6 +61,7 @@ func validateLookupValue(f *FieldExpr, op Token, value Node) error {
 	return &ValidationError{
 		Message: fmt.Sprintf("%s takes a name in quotes or a numeric ID", f.Name()),
 		Pos:     value.Pos(),
+		Length:  valueToken(value).Length,
 	}
 }
 

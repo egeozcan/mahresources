@@ -93,6 +93,9 @@ func shapeNode(h hash.Hash, node Node, comparisonField string) {
 	switch n := node.(type) {
 	case *BinaryExpr:
 		shapeWrite(h, "operator", strconv.Itoa(int(n.Operator.Type)))
+		if f := severalRowsBetween(n); f != nil {
+			shapeWrite(h, "between", "one-row")
+		}
 		shapeNode(h, n.Left, "")
 		shapeNode(h, n.Right, "")
 	case *NotExpr:

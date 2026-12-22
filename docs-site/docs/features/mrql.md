@@ -256,7 +256,7 @@ fileSize NOT BETWEEN 1mb AND 10mb
 created BETWEEN -30d AND NOW()
 ```
 
-`f BETWEEN a AND b` is exactly `(f >= a AND f <= b)`. When the upper bound is a day, month or year, all of it is included: the first example contains everything from 30 June 2024.
+`f BETWEEN a AND b` is the same as `(f >= a AND f <= b)`. On a field that reads several rows (`notes.startDate`, `children.created`, `ancestors.` and `descendants.`), both bounds must hold for one of those rows, and `NOT BETWEEN` means that no row is in the range. When the upper bound is a day, month or year, all of it is included: the first example contains everything from 30 June 2024.
 
 ### Existence Checks
 
