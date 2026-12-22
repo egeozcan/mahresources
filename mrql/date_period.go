@@ -211,6 +211,38 @@ func withYearText(value Node) Node {
 	return value
 }
 
+// withParamText undoes the reading of a string parameter as a relative date or
+// a date function, for a field that holds text or names and for a pattern on a
+// meta key.
+func withParamText(value Node, op Token, fd FieldDef) Node {
+	switch fd.Type {
+	case FieldString, FieldRelation:
+	case FieldNumber:
+		if lookupNameTables[fd.Column] == "" {
+			return value
+		}
+	case FieldMeta:
+		if !isPatternOperator(op) {
+			return value
+		}
+	default:
+		return value
+	}
+	text := ""
+	switch v := value.(type) {
+	case *RelDateLiteral:
+		text = v.Text
+	case *FuncCall:
+		text = v.Text
+	}
+	if text == "" {
+		return value
+	}
+	tok := valueToken(value)
+	tok.Type = TokenParam
+	return &StringLiteral{Token: tok, Value: text}
+}
+
 // isPatternOperator reports whether op matches text (~, !~, ~*, !~*) rather
 // than comparing values.
 func isPatternOperator(op Token) bool {
@@ -258,10 +290,14 @@ func dateValueProblem(name string, fd FieldDef, op Token, value Node) string {
 			bad = !ok
 		}
 		if bad {
-			return fmt.Sprintf(`%q is not a date; write "2026-07-14", "2026-07" or "2026"`, v.Value)
+			return notADateText(v.Value)
 		}
 	}
 	return ""
+}
+
+func notADateText(s string) string {
+	return fmt.Sprintf(`%q is not a date; write "2026-07-14", "2026-07" or "2026"`, s)
 }
 
 func patternDateProblem(op Token) string {
@@ -275,6 +311,7 @@ func validateDateValue(f *FieldExpr, op Token, value Node, entityType EntityType
 	if !ok {
 		return nil // reported by the field checks
 	}
+	value = withParamText(value, op, fd)
 	if problem := dateValueProblem(f.Name(), fd, op, value); problem != "" {
 		return &ValidationError{Message: problem, Pos: value.Pos(), Length: valueToken(value).Length}
 	}
@@ -335,6 +372,7 @@ func (tc *translateContext) resolveDateValue(node Node, op Token, fd FieldDef) (
 	if fd.Type == FieldDateTime {
 		node = withYearText(node)
 	}
+	node = withParamText(node, op, fd)
 	if problem := dateValueProblem(fd.Name, fd, op, node); problem != "" {
 		return nil, &TranslateError{Message: problem, Pos: node.Pos()}
 	}

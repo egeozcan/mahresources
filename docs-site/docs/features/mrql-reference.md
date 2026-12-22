@@ -118,7 +118,7 @@ Two derived fields behave differently from the rest:
 
 ## Metadata Fields
 
-`meta.<key>` reads dynamic metadata and accepts `=`, `!=`, `>`, `>=`, `<`, `<=`, `~`, `!~`, `BETWEEN`, `IS NULL`, `IS NOT NULL`, and the PostgreSQL regex operators.
+`meta.<key>` reads dynamic metadata and accepts `=`, `!=`, `>`, `>=`, `<`, `<=`, `~`, `!~`, `BETWEEN`, `IN`, `IS NULL`, `IS NOT NULL`, and the PostgreSQL regex operators. A number in a list is compared as a number: `meta.rating IN (5)` also finds `5.0`.
 
 ```
 type = resource AND meta.rating > 4
@@ -454,7 +454,7 @@ type = group AND ownNotes.tags = "todo"                  # groups holding a note
 type = group AND ownResources.meta.rating >= 4
 ```
 
-- The field is a plain field of the linked item, `tags`, `category`/`noteType` (by name or ID) or `meta.<key>`, with its usual operators, including `IN`. `shared` is not available through a link.
+- The field is a plain field of the linked item, `tags`, `category`/`noteType` (by name or ID) or `meta.<key>`, with its usual operators, including `IN`. `~` and `!~` do not work on a linked number or date, such as `notes.startDate`. `shared` is not available through a link.
 - A condition is true when **at least one** linked item matches. A negated one (`!=`, `!~`, `NOT IN`) is true when **no** linked item matches, so a row without links matches it: `notes.noteType != "Meeting"` finds resources with no meeting note.
 - **Two conditions may be met by two different linked items.** `notes.noteType = "Meeting" AND notes.tags = "urgent"` finds a resource attached to an ordinary meeting note and to an urgent shopping list. It does not ask for one note that is both.
 - `BETWEEN` is one condition: `notes.startDate BETWEEN "2024" AND "2026"` asks for one note that starts in that range, and `NOT BETWEEN` for no such note. `children.`, `descendants.` and `ancestors.` work the same way.
@@ -576,7 +576,7 @@ type = "resource" GROUP BY contentType COUNT() HAVING COUNT() > $min
 ```
 
 - Binding is value-level (bind placeholders), never string interpolation -- injection-safe.
-- A supplied string coerces like a typed literal (`-7d`, `+7d`, `10mb`, `TODAY()`, quoted-string unwraps); otherwise a plain string. Force a string with quotes: `--param n='"42"'`.
+- A supplied string coerces like a typed literal (`-7d`, `+7d`, `10mb`, `TODAY()`, quoted-string unwraps); otherwise a plain string. `-7d` and `TODAY()` stay text next to a text field such as `name` or `tags`. Force a string with quotes: `--param n='"42"'`.
 - Every placeholder must be supplied (missing → 400); unknown params rejected. Case-sensitive.
 
 ```bash

@@ -327,10 +327,11 @@ func coerceStringParam(s string, tok Token) Node {
 			}
 		case TokenRelDate:
 			if rd, err := parseRelDateLiteral(first); err == nil {
+				rd.Text = s
 				return rd
 			}
 		case TokenFunc:
-			return &FuncCall{Token: first, Name: first.Value}
+			return &FuncCall{Token: first, Name: first.Value, Text: s}
 		}
 	}
 	return &StringLiteral{Token: tok, Value: s}

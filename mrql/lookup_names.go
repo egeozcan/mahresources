@@ -2,6 +2,7 @@ package mrql
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -44,6 +45,7 @@ func namedIDField(f *FieldExpr, entityType EntityType) (FieldDef, bool) {
 // validateLookupValue checks one value compared with a category or note type:
 // a name or an ID. A name has no order, so ordering operators take an ID.
 func validateLookupValue(f *FieldExpr, op Token, value Node) error {
+	value = withParamText(value, op, FieldDef{Type: FieldString})
 	switch value.(type) {
 	case *NumberLiteral, *ParamRef:
 		return nil
@@ -101,7 +103,7 @@ func (tc *translateContext) lookupNamesClause(col string, fd FieldDef, negated b
 			digits = append(digits, uint(id))
 		}
 	}
-	return tc.lookupClause(col, fd, negated, nameInList("ln.name", len(names)), names, digits, ids)
+	return tc.lookupClause(col, fd, negated, nameInList("ln.name", len(names)), names, digits, wholeNumbers(ids))
 }
 
 // lookupClause tests whether col names a row of the lookup table that match, a
@@ -158,6 +160,10 @@ func splitNamesAndIDs(values []interface{}) (names, ids []interface{}) {
 // letters alone, so a value folded in Go would not match its own spelling.
 func nameInList(col string, n int) string {
 	return "LOWER(" + col + ") IN (" + strings.TrimSuffix(strings.Repeat("LOWER(?), ", n), ", ") + ")"
+}
+
+func hasNumericValue(values []interface{}) bool {
+	return slices.ContainsFunc(values, isNumericValue)
 }
 
 func hasStringValue(values []interface{}) bool {

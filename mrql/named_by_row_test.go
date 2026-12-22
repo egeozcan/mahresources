@@ -60,6 +60,8 @@ func TestCountIfSQL(t *testing.T) {
 	for _, query := range []string{
 		`type = resource COUNT_IF(fileSize > 5 OR name = "x") AS n`,
 		`type = resource PERCENT_IF(notes.name != "Untitled") AS n`,
+		`type = resource COUNT_IF(TEXT ~ "invoice" AND fileSize > 5) AS n`,
+		`type = resource COUNT_IF(NOT TEXT ~ "inv*") AS n`,
 	} {
 		if got := sql(true, query); strings.Contains(got, ids) || !strings.Contains(got, "CASE WHEN (") {
 			t.Errorf("PostgreSQL, %s: %s", query, got)
@@ -71,9 +73,5 @@ func TestCountIfSQL(t *testing.T) {
 	// Per row, only the index of the link is right, whatever the values are.
 	if got := sql(true, `type = group COUNT_IF(ownResources != "Untitled") AS n`); !strings.Contains(got, ")) IS TRUE)") {
 		t.Errorf("a link: %s", got)
-	}
-	// Without its index a text search reads every text.
-	if got := strings.ReplaceAll(sql(true, `type = resource COUNT_IF(TEXT ~ "invoice" AND fileSize > 5) AS n`), `"`, ""); !strings.Contains(got, ids) {
-		t.Errorf("a text search: %s", got)
 	}
 }

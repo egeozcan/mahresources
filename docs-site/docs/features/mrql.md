@@ -1042,7 +1042,9 @@ placeholders, then supply values at run time.
 - **Value coercion mirrors the lexer.** A supplied string behaves as if typed at
   that position: a bare number (`42`, `10mb`), a relative date (`-7d`), or a date
   function (`TODAY()`) is parsed as that literal; anything else becomes a plain
-  string. Force a string by wrapping in quotes (CLI: `--param n='"42"'`).
+  string. Next to a field that holds text, such as `name` or `tags`, and after `~`
+  on metadata, a relative date or a date function stays the text you supplied.
+  Force a string by wrapping in quotes (CLI: `--param n='"42"'`).
 - **Every placeholder must be supplied.** A missing value is a 400 error listing
   the missing name; an unknown/extra parameter is also rejected (typo protection).
   Names are case-sensitive.

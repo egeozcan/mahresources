@@ -411,15 +411,9 @@ func (tc *translateContext) countDistinctSQL(f *FieldExpr) string {
 // placeholder for bound: whether the row is in the id subquery. PostgreSQL
 // tests the condition on the row itself. It would read an id list too long for
 // a hash table in work_mem again for every row, and most rows can meet a
-// condition. A text search stays a subquery: only an index makes it fast.
+// condition.
 func (tc *translateContext) conditionTest(agg AggregateFunc) (test string, bound any, err error) {
-	text := false
-	walkGeneratedNode(agg.Condition, func(n Node) {
-		if _, ok := n.(*TextSearchExpr); ok {
-			text = true
-		}
-	})
-	if !tc.isPostgres() || text {
+	if !tc.isPostgres() {
 		ids, err := tc.conditionIDs(agg)
 		return tc.tableName + ".id IN (?)", ids, err
 	}
@@ -430,7 +424,7 @@ func (tc *translateContext) conditionTest(agg AggregateFunc) (test string, bound
 	}
 	match, ok := whereOf(db)
 	if !ok {
-		return "", nil, &TranslateError{Message: "cannot translate the condition of " + agg.Name, Pos: agg.Token.Pos}
+		match = clause.Expr{SQL: "1 = 1"} // an empty text search asks nothing
 	}
 	return "(?)", match, nil
 }
@@ -441,6 +435,7 @@ func (tc *translateContext) conditionContext(agg AggregateFunc) *translateContex
 	base := tc.db.Session(&gorm.Session{NewDB: true})
 	fresh := newTranslateContext(base, tc.entityType, &Query{Where: agg.Condition, EntityType: tc.entityType}, tc.opts)
 	fresh.inAggregate = true
+	fresh.textJoins = tc.textJoins
 	return fresh
 }
 

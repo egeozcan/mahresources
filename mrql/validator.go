@@ -574,7 +574,7 @@ func validateNode(node Node, entityType EntityType) error {
 		// String fields, meta keys (any subpath), and traversal string leaves
 		// are allowed.
 		if isRegexOperator(n.Operator) {
-			switch n.Value.(type) {
+			switch withParamText(n.Value, n.Operator, FieldDef{Type: FieldString}).(type) {
 			case *StringLiteral, *ParamRef:
 				// ok — ParamRef re-checked after BindParams substitutes a literal.
 			default:
