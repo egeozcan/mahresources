@@ -6,6 +6,7 @@ import (
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"mahresources/constants"
 	"mahresources/models"
 	"mahresources/models/database_scopes"
 	"mahresources/models/query_models"
@@ -50,12 +51,36 @@ func (ctx *MahresourcesContext) GetTagByName(name string) (*models.Tag, error) {
 	return &tag, ctx.db.Where("name = ?", name).First(&tag).Error
 }
 
-// TagNameExists reports whether a tag has this name, ignoring case as MRQL's
-// tags = "..." does.
+// TagNameExists reports whether [conditional tag=] can match name: whether a tag
+// has it, ignoring case as Go does. The database's own LOWER may fold only A to Z
+// (SQLite always, PostgreSQL by its locale), so when it finds no tag, the names
+// that hold other letters are compared here.
 func (ctx *MahresourcesContext) TagNameExists(name string) (bool, error) {
 	var found []uint
 	err := ctx.db.Model(&models.Tag{}).Where("name = ? OR LOWER(name) = LOWER(?)", name, name).Limit(1).Pluck("id", &found).Error
-	return len(found) > 0, err
+	if err != nil || len(found) > 0 {
+		return len(found) > 0, err
+	}
+	notASCII := "LENGTH(CAST(name AS BLOB)) <> LENGTH(name)"
+	if ctx.Config.DbType == constants.DbTypePosgres {
+		notASCII = "OCTET_LENGTH(name) <> CHAR_LENGTH(name)"
+	}
+	rows, err := ctx.db.Model(&models.Tag{}).Where(notASCII).Select("name").Rows()
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	want := strings.ToLower(name)
+	for rows.Next() {
+		var tag string
+		if err := rows.Scan(&tag); err != nil {
+			return false, err
+		}
+		if strings.ToLower(tag) == want {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 func (ctx *MahresourcesContext) GetTagsWithIds(ids *[]uint, limit int) ([]models.Tag, error) {
