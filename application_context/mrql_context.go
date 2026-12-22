@@ -132,6 +132,7 @@ func newMRQLFilterError(err error) *MRQLFilterError {
 	var pe *mrql.ParseError
 	var ve *mrql.ValidationError
 	var te *mrql.TranslateError
+	var se *mrql.ScopeError
 	switch {
 	case errors.As(err, &pe):
 		fe.Message, fe.Pos, fe.Length = pe.Message, pe.Pos, pe.Length
@@ -139,6 +140,8 @@ func newMRQLFilterError(err error) *MRQLFilterError {
 		fe.Message, fe.Pos, fe.Length = ve.Message, ve.Pos, ve.Length
 	case errors.As(err, &te):
 		fe.Message, fe.Pos = te.Message, te.Pos
+	case errors.As(err, &se):
+		fe.Message, fe.Pos, fe.Length = se.Message, se.Pos, se.Length
 	}
 	return fe
 }
@@ -453,11 +456,12 @@ func (ctx *MahresourcesContext) mrqlTranslateOptions() mrql.TranslateOptions {
 		readyIndexes = ctx.metadataIndexer.ReadyIndexes()
 	}
 	opts := mrql.TranslateOptions{
-		SimilarityThreshold:  &pThreshold,
-		AHashThreshold:       aThreshold,
-		FTSAvailable:         &ftsAvailable,
-		ReadyMetadataIndexes: readyIndexes,
-		ResolveSubtree:       ctx.mrqlScopeSubtreeResolver(),
+		SimilarityThreshold:   &pThreshold,
+		AHashThreshold:        aThreshold,
+		FTSAvailable:          &ftsAvailable,
+		ReadyMetadataIndexes:  readyIndexes,
+		ResolveSubtree:        ctx.mrqlScopeSubtreeResolver(),
+		ResolveScopeCondition: ctx.mrqlScopeConditionResolver(),
 	}
 	// A confined principal's queries reach only rows it can see, through
 	// joins and subqueries too; one that may see nothing reaches nothing.
@@ -520,7 +524,7 @@ func (ctx *MahresourcesContext) mrqlQueryTranslateOptions(parsed *mrql.Query) (m
 	if parsed.Scope != nil {
 		scopeID, err := mrql.ResolveScope(parsed, ctx.db)
 		if err != nil {
-			return opts, false, err
+			return opts, false, ctx.suggestScopeGroup(context.Background(), err)
 		}
 		opts.ScopeGroupID = scopeID
 	}
@@ -1701,6 +1705,10 @@ func mrqlErrorPayload(err error) []map[string]any {
 	if errors.As(err, &validationErr) {
 		return []map[string]any{{"message": validationErr.Message, "pos": validationErr.Pos, "length": validationErr.Length}}
 	}
+	var scopeErr *mrql.ScopeError
+	if errors.As(err, &scopeErr) {
+		return []map[string]any{{"message": scopeErr.Message, "pos": scopeErr.Pos, "length": scopeErr.Length}}
+	}
 	return []map[string]any{{"message": err.Error(), "pos": 0, "length": 0}}
 }
 
@@ -2173,14 +2181,12 @@ func (ctx *MahresourcesContext) effectiveMRQLRequestedScope(requested uint) (uin
 // ResolveMRQLScope resolves a parsed query's SCOPE clause to a group ID without
 // allowing scoped principals to probe names or IDs outside their subtree.
 func (ctx *MahresourcesContext) ResolveMRQLScope(q *mrql.Query) (uint, error) {
-	forcedRoot, forced, deny := ctx.principalForcedScope()
+	forcedRoot, _, deny := ctx.principalForcedScope()
 	if deny {
 		return mrql.UnresolvedScopeSentinel, nil
 	}
-	if forced {
-		return mrql.ResolveScopeWithin(q, ctx.db, forcedRoot)
-	}
-	return mrql.ResolveScope(q, ctx.db)
+	id, err := mrql.ResolveScopeWithin(q, ctx.db, forcedRoot)
+	return id, ctx.suggestScopeGroup(context.Background(), err)
 }
 
 // ExecuteMRQLScoped executes a pre-parsed MRQL query with scope filtering.

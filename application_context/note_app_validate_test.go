@@ -403,6 +403,9 @@ func TestValidateAppGrants_QueryRules(t *testing.T) {
 		{"mrql fails validation", func(c map[string]any) { c["mrql"] = "type = note AND nosuchfield = 1"; c["params"] = []any{} }, "grants[0].config.mrql", "nosuchfield"},
 		{"SCOPE id", func(c map[string]any) { c["mrql"] = "type = note SCOPE 1" }, "grants[0].config.mrql", "use scopeGroupId instead"},
 		{"SCOPE name", func(c map[string]any) { c["mrql"] = "type = note SCOPE \"Root\"" }, "grants[0].config.mrql", "use scopeGroupId instead"},
+		{"scope condition", func(c map[string]any) {
+			c["mrql"] = "type = note AND (name ~ $q OR NOT scope != \"Root\")"
+		}, "grants[0].config.mrql", "a scope condition is not allowed"},
 		{"cross entity", func(c map[string]any) { c["mrql"] = "name ~ \"x\""; c["params"] = []any{} }, "grants[0].config.mrql", "type"},
 		{"type under OR", func(c map[string]any) {
 			c["mrql"] = "type = note OR type = group"

@@ -31,6 +31,19 @@ error too (HTTP 404) rather than an empty result, so a typo fails loudly; `SCOPE
 one number that means "no scope". Under `-auth`, a group-limited principal's own subtree
 always wins and the `SCOPE` written in the query is ignored.
 
+**Everything except one part of the archive, or several parts at once**
+
+```bash
+# mr-doctest: skip, needs groups named "Trash", "Work" and "Home"
+mr mrql 'type = resource AND scope != "Trash" LIMIT 100'
+mr mrql 'type = note AND scope IN ("Work", "Home") LIMIT 100'
+```
+
+Inside the filter, `scope` takes `=`, `!=`, `IN` and `NOT IN`, and covers the same rows as
+`SCOPE`: the group and everything below it. `scope !=` also returns items without an owner.
+An unknown group is an error here too. For a group-limited principal, a group outside its
+subtree counts as unknown.
+
 **Anything mentioning a phrase, across all three entity types**
 
 ```bash
@@ -340,5 +353,5 @@ mr groups list --mrql 'resources.count = 0'
 ```
 
 That grammar is the filter expression only: no `ORDER BY`, `LIMIT`, `OFFSET`,
-`GROUP BY`, `SCOPE`, `$name` parameters, or explicit `type`. Use the full `mr mrql`
+`GROUP BY`, `SCOPE`, `$name` parameters, or explicit `type`. A `scope` condition is fine. Use the full `mr mrql`
 command when any of those are needed.

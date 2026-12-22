@@ -17,6 +17,18 @@ test.describe('MRQL Page Accessibility', () => {
     await checkA11y();
   });
 
+  test('hints about unknown names have no accessibility violations', async ({ page, checkA11y }) => {
+    await page.goto('/mrql');
+    await page.locator('.cm-content').click();
+    await page.keyboard.insertText('tags = "no such tag anywhere" LIMIT 5');
+    await expect(page.getByTestId('mrql-hints')).toContainText('No tag named');
+    await checkA11y();
+
+    await page.goto('/resources?mrql=' + encodeURIComponent('tags = "no such tag anywhere"'));
+    await expect(page.getByTestId('mrql-bar-hints')).toContainText('No tag named');
+    await checkA11y();
+  });
+
   test('MRQL page should have proper heading structure', async ({ page }) => {
     await page.goto('/mrql');
     await page.waitForLoadState('load');

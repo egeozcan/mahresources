@@ -57,7 +57,7 @@ notes IS EMPTY AND fileSize > 10mb
 descendants.category = "Archive"
 ```
 
-Submitting sets `?mrql=<expr>` on the same list URL and ANDs the filter with every sidebar filter, the current sort, and pagination. The bar accepts the filter (WHERE-clause) grammar only. `LIMIT`, `OFFSET`, `GROUP BY`, aggregates (so no summaries), `SCOPE`, and `$name` parameters are rejected, and you do not write `type` (the page sets it). The `SIMILAR TO resource(N)` predicate is allowed.
+Submitting sets `?mrql=<expr>` on the same list URL and ANDs the filter with every sidebar filter, the current sort, and pagination. The bar accepts the filter (WHERE-clause) grammar only. `LIMIT`, `OFFSET`, `GROUP BY`, aggregates (so no summaries), the `SCOPE` clause, and `$name` parameters are rejected, and you do not write `type` (the page sets it). The `SIMILAR TO resource(N)` predicate and the [`scope` condition](#scope-as-a-condition) are allowed.
 
 The bar additionally accepts a trailing `ORDER BY`, which it applies as the list's own sort rather than passing to the filter; a sort key the list cannot express is dropped. `ORDER BY` is rejected on the `mrql=` API parameter and on `--mrql`.
 
@@ -447,6 +447,8 @@ type = resource SCOPE "Vacation Photos"
 
 If multiple groups share the same name, MRQL returns an error listing all matches with their IDs so you can switch to `SCOPE <id>`.
 
+If no group has the name, the query stops with an error that offers the closest name: `scope group not found: "Vacaton Photos". Did you mean "Vacation Photos"?`
+
 ### Scope with GROUP BY
 
 Scope is applied before grouping:
@@ -459,6 +461,28 @@ type = resource SCOPE 42 COUNT() MEDIAN(fileSize)
 ### No Scope
 
 Omitting `SCOPE` or using `SCOPE 0` returns all matching entities regardless of ownership.
+
+### Scope as a Condition
+
+`scope` also works inside the filter, like a field. Use it to leave a group out, to name several groups, or to combine a group with other conditions:
+
+```
+type = resource AND scope != "Trash"
+type = note AND scope IN ("Work", "Home")
+type = resource AND (scope = "Inbox" OR tags = "unsorted")
+type = resource COUNT_IF(scope = "Work") COUNT()
+type = resource AND scope != "Trash" SCOPE "Work"
+```
+
+`scope = "Work"` matches exactly what `SCOPE "Work"` returns: the group, every group below it, and the resources and notes any of them owns. `scope !=` matches everything else, including resources and notes that no group owns.
+
+- The operators are `=`, `!=`, `IN` and `NOT IN`.
+- The value is a group's ID or name, found the same way as for `SCOPE`. A group that does not exist is an error, for `!=` too.
+- `scope = 0` is refused. Leave the condition out to search everywhere.
+- It works without `type`, in the filter bar of a list page, and wherever else a filter is accepted, except in the queries of note app grants.
+- `scope = "root"` looks for a group with the name "root". For the root group of the current page, use the `scope="root"` attribute of the shortcode.
+
+A user who can see only one part of the archive always searches that part, so the `SCOPE` clause is ignored for them. A condition cannot be ignored. If it names a group outside their part, the query stops with the same message as for a group that does not exist: `scope group not found, or outside your part of the archive: "Trash"`. Keep this in mind when you share a query such as `scope != "Trash"`.
 
 ### Entity Types
 

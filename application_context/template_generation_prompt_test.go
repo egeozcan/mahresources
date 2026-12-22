@@ -237,7 +237,7 @@ func TestTemplatePrefixCarriesTheMRQLReference(t *testing.T) {
 		in.Postgres = postgres
 		addTemplateReferencePrefix(&p, in)
 		got := len(sectionText(p, "mrql"))
-		if want := map[bool]int{false: 9979, true: 10181}[postgres]; got != want {
+		if want := map[bool]int{false: 10312, true: 10514}[postgres]; got != want {
 			t.Errorf("postgres=%t: the MRQL reference is %d bytes, pinned at %d", postgres, got, want)
 		}
 	}

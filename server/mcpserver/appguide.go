@@ -54,7 +54,7 @@ var grantKeyDocs = map[string]map[string]string{
 		"options":    "array of strings, required for `enum` (1 to 50, each at most 100 characters), not allowed otherwise.",
 	},
 	"query": {
-		"mrql":         "string, required. Parsed and validated at save. One entity (`type = \"note\"`, `\"resource\"` or `\"group\"`), `$name` placeholders for params, no `SCOPE`, `GROUP BY`, `LIMIT`, `SIMILAR TO`, `ORDER BY RANDOM()` or `TEXT ~ $param`.",
+		"mrql":         "string, required. Parsed and validated at save. One entity (`type = \"note\"`, `\"resource\"` or `\"group\"`), `$name` placeholders for params, no `SCOPE` or `scope` condition, `GROUP BY`, `LIMIT`, `SIMILAR TO`, `ORDER BY RANDOM()` or `TEXT ~ $param`.",
 		"params":       "array of param objects, optional, at most 10. Every `$name` in the query must be declared and every declared param used.",
 		"fields":       "array of strings, required, 1 to 30. The only values visitors get: `id`, `name`, `description`, `created`, `updated`, `tags` (names), `meta.<key>`, and for resources `contentType`, `fileSize`, `width`, `height`. A field a `$param` is compared against must be listed.",
 		"scopeGroupId": "integer. The query sees only this group's subtree. Required unless `scope` is `everything`.",

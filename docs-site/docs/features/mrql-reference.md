@@ -159,6 +159,20 @@ type = "resource" SCOPE 7 GROUP BY contentType COUNT()
 - Resources / notes scope by `owner_id`; groups scope by `id`.
 - Omit `SCOPE` or use `SCOPE 0` for unfiltered queries.
 
+### `scope` as a condition
+
+```
+type = resource AND scope != "Trash"
+type = note AND scope IN ("Work", "Home")
+type = resource COUNT_IF(scope = "Work") COUNT()
+```
+
+- `scope = X` matches the rows `SCOPE X` returns. `scope != X` matches all others, including rows without an owner.
+- Operators: `=`, `!=`, `IN`, `NOT IN`. Values: a group ID or name. `0` is refused.
+- An unknown group is an error, for `!=` and `NOT IN` too.
+- Allowed in list-page filters, in `COUNT_IF`/`PERCENT_IF`, without `type`, and together with the `SCOPE` clause. Not allowed in note app grants.
+- A user confined to a group's subtree gets the same error for a group outside it as for a missing one. The `SCOPE` clause is ignored for such a user; a condition is not.
+
 ## GROUP BY -- Aggregated Mode
 
 Aggregate functions present → flat rows of computed values.
@@ -453,7 +467,7 @@ notes IS EMPTY AND fileSize > 10mb
 descendants.category = "Archive"
 ```
 
-- Filter grammar only. No `LIMIT`, `OFFSET`, `GROUP BY`, aggregates, `SCOPE`, `$name` params, or `type`. `SIMILAR TO resource(N)` is allowed. The web bar additionally accepts a trailing `ORDER BY` and applies it as the list's sort; `ORDER BY` is rejected on `mrql=` and `--mrql`.
+- Filter grammar only. No `LIMIT`, `OFFSET`, `GROUP BY`, aggregates, `SCOPE` clause, `$name` params, or `type`. `SIMILAR TO resource(N)` and `scope = "Group"` conditions are allowed. The web bar additionally accepts a trailing `ORDER BY` and applies it as the list's sort; `ORDER BY` is rejected on `mrql=` and `--mrql`.
 - Web: type in the bar above the list; submitting sets `?mrql=<expr>`. An invalid expression fails closed (error banner, zero results). The **Edit in MRQL editor** link opens `/mrql?q=type = <entity> AND (<expr>)`.
 - API: `mrql=<expr>` on `GET /v1/resources`, `/v1/notes`, `/v1/groups`. Invalid returns HTTP 400 with a positioned error.
 - CLI: `--mrql "<expr>"` on `mr resources list`, `mr notes list`, `mr groups list`.

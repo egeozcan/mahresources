@@ -165,7 +165,8 @@ merges resource, note and group IDs into one undifferentiated list. Use `--json`
 - **Filtering an existing list command** is often simpler than a full query:
   `mr resources list --mrql 'tags = "vacation" AND created > -30d'`. That grammar is the
   filter expression *only*: `ORDER BY`, `LIMIT`, `OFFSET`, `GROUP BY`, `SCOPE`, `$name`
-  parameters and an explicit `type` are all rejected there.
+  parameters and an explicit `type` are all rejected there. A `scope` condition
+  (`scope != "Trash"`) is part of the filter, so it is accepted.
 
 ## Pitfalls
 

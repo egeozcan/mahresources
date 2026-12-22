@@ -355,6 +355,10 @@ func walkExprValues(node Node, visit func(*Node)) {
 		for i := range n.Values {
 			visit(&n.Values[i])
 		}
+	case *ScopeCondition:
+		for i := range n.Values {
+			visit(&n.Values[i])
+		}
 	}
 	// IsExpr, TextSearchExpr, SimilarToExpr carry no value-position placeholders.
 }

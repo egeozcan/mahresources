@@ -104,7 +104,12 @@ func CheckTemplateMRQLContext(ctx context.Context, query string, opts shortcodes
 
 	db := mrql.StaticDB(env.Postgres)
 	fts := env.FTS
-	translateOpts := mrql.TranslateOptions{FTSAvailable: &fts}
+	translateOpts := mrql.TranslateOptions{
+		FTSAvailable: &fts,
+		// Whether a scope condition's groups exist is decided when the query
+		// runs, as for the SCOPE clause.
+		ResolveScopeCondition: func(context.Context, *mrql.ScopeCondition) ([]uint, error) { return []uint{0}, nil },
+	}
 	switch {
 	case parsed.GroupBy != nil && len(parsed.GroupBy.Aggregates) > 0:
 		_, err = mrql.BuildAggregatedGroupBy(parsed, db, translateOpts)

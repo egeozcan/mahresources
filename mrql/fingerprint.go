@@ -116,6 +116,12 @@ func shapeNode(h hash.Hash, node Node, comparisonField string) {
 		shapeField(h, n.Field)
 		shapeWrite(h, "negated", strconv.FormatBool(n.Negated))
 		shapeWrite(h, "is-null", strconv.FormatBool(n.IsNull))
+	case *ScopeCondition:
+		shapeWrite(h, "negated", strconv.FormatBool(n.Negated))
+		shapeWrite(h, "value-count", strconv.Itoa(len(n.Values)))
+		for _, value := range n.Values {
+			shapeNode(h, value, "")
+		}
 	case *TextSearchExpr:
 		shapeWrite(h, "text-class", map[bool]string{true: "empty", false: "nonempty"}[n.Value == nil || strings.TrimSpace(n.Value.Value) == ""])
 	case *SimilarToExpr:

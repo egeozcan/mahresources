@@ -145,6 +145,9 @@ func checkQueryText(src string, params []AppQueryParam, path string, errs *AppGr
 	if parsed.Scope != nil {
 		errs.add(path, "a SCOPE clause is not allowed in a grant's query; use scopeGroupId instead")
 	}
+	if containsScopeCondition(parsed.Where) {
+		errs.add(path, "a scope condition is not allowed in a grant's query; use scopeGroupId instead")
+	}
 	// A summary (aggregates with no GROUP BY key, parsed.IsSummary) also carries a
 	// GroupBy clause, so this refuses grouped queries and summaries alike: a grant
 	// returns entity rows, never aggregated ones.
@@ -241,6 +244,19 @@ func containsSimilarTo(n mrql.Node) bool {
 		return containsSimilarTo(x.Left) || containsSimilarTo(x.Right)
 	case *mrql.NotExpr:
 		return containsSimilarTo(x.Expr)
+	}
+	return false
+}
+
+// containsScopeCondition reports a scope condition anywhere in the filter.
+func containsScopeCondition(n mrql.Node) bool {
+	switch x := n.(type) {
+	case *mrql.ScopeCondition:
+		return true
+	case *mrql.BinaryExpr:
+		return containsScopeCondition(x.Left) || containsScopeCondition(x.Right)
+	case *mrql.NotExpr:
+		return containsScopeCondition(x.Expr)
 	}
 	return false
 }

@@ -415,6 +415,7 @@ func (tc *translateContext) countDistinctSQL(f *FieldExpr) string {
 func (tc *translateContext) conditionIDs(agg AggregateFunc) (*gorm.DB, error) {
 	base := tc.db.Session(&gorm.Session{NewDB: true})
 	fresh := newTranslateContext(base, tc.entityType, &Query{Where: agg.Condition, EntityType: tc.entityType}, tc.opts)
+	fresh.inAggregate = true
 	db := base.Table(fresh.tableName).Select(fresh.tableName + ".id")
 	db, err := fresh.translateNode(db, agg.Condition)
 	if err != nil {

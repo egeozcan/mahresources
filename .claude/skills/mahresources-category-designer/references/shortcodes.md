@@ -221,6 +221,7 @@ Scope behavior:
 - For Groups, `scope=entity` means the group and its subtree.
 - For Resources and Notes, `scope=entity` means the owner group's subtree.
 - An explicit `SCOPE` clause inside the MRQL query takes precedence.
+- A `scope` condition (`scope != "Trash"`, `scope IN ("Work", "Home")`) narrows the results within the `scope` attribute's group. It does not replace the attribute. To test groups elsewhere, add `scope="global"`.
 
 Use `[mrql]` in `CustomHeader` or `CustomSidebar` for "recent related items", "children by type", "open tasks", or rollups.
 
