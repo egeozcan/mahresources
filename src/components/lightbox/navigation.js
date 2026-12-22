@@ -13,6 +13,15 @@ import { closeOpenResourceNamePathPopovers } from '../../webcomponents/resourceN
 /** How long a transient audio-cover failure keeps the placeholder before the cover is asked for again. */
 const AUDIO_COVER_RETRY_MS = 30000;
 
+// A container's own gallery links. A self-contained gallery nested in it, such as a [gallery]
+// on a card, keeps its links to itself.
+function ownLightboxLinks(container) {
+  return Array.from(container.querySelectorAll('[data-lightbox-item]')).filter(link => {
+    const scope = link.closest('[data-lightbox-scope]');
+    return !scope || scope.contains(container);
+  });
+}
+
 export const navigationState = {
   // Core state
   isOpen: false,
@@ -129,8 +138,7 @@ export const navigationMethods = {
 
     const allItems = [];
     containers.forEach(container => {
-      const links = container.querySelectorAll('[data-lightbox-item]');
-      allItems.push(...this._extractItemsFromLinks(links));
+      allItems.push(...this._extractItemsFromLinks(ownLightboxLinks(container)));
     });
 
     // A background refresh must not take the gallery away from a viewer that is already
@@ -367,7 +375,7 @@ export const navigationMethods = {
   },
 
   _openFromSourceContainer(container, resourceId) {
-    const links = container.querySelectorAll('[data-lightbox-item]');
+    const links = ownLightboxLinks(container);
     const containerItems = this._extractItemsFromLinks(links);
     if (containerItems.length === 0) return;
 
