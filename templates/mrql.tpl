@@ -86,9 +86,13 @@
                     <code class="bg-stone-200 px-1 rounded">category</code>,
                     <code class="bg-stone-200 px-1 rounded">parent</code>,
                     <code class="bg-stone-200 px-1 rounded">children</code>,
+                    <code class="bg-stone-200 px-1 rounded">ownResources</code>,
+                    <code class="bg-stone-200 px-1 rounded">ownNotes</code>,
                     <code class="bg-stone-200 px-1 rounded">resources</code>,
                     <code class="bg-stone-200 px-1 rounded">notes</code>
+                    &mdash; <code class="bg-stone-200 px-1 rounded">ownResources</code> and <code class="bg-stone-200 px-1 rounded">ownNotes</code> are the items in the group; <code class="bg-stone-200 px-1 rounded">resources</code> and <code class="bg-stone-200 px-1 rounded">notes</code> are only related to it.
                 </p>
+                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = group AND ownResources IS EMPTY AND ownNotes IS EMPTY AND children IS EMPTY</code></pre>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = group AND parent IS EMPTY</code></pre>
             </div>
             <div>
@@ -206,9 +210,9 @@
             </div>
             <div>
                 <h3 class="font-semibold text-stone-700">Relation Counts</h3>
-                <p class="text-xs">Compare the number of related entities with <code class="bg-stone-200 px-1 rounded">&lt;relation&gt;.count</code> and <code class="bg-stone-200 px-1 rounded">=</code>, <code class="bg-stone-200 px-1 rounded">!=</code>, <code class="bg-stone-200 px-1 rounded">&gt;</code>, <code class="bg-stone-200 px-1 rounded">&gt;=</code>, <code class="bg-stone-200 px-1 rounded">&lt;</code>, <code class="bg-stone-200 px-1 rounded">&lt;=</code> against a non-negative integer. Works on <code class="bg-stone-200 px-1 rounded">tags</code>, <code class="bg-stone-200 px-1 rounded">groups</code>, <code class="bg-stone-200 px-1 rounded">notes</code>, <code class="bg-stone-200 px-1 rounded">resources</code>, and <code class="bg-stone-200 px-1 rounded">children</code>; also valid in ORDER BY. <code class="bg-stone-200 px-1 rounded">owner</code> and <code class="bg-stone-200 px-1 rounded">parent</code> are single references &mdash; use <code class="bg-stone-200 px-1 rounded">IS NULL</code> instead.</p>
+                <p class="text-xs">Compare the number of related entities with <code class="bg-stone-200 px-1 rounded">&lt;relation&gt;.count</code> and <code class="bg-stone-200 px-1 rounded">=</code>, <code class="bg-stone-200 px-1 rounded">!=</code>, <code class="bg-stone-200 px-1 rounded">&gt;</code>, <code class="bg-stone-200 px-1 rounded">&gt;=</code>, <code class="bg-stone-200 px-1 rounded">&lt;</code>, <code class="bg-stone-200 px-1 rounded">&lt;=</code> against a non-negative integer. Works on <code class="bg-stone-200 px-1 rounded">tags</code>, <code class="bg-stone-200 px-1 rounded">groups</code>, <code class="bg-stone-200 px-1 rounded">notes</code>, <code class="bg-stone-200 px-1 rounded">resources</code>, <code class="bg-stone-200 px-1 rounded">ownResources</code>, <code class="bg-stone-200 px-1 rounded">ownNotes</code>, and <code class="bg-stone-200 px-1 rounded">children</code>; also valid in ORDER BY. <code class="bg-stone-200 px-1 rounded">owner</code> and <code class="bg-stone-200 px-1 rounded">parent</code> are single references &mdash; use <code class="bg-stone-200 px-1 rounded">IS NULL</code> instead.</p>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = resource AND tags.count = 0</code></pre>
-                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = group AND resources.count >= 100 ORDER BY resources.count DESC</code></pre>
+                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = group AND ownResources.count >= 100 ORDER BY ownResources.count DESC</code></pre>
             </div>
             <div>
                 <h3 class="font-semibold text-stone-700">Perceptual Similarity</h3>
@@ -286,7 +290,7 @@
                 <pre class="bg-stone-100 p-2 rounded overflow-x-auto mt-1"><code data-mrql-example>type = resource GROUP BY meta.source COUNT() SUM(fileSize)</code></pre>
                 <pre class="bg-stone-100 p-2 rounded overflow-x-auto mt-1"><code data-mrql-example>type = resource GROUP BY hash COUNT() HAVING COUNT() > 1 ORDER BY count DESC</code></pre>
                 <pre class="bg-stone-100 p-2 rounded overflow-x-auto mt-1"><code data-mrql-example>type = resource AND notes IS EMPTY AND created > -30d</code></pre>
-                <pre class="bg-stone-100 p-2 rounded overflow-x-auto mt-1"><code data-mrql-example>type = group AND resources.count >= 100 ORDER BY resources.count DESC</code></pre>
+                <pre class="bg-stone-100 p-2 rounded overflow-x-auto mt-1"><code data-mrql-example>type = group AND ownResources.count >= 100 ORDER BY ownResources.count DESC</code></pre>
                 <pre class="bg-stone-100 p-2 rounded overflow-x-auto mt-1"><code data-mrql-example>type = note GROUP BY created.month COUNT() ORDER BY created.month ASC</code></pre>
                 <pre class="bg-stone-100 p-2 rounded overflow-x-auto mt-1">TEXT ~ "quarterly review" LIMIT 30</pre>
                 <pre class="bg-stone-100 p-2 rounded overflow-x-auto mt-1"><code data-mrql-example>type = resource AND SIMILAR TO resource(42) WITHIN 2 ORDER BY distance ASC</code></pre>

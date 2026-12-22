@@ -29,6 +29,7 @@ var mrqlGroupByConsumers = map[string]string{
 	"mrql/translator_statistics.go":                  "statistics SQL: summaries, the new aggregates, BIN and .count keys",
 	"mrql/column_info.go":                            "AggregatedColumnInfo: kind, unit and bin width per output column",
 	"mrql/validator.go":                              "GROUP BY and summary validation",
+	"mrql/hints_related.go":                          "hints on keys, aggregate arguments and conditions; a summary has no keys (TestRelatedNotOwnHints)",
 	"application_context/mrql_context.go":            "execution paths, default LIMIT, EXPLAIN",
 	"application_context/mass_edit_mrql.go":          "rejects aggregated queries (summaries included)",
 	"application_context/mrql_template_check.go":     "treats a summary as aggregated",

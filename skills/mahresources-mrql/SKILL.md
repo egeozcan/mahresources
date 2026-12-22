@@ -173,6 +173,9 @@ merges resource, note and group IDs into one undifferentiated list. Use `--json`
   the ID, `category = "Photos"` the name. `category != "Photos"` includes rows without a
   category; `category != 3` leaves them out. `owner` and `parent` take an ID or a group
   name too.
+- **On a group, `resources` and `notes` are related items, not its contents.** What the
+  group holds is `ownResources` and `ownNotes`: an empty group is
+  `ownResources IS EMPTY AND ownNotes IS EMPTY AND children IS EMPTY`.
 - **`~` is not a regex.** It is a case-insensitive substring/wildcard match (`*`, `?`),
   auto-wrapped in `*…*` when the value contains no unescaped wildcard (`name ~ "\\*"` contains a literal `*`). Real POSIX regex is
   `~*` / `!~*`, and those are **PostgreSQL-only**: they error on SQLite.

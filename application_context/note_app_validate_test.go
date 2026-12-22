@@ -415,6 +415,20 @@ func TestValidateAppGrants_QueryRules(t *testing.T) {
 			c["mrql"] = "type = resource AND SIMILAR TO resource(5)"
 			c["params"] = []any{}
 		}, "grants[0].config.mrql", "SIMILAR TO"},
+		{"own contents", func(c map[string]any) {
+			c["mrql"] = "type = group AND NOT (tags = \"x\" OR ownResources ~ \"a*\")"
+			c["params"] = []any{}
+		}, "grants[0].config.mrql", "ownResources is not allowed"},
+		{"own contents in a list", func(c map[string]any) { c["mrql"] = "type = group AND ownNotes IN (\"a\")"; c["params"] = []any{} }, "grants[0].config.mrql", "ownNotes is not allowed"},
+		{"own contents presence", func(c map[string]any) { c["mrql"] = "type = group AND ownNotes IS EMPTY"; c["params"] = []any{} }, "grants[0].config.mrql", "ownNotes is not allowed"},
+		{"own contents count with param", func(c map[string]any) {
+			c["mrql"] = "type = group AND ownResources.count > $n"
+			c["params"] = []any{map[string]any{"name": "n", "type": "number"}}
+		}, "grants[0].config.mrql", "ownResources.count is not allowed"},
+		{"own contents order", func(c map[string]any) {
+			c["mrql"] = "type = group ORDER BY ownResources.count DESC"
+			c["params"] = []any{}
+		}, "grants[0].config.mrql", "ownResources.count is not allowed"},
 		{"TEXT with param", func(c map[string]any) { c["mrql"] = "type = note AND TEXT ~ $q" }, "grants[0].config.mrql", "TEXT ~"},
 		{"regex with param", func(c map[string]any) { c["mrql"] = "type = note AND name ~* $q" }, "grants[0].config.mrql", "regular expression"},
 		{"negated regex with param", func(c map[string]any) { c["mrql"] = "type = note AND name !~* $q" }, "grants[0].config.mrql", "regular expression"},

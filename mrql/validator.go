@@ -38,7 +38,8 @@ var traversalIntermediates = map[string]bool{
 
 // countableRelation returns the FieldDef for fieldName if it is a relation on
 // entityType that supports the .count pseudo-field: junction-backed relations
-// (tags, groups/group, notes, resources) plus children on group.
+// (tags, groups/group, notes, resources) plus children, ownResources and
+// ownNotes on group.
 func countableRelation(entityType EntityType, fieldName string) (FieldDef, bool) {
 	fd, ok := LookupField(entityType, fieldName)
 	if !ok || fd.Type != FieldRelation {
@@ -47,7 +48,7 @@ func countableRelation(entityType EntityType, fieldName string) (FieldDef, bool)
 	if _, isJunction := lookupJunction(entityType, fd.Column); isJunction {
 		return fd, true
 	}
-	if fd.Column == "children" {
+	if fd.Column == "children" || ownedTables[fd.Column] != "" {
 		return fd, true
 	}
 	return FieldDef{}, false
@@ -825,8 +826,12 @@ func validateSortable(f *FieldExpr, entityType EntityType) error {
 		return nil // unknown field already caught by validateFieldExpr
 	}
 	if fd.Type == FieldRelation {
+		msg := fmt.Sprintf("cannot ORDER BY %s: relation fields are not sortable", name)
+		if _, countable := countableRelation(entityType, name); countable {
+			msg += fmt.Sprintf("; sort by %s.count", name)
+		}
 		return &ValidationError{
-			Message: fmt.Sprintf("cannot ORDER BY %s: relation fields are not sortable", name),
+			Message: msg,
 			Pos:     f.Pos(),
 			Length:  len(name),
 		}

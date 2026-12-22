@@ -148,10 +148,12 @@ Omit the `type` selector entirely to search all entity types at once (cross-enti
 | `url` | string | Associated URL |
 | `parent` | relation | Parent group (match by ID or by name) |
 | `children` | relation | Child groups (match by name) |
+| `ownResources` | relation | Resources in this group: the group is their owner (match by name or ID) |
+| `ownNotes` | relation | Notes in this group: the group is their owner (match by name or ID) |
 | `resources` | relation | Related resources (match by name) |
 | `notes` | relation | Related notes (match by name) |
 
-Relation fields also support `.count` comparisons against a non-negative integer -- `tags.count = 0`, `resources.count >= 100` -- with `=`, `!=`, `>`, `>=`, `<`, `<=`, in filters and `ORDER BY`. `owner` and `parent` are single references and cannot be counted (use `IS NULL`).
+Relation fields also support `.count` comparisons against a non-negative integer -- `tags.count = 0`, `ownResources.count >= 100` -- with `=`, `!=`, `>`, `>=`, `<`, `<=`, in filters and `ORDER BY`. `owner` and `parent` are single references and cannot be counted (use `IS NULL`).
 
 ### Comparison Operators
 

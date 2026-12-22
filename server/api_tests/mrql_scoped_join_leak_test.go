@@ -266,6 +266,19 @@ func runMRQLJoinsStayInsideTheSubtree(t *testing.T, tc *TestContext) {
 			allRes, "inside-res3,inside-res4,OUTSIDE-res,inside-res2"},
 		{fmt.Sprintf(`type = resource AND NOT SIMILAR TO resource(%d) WITHIN 2 ORDER BY distance DESC, name ASC`, outsideRes.ID),
 			allRes, "OUTSIDE-res,inside-res2,inside-res4,inside-res3"},
+		// What a group owns. inside-root holds the four inside resources and
+		// the inside note; the hidden OUTSIDE-O holds the outside ones.
+		{`type = group AND ownResources IS NOT EMPTY`, "inside-root", "OUTSIDE-O,inside-root"},
+		{`type = group AND ownResources IS EMPTY`, "inside-child", "OUTSIDE-O2,OUTSIDE-P,inside-child"},
+		{`type = group AND ownResources = "OUTSIDE-res"`, "", "OUTSIDE-O"},
+		{`type = group AND ownResources != "OUTSIDE-res"`, "inside-child,inside-root", "OUTSIDE-O2,OUTSIDE-P,inside-child,inside-root"},
+		{`type = group AND NOT ownNotes = "OUTSIDE-note"`, "inside-child,inside-root", "OUTSIDE-O2,OUTSIDE-P,inside-child,inside-root"},
+		{`type = group AND ownResources IN ("OUTSIDE-res", "inside-res")`, "inside-root", "OUTSIDE-O,inside-root"},
+		{`type = group AND ownResources.count > 0`, "inside-root", "OUTSIDE-O,inside-root"},
+		{`type = group ORDER BY ownResources.count DESC, name ASC`, "inside-root,inside-child", "inside-root,OUTSIDE-O,OUTSIDE-O2,OUTSIDE-P,inside-child"},
+		{`type = group GROUP BY ownNotes COUNT()`,
+			"count=1 ownNotes=<nil>; count=1 ownNotes=inside-note",
+			"count=1 ownNotes=OUTSIDE-note; count=1 ownNotes=inside-note; count=3 ownNotes=<nil>"},
 		// A random order, compared as a set.
 		{`set:type = resource ORDER BY RANDOM()`, allRes, "OUTSIDE-res," + allRes},
 		{`set:type = resource AND groups = "OUTSIDE-O" ORDER BY RANDOM()`, "", "inside-res"},

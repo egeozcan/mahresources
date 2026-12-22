@@ -65,9 +65,26 @@ editable at runtime as `mrql_default_limit`.
 
 **Notes only:** `groups` (alias `group`), `owner`, `noteType`, `startDate`, `endDate`, `shared`, `resources`.
 
-**Groups only:** `category`, `url`, `parent`, `children`, `resources`, `notes`.
+**Groups only:** `category`, `url`, `parent`, `children`, `ownResources`, `ownNotes`, `resources`, `notes`.
 
-Relation fields (`tags`, `groups`/`group`, `notes`, `resources`, `children`) match related entities by name with `=`, `!=`, `~`, `!~` and support `IS [NOT] EMPTY`. The junction-backed relations (`tags`, `groups`/`group`, `notes`, `resources`) additionally support `IN` / `NOT IN`; `children`, `owner`, and `parent` do not.
+Relation fields (`tags`, `groups`/`group`, `notes`, `resources`, `ownResources`, `ownNotes`, `children`) match related entities by name or numeric ID with `=` and `!=`, by name with `~` and `!~`, and support `IS [NOT] EMPTY`. All of them except `children` also support `IN` / `NOT IN`; `owner` and `parent` do not.
+
+### Items in a group and related items
+
+A group has two kinds of resources and notes. Those *in* the group have it as their `owner`. Others are only *related* to it, and usually live in another group.
+
+| Field on a group | Items | Example |
+|---|---|---|
+| `ownResources`, `ownNotes` | in the group: their owner is this group | `ownResources IS EMPTY`, `ownNotes ~ "contract"` |
+| `resources`, `notes` | related to the group, whoever owns them | `resources = "Floor plan"` |
+
+```
+type = group AND ownResources IS EMPTY AND ownNotes IS EMPTY AND children IS EMPTY
+type = group ORDER BY ownResources.count DESC LIMIT 20
+type = group AND ownNotes ~ "contract"
+```
+
+`ownResources` and `ownNotes` look at the group itself, not at its subgroups. `ownResources IN ("a.pdf", 7)` mixes names and IDs. A negated match (`ownNotes != "x"`) includes groups that own nothing. The editor shows a hint when `resources` or `notes` is tested with `IS EMPTY` or `.count` on a group, because the own field is usually the one meant.
 
 `owner` and `parent` accept either form: a number compares the foreign key, and a string matches the referenced group's **name** (`owner = 42` and `owner = "Project Alpha"` both work).
 
@@ -118,11 +135,11 @@ In a `~` or `!~` pattern a backslash also makes the next character literal, so a
 
 ## Relation Counts
 
-Compare how many related entities exist with `<relation>.count` and a comparison operator (`=`, `!=`, `>`, `>=`, `<`, `<=`) against a non-negative integer. Valid on `tags`, `groups`/`group`, `notes`, `resources`, and `children` (groups); also valid as an `ORDER BY` key, as a `GROUP BY` key and as an aggregate argument (`GROUP BY tags.count COUNT()`, `AVG(tags.count)`). A row with no related entities counts as 0.
+Compare how many related entities exist with `<relation>.count` and a comparison operator (`=`, `!=`, `>`, `>=`, `<`, `<=`) against a non-negative integer. Valid on `tags`, `groups`/`group`, `notes`, `resources`, and on groups `children`, `ownResources` and `ownNotes`; also valid as an `ORDER BY` key, as a `GROUP BY` key and as an aggregate argument (`GROUP BY tags.count COUNT()`, `AVG(tags.count)`). A row with no related entities counts as 0.
 
 ```
 type = resource AND tags.count = 0
-type = group AND resources.count >= 100 ORDER BY resources.count DESC
+type = group AND ownResources.count >= 100 ORDER BY ownResources.count DESC
 type = resource AND notes.count >= 1 ORDER BY tags.count DESC
 ```
 

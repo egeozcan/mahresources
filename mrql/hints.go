@@ -11,7 +11,9 @@ type Hint struct {
 
 // hintRules are the hints that need only the parsed query. Hints that need the
 // database (unknown names) are computed in application_context.
-var hintRules []func(q *Query) []Hint
+var hintRules = []func(q *Query) []Hint{
+	relatedNotOwnHints,
+}
 
 // StaticHints returns the hints for a validated query, in source order of the
 // rules.

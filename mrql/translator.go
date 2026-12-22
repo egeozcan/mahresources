@@ -1243,6 +1243,9 @@ func (tc *translateContext) translateRelationComparison(db *gorm.DB, fd FieldDef
 	}
 	nameFd := FieldDef{Name: "name", Type: FieldString, Column: "name"}
 	idFd := FieldDef{Name: "id", Type: FieldNumber, Column: "id"}
+	if table, owned := ownedTables[fd.Column]; owned {
+		return tc.translateOwnedComparison(db, table, op, val), nil
+	}
 	switch fd.Column {
 	case "owner_id":
 		if isNumericValue(val) {
@@ -1279,31 +1282,10 @@ func (tc *translateContext) translateRelationComparison(db *gorm.DB, fd FieldDef
 // translateJunctionComparison generates a subquery on a junction table, matching
 // related entities by name (case-insensitive). Covers tags, groups, notes, resources.
 func (tc *translateContext) translateJunctionComparison(db *gorm.DB, rel junctionRelation, op Token, val interface{}) (*gorm.DB, error) {
-	isLike := op.Type == TokenLike || op.Type == TokenNotLike
 	isNegated := op.Type == TokenNeq || op.Type == TokenNotLike
 
 	a := rel.relatedAlias
-
-	var matchClause string
-	var matchVal interface{}
-
-	if isNumericValue(val) && !isLike {
-		matchClause = a + ".id = ?"
-		matchVal = val
-	} else if isLike {
-		likePattern := tc.likePattern(val)
-		if tc.isPostgres() {
-			// ILIKE is already case-insensitive; keep the indexed column bare so
-			// PostgreSQL's name trigram index remains eligible.
-			matchClause = a + ".name ILIKE ? ESCAPE '\\'"
-		} else {
-			matchClause = "LOWER(" + a + ".name) LIKE LOWER(?) ESCAPE '\\'"
-		}
-		matchVal = likePattern
-	} else {
-		matchClause = "LOWER(" + a + ".name) = LOWER(?)"
-		matchVal = val
-	}
+	matchClause, matchVal := tc.relatedMatch(a, op, val)
 
 	inOrNotIn := "IN"
 	if isNegated {
@@ -1317,6 +1299,24 @@ func (tc *translateContext) translateJunctionComparison(db *gorm.DB, rel junctio
 
 	db = db.Where(subquery, matchVal)
 	return db, nil
+}
+
+// relatedMatch is the positive test of a related row, under alias a, against a
+// name, a name pattern or an ID. The caller applies a negated operator outside
+// the subquery.
+func (tc *translateContext) relatedMatch(a string, op Token, val interface{}) (string, interface{}) {
+	if op.Type == TokenLike || op.Type == TokenNotLike {
+		if tc.isPostgres() {
+			// ILIKE is already case-insensitive; keep the indexed column bare so
+			// PostgreSQL's name trigram index remains eligible.
+			return a + ".name ILIKE ? ESCAPE '\\'", tc.likePattern(val)
+		}
+		return "LOWER(" + a + ".name) LIKE LOWER(?) ESCAPE '\\'", tc.likePattern(val)
+	}
+	if isNumericValue(val) {
+		return a + ".id = ?", val
+	}
+	return "LOWER(" + a + ".name) = LOWER(?)", val
 }
 
 // translateTraversalIsNull handles traversal.X IS [NOT] NULL (e.g. parent.name IS NULL,
@@ -1658,6 +1658,10 @@ func (tc *translateContext) translateInExpr(db *gorm.DB, expr *InExpr) (*gorm.DB
 
 // translateRelationIn handles field IN (...) for relation fields (tags, groups).
 func (tc *translateContext) translateRelationIn(db *gorm.DB, fd FieldDef, negated bool, values []interface{}) (*gorm.DB, error) {
+	if table, owned := ownedTables[fd.Column]; owned {
+		return tc.translateOwnedIn(db, table, negated, values), nil
+	}
+
 	// Lowercase all values for case-insensitive matching
 	lowerValues := make([]interface{}, len(values))
 	for i, v := range values {
@@ -1781,6 +1785,10 @@ func (tc *translateContext) translateRelationIsEmpty(db *gorm.DB, fd FieldDef, n
 		)
 		db = db.Where(subquery)
 		return db, nil
+	}
+
+	if table, owned := ownedTables[fd.Column]; owned {
+		return db.Where(existsOp + " (SELECT 1 " + tc.ownedRows(table) + ")"), nil
 	}
 
 	switch fd.Column {
@@ -2017,7 +2025,7 @@ func (tc *translateContext) shareTokenPresence(shared bool) string {
 }
 
 // relationCountExpr returns the correlated COUNT(*) subquery for a countable
-// relation field (junction-backed relations, or children on group).
+// relation field (junction-backed relations, children or own contents on group).
 func (tc *translateContext) relationCountExpr(fieldName string) (string, bool) {
 	fd, ok := LookupField(tc.entityType, fieldName)
 	if !ok || fd.Type != FieldRelation {
@@ -2025,6 +2033,9 @@ func (tc *translateContext) relationCountExpr(fieldName string) (string, bool) {
 	}
 	if rel, isJunction := lookupJunction(tc.entityType, fd.Column); isJunction {
 		return fmt.Sprintf("(SELECT COUNT(*) FROM %s jt WHERE jt.%s = %s.id%s)", rel.junctionTable, rel.entityCol, tc.tableName, tc.visibleRelated("jt."+rel.relatedCol, rel.relatedTable)), true
+	}
+	if table, owned := ownedTables[fd.Column]; owned {
+		return "(SELECT COUNT(*) " + tc.ownedRows(table) + ")", true
 	}
 	if fd.Column == "children" {
 		return fmt.Sprintf("(SELECT COUNT(*) FROM groups c WHERE c.owner_id = %s.id)", tc.tableName), true
@@ -2785,6 +2796,12 @@ func (tc *translateContext) groupByRelationJoins(db *gorm.DB, fields []*FieldExp
 			// children on groups — reverse FK: child.owner_id = parent.id
 			db = db.Joins(fmt.Sprintf("LEFT JOIN %s _gb_child ON _gb_child.owner_id = %s.id", tc.visibleTable("groups"), tc.tableName))
 			exprMap[fieldName] = groupByRelExpr{selectExpr: "_gb_child.name", groupExpr: "_gb_child.id"}
+
+		case "own_resources", "own_notes":
+			// reverse FK, like children: the row's owner_id names the group
+			alias := "_gb_" + fd.Column
+			db = db.Joins(fmt.Sprintf("LEFT JOIN %s %s ON %s.owner_id = %s.id", tc.visibleTable(ownedTables[fd.Column]), alias, alias, tc.tableName))
+			exprMap[fieldName] = groupByRelExpr{selectExpr: alias + ".name", groupExpr: alias + ".id"}
 		}
 	}
 	return db, exprMap

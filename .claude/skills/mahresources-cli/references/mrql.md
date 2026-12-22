@@ -70,7 +70,9 @@ Entity type (`type = "..."`) is optional; omitting it triggers **cross-entity mo
 |-------|------|-----------|
 | `category` | number | `=`, `!=`, `~`, `!~`, `IN`, `NOT IN` (ID or name), `>`, `>=`, `<`, `<=` (ID) |
 | `parent` | relation | `=`, `!=`, traversal supported, `IS EMPTY`, `IS NOT EMPTY` |
-| `children` | relation | `=`, `!=`, `~`, `!~`, `IS EMPTY`, `IS NOT EMPTY`, `IN`, `NOT IN` |
+| `children` | relation | `=`, `!=`, `~`, `!~`, `IS EMPTY`, `IS NOT EMPTY` |
+| `ownResources`, `ownNotes` | relation (items the group owns) | `=`, `!=`, `~`, `!~`, `IN`, `NOT IN`, `IS EMPTY`, `IS NOT EMPTY`, `.count` |
+| `resources`, `notes` | relation (related items only) | `=`, `!=`, `~`, `!~`, `IN`, `NOT IN`, `IS EMPTY`, `IS NOT EMPTY`, `.count` |
 
 ## Operators
 

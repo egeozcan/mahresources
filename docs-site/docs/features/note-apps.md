@@ -77,6 +77,7 @@ Visitors run one fixed [MRQL](./mrql.md) query and read only the declared fields
 A query grant is refused when its query:
 
 - contains `SCOPE`, `GROUP BY`, aggregates such as `COUNT()` (with or without `GROUP BY`), `LIMIT`, `OFFSET`, `SIMILAR TO` or `ORDER BY RANDOM()`;
+- uses `ownResources` or `ownNotes` (also `.count` and in `ORDER BY`), because they describe rows the grant does not return;
 - uses `TEXT ~ $param` (a full-text match searches name and description whether or not they are listed; `TEXT ~ "fixed words"` is fine);
 - compares a `$param` against a field that is not also in `fields`, so a visitor can only probe values they are shown;
 - projects, filters on or sorts by `meta.<key>` where `<key>` is a `private` field of a collection grant the query could reach (same note, or a group inside the query's scope). A filter counts with any operator and a fixed value too (`meta.secret = "x"`, `IN`, `IS EMPTY`, under `NOT` or `OR`): the rows that match would show the value even though the key is dropped from every row.

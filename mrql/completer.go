@@ -89,6 +89,27 @@ var dateBucketSuffixSuggestions = []Suggestion{
 	{Value: "year", Type: "field", Label: "bucket by year"},
 }
 
+// fieldLabels describe the fields whose name alone leaves a question open.
+var fieldLabels = map[EntityType]map[string]string{
+	EntityResource: {
+		"category": "name or ID",
+	},
+	EntityNote: {
+		"noteType": "name or ID",
+	},
+	EntityGroup: {
+		"category":     "name or ID",
+		"ownResources": "resources in this group",
+		"ownNotes":     "notes in this group",
+		"resources":    "related resources",
+		"notes":        "related notes",
+	},
+}
+
+func fieldLabel(entityType EntityType, name string) string {
+	return fieldLabels[entityType][name]
+}
+
 // countFieldSuggestions returns <relation>.count entries for the countable
 // relations of the entity type.
 func countFieldSuggestions(entityType EntityType) []Suggestion {
@@ -99,7 +120,11 @@ func countFieldSuggestions(entityType EntityType) []Suggestion {
 				continue
 			}
 			if _, ok := countableRelation(entityType, fd.Name); ok {
-				suggs = append(suggs, Suggestion{Value: fd.Name + ".count", Type: "field", Label: "relation count"})
+				label := "relation count"
+				if what := fieldLabel(entityType, fd.Name); what != "" {
+					label = "number of " + what
+				}
+				suggs = append(suggs, Suggestion{Value: fd.Name + ".count", Type: "field", Label: label})
 			}
 		}
 	}
@@ -299,7 +324,7 @@ func fieldSuggestions(entityType EntityType) []Suggestion {
 	}
 	for _, fd := range extra {
 		if !seen[fd.Name] {
-			suggs = append(suggs, Suggestion{Value: fd.Name, Type: "field"})
+			suggs = append(suggs, Suggestion{Value: fd.Name, Type: "field", Label: fieldLabel(entityType, fd.Name)})
 			seen[fd.Name] = true
 		}
 	}
@@ -351,7 +376,7 @@ func groupByFieldSuggestions(entityType EntityType) []Suggestion {
 	}
 	for _, fd := range extra {
 		if !seen[fd.Name] {
-			suggs = append(suggs, Suggestion{Value: fd.Name, Type: "field"})
+			suggs = append(suggs, Suggestion{Value: fd.Name, Type: "field", Label: fieldLabel(entityType, fd.Name)})
 			seen[fd.Name] = true
 		}
 	}
