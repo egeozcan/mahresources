@@ -269,12 +269,12 @@ func TestRecursiveCompletion(t *testing.T) {
 	// After "ancestors." → group leaf fields (name, tags, category, meta.), no chaining.
 	q := `type = "resource" AND ancestors.`
 	suggestions := Complete(q, len(q))
-	for _, want := range []string{"name", "tags", "category", "meta."} {
+	for _, want := range []string{"ancestors.name", "ancestors.tags", "ancestors.category", "ancestors.meta."} {
 		if !hasSuggestion(suggestions, want) {
 			t.Errorf("after ancestors.: expected %q, got %v", want, suggestions)
 		}
 	}
-	if hasSuggestion(suggestions, "parent") || hasSuggestion(suggestions, "children") {
+	if hasSuggestion(suggestions, "ancestors.parent") || hasSuggestion(suggestions, "ancestors.children") {
 		t.Errorf("after ancestors.: should not offer further chaining, got %v", suggestions)
 	}
 }

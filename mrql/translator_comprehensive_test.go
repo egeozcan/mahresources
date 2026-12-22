@@ -2324,10 +2324,10 @@ func TestComprehensive_CompleterParentDot(t *testing.T) {
 	hasName := false
 	hasMeta := false
 	for _, s := range suggestions {
-		if s.Value == "name" {
+		if s.Value == "parent.name" {
 			hasName = true
 		}
-		if s.Value == "meta.<key>" {
+		if strings.Contains(s.Value, "meta.<key>") {
 			hasMeta = true
 		}
 	}
@@ -2344,7 +2344,7 @@ func TestComprehensive_CompleterChildrenDot(t *testing.T) {
 	suggestions := Complete(`type = "group" AND children.`, 28)
 	hasTags := false
 	for _, s := range suggestions {
-		if s.Value == "tags" {
+		if s.Value == "children.tags" {
 			hasTags = true
 		}
 	}

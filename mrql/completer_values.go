@@ -55,8 +55,16 @@ type ValueWanted struct {
 	MetaKey string // ValueMetaValues: the path after "meta."
 	Chain   string // ValueMetaKeys: the typed path up to and with "meta."
 	Prefix  string // what is typed so far, unquoted and unescaped
+	Written string // the unquoted word typed, as it stands in the query
 	// Pattern is set after ~ and !~, where * ? and \ are not literal.
 	Pattern bool
+	// Also is the type of the static suggestions that fit here besides the
+	// names, or empty: the operators of a scope condition, or the functions that
+	// may fill a date in meta.
+	Also string
+	// ScopeClause is set where the name can only belong to a SCOPE clause, which
+	// a list filter does not have.
+	ScopeClause bool
 	// From and To are the range a suggestion replaces, in UTF-16 units: the
 	// typed text, its opening quote, and the closing quote when there is one.
 	From, To int
@@ -153,9 +161,9 @@ func fieldPathEnding(tokens []Token, end int) ([]string, int) {
 }
 
 // fieldEndBefore is the index of the last token of the field an operator at
-// opIdx applies to. It steps over the NOT of NOT IN.
+// opIdx applies to. It steps over the NOT of NOT IN and NOT BETWEEN.
 func fieldEndBefore(tokens []Token, opIdx int) int {
-	if tokens[opIdx].Type == TokenIn && opIdx > 0 && tokens[opIdx-1].Type == TokenNot {
+	if (tokens[opIdx].Type == TokenIn || isBetweenToken(tokens[opIdx])) && opIdx > 0 && tokens[opIdx-1].Type == TokenNot {
 		return opIdx - 2
 	}
 	return opIdx - 1
@@ -187,6 +195,150 @@ func valueOperator(tokens []Token) int {
 	return -1
 }
 
+func isBetweenToken(tok Token) bool {
+	return tok.Type == TokenIdentifier && strings.EqualFold(tok.Value, "BETWEEN")
+}
+
+// betweenAt reports whether tokens[i] is the word BETWEEN after a field.
+func betweenAt(tokens []Token, i int) bool {
+	if i < 1 || !isBetweenToken(tokens[i]) {
+		return false
+	}
+	parts, _ := fieldPathEnding(tokens, fieldEndBefore(tokens, i))
+	return parts != nil
+}
+
+// valuePosition returns the index of the operator whose value comes next, for
+// every operator that takes a value, or -1.
+func valuePosition(tokens []Token) int {
+	if op := valueOperator(tokens); op >= 0 {
+		return op
+	}
+	last := len(tokens) - 1
+	if last < 0 {
+		return -1
+	}
+	switch tokens[last].Type {
+	case TokenGt, TokenGte, TokenLt, TokenLte:
+		return last
+	case TokenAnd: // the AND of BETWEEN low AND high
+		last -= 2
+	}
+	if betweenAt(tokens, last) {
+		return last
+	}
+	return -1
+}
+
+// endsUnquotedValue reports whether the last token is a word in the place of a
+// value, as in type = resource.
+func endsUnquotedValue(tokens []Token) bool {
+	n := len(tokens)
+	return n > 0 && tokens[n-1].Type == TokenIdentifier && valuePosition(tokens[:n-1]) >= 0
+}
+
+// endsCondition reports whether the last token completes a condition.
+func endsCondition(tokens []Token) bool {
+	if len(tokens) == 0 {
+		return false
+	}
+	switch tokens[len(tokens)-1].Type {
+	case TokenString, TokenNumber, TokenRelDate, TokenFunc, TokenRParen, TokenEmpty, TokenNull:
+		return true
+	}
+	return endsUnquotedValue(tokens)
+}
+
+// scopeReadings tells what the SCOPE at the end of tokens can be. After a
+// connective only a condition is possible, after a finished filter only the
+// clause, and at the start of a query both.
+func scopeReadings(tokens []Token) (condition, clause bool) {
+	if len(tokens) < 2 {
+		return true, true
+	}
+	switch tokens[len(tokens)-2].Type {
+	case TokenAnd, TokenOr, TokenNot, TokenLParen:
+		return true, false
+	}
+	return false, true
+}
+
+// wordSuggestions completes the word at the cursor where the static list needs
+// the words around it: a part of a dotted field, an unquoted value, what
+// follows SCOPE, and what follows a finished condition. Its suggestions are
+// matched and carry the range they replace. ok is false anywhere else.
+func wordSuggestions(query string, tokens []Token, entityType EntityType, cursor int) (list []Suggestion, ok bool) {
+	n := len(tokens)
+	if n == 0 {
+		return nil, false
+	}
+	last := tokens[n-1]
+	if last.Pos+last.Length != cursor {
+		return nil, false
+	}
+	if last.Type == TokenDot {
+		return dottedSuggestions(query, tokens, "", entityType, cursor)
+	}
+	typed := query[last.Pos:cursor]
+	if !isLetter(typed[0]) || !isWordChar(typed[len(typed)-1]) || n == 1 {
+		return nil, false
+	}
+	before := tokens[:n-1]
+	previous := before[n-2]
+	filter := insideAggregateCondition(tokens) || inFilterRegion(tokens)
+	switch {
+	case previous.Type == TokenDot:
+		if !filter {
+			return nil, false
+		}
+		return dottedSuggestions(query, before, typed, entityType, cursor)
+	case valuePosition(before) >= 0, previous.Type == TokenScope, filter && endsCondition(before):
+	default:
+		return nil, false
+	}
+	return matchWord(query, suggestionsForContext(query[:last.Pos], before, entityType, last.Pos), typed, "", last.Pos, cursor), true
+}
+
+// dottedSuggestions completes the part typed after the dot that ends tokens.
+// The suggestions are whole paths, as the reader sees and writes them.
+func dottedSuggestions(query string, tokens []Token, typed string, entityType EntityType, cursor int) ([]Suggestion, bool) {
+	n := len(tokens)
+	parts, start := fieldPathEnding(tokens, n-2)
+	if parts == nil {
+		return nil, false
+	}
+	for _, part := range parts {
+		if part == "meta" {
+			return nil, false // keys are stored, see wantedMetaKey
+		}
+	}
+	dot := tokens[n-1].Pos + 1
+	path := strings.Join(parts, ".") + "."
+	if isInOrderByClause(tokens) {
+		if keys := extractAggregatedOrderKeys(query[:dot], tokens); keys != nil {
+			return matchWord(query, keys, path+typed, "", tokens[start].Pos, cursor), true
+		}
+	}
+	return matchWord(query, suggestionsForContext(query[:dot], tokens, entityType, dot), typed, path, tokens[start].Pos, cursor), true
+}
+
+// matchWord keeps the suggestions that start with typed, writes path before
+// them and gives them the range from the byte offset from to the end of the
+// word at the cursor. A word that is complete already has none.
+func matchWord(query string, all []Suggestion, typed, path string, from, cursor int) []Suggestion {
+	w := ValueWanted{From: utf16Offset(query, from), To: utf16Offset(query, wordEnd(query, cursor))}
+	var out []Suggestion
+	for _, s := range all {
+		if len(s.Value) >= len(typed) && strings.EqualFold(s.Value[:len(typed)], typed) {
+			out = append(out, w.Suggest(path+s.Value, s.Type, s.Label))
+		}
+	}
+	if len(out) == 1 && out[0].Value == path+typed {
+		return nil
+	}
+	return out
+}
+
 // wantedValue describes the real names that fit at the cursor, or returns nil.
 // tokens are those of query[:cursor]; cursor is a byte offset.
 func wantedValue(query string, tokens []Token, entityType EntityType, cursor int) *ValueWanted {
@@ -201,7 +353,7 @@ func wantedValue(query string, tokens []Token, entityType EntityType, cursor int
 		return w
 	}
 
-	before, typed := tokens, ""
+	before, typed, written := tokens, "", ""
 	from, to := cursor, cursor
 	switch {
 	case last.Type == TokenIllegal && query[last.Pos] == '"':
@@ -210,6 +362,7 @@ func wantedValue(query string, tokens []Token, entityType EntityType, cursor int
 	case last.Type == TokenIdentifier && atEnd:
 		before, typed = tokens[:n-1], last.Value
 		from, to = last.Pos, wordEnd(query, cursor)
+		written = query[from:to]
 	case last.Type == TokenScope && atEnd:
 		return nil // still typing the word
 	}
@@ -217,9 +370,16 @@ func wantedValue(query string, tokens []Token, entityType EntityType, cursor int
 		return nil
 	}
 
-	w := &ValueWanted{Prefix: typed, From: utf16Offset(query, from), To: utf16Offset(query, to)}
+	w := &ValueWanted{Prefix: typed, Written: written, From: utf16Offset(query, from), To: utf16Offset(query, to)}
 	if before[len(before)-1].Type == TokenScope {
-		w.Source = ValueGroups
+		condition, clause := scopeReadings(before)
+		if !clause {
+			return nil // its operator comes first
+		}
+		w.Source, w.ScopeClause = ValueGroups, !condition
+		if condition && (last.Type == TokenScope || written != "") {
+			w.Also = "operator"
+		}
 		return w
 	}
 	op := valueOperator(before)
@@ -230,6 +390,9 @@ func wantedValue(query string, tokens []Token, entityType EntityType, cursor int
 	parts, _ := fieldPathEnding(before, fieldEndBefore(before, op))
 	if !w.resolveField(parts, entityType) {
 		return nil
+	}
+	if w.Source == ValueMetaValues && written != "" {
+		w.Also = "function"
 	}
 	return w
 }
@@ -261,8 +424,7 @@ func (w *ValueWanted) resolveField(parts []string, entityType EntityType) bool {
 	case w.Source == 0:
 		return false
 	case leaf == "noteType":
-		w.Entity = EntityNote
-		return entityType == EntityNote || entityType == EntityUnspecified
+		return entityType == EntityNote
 	case leaf == "category":
 		return entityType == EntityResource || entityType == EntityGroup
 	}

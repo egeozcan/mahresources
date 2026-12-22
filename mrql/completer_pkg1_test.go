@@ -30,13 +30,13 @@ func TestComplete_SuggestsAggregatesAfterHaving(t *testing.T) {
 func TestComplete_SuggestsCountAfterRelationDot(t *testing.T) {
 	q := `type = "resource" AND tags.`
 	suggestions := Complete(q, len(q))
-	if !hasSuggestion(suggestions, "count") {
+	if !hasSuggestion(suggestions, "tags.count") {
 		t.Errorf("expected count after tags., got: %v", suggestions)
 	}
 
 	q = `type = "group" AND children.`
 	suggestions = Complete(q, len(q))
-	if !hasSuggestion(suggestions, "count") {
+	if !hasSuggestion(suggestions, "children.count") {
 		t.Errorf("expected count after children., got: %v", suggestions)
 	}
 }
@@ -81,7 +81,7 @@ func TestComplete_SuggestsDateBucketsInGroupBy(t *testing.T) {
 func TestComplete_SuggestsBucketSuffixAfterDateDotInGroupBy(t *testing.T) {
 	q := `type = "note" GROUP BY created.`
 	suggestions := Complete(q, len(q))
-	for _, want := range []string{"day", "week", "month", "year"} {
+	for _, want := range []string{"created.day", "created.week", "created.month", "created.year"} {
 		if !hasSuggestion(suggestions, want) {
 			t.Errorf("expected %s after created. in GROUP BY, got: %v", want, suggestions)
 		}

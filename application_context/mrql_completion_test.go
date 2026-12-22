@@ -411,3 +411,39 @@ func TestMRQLCompletionQueryPlansSQLite(t *testing.T) {
 		}
 	}
 }
+
+func TestMRQLCompletionMergesNamesAndStaticSuggestions(t *testing.T) {
+	ctx := newMRQLCompletionSQLiteContext(t)
+	w := newMRQLCompletionWorld(t, ctx)
+	w.resource("dated", nil, "text/plain", `{"due":"Tuesday"}`)
+
+	groups := []string{`"acme child" (in Acme Root)`, `"Acme Holding"`, `"Acme Root" (in Acme Holding)`}
+	w.expect(ctx, `scope |`, append([]string{"=", "!=", "IN", "NOT IN"}, groups...)...)
+	w.expect(ctx, `type = resource AND scope |`)
+	w.expect(ctx, `type = resource AND scope = |`, groups...)
+	w.expect(ctx, `type = resource AND meta.due = T|`, `"Tuesday" (from recent items)`, "TODAY() (the whole of today)", "TOMORROW() (the whole of tomorrow)",
+		"THIS_WEEK() (Monday to Sunday of this week)", "THIS_MONTH() (this calendar month)", "THIS_YEAR() (this calendar year)")
+	if got := w.at(ctx, `type = resource AND meta.flag = true|`); len(got) != 0 {
+		t.Errorf("a finished word is offered again: %q", got)
+	}
+
+	filter := func(query string) []string {
+		var out []string
+		for _, s := range ctx.CompleteMRQLFilter(mrql.EntityResource, query, len(query)) {
+			out = append(out, s.Value)
+		}
+		return out
+	}
+	for query, want := range map[string][]string{
+		`scope `:             {"=", "!=", "IN", "NOT IN"},
+		`scope = "acme ch`:   {`"acme child"`},
+		`tags = "x" scope `:  nil, // a filter has no SCOPE clause
+		`tags = "vacation"`:  {"AND", "OR"},
+		`tags = "vacation" `: {"AND", "OR"},
+		`groups.cat`:         {"groups.category"},
+	} {
+		if got := filter(query); !slices.Equal(got, want) {
+			t.Errorf("filter %s: got %q, want %q", query, got, want)
+		}
+	}
+}
