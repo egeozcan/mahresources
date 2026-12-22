@@ -227,3 +227,11 @@ func TestPartialLinesKeepEveryNameAtTheBoundary(t *testing.T) {
 		t.Fatal("a list that fits whole says partials are missing")
 	}
 }
+
+// A condition set goes on after a numbered tag=, and the tag is listed.
+func TestSummarizeTemplatePartialReadsTags(t *testing.T) {
+	content := `[conditional path="a" eq="1" tag2="urgent" path3="c" eq3="2"]x[elseif tag="paid"]y[/conditional]`
+	if got, want := SummarizeTemplatePartial("p", "", content).Reads, "conditional path=a, c; conditional tag=paid, urgent"; got != want {
+		t.Fatalf("reads:\n got %q\nwant %q", got, want)
+	}
+}
