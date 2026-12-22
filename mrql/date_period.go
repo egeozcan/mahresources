@@ -250,9 +250,10 @@ func dateValueProblem(name string, fd FieldDef, op Token, value Node) string {
 		}
 		// PostgreSQL refuses text that is no date and SQLite sorts it as text.
 		// A typed literal is left to them; a bound value is not the author's to
-		// see, so both databases get the same error here.
+		// see, so both databases get the same error here. An empty one is what a
+		// note app's parameter holds until its caller sets it.
 		_, period, bad := parseTypedPeriod(v.Value)
-		if !bad && !period && v.Token.Type == TokenParam {
+		if !bad && !period && v.Token.Type == TokenParam && v.Value != "" {
 			_, _, _, ok := parseTypedTime(v.Value)
 			bad = !ok
 		}
