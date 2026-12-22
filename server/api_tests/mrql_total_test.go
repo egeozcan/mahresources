@@ -2,6 +2,9 @@ package api_tests
 
 import (
 	"fmt"
+	"html"
+	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -59,5 +62,61 @@ func TestShortcodeLintReadsSavedQueryLimit(t *testing.T) {
 	}
 	if len(limits) != 1 || limits[0].Severity != "warning" {
 		t.Errorf("lint issues: %+v", issues)
+	}
+}
+
+// A shortcode that says how many matches there are links to all of them.
+func TestViewAllShowsEveryMatchOfACountedQuery(t *testing.T) {
+	tc := SetupTestEnv(t)
+	root := &models.Group{Name: "va-root"}
+	mkSim(t, tc, root)
+	for range 3 {
+		mkSim(t, tc, &models.Note{Name: "va-note", OwnerId: &root.ID})
+	}
+	saved := &models.SavedMRQLQuery{Name: "va-saved", Query: `type = note ORDER BY name LIMIT 5 OFFSET 1`}
+	mkSim(t, tc, saved)
+	plain := &models.SavedMRQLQuery{Name: "va-plain", Query: `type = note ORDER BY name`}
+	mkSim(t, tc, plain)
+	const text = `type = note ORDER BY name`
+	for _, c := range []struct{ markup, want string }{
+		{`[mrql scope="global" query='` + text + ` LIMIT 5 OFFSET 1' pager="true" link-all="true"]`, text},
+		{`[mrql query='type = note AND owner = $this.id ORDER BY name LIMIT 5' pager="true" link-all="true"]`, fmt.Sprintf(`type = note AND owner = %d SCOPE %d ORDER BY name`, root.ID, root.ID)},
+		{`[mrql scope="global" query='` + text + ` LIMIT 5' link-all="true"][footer]{total}[/footer][/mrql]`, text},
+		{`[mrql scope="global" query='` + text + ` LIMIT 5' link-all="true"]`, text + ` LIMIT 5`},
+		{`[mrql scope="global" saved="va-saved" pager="true" link-all="true"]`, text},
+	} {
+		out := renderFor(tc.AppCtx, root, c.markup)
+		link := viewAllHref.FindStringSubmatch(out)
+		if link == nil {
+			t.Errorf("%s: no link in %s", c.markup, out)
+			continue
+		}
+		u, err := url.Parse(html.UnescapeString(link[1]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := u.Query().Get("q"); got != c.want {
+			t.Errorf("%s\nlinks to %s\nwant     %s", c.markup, got, c.want)
+		}
+	}
+	for name, id := range map[string]uint{"va-saved": saved.ID, "va-plain": plain.ID} {
+		attrs := `link-all="true"`
+		if name == "va-plain" {
+			attrs += ` pager="true"` // nothing to drop, so the saved query stays named
+		}
+		if out := renderFor(tc.AppCtx, root, `[mrql scope="global" saved="`+name+`" `+attrs+`]`); !strings.Contains(out, fmt.Sprintf(`href="/mrql?saved=%d"`, id)) {
+			t.Errorf("%s: %s", name, out)
+		}
+	}
+}
+
+// The editor names the field it lints: a list header has no current entity.
+func TestShortcodeLintKnowsTheSlot(t *testing.T) {
+	tc := SetupTestEnv(t)
+	for slot, bad := range map[string]bool{"CustomListHeader": true, "CustomListFooter": true, "CustomHeader": false, "": false} {
+		rr := tc.MakeRequest(http.MethodPost, "/v1/shortcodes/lint", map[string]any{"content": `[mrql query="type = note AND owner = $this.id"]`, "mode": "html", "slot": slot})
+		if got := strings.Contains(rr.Body.String(), "$this.id: there is no current entity here"); got != bad || rr.Code != http.StatusOK {
+			t.Errorf("%q: %d %s", slot, rr.Code, rr.Body.String())
+		}
 	}
 }
