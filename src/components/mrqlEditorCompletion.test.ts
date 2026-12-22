@@ -29,6 +29,24 @@ describe('mrqlEditor completion result', () => {
     expect(result).not.toHaveProperty('filter');
   });
 
+  it('keeps the order of the server where CodeMirror would sort by label', () => {
+    const options = completionResult([
+      { value: '-7d', type: 'value' }, { value: '-30d', type: 'value' }, { value: '-1y', type: 'value' },
+    ], 10)!.options as { boost: number }[];
+    expect(options[0].boost).toBeGreaterThan(options[1].boost);
+    expect(options[1].boost).toBeGreaterThan(options[2].boost);
+  });
+
+  it('separates a keyword from a finished condition and marks it as optional', () => {
+    const query = 'tags = "a"';
+    const and = { value: 'AND', type: 'keyword' };
+    expect(completionResult([and], 10, query)!.options[0]).toMatchObject({ apply: ' AND', optional: true });
+    expect(completionResult([and], 11, `${query} `)!.options[0]).toMatchObject({ apply: 'AND', optional: true });
+    // A typed letter asks for the keyword.
+    expect(completionResult([and], 11, `${query} A`)!.options[0]).not.toHaveProperty('optional');
+    expect(completionResult([{ value: 'tags', type: 'field' }], 0, '')!.options[0]).not.toHaveProperty('optional');
+  });
+
   it('has no result without suggestions', () => {
     expect(completionResult([], 0)).toBeNull();
     expect(completionResult(undefined, 0)).toBeNull();

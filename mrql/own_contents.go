@@ -38,21 +38,28 @@ func (tc *translateContext) translateOwnedComparison(db *gorm.DB, table string, 
 
 // translateOwnedIn is translateOwnedComparison for a list of names and IDs.
 func (tc *translateContext) translateOwnedIn(db *gorm.DB, table string, negated bool, values []interface{}) *gorm.DB {
-	names, ids := splitNamesAndIDs(values)
-	match, vals := "", names
-	if len(names) > 0 {
-		match = nameInList("o.name", len(names))
-	}
-	if len(ids) > 0 {
-		if match != "" {
-			match += " OR "
-		}
-		match += "o.id IN (?)"
-		vals = append(vals, ids)
-	}
+	match, vals := relatedInList("o", values)
 	exists := "EXISTS"
 	if negated {
 		exists = "NOT EXISTS"
 	}
 	return db.Where(exists+" (SELECT 1 "+tc.ownedRows(table)+" AND ("+match+"))", vals...)
+}
+
+// relatedInList is the test of a related row, under alias a, against a list of
+// names and IDs.
+func relatedInList(a string, values []interface{}) (string, []interface{}) {
+	names, ids := splitNamesAndIDs(values)
+	match, vals := "", names
+	if len(names) > 0 {
+		match = nameInList(a+".name", len(names))
+	}
+	if len(ids) > 0 {
+		if match != "" {
+			match += " OR "
+		}
+		match += a + ".id IN (?)"
+		vals = append(vals, ids)
+	}
+	return match, vals
 }

@@ -253,10 +253,11 @@ func TestReadsLinkedRows(t *testing.T) {
 }
 
 func TestCompleterOffersLinkedFields(t *testing.T) {
+	// The suggestions are whole paths; the lists below name the part after the dot.
 	complete := func(query string) map[string]bool {
 		values := map[string]bool{}
 		for _, s := range Complete(query, len(query)) {
-			values[s.Value] = true
+			values[s.Value[strings.IndexByte(s.Value, '.')+1:]] = true
 		}
 		return values
 	}

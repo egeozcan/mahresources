@@ -22,7 +22,9 @@ export function createMRQLHints({ currentText, cursor, announce }) {
         if (currentText() !== sentText) return shown;
         const at = cursor();
         // Hint positions are byte offsets.
-        const byteAt = at === null ? null : encoder.encode(sentText.slice(0, Math.max(0, at))).length;
+        // A cursor behind trailing spaces, which are not sent, is past the text.
+        const byteAt = at === null ? null
+            : encoder.encode(sentText.slice(0, Math.max(0, at))).length + Math.max(0, at - sentText.length);
         shown = hints
             .filter(({ pos, length }) => byteAt === null || byteAt < pos || byteAt > pos + length)
             .map(({ message }) => message);

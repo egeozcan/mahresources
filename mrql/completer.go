@@ -86,6 +86,17 @@ var postAggregateKeywords = append(append([]Suggestion{
 	Suggestion{Value: "LIMIT", Type: "keyword"},
 )
 
+// IsAggregateSuggestion reports whether s adds an aggregate to the query, which
+// a bare filter cannot have.
+func IsAggregateSuggestion(s Suggestion) bool {
+	for _, a := range aggregateSuggestions {
+		if a.Value == s.Value {
+			return true
+		}
+	}
+	return false
+}
+
 // binSuggestion is offered in GROUP BY key position.
 var binSuggestion = Suggestion{Value: "BIN(field, width)", Type: "function", Label: "numeric histogram bins"}
 
@@ -186,23 +197,28 @@ var metaSubFieldSuggestions = []Suggestion{
 	{Value: "meta.<key>", Type: "field", Label: "any meta key"},
 }
 
+// groupLeafSuggestions are the plain fields and tags of a group, which end
+// every path through parent, children, owner, ancestors or descendants.
+func groupLeafSuggestions() []Suggestion {
+	var suggestions []Suggestion
+	for _, fd := range commonFields {
+		label := ""
+		if fd.Name == "tags" {
+			label = "group tag"
+		}
+		suggestions = append(suggestions, Suggestion{Value: fd.Name, Type: "field", Label: label})
+	}
+	for _, fd := range groupFields {
+		if fd.Type != FieldRelation {
+			suggestions = append(suggestions, Suggestion{Value: fd.Name, Type: "field"})
+		}
+	}
+	return suggestions
+}
+
 // traversalSubFieldSuggestions returns field suggestions for parent. / children. / owner. context.
 func traversalSubFieldSuggestions(entityType EntityType) []Suggestion {
-	var suggestions []Suggestion
-	// Common fields valid on groups (since parent/children/owner are always groups)
-	for name := range commonIndex {
-		if name == "tags" {
-			suggestions = append(suggestions, Suggestion{Value: name, Type: "field", Label: "group tag"})
-		} else {
-			suggestions = append(suggestions, Suggestion{Value: name, Type: "field"})
-		}
-	}
-	// Group-specific fields (category)
-	for name, fd := range groupIndex {
-		if fd.Type != FieldRelation {
-			suggestions = append(suggestions, Suggestion{Value: name, Type: "field"})
-		}
-	}
+	suggestions := groupLeafSuggestions()
 	// Allow chaining further traversals
 	suggestions = append(suggestions, Suggestion{Value: "parent", Type: "field", Label: "parent group traversal"})
 	suggestions = append(suggestions, Suggestion{Value: "children", Type: "field", Label: "child groups traversal"})
@@ -236,21 +252,7 @@ func linkedSubFieldSuggestions(entityType EntityType, relation string) []Suggest
 // ancestors. / descendants. context. Recursive roots resolve to a single group
 // field (scalar, tags, or meta) and do not chain further.
 func recursiveSubFieldSuggestions() []Suggestion {
-	var suggestions []Suggestion
-	for name := range commonIndex {
-		if name == "tags" {
-			suggestions = append(suggestions, Suggestion{Value: name, Type: "field", Label: "group tag"})
-		} else {
-			suggestions = append(suggestions, Suggestion{Value: name, Type: "field"})
-		}
-	}
-	for name, fd := range groupIndex {
-		if fd.Type != FieldRelation {
-			suggestions = append(suggestions, Suggestion{Value: name, Type: "field"})
-		}
-	}
-	suggestions = append(suggestions, Suggestion{Value: "meta.", Type: "field", Label: "group meta field"})
-	return suggestions
+	return append(groupLeafSuggestions(), Suggestion{Value: "meta.", Type: "field", Label: "group meta field"})
 }
 
 // dateFieldNames is the set of field names that hold date/time values.
@@ -288,8 +290,12 @@ func CompleteAt(query string, cursor int) Completion {
 	entityType := detectEntityType(tokens)
 
 	// Determine context from the last meaningful token(s).
+	suggestions, ranged := wordSuggestions(query, tokens, entityType, cursor)
+	if !ranged {
+		suggestions = suggestionsForContext(prefix, tokens, entityType, cursor)
+	}
 	return Completion{
-		Suggestions: suggestionsForContext(prefix, tokens, entityType, cursor),
+		Suggestions: suggestions,
 		Wanted:      wantedValue(query, tokens, entityType, cursor),
 	}
 }
@@ -768,7 +774,7 @@ func aggregateListContext(tokens []Token, entityType EntityType) bool {
 	case TokenString, TokenNumber, TokenRelDate, TokenFunc, TokenRParen, TokenEmpty, TokenNull:
 		return true
 	}
-	return false
+	return endsUnquotedValue(tokens)
 }
 
 // isInGroupByClause returns true if the cursor is within the GROUP BY clause
@@ -833,9 +839,9 @@ func suggestionsForContext(prefix string, tokens []Token, entityType EntityType,
 		}
 	}
 
-	// Inside "IN (" — suggest values.
-	if (last.Type == TokenLParen || last.Type == TokenComma) && valueOperator(tokens) >= 0 {
-		return valuesuggestions(tokens, entityType)
+	// Inside "IN (" and in both places of a BETWEEN — suggest values.
+	if op := valuePosition(tokens); op >= 0 && !isOperatorToken(last) {
+		return valuesuggestions(tokens, op)
 	}
 
 	// After AND / OR / NOT / "(" — suggest fields.
@@ -853,26 +859,39 @@ func suggestionsForContext(prefix string, tokens []Token, entityType EntityType,
 			return dateBucketSuffixSuggestions
 		}
 
+		// Only the relation the path starts with can be counted.
+		parts, _ := fieldPathEnding(tokens, len(tokens)-2)
+		_, countable := countableRelation(entityType, prev.Value)
+		countable = countable && len(parts) == 1
+		if !inCondition && isInOrderByClause(tokens) {
+			if countable { // nothing else behind a relation has an order
+				return []Suggestion{{Value: "count", Type: "field", Label: "relation count"}}
+			}
+			return nil
+		}
+
 		switch prev.Value {
 		case "parent", "children", "owner":
 			suggs := traversalSubFieldSuggestions(entityType)
-			if _, ok := countableRelation(entityType, prev.Value); ok {
+			if countable {
 				suggs = append(suggs, Suggestion{Value: "count", Type: "field", Label: "relation count"})
 			}
 			return suggs
 		case "ancestors", "descendants":
 			return recursiveSubFieldSuggestions()
+		case "meta":
+			return metaSubFieldSuggestions
 		default:
 			// Countable relation dot → count pseudo-field, and in a filter the
 			// fields of the linked items.
-			if _, ok := countableRelation(entityType, prev.Value); ok {
+			if countable {
 				suggs := []Suggestion{{Value: "count", Type: "field", Label: "relation count"}}
 				if inCondition || inFilterRegion(tokens) {
 					suggs = append(suggs, linkedSubFieldSuggestions(entityType, prev.Value)...)
 				}
 				return suggs
 			}
-			return metaSubFieldSuggestions
+			return nil
 		}
 	}
 
@@ -973,6 +992,9 @@ func suggestionsForContext(prefix string, tokens []Token, entityType EntityType,
 	// (no space), the user is still typing the field name → suggest fields.
 	// If there's a space after, the field name is complete → suggest operators.
 	if last.Type == TokenIdentifier || last.Type == TokenKwType {
+		if endsUnquotedValue(tokens) {
+			return postValueSuggestions(tokens, entityType, inCondition)
+		}
 		if cursorAtTokenEnd {
 			return fieldSuggestions(entityType)
 		}
@@ -986,73 +1008,78 @@ func suggestionsForContext(prefix string, tokens []Token, entityType EntityType,
 	// After SCOPE: the clause's group, or the condition's operator. Directly after
 	// a connective or an opening parenthesis only a condition is possible.
 	if last.Type == TokenScope {
-		before := TokenEOF
-		if len(tokens) >= 2 {
-			before = tokens[len(tokens)-2].Type
-		}
-		inFilter := before == TokenAnd || before == TokenOr || before == TokenNot || before == TokenLParen
-		if inFilter && cursorAtTokenEnd {
+		condition, clause := scopeReadings(tokens)
+		if condition && !clause && cursorAtTokenEnd {
 			return fieldSuggestions(entityType)
 		}
 		var suggs []Suggestion
-		if !inFilter {
-			suggs = append(suggs, scopeValueSuggestion)
-		}
-		if inFilter || before == TokenEOF {
+		if condition {
 			suggs = append(suggs, scopeOperatorSuggestions...)
+		}
+		if clause {
+			suggs = append(suggs, scopeValueSuggestion)
 		}
 		return suggs
 	}
 
 	// After an operator — decide what value to suggest.
 	if isOperatorToken(last) {
-		return valuesuggestions(tokens, entityType)
+		return valuesuggestions(tokens, len(tokens)-1)
 	}
 
 	// After "NOT IN" — the last two tokens would be TokenNot, TokenIn.
 	// But our lexer emits NOT and IN as separate tokens.
 	if last.Type == TokenIn {
 		// Could be part of "NOT IN" or standalone "IN" — in either case we want value suggestions.
-		return valuesuggestions(tokens, entityType)
+		return valuesuggestions(tokens, len(tokens)-1)
 	}
 
 	// After a string literal, number, rel-date, function, or closing paren
 	// — suggest logical connectives / ORDER BY / LIMIT.
 	switch last.Type {
 	case TokenString, TokenNumber, TokenRelDate, TokenFunc, TokenRParen, TokenEmpty, TokenNull:
-		// Inside a COUNT_IF / PERCENT_IF condition only the boolean connectives
-		// and the closing parenthesis can follow.
-		if inCondition {
-			return []Suggestion{
-				{Value: "AND", Type: "keyword"},
-				{Value: "OR", Type: "keyword"},
-				{Value: ")", Type: "operator", Label: "close the condition"},
-			}
-		}
-		// After a SCOPE value the filter is over: aggregates, GROUP BY, ORDER BY, LIMIT.
-		if len(tokens) >= 2 && tokens[len(tokens)-2].Type == TokenScope {
-			suggs := []Suggestion{{Value: "GROUP BY", Type: "keyword"}}
-			if entityType != EntityUnspecified {
-				suggs = append(suggs, aggregateSuggestions...)
-			}
-			return append(suggs, Suggestion{Value: "ORDER BY", Type: "keyword"}, Suggestion{Value: "LIMIT", Type: "keyword"})
-		}
-		suggs := postValueKeywords
-		// After the ")" of SIMILAR TO resource(N), WITHIN is also available.
-		if last.Type == TokenRParen && endsWithSimilarToClose(tokens) {
-			suggs = append([]Suggestion{{Value: "WITHIN", Type: "keyword", Label: "max perceptual distance"}}, postValueKeywords...)
-		}
-		// A complete top-level filter can be followed directly by aggregates (a
-		// summary) once the entity type is known.
-		if aggregateListContext(tokens, entityType) {
-			suggs = append(append([]Suggestion(nil), suggs...), aggregateSuggestions...)
-		}
-		return suggs
+		return postValueSuggestions(tokens, entityType, inCondition)
 	}
 
 	// After ORDER BY, ASC, DESC, LIMIT, OFFSET — no further field completions needed here.
 	// Return empty for now (the API layer may add numeric hints).
 	return nil
+}
+
+// postValueSuggestions are what can follow a complete condition, whose last
+// token is the last of tokens.
+func postValueSuggestions(tokens []Token, entityType EntityType, inCondition bool) []Suggestion {
+	if betweenAt(tokens, len(tokens)-2) { // its upper bound is missing
+		return []Suggestion{{Value: "AND", Type: "keyword"}}
+	}
+	// Inside a COUNT_IF / PERCENT_IF condition only the boolean connectives
+	// and the closing parenthesis can follow.
+	if inCondition {
+		return []Suggestion{
+			{Value: "AND", Type: "keyword"},
+			{Value: "OR", Type: "keyword"},
+			{Value: ")", Type: "operator", Label: "close the condition"},
+		}
+	}
+	// After a SCOPE value the filter is over: aggregates, GROUP BY, ORDER BY, LIMIT.
+	if len(tokens) >= 2 && tokens[len(tokens)-2].Type == TokenScope {
+		suggs := []Suggestion{{Value: "GROUP BY", Type: "keyword"}}
+		if entityType != EntityUnspecified {
+			suggs = append(suggs, aggregateSuggestions...)
+		}
+		return append(suggs, Suggestion{Value: "ORDER BY", Type: "keyword"}, Suggestion{Value: "LIMIT", Type: "keyword"})
+	}
+	suggs := postValueKeywords
+	// After the ")" of SIMILAR TO resource(N), WITHIN is also available.
+	if endsWithSimilarToClose(tokens) {
+		suggs = append([]Suggestion{{Value: "WITHIN", Type: "keyword", Label: "max perceptual distance"}}, postValueKeywords...)
+	}
+	// A complete top-level filter can be followed directly by aggregates (a
+	// summary) once the entity type is known.
+	if aggregateListContext(tokens, entityType) {
+		suggs = append(append([]Suggestion(nil), suggs...), aggregateSuggestions...)
+	}
+	return suggs
 }
 
 // isOperatorToken returns true when tok is a comparison/equality operator.
@@ -1065,10 +1092,9 @@ func isOperatorToken(tok Token) bool {
 }
 
 // valuesuggestions returns value-level suggestions based on the field that
-// precedes the operator.
-func valuesuggestions(tokens []Token, entityType EntityType) []Suggestion {
-	// Walk backwards to find the field name before the operator(s).
-	fieldName := extractFieldBeforeOperator(tokens)
+// precedes the operator at op.
+func valuesuggestions(tokens []Token, op int) []Suggestion {
+	fieldName := fieldNameEndingAt(tokens, fieldEndBefore(tokens, op))
 
 	// "type" field → suggest entity types.
 	if strings.ToLower(fieldName) == "type" {
@@ -1085,29 +1111,11 @@ func valuesuggestions(tokens []Token, entityType EntityType) []Suggestion {
 	// Date fields, and meta keys that may hold a date → suggest dates.
 	switch {
 	case isDateFieldName(fieldName):
-		return dateValueSuggestions(tokens[len(tokens)-1])
+		return dateValueSuggestions(tokens[op])
 	case isMetaFieldName(fieldName):
-		return append(value, dateValueSuggestions(tokens[len(tokens)-1])...)
+		return append(value, dateValueSuggestions(tokens[op])...)
 	}
 	return value
-}
-
-// extractFieldBeforeOperator scans backwards through tokens to find the field
-// name (simple or qualified) that appears before the most recent operator.
-// Returns the field name string, or "" if not found.
-func extractFieldBeforeOperator(tokens []Token) string {
-	// Find the last operator index.
-	opIdx := -1
-	for i := len(tokens) - 1; i >= 0; i-- {
-		if isOperatorToken(tokens[i]) || tokens[i].Type == TokenIn {
-			opIdx = i
-			break
-		}
-	}
-	if opIdx <= 0 {
-		return ""
-	}
-	return fieldNameEndingAt(tokens, fieldEndBefore(tokens, opIdx))
 }
 
 // fieldNameEndingAt returns the simple or dotted field name (meta.key,

@@ -95,6 +95,69 @@ describe('MRQL bar value suggestions', () => {
         expect(bar.open).toBe(false);
     });
 
+    test('Enter submits a finished condition instead of continuing it', async () => {
+        const { bar } = barWithInput('tags = "vacation"', 17);
+        serve([{ value: 'AND', type: 'keyword' }, { value: 'OR', type: 'keyword' }]);
+        await bar.fetchSuggestions();
+        expect(bar.open).toBe(true);
+        expect(bar.selectedIndex).toBe(-1);
+        const preventDefault = vi.fn();
+        bar.onEnter({ preventDefault });
+        expect(preventDefault).not.toHaveBeenCalled();
+        expect(bar.query).toBe('tags = "vacation"');
+
+        // The arrow keys still choose, and the keyword stands apart.
+        bar.navigateDown();
+        expect(bar.selectedIndex).toBe(0);
+        bar.onEnter({ preventDefault });
+        expect(preventDefault).toHaveBeenCalledTimes(1);
+        expect(bar.query).toBe('tags = "vacation" AND');
+    });
+
+    test('ArrowUp from a finished condition chooses the last option', async () => {
+        const { bar } = barWithInput('width > 5 ', 10);
+        serve([{ value: 'AND', type: 'keyword' }, { value: 'OR', type: 'keyword' }]);
+        await bar.fetchSuggestions();
+        bar.navigateUp();
+        expect(bar.selectedIndex).toBe(1);
+    });
+
+    test('a list without a range follows the word until the next one arrives', async () => {
+        vi.useFakeTimers();
+        const { bar, type } = barWithInput('', 0);
+        serve([{ value: 'tags', type: 'field' }, { value: 'width', type: 'field' }]);
+        await bar.fetchSuggestions();
+        type('w');
+        expect(bar.suggestions.map((s: Suggestion) => s.value)).toEqual(['width']);
+        type('idth > 5');
+        expect(bar.open).toBe(false);
+        const preventDefault = vi.fn();
+        bar.onEnter({ preventDefault });
+        expect(preventDefault).not.toHaveBeenCalled();
+    });
+
+    test.each(['dismissSuggestions', 'onBlur'])('%s drops a lookup that waits or runs', async (leave) => {
+        vi.useFakeTimers();
+        const { bar, type } = barWithInput('tags = "v', 9);
+        // A request that runs. The answer arrives although it was aborted.
+        let answer = (_: unknown) => {};
+        const fetch = vi.fn((_url: string, _init: RequestInit) => new Promise((resolve) => { answer = resolve; }));
+        vi.stubGlobal('fetch', fetch);
+        const running = bar.fetchSuggestions();
+        bar[leave]();
+        expect((fetch.mock.calls[0][1].signal as AbortSignal).aborted).toBe(true);
+        answer({ ok: true, json: async () => ({ suggestions: ranged(7, 9, 'vacation') }) });
+        await running;
+        expect(bar.open).toBe(false);
+
+        // One that has not started yet.
+        type('a');
+        bar[leave]();
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(bar.open).toBe(false);
+    });
+
     test('suggestions without a range still replace the word being typed', async () => {
         const { bar } = barWithInput('ta', 2);
         serve([{ value: 'tags', type: 'field' }, { value: 'width', type: 'field' }]);

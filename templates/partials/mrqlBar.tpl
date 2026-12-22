@@ -35,7 +35,7 @@
                 @keydown.arrow-down.prevent="navigateDown()"
                 @keydown.arrow-up.prevent="navigateUp()"
                 @keydown.enter="onEnter($event)"
-                @keydown.escape.prevent="closeSuggestions()"
+                @keydown.escape.prevent="dismissSuggestions()"
                 @blur="onBlur()"
                 @focus="refreshHints()"
                 @keyup="refreshHints()"

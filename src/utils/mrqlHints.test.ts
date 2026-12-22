@@ -26,6 +26,15 @@ describe('createMRQLHints', () => {
         expect(announce).toHaveBeenCalledTimes(1);
     });
 
+    it('shows the hint once the cursor is behind the trailing space', () => {
+        // The space is not part of the text that is sent, but the cursor counts it.
+        const text = 'tags = "vac"';
+        const { state, hints } = setup(text, 13);
+        expect(hints.receive([hint], text)).toEqual([hint.message]);
+        state.cursor = 12;
+        expect(hints.refresh()).toEqual([]);
+    });
+
     it('shows every hint while the input has no focus', () => {
         const { hints } = setup(query, null);
         expect(hints.receive([hint], query)).toEqual([hint.message]);

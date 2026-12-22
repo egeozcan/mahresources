@@ -91,27 +91,27 @@ func TestJunctionSQLShapes(t *testing.T) {
 		},
 		{
 			name: "resource tags IN", query: `tags IN ("photo", "video")`, entityType: EntityResource,
-			want: `resources.id IN (SELECT jt.resource_id FROM resource_tags jt JOIN tags t ON t.id = jt.tag_id WHERE LOWER(t.name) IN (?,?))`,
+			want: `resources.id IN (SELECT jt.resource_id FROM resource_tags jt JOIN tags t ON t.id = jt.tag_id WHERE LOWER(t.name) IN (LOWER(?), LOWER(?)))`,
 		},
 		{
 			name: "resource tags NOT IN", query: `tags NOT IN ("photo", "video")`, entityType: EntityResource,
-			want: `resources.id NOT IN (SELECT jt.resource_id FROM resource_tags jt JOIN tags t ON t.id = jt.tag_id WHERE LOWER(t.name) IN (?,?))`,
+			want: `resources.id NOT IN (SELECT jt.resource_id FROM resource_tags jt JOIN tags t ON t.id = jt.tag_id WHERE LOWER(t.name) IN (LOWER(?), LOWER(?)))`,
 		},
 		{
 			name: "note tags IN", query: `tags IN ("photo")`, entityType: EntityNote,
-			want: `notes.id IN (SELECT jt.note_id FROM note_tags jt JOIN tags t ON t.id = jt.tag_id WHERE LOWER(t.name) IN (?))`,
+			want: `notes.id IN (SELECT jt.note_id FROM note_tags jt JOIN tags t ON t.id = jt.tag_id WHERE LOWER(t.name) IN (LOWER(?)))`,
 		},
 		{
 			name: "group tags IN", query: `tags IN ("photo")`, entityType: EntityGroup,
-			want: `groups.id IN (SELECT jt.group_id FROM group_tags jt JOIN tags t ON t.id = jt.tag_id WHERE LOWER(t.name) IN (?))`,
+			want: `groups.id IN (SELECT jt.group_id FROM group_tags jt JOIN tags t ON t.id = jt.tag_id WHERE LOWER(t.name) IN (LOWER(?)))`,
 		},
 		{
 			name: "resource groups IN", query: `groups IN ("Vacation", "Work")`, entityType: EntityResource,
-			want: `resources.id IN (SELECT jt.resource_id FROM groups_related_resources jt JOIN groups g ON g.id = jt.group_id WHERE LOWER(g.name) IN (?,?))`,
+			want: `resources.id IN (SELECT jt.resource_id FROM groups_related_resources jt JOIN groups g ON g.id = jt.group_id WHERE LOWER(g.name) IN (LOWER(?), LOWER(?)))`,
 		},
 		{
 			name: "note groups NOT IN", query: `groups NOT IN ("Work")`, entityType: EntityNote,
-			want: `notes.id NOT IN (SELECT jt.note_id FROM groups_related_notes jt JOIN groups g ON g.id = jt.group_id WHERE LOWER(g.name) IN (?))`,
+			want: `notes.id NOT IN (SELECT jt.note_id FROM groups_related_notes jt JOIN groups g ON g.id = jt.group_id WHERE LOWER(g.name) IN (LOWER(?)))`,
 		},
 		{
 			name: "resource tags IS EMPTY", query: `tags IS EMPTY`, entityType: EntityResource,
@@ -178,7 +178,7 @@ func TestNewRelationSQLShapes(t *testing.T) {
 		},
 		{
 			name: "note resources IN", query: `resources IN ("sunset.jpg", "report.pdf")`, entityType: EntityNote,
-			want: `notes.id IN (SELECT jt.note_id FROM resource_notes jt JOIN resources r ON r.id = jt.resource_id WHERE LOWER(r.name) IN (?,?))`,
+			want: `notes.id IN (SELECT jt.note_id FROM resource_notes jt JOIN resources r ON r.id = jt.resource_id WHERE LOWER(r.name) IN (LOWER(?), LOWER(?)))`,
 		},
 		{
 			name: "group resources equality", query: `resources = "sunset.jpg"`, entityType: EntityGroup,
@@ -194,7 +194,7 @@ func TestNewRelationSQLShapes(t *testing.T) {
 		},
 		{
 			name: "resource notes NOT IN", query: `notes NOT IN ("Meeting notes")`, entityType: EntityResource,
-			want: `resources.id NOT IN (SELECT jt.resource_id FROM resource_notes jt JOIN notes n ON n.id = jt.note_id WHERE LOWER(n.name) IN (?))`,
+			want: `resources.id NOT IN (SELECT jt.resource_id FROM resource_notes jt JOIN notes n ON n.id = jt.note_id WHERE LOWER(n.name) IN (LOWER(?)))`,
 		},
 	}
 

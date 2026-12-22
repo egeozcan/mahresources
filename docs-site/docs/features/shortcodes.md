@@ -1423,7 +1423,7 @@ For an array of objects, `[item path="..."]` reads a field of each element. Inne
 - on a **note**: the groups it is in and the resources linked to it;
 - on a **group**: its typed [relations](../concepts/relationships.md) to other groups, or, with `kind="links"`, its related groups, resources and notes (the Related Groups, Resources and Notes sections of its page).
 
-Use it to list the entities linked to this one. `[mrql]` is the wrong tool for that: its relation fields other than `owner` and `parent` match by name, so entities that share a name are mixed up. Ownership is not a link: read the owner with [`[using rel="owner"]`](#using----switch-to-another-entity), and list what a group owns with `[mrql]` and [`$this.id`](#the-current-entity-this).
+Use it to list the entities linked to this one. It is the short form of an `[mrql]` query on the relation field, such as `type = note AND groups = $this.id` on a group. Write the query when you need a filter, an order or another layout, and compare with the ID: `groups = $this.name` also finds other groups of the same name. Ownership is not a link: read the owner with [`[using rel="owner"]`](#using----switch-to-another-entity), and list what a group owns with `[mrql]` and [`$this.id`](#the-current-entity-this).
 
 ```
 [relations]

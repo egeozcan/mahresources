@@ -1,6 +1,7 @@
 import { selectorRegistry } from '../selector/selectorRegistry.ts';
 import { createLiveRegion } from '../utils/ariaLiveRegion.js';
 import { createMRQLHints } from '../utils/mrqlHints.js';
+import { followsFinishedPart, insertText } from '../utils/mrqlSuggestions.js';
 
 // The word currently being typed: a run of field-name characters ending at the
 // cursor. Used to filter suggestions and to compute the replacement range when
@@ -808,11 +809,9 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
 
         destroy() {
             this._liveRegion?.destroy();
-            clearTimeout(this._completeTimer);
+            this.cancelCompletion();
             clearTimeout(this._validateTimer);
-            this._completeController?.abort();
             this._validateController?.abort();
-            this._completeRequestId++;
             this._validateRequestId++;
             clearTimeout(this._formSyncTimer);
             this._formMutationObserver?.disconnect();
@@ -1250,7 +1249,7 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
                 this._suggestionsFor = querySnapshot;
                 this.suggestions = sugg.slice(0, 20);
                 this.open = this.suggestions.length > 0;
-                this.selectedIndex = this.open ? 0 : -1;
+                this.selectedIndex = this.open && !followsFinishedPart(sugg, word) ? 0 : -1;
                 if (this.open) {
                     this._liveRegion?.announce(
                         `${this.suggestions.length} suggestion${this.suggestions.length === 1 ? '' : 's'} available.`);
@@ -1302,14 +1301,22 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
             }
         },
 
-        // Suggestions with a range were made for the query as it was. Until the
-        // next list arrives, keep those that still fit the typed text and let
-        // their range take it in, so that Enter never replaces something else.
+        // The suggestions were made for the query as it was. Until the next list
+        // arrives, keep those that still fit the typed text and let their range
+        // take it in, so that Enter never replaces something else.
         narrowSuggestions() {
             const previous = this._suggestionsFor;
             this._suggestionsFor = this.query;
             const range = this.suggestions[0];
-            if (!range || range.from === undefined) return;
+            if (!range) return;
+            if (range.from === undefined) {
+                const word = this.currentWord(this.cursorPos()).toLowerCase();
+                const kept = word ? this.suggestions.filter((s) => s.value.toLowerCase().startsWith(word)) : [];
+                if (kept.length === 0) this.closeSuggestions();
+                this.suggestions = kept;
+                this.selectedIndex = this.open ? 0 : -1;
+                return;
+            }
             const { from } = range;
             const to = range.to + this.query.length - previous.length;
             const cursor = this.cursorPos();
@@ -1358,12 +1365,11 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
             const wordMatch = before.match(WORD_RE);
             const start = s.from ?? cursor - (wordMatch ? wordMatch[0].length : 0);
             const end = s.to ?? cursor;
-            // A request still waiting would open the list again over the result.
-            clearTimeout(this._completeTimer);
-            this.query = this.query.slice(0, start) + s.value + this.query.slice(end);
-            this.closeSuggestions();
+            const text = insertText(s, this.query.slice(0, start));
+            this.query = this.query.slice(0, start) + text + this.query.slice(end);
+            this.dismissSuggestions();
             this.$nextTick(() => {
-                const pos = start + s.value.length;
+                const pos = start + text.length;
                 if (this.$refs.input) {
                     this.$refs.input.focus();
                     this.$refs.input.setSelectionRange(pos, pos);
@@ -1381,8 +1387,23 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
             }
         },
 
+        // cancelCompletion drops a lookup that waits or runs: its answer would
+        // open the list again over a choice, after Escape or after a blur.
+        cancelCompletion() {
+            clearTimeout(this._completeTimer);
+            this._completeController?.abort();
+            this._completeController = null;
+            this._completeRequestId++;
+        },
+
+        dismissSuggestions() {
+            this.cancelCompletion();
+            this.closeSuggestions();
+        },
+
         onBlur() {
             this.refreshHints();
+            this.cancelCompletion();
             // Delay so a mousedown on an option registers before the list hides.
             setTimeout(() => this.closeSuggestions(), 150);
         },

@@ -31,18 +31,19 @@ Navigate to `/mrql` in the web UI. The page provides:
 
 ## Autocompletion
 
-The `/mrql` editor and the filter bar on the list pages complete fields, operators and keywords, and also the names in your library. Type `tags = "va` and the list offers `"vacation"`. Choose with the arrow keys and Enter. The quotes are added for you.
+The `/mrql` editor and the filter bar on the list pages complete fields, operators and keywords, and also the names in your library. Type `tags = "va` and the list offers `"vacation"`. Choose with the arrow keys and Enter. The quotes are added for you. After a finished condition the list offers `AND` and `OR`, but nothing is chosen until you press an arrow key: Enter in the filter bar filters the list, and in the editor it starts a new line.
 
 | Where you type | What is offered |
 |---|---|
 | `tags` | Tags |
-| `category`, `noteType` | Categories, resource categories or note types, depending on the entity type. The query needs `type =` first, except for `noteType`. |
+| `category`, `noteType` | Categories, resource categories or note types, depending on the entity type. The query needs `type =` first. |
 | `owner`, `parent`, `children`, `groups`, `SCOPE`, and `name` on groups | Groups, with the parent group beside the name |
 | `contentType` | Content types in use |
+| A date field | `TODAY()`, `LAST_WEEK()` and the other periods, relative dates and `NOW()` |
 | `meta.` | Meta keys: first those in the MetaSchemas of the entity's categories, then those found in recent items |
 | A value of a `meta.` field | Values the schema lists, `true` and `false`, then short texts found in recent items |
 
-This also works behind a relation, as in `owner.tags` or `owner.meta.status`, after `!=`, and inside `IN (...)`. After `~` and `!~`, names that contain `*`, `?` or `\` are left out, because these are wildcards or escapes there.
+This also works behind a relation, as in `owner.tags` or `owner.meta.status`, after `!=`, and inside `IN (...)`. A dot after a relation lists the fields behind it, such as `owner.name` or `notes.noteType`. After `~` and `!~`, names that contain `*`, `?` or `\` are left out, because these are wildcards or escapes there.
 
 Limits:
 
@@ -61,7 +62,7 @@ A query that names a tag, group, category, or note type that does not exist is v
 No tag named "vacaton". Did you mean "vacation"?
 ```
 
-The note shows under the editor and under the filter bar of a list page as you type, once the cursor has left the name. After **Run** it is in the warnings above the results. The command line prints it on stderr as `Note: ...`, and the API returns it in `warnings` when a query runs and in `hints` from `POST /v1/mrql/validate`. It never changes the rows or whether the query is valid.
+The note shows under the editor and under the filter bar of a list page as you type, once the cursor has left the name. After **Run** it is in the warnings above the results. `mr mrql` and `mr mrql run` print it on stderr as `Note: ...`; `mr mrql explain` and `mr mrql export` do not. The API returns it in `warnings` when a query runs and in `hints` from `POST /v1/mrql/validate`. It never changes the rows or whether the query is valid.
 
 Names after `=` and `!=`, and in `IN (...)` lists, are checked on `tags`, `owner`, `parent`, `children`, `groups`, `category`, and `noteType`, and on the `name`, `tags`, and `category` of a traversal such as `owner.` or `ancestors.`. Patterns (`~`) and the names of resources and notes are not. A query gets at most five of these notes. If you can see only one part of the archive, a group outside it counts as missing.
 
@@ -143,7 +144,7 @@ Omit the `type` selector entirely to search all entity types at once (cross-enti
 | `description` | string | Description or body text |
 | `created` | datetime | Creation timestamp |
 | `updated` | datetime | Last-updated timestamp |
-| `tags` | relation | Associated tags (match by name) |
+| `tags` | relation | Associated tags (match by name or ID) |
 | `guid` | string | Stable UUIDv7 identifier |
 | `meta.<key>` | string/number | Dynamic metadata value |
 
@@ -151,7 +152,7 @@ Omit the `type` selector entirely to search all entity types at once (cross-enti
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `groups` / `group` | relation | Associated groups (match by name) |
+| `groups` / `group` | relation | Associated groups (match by name or ID) |
 | `owner` | relation | Owner group (match by ID or by name, supports traversal) |
 | `category` | number | Resource category, by ID or by name (`category = 3`, `category = "Photos"`) |
 | `contentType` | string | MIME type (e.g. `image/png`) |
@@ -161,20 +162,20 @@ Omit the `type` selector entirely to search all entity types at once (cross-enti
 | `originalName` | string | Original filename at upload |
 | `originalLocation` | string | Original path or source location at upload |
 | `hash` | string | Content hash |
-| `notes` | relation | Linked notes (match by name) |
+| `notes` | relation | Linked notes (match by name or ID) |
 | `similarImages` | relation | Resources sharing an exact DHash. Query as `similarImages IS [NOT] EMPTY` |
 
 **Note-only fields:**
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `groups` / `group` | relation | Associated groups (match by name) |
+| `groups` / `group` | relation | Associated groups (match by name or ID) |
 | `owner` | relation | Owner group (match by ID or by name, supports traversal) |
 | `noteType` | number | Note type, by ID or by name (`noteType IN ("Meeting", 7)`) |
 | `startDate` | datetime | Event start date |
 | `endDate` | datetime | Event end date |
 | `shared` | boolean | Whether the note has a share token. Only `= true` / `!= false` and their inverses |
-| `resources` | relation | Linked resources (match by name) |
+| `resources` | relation | Linked resources (match by name or ID) |
 
 **Group-only fields:**
 
@@ -183,11 +184,11 @@ Omit the `type` selector entirely to search all entity types at once (cross-enti
 | `category` | number | Group category, by ID or by name (`category = "Person"`) |
 | `url` | string | Associated URL |
 | `parent` | relation | Parent group (match by ID or by name) |
-| `children` | relation | Child groups (match by name) |
+| `children` | relation | Child groups (match by name or ID) |
 | `ownResources` | relation | Resources in this group: the group is their owner (match by name or ID) |
 | `ownNotes` | relation | Notes in this group: the group is their owner (match by name or ID) |
-| `resources` | relation | Related resources (match by name) |
-| `notes` | relation | Related notes (match by name) |
+| `resources` | relation | Related resources (match by name or ID) |
+| `notes` | relation | Related notes (match by name or ID) |
 
 Relation fields also support `.count` comparisons against a non-negative integer -- `tags.count = 0`, `ownResources.count >= 100` -- with `=`, `!=`, `>`, `>=`, `<`, `<=`, in filters and `ORDER BY`. `owner` and `parent` are single references and cannot be counted (use `IS NULL`).
 
@@ -370,7 +371,7 @@ created IN (THIS_MONTH(), "2025-12")
 With `>` the period itself is left out: `created > "2026-01-01"` starts on 2 January. Use `>=` to include it. A date that does not exist, such as `"2026-13"`, is an error.
 
 :::note Changed behavior
-Queries with `<=`, `>`, `=`, `!=`, `IN` or a `BETWEEN` upper bound and a date without a time used to compare with midnight at the start of that day. `created <= "2026-07-14"` left out everything written during the 14th, and `created = "2026-07-14"` matched next to nothing. `>=` and `<` are unchanged. Saved queries follow the new rule. To keep the old upper bound, write `<` instead of `<=`.
+Queries with `<=`, `>`, `=`, `!=`, `IN` or a `BETWEEN` upper bound and a date without a time used to compare with midnight at the start of that day. `created <= "2026-07-14"` left out everything written during the 14th, and `created = "2026-07-14"` matched next to nothing. `>=` and `<` are unchanged. Saved queries follow the new rule, and so do saved searches and links to a list page with such a filter. That includes links made by the sidebar's date filters, which used to write `created <= "2026-07-14"` and now write `<`. To keep the old upper bound, write `<` instead of `<=`.
 :::
 
 ### Relative Dates and Moments

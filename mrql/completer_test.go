@@ -258,10 +258,10 @@ func TestCompleterOwnerDot(t *testing.T) {
 	hasName := false
 	hasTags := false
 	for _, s := range suggestions {
-		if s.Value == "name" {
+		if s.Value == "owner.name" {
 			hasName = true
 		}
-		if s.Value == "tags" {
+		if s.Value == "owner.tags" {
 			hasTags = true
 		}
 	}
@@ -287,7 +287,7 @@ func TestCompleterOwnerParentDot(t *testing.T) {
 	suggestions := Complete(`type = "resource" AND owner.parent.`, 35)
 	hasName := false
 	for _, s := range suggestions {
-		if s.Value == "name" {
+		if s.Value == "owner.parent.name" {
 			hasName = true
 		}
 	}

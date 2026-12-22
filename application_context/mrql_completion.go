@@ -73,14 +73,35 @@ var mrqlEntityTables = map[mrql.EntityType]string{
 
 // completeMRQL completes query at cursor, with real names where they fit and
 // the static suggestions where there are none.
-func (ctx *MahresourcesContext) completeMRQL(query string, cursor int) []mrql.Suggestion {
+// filter is set for a list filter, which has no clauses.
+func (ctx *MahresourcesContext) completeMRQL(query string, cursor int, filter bool) []mrql.Suggestion {
 	c := mrql.CompleteAt(query, cursor)
-	if c.Wanted != nil {
-		if real := ctx.mrqlValueSuggestions(*c.Wanted); len(real) > 0 {
-			return real
+	w := c.Wanted
+	if w == nil {
+		return c.Suggestions
+	}
+	if filter && w.ScopeClause {
+		return nil
+	}
+	real := ctx.mrqlValueSuggestions(*w)
+	if len(real) == 0 {
+		return c.Suggestions
+	}
+	var also []mrql.Suggestion
+	for _, s := range c.Suggestions {
+		if w.Also != "" && s.Type == w.Also {
+			also = append(also, w.Suggest(s.Value, s.Type, s.Label))
 		}
 	}
-	return c.Suggestions
+	real = real[:min(len(real), mrqlCompletionMax-len(also))]
+	if w.Also == "operator" {
+		return append(also, real...)
+	}
+	real = append(real, also...)
+	if w.Written != "" && len(real) == 1 && real[0].Value == w.Written {
+		return nil // nothing left to complete
+	}
+	return real
 }
 
 // mrqlCompleter reads the names for one completion request. Its statements are
