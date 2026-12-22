@@ -526,6 +526,9 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 				RootGroupID:   rootID,
 			}
 			template_filters.EnrichMetaContextPresentation(&metaCtx, r)
+			if appCtx != nil {
+				metaCtx.Relations = template_filters.EntityRelations(appCtx, &metaCtx)
+			}
 			if slots == jsonSlotsLightbox {
 				renderLightboxSlots(r.ResourceCategory, metaCtx, processSlot)
 				r.ResourceCategory.CustomCSS = shortcodes.Process(cssCtx, shortcodes.JoinCSS(r.ResourceCategory.TemplateCSSParts()...), metaCtx, pluginRenderer, executor)
@@ -568,6 +571,9 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 				RootGroupID:   appCtx.ResolveRootScopeID(g.ID),
 			}
 			template_filters.EnrichMetaContextPresentation(&metaCtx, g)
+			if appCtx != nil {
+				metaCtx.Relations = template_filters.EntityRelations(appCtx, &metaCtx)
+			}
 			g.Category.CustomHeader = processSlot(g.Category.CustomHeader, metaCtx)
 			g.Category.CustomSidebar = processSlot(g.Category.CustomSidebar, metaCtx)
 			g.Category.CustomSummary = processSlot(g.Category.CustomSummary, metaCtx)
@@ -595,6 +601,9 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 				RootGroupID:   rootID,
 			}
 			template_filters.EnrichMetaContextPresentation(&metaCtx, n)
+			if appCtx != nil {
+				metaCtx.Relations = template_filters.EntityRelations(appCtx, &metaCtx)
+			}
 			n.NoteType.CustomHeader = processSlot(n.NoteType.CustomHeader, metaCtx)
 			n.NoteType.CustomSidebar = processSlot(n.NoteType.CustomSidebar, metaCtx)
 			n.NoteType.CustomSummary = processSlot(n.NoteType.CustomSummary, metaCtx)

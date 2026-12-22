@@ -209,19 +209,19 @@ func TestAStoppedRenderDoesNotFailTheOthers(t *testing.T) {
 		}
 		return map[RelationKey]any{rows[0].RelationKey: &models.Group{ID: 5, Name: "found"}}, nil
 	}
-	key := RelationKey{"note", 1}
-	relations := NewResultRelations([]RelationRow{{key, &models.Note{ID: 1}}}, read)
+	row := RelationRow{RelationKey{"note", 1}, &models.Note{ID: 1}}
+	relations := NewResultRelations([]RelationRow{row}, read)
 
 	first, cancel := context.WithCancel(context.Background())
 	firstErr := make(chan error, 1)
 	go func() {
-		_, _, _, err := relations.resolve(first, key, "Owner.Name")
+		_, _, _, err := relations.resolve(first, row, "Owner.Name")
 		firstErr <- err
 	}()
 	<-started
 	second := make(chan any, 1)
 	go func() {
-		value, _, _, err := relations.resolve(context.Background(), key, "Owner.Name")
+		value, _, _, err := relations.resolve(context.Background(), row, "Owner.Name")
 		assert.NoError(t, err)
 		second <- value
 	}()

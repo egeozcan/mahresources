@@ -25,10 +25,11 @@ type ResultRelationsContext interface {
 	LoadMRQLRenderData(reqCtx context.Context, resourceCategoryIDs, noteTypeIDs, categoryIDs, scopeGroupIDs []uint) (*application_context.MRQLRenderData, error)
 }
 
-// BuildRelationReader returns the reader a result's rows load their owner,
-// tags and series with, and a table its relation columns. Each relation takes one unit of the page's query budget
-// for the whole result and runs under the MRQL query timeout; a relation no row
-// has a reference to costs neither.
+// BuildRelationReader returns the reader a result's rows and a page's cards
+// load their owner, tags and series with, and a table its relation columns.
+// Each relation takes one unit of the page's query budget for all rows and runs
+// under the MRQL query timeout; a relation no row has a reference to costs
+// neither.
 func BuildRelationReader(appCtx ResultRelationsContext) shortcodes.RelationReader {
 	return relationReader(appCtx, true)
 }
@@ -54,7 +55,7 @@ func relationReader(appCtx ResultRelationsContext, log bool) shortcodes.Relation
 		values, err := read(bounded)
 		if err != nil && log && reqCtx.Err() == nil {
 			appCtx.Logger().Warning(models.LogActionSystem, "shortcode", nil, "",
-				fmt.Sprintf("loading %s for %d query result rows failed: %v", relation, len(rows), err),
+				fmt.Sprintf("loading %s for %d template rows failed: %v", relation, len(rows), err),
 				map[string]interface{}{"relation": relation, "rows": len(rows)})
 		}
 		return values, err

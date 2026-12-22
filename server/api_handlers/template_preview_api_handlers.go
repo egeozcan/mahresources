@@ -112,6 +112,7 @@ func GetPreviewTemplateHandler(ctx TemplatePreviewContext, entityType string) fu
 			http_utils.HandleError(errors.New("could not build preview context for entity"), writer, request, http.StatusInternalServerError)
 			return
 		}
+		metaCtx.Relations = template_filters.EntityRelations(ctx, metaCtx)
 
 		// HTML and CSS share one MRQL cache, query budget, render-data cache,
 		// and overall deadline.

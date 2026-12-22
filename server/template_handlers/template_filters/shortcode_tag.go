@@ -126,6 +126,7 @@ func (node *processShortcodesNode) render(ctx *pongo2.ExecutionContext, writer p
 	var executor shortcodes.QueryExecutor
 	if appCtx != nil {
 		executor = BuildQueryExecutor(appCtx)
+		attachCardRelations(reqCtx, appCtx, metaCtx)
 	}
 
 	if principal := auth.PrincipalFromContext(reqCtx); principal != nil {
