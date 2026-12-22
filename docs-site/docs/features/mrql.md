@@ -240,14 +240,20 @@ contentType NOT IN ("video/mp4", "video/webm")
 
 ### Full-Text Search
 
-Search indexed text across the entity's name, description, and content fields:
+Search the words of the name and description, and for resources also the original file name:
 
 ```
 TEXT ~ "quarterly earnings"
 type = note AND TEXT ~ "retrospective action items"
+type = resource AND TEXT ~ "report.pdf"
+type = resource AND TEXT ~ "photogr*"
 ```
 
-On SQLite the search uses the FTS5 index; on PostgreSQL it matches a `tsvector` column via `plainto_tsquery`. Both backends AND the search terms together, so every word must match, rather than matching the value as an exact phrase. When the full-text index is unavailable (for example the server was started with `-skip-fts`), `TEXT ~` falls back to a case-insensitive substring match on name and description.
+Every word must occur, in any order, not the value as an exact phrase. A word matches a whole word. A `*` at the end of a word matches every word that starts with it, so `"photogr*"` finds "photograph" and "photography". It needs at least two letters or digits before it.
+
+A text without a letter or digit, such as `"!!!"` or `"*"`, matches nothing. An empty text (`""`) is no condition: a query built around an empty search box then lists everything instead of nothing.
+
+On SQLite the search uses the FTS5 index, which ignores accents: `"uber"` finds "über". On PostgreSQL it uses a `tsvector` column, which also matches English word forms: `"invoices"` finds "invoice". PostgreSQL reads a file name with its extension as one word, so use `"IMG_001*"` to find "IMG_001.jpg" there. When the full-text index is unavailable (for example the server was started with `-skip-fts`), `TEXT ~` looks for each word anywhere in the name or description, also inside a longer word. The [reference](./mrql-reference.md#text-search) has the full rules.
 
 ### Boolean Logic
 

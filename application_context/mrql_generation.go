@@ -183,7 +183,7 @@ func mrqlLanguageReferenceLines() []string {
 		"Strings must be double-quoted.",
 		"Valid operators are =, !=, ~, !~, >, >=, <, <=, IN, NOT IN, IS EMPTY, IS NOT EMPTY, IS NULL, and IS NOT NULL.",
 		"Never use HAS, CONTAINS, LIKE, MATCH, includes, or other natural-language operators.",
-		"Use TEXT only as TEXT ~ \"plain words\" with at least one alphanumeric word.",
+		"Use TEXT only as TEXT ~ \"plain words\" with at least one alphanumeric word. A * at the end of a word matches the start of a word (TEXT ~ \"photogr*\"); it has no other wildcard.",
 		"Use contentType ~ \"image/*\" for MIME patterns.",
 		"Relations use names with =, !=, ~, !~; use IS EMPTY/IS NOT EMPTY for missing/present relations.",
 		"Use tags = \"tag-name\" for a single tag. Use tags IN (\"a\", \"b\") for multiple tags.",

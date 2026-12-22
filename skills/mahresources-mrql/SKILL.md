@@ -184,6 +184,9 @@ merges resource, note and group IDs into one undifferentiated list. Use `--json`
   `--buckets` / `--offset`, and items within a bucket with the query's own `LIMIT`.
 - **`mr mrql delete` takes only a numeric ID.** Resolve a name first:
   `mr mrql list --json | jq -r '.[] | select(.name == "my-query") | .id'`.
+- **`TEXT ~` matches whole words.** Every word must occur, in any order. End a word with
+  `*` for the start of a word: `TEXT ~ "photogr*"`. Unlike in `name ~`, a `*` anywhere else is
+  ignored. On PostgreSQL a file name is one word, so write `"IMG_001*"` to find `IMG_001.jpg`.
 - **`ORDER BY RANK` needs full-text search.** Exactly one `TEXT ~` predicate, a single
   entity type, no `GROUP BY`, and a server not started with `-skip-fts`.
 - **Saved MRQL queries are not saved SQL queries.** `mr mrql run` executes MRQL;
