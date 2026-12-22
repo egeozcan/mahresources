@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"reflect"
@@ -338,6 +339,7 @@ func (p *TemplatePrivacy) QueryResult(ctx context.Context, r *shortcodes.QueryRe
 
 func (p *TemplatePrivacy) queryItems(ctx context.Context, w *privacyWalk, items []shortcodes.QueryResultItem) ([]shortcodes.QueryResultItem, error) {
 	out := make([]shortcodes.QueryResultItem, len(items))
+	masked := map[*shortcodes.ResultRelations]*shortcodes.ResultRelations{}
 	for i, it := range items {
 		n := it
 		var err error
@@ -360,9 +362,34 @@ func (p *TemplatePrivacy) queryItems(ctx context.Context, w *privacyWalk, items 
 		if it.SimilarityDistance != nil {
 			p.keepScalar(int64(*it.SimilarityDistance))
 		}
+		if it.Relations != nil {
+			if masked[it.Relations] == nil {
+				masked[it.Relations] = p.Relations(it.Relations)
+			}
+			n.Relations = masked[it.Relations]
+		}
 		out[i] = n
 	}
 	return out, nil
+}
+
+// privacyRelationFailedText replaces the reason a related record could not be
+// loaded, which can carry stored values.
+const privacyRelationFailedText = "details are hidden in Privacy mode"
+
+// Relations masks what templates load on demand, as Entity masks the entities
+// themselves, and hides why a load failed.
+func (p *TemplatePrivacy) Relations(r *shortcodes.ResultRelations) *shortcodes.ResultRelations {
+	if p == nil || r == nil {
+		return r
+	}
+	p.Keep(privacyRelationFailedText)
+	return r.Filtered(p.Entity, func(err error) error {
+		if errors.Is(err, shortcodes.ErrQueryUnavailable) {
+			return err
+		}
+		return errors.New(privacyRelationFailedText)
+	})
 }
 
 func (p *TemplatePrivacy) queryRow(w *privacyWalk, row map[string]any) map[string]any {

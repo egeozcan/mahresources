@@ -5,6 +5,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"mahresources/fts"
 )
 
 // ParseError is returned for all parse errors. It includes the error message,
@@ -54,7 +56,7 @@ func (p *parser) parseQuery() (*Query, error) {
 	// Parse optional WHERE expression — but only if the next token looks like
 	// the start of an expression. ORDER BY, LIMIT, OFFSET signal no WHERE clause.
 	tok := p.lexer.Peek()
-	if tok.Type != TokenEOF && tok.Type != TokenOrderBy && tok.Type != TokenLimit && tok.Type != TokenOffset && tok.Type != TokenGroupBy && tok.Type != TokenScope && !isAggregateToken(tok.Type) {
+	if tok.Type != TokenEOF && tok.Type != TokenOrderBy && tok.Type != TokenLimit && tok.Type != TokenOffset && tok.Type != TokenGroupBy && (tok.Type != TokenScope || scopeConditionNext(p.lexer)) && !isAggregateToken(tok.Type) {
 		var err error
 		q.Where, err = p.parseExpression()
 		if err != nil {
@@ -208,6 +210,10 @@ func ParseFilter(entity EntityType, input string) (*Query, error) {
 	// Anything left after a complete expression is a clause keyword (ORDER BY,
 	// LIMIT, OFFSET, GROUP BY, HAVING, SCOPE) or stray input — none allowed here.
 	if tok := p.lexer.Peek(); tok.Type != TokenEOF {
+		if tok.Type == TokenScope && scopeConditionNext(p.lexer) {
+			_, err := p.parseScope()
+			return nil, err
+		}
 		return nil, filterTrailingTokenError(tok)
 	}
 
@@ -324,6 +330,9 @@ func (p *parser) parseNotExpr() (Node, error) {
 // primary = "(" expression ")" | textSearch | fieldExpr
 func (p *parser) parsePrimary() (Node, error) {
 	tok := p.lexer.Peek()
+	if tok.Type == TokenScope && scopeConditionNext(p.lexer) {
+		return p.parseScopeCondition()
+	}
 
 	switch tok.Type {
 	case TokenLParen:
@@ -366,7 +375,7 @@ func (p *parser) parsePrimary() (Node, error) {
 	}
 }
 
-// textSearch = "TEXT" "~" STRING
+// textSearch = "TEXT" "~" STRING, of at most MaxTextSearchWords words
 func (p *parser) parseTextSearch() (Node, error) {
 	textTok := p.lexer.Next() // consume TEXT
 
@@ -388,6 +397,9 @@ func (p *parser) parseTextSearch() (Node, error) {
 			Pos:     strTok.Pos,
 			Length:  strTok.Length,
 		}
+	}
+	if len(fts.ParseTextSearch(strTok.Value)) > MaxTextSearchWords {
+		return nil, textSearchLimitError(strTok)
 	}
 
 	return &TextSearchExpr{
@@ -622,7 +634,7 @@ func (p *parser) parseBetween(field *FieldExpr, notTok *Token) (Node, error) {
 	fieldHi := &FieldExpr{Parts: field.Parts}
 	lower := &ComparisonExpr{Field: field, Operator: gteTok, Value: lo}
 	upper := &ComparisonExpr{Field: fieldHi, Operator: lteTok, Value: hi}
-	andExpr := &BinaryExpr{Left: lower, Operator: andSynth, Right: upper}
+	andExpr := &BinaryExpr{Left: lower, Operator: andSynth, Right: upper, Between: true}
 
 	if notTok != nil {
 		return &NotExpr{Token: *notTok, Expr: andExpr}, nil
@@ -743,12 +755,18 @@ func (p *parser) parseValue() (Node, error) {
 		// Bare identifier: treat as string value. TokenHaving keeps the word
 		// "having" usable as a bare value (e.g. name = having).
 		p.lexer.Next()
+		if p.lexer.Peek().Type == TokenLParen {
+			return nil, unknownFunctionError(tok)
+		}
 		if strings.EqualFold(tok.Value, "true") || strings.EqualFold(tok.Value, "false") {
 			return &BooleanLiteral{Token: tok, Value: strings.EqualFold(tok.Value, "true")}, nil
 		}
 		return &StringLiteral{Token: tok, Value: tok.Value}, nil
 
 	default:
+		if err := p.relDateUnitError(tok); err != nil {
+			return nil, err
+		}
 		return nil, &ParseError{
 			Message: fmt.Sprintf("expected value (string, number, date, function, or identifier), got %q", tok.Value),
 			Pos:     tok.Pos,
@@ -757,14 +775,53 @@ func (p *parser) parseValue() (Node, error) {
 	}
 }
 
+// unknownFunctionError is the error for a value written name(...): no value
+// can be followed by "(", so it was meant as a function.
+func unknownFunctionError(tok Token) *ParseError {
+	name := strings.ToUpper(tok.Value)
+	msg := fmt.Sprintf("unknown function %s(); the date functions are %s", name, functionList())
+	if isFunctionName(name) {
+		msg = fmt.Sprintf("%s takes nothing in its parentheses; write %s()", name, name)
+	}
+	return &ParseError{Message: msg, Pos: tok.Pos, Length: tok.Length}
+}
+
+// relDateUnitError explains a signed number that is no relative date because
+// its unit is missing or is the hour. nil means tok is something else.
+func (p *parser) relDateUnitError(tok Token) error {
+	if tok.Type != TokenIllegal || len(tok.Value) < 2 || (tok.Value[0] != '-' && tok.Value[0] != '+') {
+		return nil
+	}
+	if rest := p.lexer.input[tok.Pos+tok.Length:]; rest != "" && (rest[0] == 'h' || rest[0] == 'H') {
+		return &ParseError{Message: "hours are not supported; the smallest unit is a day (d)", Pos: tok.Pos, Length: tok.Length + 1}
+	}
+	v := tok.Value
+	return &ParseError{Message: fmt.Sprintf("%q needs a unit: %sd, %sw, %sm (months) or %sy", v, v, v, v, v), Pos: tok.Pos, Length: tok.Length}
+}
+
 // parseScope = "SCOPE" (NUMBER | STRING)
 // SCOPE accepts a plain integer (group ID) or a string (group name).
 // Unit suffixes (kb, mb, gb) are not allowed for scope IDs.
 func (p *parser) parseScope() (*ScopeClause, error) {
+	condition := scopeConditionNext(p.lexer)
 	scopeTok := p.lexer.Next() // consume SCOPE
+	if condition {
+		return nil, &ParseError{
+			Message: "a scope condition is part of the filter; write AND before it",
+			Pos:     scopeTok.Pos,
+			Length:  scopeTok.Length,
+		}
+	}
 
 	valTok := p.lexer.Next()
 	switch valTok.Type {
+	case TokenLParen:
+		return nil, &ParseError{
+			Message: `SCOPE takes one group; use scope IN ("A", "B")`,
+			Pos:     valTok.Pos,
+			Length:  valTok.Length,
+		}
+
 	case TokenNumber:
 		// Reject unit suffixes — scope IDs must be plain integers.
 		lower := strings.ToLower(valTok.Value)
@@ -1390,7 +1447,7 @@ func sizeUnitBytes(unit string) float64 {
 // parseRelDateLiteral parses a TokenRelDate like "-7d" into a RelDateLiteral.
 func parseRelDateLiteral(tok Token) (*RelDateLiteral, error) {
 	s := tok.Value // e.g. "-7d"
-	if len(s) < 3 || s[0] != '-' {
+	if len(s) < 3 || (s[0] != '-' && s[0] != '+') {
 		return nil, &ParseError{
 			Message: fmt.Sprintf("invalid relative date %q", tok.Value),
 			Pos:     tok.Pos,
@@ -1400,7 +1457,7 @@ func parseRelDateLiteral(tok Token) (*RelDateLiteral, error) {
 
 	// last char is the unit
 	unitChar := strings.ToLower(string(s[len(s)-1]))
-	numStr := s[1 : len(s)-1] // strip '-' and unit
+	numStr := s[1 : len(s)-1] // strip the sign and unit
 
 	amount, err := strconv.Atoi(numStr)
 	if err != nil {
@@ -1415,6 +1472,7 @@ func parseRelDateLiteral(tok Token) (*RelDateLiteral, error) {
 		Token:  tok,
 		Amount: amount,
 		Unit:   unitChar,
+		Future: s[0] == '+',
 	}, nil
 }
 

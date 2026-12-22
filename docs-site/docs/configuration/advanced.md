@@ -167,6 +167,8 @@ Limits the maximum execution time for MRQL (Mahresources Query Language) queries
 |------|--------------|---------|-------------|
 | `-mrql-query-timeout` | `MRQL_QUERY_TIMEOUT` | `10s` | Maximum execution time for a single MRQL query |
 
+The same limit applies to each read of a list page or list endpoint that has an MRQL filter: its rows, their count, their tags and its timeline.
+
 ```bash
 # Allow longer-running MRQL queries
 ./mahresources -mrql-query-timeout=30s ...

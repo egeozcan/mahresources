@@ -106,7 +106,7 @@ Keep **Preview Image** enabled. Use **Detail Preview** for the sidebar and **Car
 
 ```html
 <figure class="recording-still">
-  <img src="/v1/resource/preview?id=[property path='ID']&amp;height=300" loading="lazy" alt="">
+  [thumbnail height="300" alt=""]
   <figcaption>[meta path="duration" inline="true" default="Play recording"]</figcaption>
 </figure>
 ```
@@ -407,7 +407,7 @@ The slot renders against the card's own entity, not the page it appears on: on a
 The usual reason to set it is to present children as data rather than as cards -- an `[mrql]` table sorted by a metadata field, say, instead of three grids ordered by creation date.
 
 ```html
-[mrql query='type = resource AND owner = entity' format="table" limit="50"]
+[mrql query='type = resource AND owner = $this.id' format="table" limit="50"]
 ```
 
 Two rules to keep in mind:
@@ -444,6 +444,8 @@ Both slots are expanded **server-side before the JSON response is serialized**, 
 
 For photo libraries, [`[similar]`](./shortcodes.md#similar----lookalike-thumbnails) in `CustomLightbox` or `CustomSidebar` puts the image's stored lookalikes, each with a Duplicate or Similar badge and a Compare link, next to the image being reviewed.
 
+On a group or a note, [`[gallery]`](./shortcodes.md#gallery----image-tiles-with-the-lightbox) shows its images as tiles that open in the lightbox.
+
 ## CustomCell
 
 *Resource Categories only.* The resources list has a table view (`/resources/details`) with fixed columns: ID, Name, Preview, Size, Created, Updated, Original Name, Original Location. `CustomCell` adds one more column, headed **Custom**, rendered once per row.
@@ -476,7 +478,7 @@ Unlike the other slots, both are processed with **the category/type itself as th
 <div class="cat-dashboard">
   <h2>[property path="Name"]</h2>
   <p>[property path="Description"]</p>
-  <p><strong>[mrql query="type = group" value="count"]</strong> groups in this instance</p>
+  <p><strong>[mrql query="type = group" value="total"]</strong> groups in this instance</p>
 </div>
 ```
 
@@ -597,7 +599,7 @@ Shortcodes let you embed dynamic content in custom templates without writing Alp
 - **`[pills]`** -- Pill selector using enum or manual choices, e.g. `[pills path="priority" editable="true"]`
 - **`[property]`** -- Entity field values (Name, CreatedAt, etc.)
 - **`[mrql]`** -- Inline MRQL query results in various formats
-- **`[conditional]`** -- Show or hide content based on a field, property, or MRQL result
+- **`[conditional]`** -- Show or hide content based on a field, a Meta value, a tag, a date, an MRQL result or the current element of a loop
 - **`[link]`** -- The detail-page URL of the current entity
 - **`[each]`** / **`[item]`** -- Iterate over an array in the entity's metadata
 - **`[partial]`** -- Include a reusable shared snippet by name
@@ -992,7 +994,7 @@ To see what a template can read at a given point, add `[inspect]` there. The pre
 
 ### Linting
 
-The template editors underline problems as you type -- unclosed `[conditional]` blocks, closing tags on inline shortcodes, unknown attributes, missing required attributes, `[mrql]` without a `query`/`saved`, MRQL that rendering would reject, likely shortcode typos, and bracketed words that are not shortcodes at all, such as `[draft]`, which render as literal text (an info note; slot dividers like `[header]` and `[else]`, and index-like text such as `items[0]`, are not noted). MRQL is checked in every query a template runs: `[mrql query]`, `[conditional mrql]` with its numbered `mrql2`, `mrql3`, … sources, and `[elseif]` guards. Each query is checked with its shortcode's `param-*`, `limit` and `buckets` attributes applied as rendering applies them, so an unbound `$name`, an unused `param-`, a field the entity does not have, a regex match on SQLite or a `limit` above 10,000 is underlined. The check never touches the database: whether a `SCOPE` group or a saved query exists is only known when the template renders. Diagnostics are colored by severity (error, warning, info). Lint reads at most 1 MiB of a slot or schema; a larger one gets a single error saying it is too large to check, and is still saved and rendered as usual. A `matches` pattern past the [regular expression allowance](./shortcodes.md) is underlined as an error, since it never matches. Linting never blocks saving: if a slot still has errors when you submit, a confirmation asks whether to save anyway. This preserves the trust model, which allows arbitrary HTML and must tolerate false positives.
+The template editors underline problems as you type -- unclosed `[conditional]` blocks, closing tags on inline shortcodes, unknown attributes, missing required attributes, `[mrql]` without a `query`/`saved`, MRQL that rendering would reject, an unknown table column, a `[conditional tag]` naming a tag that does not exist, a shortcode that needs another entity than the slot has (`[thumbnail]` on a group, `[gallery]` without `query` in a list header), likely shortcode typos, and bracketed words that are not shortcodes at all, such as `[draft]`, which render as literal text (an info note; slot dividers like `[header]` and `[else]`, and index-like text such as `items[0]`, are not noted). MRQL is checked in every query a template runs: `[mrql query]`, `[conditional mrql]` with its numbered `mrql2`, `mrql3`, … sources, and `[elseif]` guards. Each query is checked with its shortcode's `param-*`, `limit` and `buckets` attributes applied as rendering applies them, so an unbound `$name`, an unused `param-`, a field the entity does not have, a regex match on SQLite or a `limit` above 10,000 is underlined. The check never touches the database: whether a `SCOPE` group or a saved query exists is only known when the template renders. Diagnostics are colored by severity (error, warning, info). Lint reads at most 1 MiB of a slot or schema; a larger one gets a single error saying it is too large to check, and is still saved and rendered as usual. A `matches` pattern past the [regular expression allowance](./shortcodes.md) is underlined as an error, since it never matches. Linting never blocks saving: if a slot still has errors when you submit, a confirmation asks whether to save anyway. This preserves the trust model, which allows arbitrary HTML and must tolerate false positives.
 
 ### Autocomplete and hover docs
 

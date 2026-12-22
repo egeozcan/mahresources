@@ -6,11 +6,11 @@ import (
 	"fmt"
 	stdlog "log"
 	"math/rand/v2"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -131,6 +131,7 @@ func newMRQLFilterError(err error) *MRQLFilterError {
 	var pe *mrql.ParseError
 	var ve *mrql.ValidationError
 	var te *mrql.TranslateError
+	var se *mrql.ScopeError
 	switch {
 	case errors.As(err, &pe):
 		fe.Message, fe.Pos, fe.Length = pe.Message, pe.Pos, pe.Length
@@ -138,6 +139,8 @@ func newMRQLFilterError(err error) *MRQLFilterError {
 		fe.Message, fe.Pos, fe.Length = ve.Message, ve.Pos, ve.Length
 	case errors.As(err, &te):
 		fe.Message, fe.Pos = te.Message, te.Pos
+	case errors.As(err, &se):
+		fe.Message, fe.Pos, fe.Length = se.Message, se.Pos, se.Length
 	}
 	return fe
 }
@@ -160,7 +163,13 @@ func (ctx *MahresourcesContext) CheckMRQLFilter(entity mrql.EntityType, expr str
 	if err := mrql.Validate(parsed); err != nil {
 		return newMRQLFilterError(err)
 	}
-	if _, err := mrql.TranslateWithOptions(parsed, ctx.db, ctx.mrqlTranslateOptions()); err != nil {
+	_, err = withMRQLFilterBound(ctx, entity, expr, func(ctx *MahresourcesContext) (*gorm.DB, error) {
+		return mrql.TranslateWithOptions(parsed, ctx.db, ctx.mrqlTranslateOptions())
+	})
+	if stopped := (*MRQLFilterError)(nil); errors.As(err, &stopped) {
+		return stopped
+	}
+	if err != nil {
 		return newMRQLFilterError(err)
 	}
 	return nil
@@ -452,11 +461,16 @@ func (ctx *MahresourcesContext) mrqlTranslateOptions() mrql.TranslateOptions {
 		readyIndexes = ctx.metadataIndexer.ReadyIndexes()
 	}
 	opts := mrql.TranslateOptions{
-		SimilarityThreshold:  &pThreshold,
-		AHashThreshold:       aThreshold,
-		FTSAvailable:         &ftsAvailable,
-		ReadyMetadataIndexes: readyIndexes,
-		ResolveSubtree:       ctx.mrqlScopeSubtreeResolver(),
+		SimilarityThreshold:   &pThreshold,
+		AHashThreshold:        aThreshold,
+		FTSAvailable:          &ftsAvailable,
+		ReadyMetadataIndexes:  readyIndexes,
+		ResolveSubtree:        ctx.mrqlScopeSubtreeResolver(),
+		FindIDs:               ctx.mrqlIDFinder(),
+		ResolveScopeCondition: ctx.mrqlScopeConditionResolver(),
+		// One query is translated once per entity type and once per bucket;
+		// all of them read this clock.
+		Now: time.Now(),
 	}
 	// A confined principal's queries reach only rows it can see, through
 	// joins and subqueries too; one that may see nothing reaches nothing.
@@ -474,8 +488,8 @@ const maxInlinedScopeGroups = 1000
 
 // mrqlScopeSubtreeResolver returns the resolver for one set of translate
 // options (mrql.TranslateOptions.ResolveSubtree). It reads the subtree with
-// mrql.SubtreeCTE, the definition the CTE filter uses, under the query's own
-// context, and remembers each root's answer, so a bucketed GROUP BY that
+// mrql.SubtreesCTE, the definition the CTE filter uses, under the query's own
+// context, and remembers each answer, so a bucketed GROUP BY that
 // translates once per bucket reads the subtree once. On an error, or past
 // maxInlinedScopeGroups, it declines and the CTE filters alone.
 func (ctx *MahresourcesContext) mrqlScopeSubtreeResolver() mrql.SubtreeResolver {
@@ -484,22 +498,23 @@ func (ctx *MahresourcesContext) mrqlScopeSubtreeResolver() mrql.SubtreeResolver 
 		ok  bool
 	}
 	var mu sync.Mutex
-	seen := map[uint]answer{}
-	return func(reqCtx context.Context, root uint) ([]uint, bool) {
+	seen := map[string]answer{}
+	return func(reqCtx context.Context, roots []uint) ([]uint, bool) {
 		mu.Lock()
 		defer mu.Unlock()
-		if a, hit := seen[root]; hit {
+		key := fmt.Sprint(roots)
+		if a, hit := seen[key]; hit {
 			return a.ids, a.ok
 		}
 		var ids []uint
 		a := answer{}
-		if err := ctx.db.WithContext(reqCtx).Raw(mrql.SubtreeCTE+" LIMIT ?", root, maxInlinedScopeGroups+1).Scan(&ids).Error; err == nil && len(ids) <= maxInlinedScopeGroups {
+		if err := ctx.db.WithContext(reqCtx).Raw(mrql.SubtreesCTE+" LIMIT ?", roots, maxInlinedScopeGroups+1).Scan(&ids).Error; err == nil && len(ids) <= maxInlinedScopeGroups {
 			if ids == nil {
 				ids = []uint{}
 			}
 			a = answer{ids: ids, ok: true}
 		}
-		seen[root] = a
+		seen[key] = a
 		return a.ids, a.ok
 	}
 }
@@ -519,7 +534,7 @@ func (ctx *MahresourcesContext) mrqlQueryTranslateOptions(parsed *mrql.Query) (m
 	if parsed.Scope != nil {
 		scopeID, err := mrql.ResolveScope(parsed, ctx.db)
 		if err != nil {
-			return opts, false, err
+			return opts, false, ctx.suggestScopeGroup(context.Background(), err)
 		}
 		opts.ScopeGroupID = scopeID
 	}
@@ -1006,14 +1021,10 @@ func (ctx *MahresourcesContext) executeBucketedQuery(reqCtx context.Context, par
 	}, nil
 }
 
-// crossEntityItem wraps any entity with its common sortable fields for global ordering.
+// crossEntityItem is one fetched row of any type.
 type crossEntityItem struct {
 	entityType string
-	name       string
-	created    time.Time
-	updated    time.Time
-	index      int // original index within its type slice
-	rand       int // random sort key for ORDER BY RANDOM() (unique via rand.Perm)
+	index      int // index within its type slice
 }
 
 var crossEntityTypes = []mrql.EntityType{mrql.EntityResource, mrql.EntityNote, mrql.EntityGroup}
@@ -1027,7 +1038,8 @@ func crossEntitySelectQuery(parsed *mrql.Query, entityType mrql.EntityType, perE
 }
 
 // executeCrossEntity runs the query against resources, notes, and groups
-// concurrently, then globally sorts and paginates the merged result set.
+// concurrently, then lets the database put them into one order (mergedOrder) and
+// paginates the merged result set.
 // Each entity query gets its own timeout so a slow table doesn't block the
 // others. If an entity times out, its results are omitted and a warning is
 // included in the response.
@@ -1143,70 +1155,12 @@ func (ctx *MahresourcesContext) executeCrossEntity(reqCtx context.Context, parse
 	var items []crossEntityItem
 	if len(parsed.OrderBy) > 0 && parsed.OrderBy[0].Random {
 		items = ctx.proportionalRandomItems(reqCtx, parsed, opts, allResources, allNotes, allGroups, perEntityCap, globalOffset+globalLimit)
+		rand.Shuffle(len(items), func(i, j int) { items[i], items[j] = items[j], items[i] })
 	} else {
-		items = make([]crossEntityItem, 0, len(allResources)+len(allNotes)+len(allGroups))
-		for i, r := range allResources {
-			items = append(items, crossEntityItem{entityType: "resource", name: r.Name, created: r.CreatedAt, updated: r.UpdatedAt, index: i})
+		items, err = ctx.mergedOrder(reqCtx, parsed, opts, allResources, allNotes, allGroups)
+		if err != nil {
+			return nil, err
 		}
-		for i, n := range allNotes {
-			items = append(items, crossEntityItem{entityType: "note", name: n.Name, created: n.CreatedAt, updated: n.UpdatedAt, index: i})
-		}
-		for i, g := range allGroups {
-			items = append(items, crossEntityItem{entityType: "group", name: g.Name, created: g.CreatedAt, updated: g.UpdatedAt, index: i})
-		}
-	}
-
-	// ORDER BY RANDOM() clauses (Field == nil) compare on a per-item random key.
-	// A permutation keeps the keys unique, so the comparator stays a strict
-	// order at the clause's position — `ORDER BY RANDOM()` is a global shuffle,
-	// `ORDER BY created, RANDOM()` a random tiebreak, matching SQL semantics.
-	for _, ob := range parsed.OrderBy {
-		if ob.Random {
-			for k, p := range rand.Perm(len(items)) {
-				items[k].rand = p
-			}
-			break
-		}
-	}
-
-	// Global sort if ORDER BY is specified
-	if len(parsed.OrderBy) > 0 {
-		sort.SliceStable(items, func(i, j int) bool {
-			for _, ob := range parsed.OrderBy {
-				if ob.Random {
-					// Unique keys: never a tie, no direction (parser enforces).
-					return items[i].rand < items[j].rand
-				}
-				fieldName := ob.Field.Name()
-				cmp := 0
-				switch fieldName {
-				case "name":
-					cmp = strings.Compare(strings.ToLower(items[i].name), strings.ToLower(items[j].name))
-				case "created":
-					if items[i].created.Before(items[j].created) {
-						cmp = -1
-					} else if items[i].created.After(items[j].created) {
-						cmp = 1
-					}
-				case "updated":
-					if items[i].updated.Before(items[j].updated) {
-						cmp = -1
-					} else if items[i].updated.After(items[j].updated) {
-						cmp = 1
-					}
-				default:
-					continue // unsortable field in cross-entity context
-				}
-				if cmp == 0 {
-					continue // tie, try next ORDER BY column
-				}
-				if !ob.Ascending {
-					cmp = -cmp
-				}
-				return cmp < 0
-			}
-			return false // all equal
-		})
 	}
 
 	// Apply global OFFSET
@@ -1257,6 +1211,52 @@ func (ctx *MahresourcesContext) executeCrossEntity(reqCtx context.Context, parse
 	}
 
 	return result, nil
+}
+
+// mergedOrder puts the fetched rows of the three types into the order the query
+// asks for, ties by type and ID. Each type was fetched in that order already,
+// so only rows of different types have to be compared, and mrql.MergeOrder lets
+// the database do it. A row deleted since it was fetched is left out.
+func (ctx *MahresourcesContext) mergedOrder(reqCtx context.Context, parsed *mrql.Query, opts mrql.TranslateOptions, resources []models.Resource, notes []models.Note, groups []models.Group) ([]crossEntityItem, error) {
+	items := make([]crossEntityItem, 0, len(resources)+len(notes)+len(groups))
+	ids := map[mrql.EntityType][]uint{}
+	byRow := make(map[mrql.MergeRow]crossEntityItem, cap(items))
+	add := func(entity mrql.EntityType, id uint, index int) {
+		item := crossEntityItem{entityType: entity.String(), index: index}
+		items = append(items, item)
+		ids[entity] = append(ids[entity], id)
+		byRow[mrql.MergeRow{Entity: entity, ID: id}] = item
+	}
+	for i := range resources {
+		add(mrql.EntityResource, resources[i].ID, i)
+	}
+	for i := range notes {
+		add(mrql.EntityNote, notes[i].ID, i)
+	}
+	for i := range groups {
+		add(mrql.EntityGroup, groups[i].ID, i)
+	}
+	if len(ids) < 2 {
+		return items, nil
+	}
+
+	mergeCtx, cancel := context.WithTimeout(reqCtx, ctx.mrqlQueryTimeout())
+	defer cancel()
+	merge, err := mrql.MergeOrder(parsed, ctx.db.WithContext(mergeCtx), opts, ids)
+	if err != nil || merge == nil {
+		return items, err
+	}
+	var rows []mrql.MergeRow
+	if err := ctx.executeMRQLFind(merge, &rows, parsed, "cross-entity merge"); err != nil {
+		return nil, fmt.Errorf("sorting the merged results failed: %w", err)
+	}
+	items = items[:0]
+	for _, row := range rows {
+		if item, ok := byRow[row]; ok {
+			items = append(items, item)
+		}
+	}
+	return items, nil
 }
 
 // proportionalRandomItems selects up to k items across the three entity types
@@ -1321,16 +1321,13 @@ func (ctx *MahresourcesContext) proportionalRandomItems(
 
 	items := make([]crossEntityItem, 0, take["resource"]+take["note"]+take["group"])
 	for i := 0; i < take["resource"]; i++ {
-		r := resources[i]
-		items = append(items, crossEntityItem{entityType: "resource", name: r.Name, created: r.CreatedAt, updated: r.UpdatedAt, index: i})
+		items = append(items, crossEntityItem{entityType: "resource", index: i})
 	}
 	for i := 0; i < take["note"]; i++ {
-		n := notes[i]
-		items = append(items, crossEntityItem{entityType: "note", name: n.Name, created: n.CreatedAt, updated: n.UpdatedAt, index: i})
+		items = append(items, crossEntityItem{entityType: "note", index: i})
 	}
 	for i := 0; i < take["group"]; i++ {
-		g := groups[i]
-		items = append(items, crossEntityItem{entityType: "group", name: g.Name, created: g.CreatedAt, updated: g.UpdatedAt, index: i})
+		items = append(items, crossEntityItem{entityType: "group", index: i})
 	}
 	return items
 }
@@ -1551,6 +1548,10 @@ func (ctx *MahresourcesContext) ExplainMRQLWithOptions(reqCtx context.Context, p
 			result.ExecutionShape.DataDependent = true
 			result.ExecutionShape.MaximumStatements += len(crossEntityTypes)
 			result.ExecutionShape.Description = "entity selects plus up to one population count per capped entity branch"
+		} else if len(parsed.OrderBy) > 0 {
+			result.ExecutionShape.DataDependent = true
+			result.ExecutionShape.MaximumStatements++
+			result.ExecutionShape.Description = "entity selects plus one statement that merges their order when more than one type has rows"
 		}
 	}
 
@@ -1607,30 +1608,65 @@ func (ctx *MahresourcesContext) mrqlExplainScopeShape(parsed *mrql.Query, opts m
 	return mrql.ScopeShapeNone
 }
 
-// ValidateMRQL parses and validates an MRQL query string.
-func (ctx *MahresourcesContext) ValidateMRQL(queryStr string) (bool, []map[string]any) {
-	valid, errs, _ := ctx.ValidateMRQLWithParams(queryStr)
-	return valid, errs
+// MRQLValidation is the outcome of checking an MRQL text without running it.
+// Hints are advice about a valid query. Positions are byte offsets in the text
+// as the caller sent it.
+type MRQLValidation struct {
+	Valid  bool
+	Errors []map[string]any
+	Params []string
+	Hints  []mrql.Hint
 }
 
-// ValidateMRQLWithParams returns validation and placeholder names from one AST,
-// avoiding the validation endpoint's historical second full parse.
-func (ctx *MahresourcesContext) ValidateMRQLWithParams(queryStr string) (bool, []map[string]any, []string) {
-	queryStr = strings.TrimSpace(queryStr)
-	if queryStr == "" {
-		return false, []map[string]any{
+// ValidateMRQL parses and validates an MRQL query string.
+func (ctx *MahresourcesContext) ValidateMRQL(queryStr string) (bool, []map[string]any) {
+	result := checkMRQLText(queryStr, mrql.Parse, nil)
+	return result.Valid, result.Errors
+}
+
+// ValidateMRQLWithHints validates a full query and returns its placeholder
+// names, its errors and, when it is valid, its hints.
+func (ctx *MahresourcesContext) ValidateMRQLWithHints(reqCtx context.Context, queryStr string) MRQLValidation {
+	return checkMRQLText(queryStr, mrql.Parse, func(parsed *mrql.Query) []mrql.Hint {
+		return ctx.MRQLHints(reqCtx, parsed)
+	})
+}
+
+// checkMRQLText parses and validates one text, asking hints about a valid
+// query. The text is trimmed first, so every position is moved back by what the
+// trim took off the front.
+func checkMRQLText(text string, parse func(string) (*mrql.Query, error), hints func(*mrql.Query) []mrql.Hint) MRQLValidation {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return MRQLValidation{Errors: []map[string]any{
 			{"message": "query string must not be empty", "pos": 0, "length": 0},
-		}, nil
+		}}
 	}
-	parsed, err := mrql.Parse(queryStr)
+	lead := len(text) - len(strings.TrimLeftFunc(text, unicode.IsSpace))
+	invalid := func(err error, params []string) MRQLValidation {
+		errs := mrqlErrorPayload(err)
+		for _, e := range errs {
+			if pos, ok := e["pos"].(int); ok {
+				e["pos"] = pos + lead
+			}
+		}
+		return MRQLValidation{Errors: errs, Params: params}
+	}
+	parsed, err := parse(trimmed)
 	if err != nil {
-		return false, mrqlErrorPayload(err), nil
+		return invalid(err, nil)
 	}
-	params := mrql.ListParams(parsed)
+	result := MRQLValidation{Valid: true, Params: mrql.ListParams(parsed)}
 	if err := mrql.Validate(parsed); err != nil {
-		return false, mrqlErrorPayload(err), params
+		return invalid(err, result.Params)
 	}
-	return true, nil, params
+	if hints != nil {
+		result.Hints = hints(parsed)
+		for i := range result.Hints {
+			result.Hints[i].Pos += lead
+		}
+	}
+	return result
 }
 
 // MRQLParams returns the parameter placeholder names ($name, without the '$')
@@ -1645,25 +1681,13 @@ func (ctx *MahresourcesContext) MRQLParams(queryStr string) []string {
 
 // ValidateMRQLFilter parses and validates a bare MRQL filter expression (the
 // package 5 list-page bar) for the given entity type, using mrql.ParseFilter so
-// error positions match the bar input 1:1. Returns whether it is valid and any
-// errors with position information. Filter expressions carry no $name params, so
-// no params are reported.
-func (ctx *MahresourcesContext) ValidateMRQLFilter(entity mrql.EntityType, queryStr string) (bool, []map[string]any) {
-	queryStr = strings.TrimSpace(queryStr)
-	if queryStr == "" {
-		return false, []map[string]any{
-			{"message": "query string must not be empty", "pos": 0, "length": 0},
-		}
-	}
-
-	parsed, err := mrql.ParseFilter(entity, queryStr)
-	if err != nil {
-		return false, mrqlErrorPayload(err)
-	}
-	if err := mrql.Validate(parsed); err != nil {
-		return false, mrqlErrorPayload(err)
-	}
-	return true, nil
+// error positions match the bar input 1:1. Filter expressions carry no $name
+// params, so no params are reported.
+func (ctx *MahresourcesContext) ValidateMRQLFilter(reqCtx context.Context, entity mrql.EntityType, queryStr string) MRQLValidation {
+	parse := func(text string) (*mrql.Query, error) { return mrql.ParseFilter(entity, text) }
+	return checkMRQLText(queryStr, parse, func(parsed *mrql.Query) []mrql.Hint {
+		return ctx.MRQLHints(reqCtx, parsed)
+	})
 }
 
 // mrqlErrorPayload converts an mrql parse/validation error into the positioned
@@ -1677,13 +1701,17 @@ func mrqlErrorPayload(err error) []map[string]any {
 	if errors.As(err, &validationErr) {
 		return []map[string]any{{"message": validationErr.Message, "pos": validationErr.Pos, "length": validationErr.Length}}
 	}
+	var scopeErr *mrql.ScopeError
+	if errors.As(err, &scopeErr) {
+		return []map[string]any{{"message": scopeErr.Message, "pos": scopeErr.Pos, "length": scopeErr.Length}}
+	}
 	return []map[string]any{{"message": err.Error(), "pos": 0, "length": 0}}
 }
 
 // CompleteMRQL returns autocompletion suggestions for the given MRQL query
-// string at the specified cursor position.
+// string at the specified cursor position, in UTF-16 units.
 func (ctx *MahresourcesContext) CompleteMRQL(queryStr string, cursor int) []mrql.Suggestion {
-	return mrql.Complete(queryStr, cursor)
+	return ctx.completeMRQL(queryStr, cursor, false)
 }
 
 // filterSuppressedSuggestions are suggestion values the filter bar must never
@@ -1702,18 +1730,21 @@ var filterSuppressedSuggestions = map[string]bool{
 // CompleteMRQLFilter returns autocompletion suggestions for a bare filter
 // expression on the given entity type. It reuses the full-grammar completer by
 // prepending an internal `type = <entity> AND ` guard (so field lists narrow to
-// the page's entity) and shifting the cursor accordingly; suggestions carry no
-// positions (the client computes the replacement range itself), so no reverse
-// offset math is needed. Clause-keyword and `type` suggestions are dropped since
-// the filter bar rejects them.
+// the page's entity) and shifting the cursor accordingly, and the ranges of
+// value suggestions back. Clause keywords, aggregates and `type` are dropped
+// since the filter bar rejects them.
 func (ctx *MahresourcesContext) CompleteMRQLFilter(entity mrql.EntityType, queryStr string, cursor int) []mrql.Suggestion {
 	prefix := "type = " + entity.String() + " AND "
-	suggestions := mrql.Complete(prefix+queryStr, cursor+len(prefix))
+	suggestions := ctx.completeMRQL(prefix+queryStr, max(cursor, 0)+len(prefix), true)
 
 	filtered := make([]mrql.Suggestion, 0, len(suggestions))
 	for _, s := range suggestions {
-		if filterSuppressedSuggestions[s.Value] {
+		if filterSuppressedSuggestions[s.Value] || mrql.IsAggregateSuggestion(s) {
 			continue
+		}
+		if s.From != nil {
+			*s.From -= len(prefix)
+			*s.To -= len(prefix)
 		}
 		filtered = append(filtered, s)
 	}
@@ -2149,14 +2180,12 @@ func (ctx *MahresourcesContext) effectiveMRQLRequestedScope(requested uint) (uin
 // ResolveMRQLScope resolves a parsed query's SCOPE clause to a group ID without
 // allowing scoped principals to probe names or IDs outside their subtree.
 func (ctx *MahresourcesContext) ResolveMRQLScope(q *mrql.Query) (uint, error) {
-	forcedRoot, forced, deny := ctx.principalForcedScope()
+	forcedRoot, _, deny := ctx.principalForcedScope()
 	if deny {
 		return mrql.UnresolvedScopeSentinel, nil
 	}
-	if forced {
-		return mrql.ResolveScopeWithin(q, ctx.db, forcedRoot)
-	}
-	return mrql.ResolveScope(q, ctx.db)
+	id, err := mrql.ResolveScopeWithin(q, ctx.db, forcedRoot)
+	return id, ctx.suggestScopeGroup(context.Background(), err)
 }
 
 // ExecuteMRQLScoped executes a pre-parsed MRQL query with scope filtering.

@@ -126,6 +126,8 @@ func fillBuckets(boundaries []BucketBoundary) []models.TimelineBucket {
 }
 
 // --- Per-entity timeline count methods ---
+//
+// An MRQL filter has its time limit for each bucket, not for the whole timeline.
 
 // GetResourceTimelineCounts returns timeline bucket counts for resources matching the given query.
 func (ctx *MahresourcesContext) GetResourceTimelineCounts(
@@ -144,35 +146,42 @@ func (ctx *MahresourcesContext) GetResourceTimelineCounts(
 	vis := ctx.listVisibility()
 
 	for i, b := range boundaries {
-		var createdCount int64
-		created := ctx.db.Scopes(database_scopes.ResourceQueryWithIDFilter(query, true, ctx.db, vis, preparedIDs)).
-			Model(&models.Resource{}).
-			Scopes(database_scopes.TimelineBucket("resources.", database_scopes.TimelineCreated, b.Start, b.End))
-		if mrqlFilter != nil {
-			created, err = ctx.applyPreparedMRQLFilter(created, mrqlFilter)
-			if err != nil {
-				return nil, err
+		buckets[i], err = withMRQLFilterBound(ctx, mrql.EntityResource, query.MRQL, func(ctx *MahresourcesContext) (models.TimelineBucket, error) {
+			bucket := buckets[i]
+			var createdCount int64
+			created := ctx.db.Scopes(database_scopes.ResourceQueryWithIDFilter(query, true, ctx.db, vis, preparedIDs)).
+				Model(&models.Resource{}).
+				Scopes(database_scopes.TimelineBucket("resources.", database_scopes.TimelineCreated, b.Start, b.End))
+			if mrqlFilter != nil {
+				created, err = ctx.applyPreparedMRQLFilter(created, mrqlFilter)
+				if err != nil {
+					return bucket, err
+				}
 			}
-		}
-		if err := created.Count(&createdCount).Error; err != nil {
-			return nil, fmt.Errorf("counting created resources for bucket %q: %w", b.Label, err)
-		}
-		buckets[i].Created = createdCount
+			if err := created.Count(&createdCount).Error; err != nil {
+				return bucket, fmt.Errorf("counting created resources for bucket %q: %w", b.Label, err)
+			}
+			bucket.Created = createdCount
 
-		var updatedCount int64
-		updated := ctx.db.Scopes(database_scopes.ResourceQueryWithIDFilter(query, true, ctx.db, vis, preparedIDs)).
-			Model(&models.Resource{}).
-			Scopes(database_scopes.TimelineBucket("resources.", database_scopes.TimelineUpdated, b.Start, b.End))
-		if mrqlFilter != nil {
-			updated, err = ctx.applyPreparedMRQLFilter(updated, mrqlFilter)
-			if err != nil {
-				return nil, err
+			var updatedCount int64
+			updated := ctx.db.Scopes(database_scopes.ResourceQueryWithIDFilter(query, true, ctx.db, vis, preparedIDs)).
+				Model(&models.Resource{}).
+				Scopes(database_scopes.TimelineBucket("resources.", database_scopes.TimelineUpdated, b.Start, b.End))
+			if mrqlFilter != nil {
+				updated, err = ctx.applyPreparedMRQLFilter(updated, mrqlFilter)
+				if err != nil {
+					return bucket, err
+				}
 			}
+			if err := updated.Count(&updatedCount).Error; err != nil {
+				return bucket, fmt.Errorf("counting updated resources for bucket %q: %w", b.Label, err)
+			}
+			bucket.Updated = updatedCount
+			return bucket, nil
+		})
+		if err != nil {
+			return nil, err
 		}
-		if err := updated.Count(&updatedCount).Error; err != nil {
-			return nil, fmt.Errorf("counting updated resources for bucket %q: %w", b.Label, err)
-		}
-		buckets[i].Updated = updatedCount
 	}
 
 	return buckets, nil
@@ -191,35 +200,42 @@ func (ctx *MahresourcesContext) GetNoteTimelineCounts(
 	}
 
 	for i, b := range boundaries {
-		var createdCount int64
-		created := ctx.db.Scopes(database_scopes.NoteQuery(query, true, ctx.db, ctx.listVisibility())).
-			Model(&models.Note{}).
-			Scopes(database_scopes.TimelineBucket("notes.", database_scopes.TimelineCreated, b.Start, b.End))
-		if mrqlFilter != nil {
-			created, err = ctx.applyPreparedMRQLFilter(created, mrqlFilter)
-			if err != nil {
-				return nil, err
+		buckets[i], err = withMRQLFilterBound(ctx, mrql.EntityNote, query.MRQL, func(ctx *MahresourcesContext) (models.TimelineBucket, error) {
+			bucket := buckets[i]
+			var createdCount int64
+			created := ctx.db.Scopes(database_scopes.NoteQuery(query, true, ctx.db, ctx.listVisibility())).
+				Model(&models.Note{}).
+				Scopes(database_scopes.TimelineBucket("notes.", database_scopes.TimelineCreated, b.Start, b.End))
+			if mrqlFilter != nil {
+				created, err = ctx.applyPreparedMRQLFilter(created, mrqlFilter)
+				if err != nil {
+					return bucket, err
+				}
 			}
-		}
-		if err := created.Count(&createdCount).Error; err != nil {
-			return nil, fmt.Errorf("counting created notes for bucket %q: %w", b.Label, err)
-		}
-		buckets[i].Created = createdCount
+			if err := created.Count(&createdCount).Error; err != nil {
+				return bucket, fmt.Errorf("counting created notes for bucket %q: %w", b.Label, err)
+			}
+			bucket.Created = createdCount
 
-		var updatedCount int64
-		updated := ctx.db.Scopes(database_scopes.NoteQuery(query, true, ctx.db, ctx.listVisibility())).
-			Model(&models.Note{}).
-			Scopes(database_scopes.TimelineBucket("notes.", database_scopes.TimelineUpdated, b.Start, b.End))
-		if mrqlFilter != nil {
-			updated, err = ctx.applyPreparedMRQLFilter(updated, mrqlFilter)
-			if err != nil {
-				return nil, err
+			var updatedCount int64
+			updated := ctx.db.Scopes(database_scopes.NoteQuery(query, true, ctx.db, ctx.listVisibility())).
+				Model(&models.Note{}).
+				Scopes(database_scopes.TimelineBucket("notes.", database_scopes.TimelineUpdated, b.Start, b.End))
+			if mrqlFilter != nil {
+				updated, err = ctx.applyPreparedMRQLFilter(updated, mrqlFilter)
+				if err != nil {
+					return bucket, err
+				}
 			}
+			if err := updated.Count(&updatedCount).Error; err != nil {
+				return bucket, fmt.Errorf("counting updated notes for bucket %q: %w", b.Label, err)
+			}
+			bucket.Updated = updatedCount
+			return bucket, nil
+		})
+		if err != nil {
+			return nil, err
 		}
-		if err := updated.Count(&updatedCount).Error; err != nil {
-			return nil, fmt.Errorf("counting updated notes for bucket %q: %w", b.Label, err)
-		}
-		buckets[i].Updated = updatedCount
 	}
 
 	return buckets, nil
@@ -238,35 +254,42 @@ func (ctx *MahresourcesContext) GetGroupTimelineCounts(
 	}
 
 	for i, b := range boundaries {
-		var createdCount int64
-		created := ctx.db.Scopes(database_scopes.GroupQuery(query, true, ctx.db, ctx.listVisibility())).
-			Model(&models.Group{}).
-			Scopes(database_scopes.TimelineBucket("groups.", database_scopes.TimelineCreated, b.Start, b.End))
-		if mrqlFilter != nil {
-			created, err = ctx.applyPreparedMRQLFilter(created, mrqlFilter)
-			if err != nil {
-				return nil, err
+		buckets[i], err = withMRQLFilterBound(ctx, mrql.EntityGroup, query.MRQL, func(ctx *MahresourcesContext) (models.TimelineBucket, error) {
+			bucket := buckets[i]
+			var createdCount int64
+			created := ctx.db.Scopes(database_scopes.GroupQuery(query, true, ctx.db, ctx.listVisibility())).
+				Model(&models.Group{}).
+				Scopes(database_scopes.TimelineBucket("groups.", database_scopes.TimelineCreated, b.Start, b.End))
+			if mrqlFilter != nil {
+				created, err = ctx.applyPreparedMRQLFilter(created, mrqlFilter)
+				if err != nil {
+					return bucket, err
+				}
 			}
-		}
-		if err := created.Count(&createdCount).Error; err != nil {
-			return nil, fmt.Errorf("counting created groups for bucket %q: %w", b.Label, err)
-		}
-		buckets[i].Created = createdCount
+			if err := created.Count(&createdCount).Error; err != nil {
+				return bucket, fmt.Errorf("counting created groups for bucket %q: %w", b.Label, err)
+			}
+			bucket.Created = createdCount
 
-		var updatedCount int64
-		updated := ctx.db.Scopes(database_scopes.GroupQuery(query, true, ctx.db, ctx.listVisibility())).
-			Model(&models.Group{}).
-			Scopes(database_scopes.TimelineBucket("groups.", database_scopes.TimelineUpdated, b.Start, b.End))
-		if mrqlFilter != nil {
-			updated, err = ctx.applyPreparedMRQLFilter(updated, mrqlFilter)
-			if err != nil {
-				return nil, err
+			var updatedCount int64
+			updated := ctx.db.Scopes(database_scopes.GroupQuery(query, true, ctx.db, ctx.listVisibility())).
+				Model(&models.Group{}).
+				Scopes(database_scopes.TimelineBucket("groups.", database_scopes.TimelineUpdated, b.Start, b.End))
+			if mrqlFilter != nil {
+				updated, err = ctx.applyPreparedMRQLFilter(updated, mrqlFilter)
+				if err != nil {
+					return bucket, err
+				}
 			}
+			if err := updated.Count(&updatedCount).Error; err != nil {
+				return bucket, fmt.Errorf("counting updated groups for bucket %q: %w", b.Label, err)
+			}
+			bucket.Updated = updatedCount
+			return bucket, nil
+		})
+		if err != nil {
+			return nil, err
 		}
-		if err := updated.Count(&updatedCount).Error; err != nil {
-			return nil, fmt.Errorf("counting updated groups for bucket %q: %w", b.Label, err)
-		}
-		buckets[i].Updated = updatedCount
 	}
 
 	return buckets, nil

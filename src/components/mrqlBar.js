@@ -1,18 +1,22 @@
 import { selectorRegistry } from '../selector/selectorRegistry.ts';
 import { createLiveRegion } from '../utils/ariaLiveRegion.js';
+import { createMRQLHints } from '../utils/mrqlHints.js';
+import { closedLiteral, followsFinishedPart, insertText, writtenOption } from '../utils/mrqlSuggestions.js';
 
 // The word currently being typed: a run of field-name characters ending at the
 // cursor. Used to filter suggestions and to compute the replacement range when
 // applying one (mirrors the CodeMirror completer's matchBefore on /mrql).
 const WORD_RE = /[a-zA-Z_.]*$/;
 
+// The sidebar compares a "before" field with the start of that day, so it is <:
+// in MRQL, <= "2026-07-14" includes the whole of the 14th.
 const FORM_FIELDS = {
     resource: {
         Name: ['name', 'contains'], Description: ['description', 'contains'],
         OriginalName: ['originalName', 'contains'], Hash: ['hash', 'equals'],
         ContentType: ['contentType', 'contains'], OriginalLocation: ['originalLocation', 'contains'],
         ResourceCategoryId: ['category', 'number'],
-        CreatedBefore: ['created', '<='], CreatedAfter: ['created', '>='],
+        CreatedBefore: ['created', '<'], CreatedAfter: ['created', '>='],
         MinWidth: ['width', '>=number'], MaxWidth: ['width', '<=number'],
         MinHeight: ['height', '>=number'], MaxHeight: ['height', '<=number'],
         tags: ['tags', 'relation'], groups: ['groups', 'relation'],
@@ -21,15 +25,15 @@ const FORM_FIELDS = {
     note: {
         Name: ['name', 'contains'], Description: ['description', 'contains'],
         NoteTypeId: ['noteType', 'number'],
-        StartDateBefore: ['startDate', '<='], StartDateAfter: ['startDate', '>='],
-        EndDateBefore: ['endDate', '<='], EndDateAfter: ['endDate', '>='],
+        StartDateBefore: ['startDate', '<'], StartDateAfter: ['startDate', '>='],
+        EndDateBefore: ['endDate', '<'], EndDateAfter: ['endDate', '>='],
         Shared: ['shared', 'boolean'],
         tags: ['tags', 'relation'], groups: ['groups', 'relation'],
         ownerId: ['owner', 'relation'],
     },
     group: {
         Name: ['name', 'contains'], Description: ['description', 'contains'],
-        URL: ['url', 'contains'], CreatedBefore: ['created', '<='], CreatedAfter: ['created', '>='],
+        URL: ['url', 'contains'], CreatedBefore: ['created', '<'], CreatedAfter: ['created', '>='],
         categories: ['category', 'number'], tags: ['tags', 'relation'],
         notes: ['notes', 'relation'], resources: ['resources', 'relation'],
         groups: ['children', 'relation'], ownerId: ['parent', 'relation'],
@@ -444,7 +448,7 @@ function isWordAt(query, i, word) {
 
 // The one value a BETWEEN bound is: a string, number, relative date,
 // parameter, function call or bare identifier.
-const BETWEEN_BOUND = /^\s*(?:"(?:[^"\\]|\\[\s\S])*"|-?[\w$][\w.]*(?:\(\))?)\s*$/;
+const BETWEEN_BOUND = /^\s*(?:"(?:[^"\\]|\\[\s\S])*"|[-+]?[\w$][\w.]*(?:\(\))?)\s*$/;
 
 function hasTopLevelOr(query) {
     let depth = 0, quoted = false, escaped = false, found = false;
@@ -700,6 +704,10 @@ export function mrqlToFormValues(entity, query) {
             value = unquoteMRQL(literal.trim());
             if (value === null) return { compatible: false, values };
             kind = op === '=' ? 'equals' : op;
+            // The sidebar's date inputs hold a day, not a month, year or time.
+            if ((op === '<' || op === '>=') && !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+                return { compatible: false, values };
+            }
         }
         if (entity === 'group' && field === 'name' && kind === 'equals') {
             values.set('Name', [exactGroupNameFormValue(value)]);
@@ -739,6 +747,9 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
         // error holds the current inline validation message, seeded from the
         // server fail-closed banner and replaced by client-side validation.
         error,
+        // Advice about a valid expression, from the same validation response.
+        hints: [],
+        _hintState: null,
         // Exact-case resource NamePrefix cannot be expressed in MRQL (whose
         // string predicates are case-insensitive and treat * / ? as wildcards).
         // Track it live so the MRQL editor handoff refuses to broaden the set.
@@ -748,6 +759,7 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
         _namePrefixEdited: false,
         _onFormData: null,
         suggestions: [],
+        _suggestionsFor: '', // the query the suggestions were fetched for
         selectedIndex: -1,
         open: false,
         _completeTimer: null,
@@ -779,16 +791,27 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
         init() {
             this.syncRawNamePrefixFromElement();
             this._liveRegion = createLiveRegion();
-            this.$nextTick(() => this.initFormSync());
+            this._hintState = createMRQLHints({
+                currentText: () => splitOrderBy(this.query.trim()).filter,
+                cursor: () => {
+                    if (!this.$refs.input || document.activeElement !== this.$refs.input) return null;
+                    return this.cursorPos() - (this.query.length - this.query.trimStart().length);
+                },
+                announce: (message) => this._liveRegion?.announce(message),
+            });
+            this.$nextTick(() => {
+                this.initFormSync();
+                // The page answered an expression from the address. Check it
+                // once, so an empty list can say why.
+                if (value && !this.error) this.validate();
+            });
         },
 
         destroy() {
             this._liveRegion?.destroy();
-            clearTimeout(this._completeTimer);
+            this.cancelCompletion();
             clearTimeout(this._validateTimer);
-            this._completeController?.abort();
             this._validateController?.abort();
-            this._completeRequestId++;
             this._validateRequestId++;
             clearTimeout(this._formSyncTimer);
             this._formMutationObserver?.disconnect();
@@ -806,6 +829,7 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
         },
 
         onInput() {
+            this.narrowSuggestions();
             this.scheduleComplete();
             this.scheduleValidate();
             clearTimeout(this._formSyncTimer);
@@ -1174,6 +1198,18 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
             this._validateTimer = setTimeout(() => this.validate(), 500);
         },
 
+        refreshHints() {
+            this.hints = this._hintState?.refresh() ?? [];
+        },
+
+        // descriptionIds names the messages under the input that describe it.
+        descriptionIds(prefix) {
+            const ids = [];
+            if (this.error) ids.push(prefix + '-error');
+            if (this.hints.length) ids.push(prefix + '-hints');
+            return ids.join(' ') || null;
+        },
+
         cursorPos() {
             return this.$refs.input ? this.$refs.input.selectionStart : this.query.length;
         },
@@ -1204,14 +1240,16 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
                 let sugg = data.suggestions || [];
                 // Narrow to the token currently being typed (the server returns
                 // the full candidate list; the client filters, as /mrql does).
+                // Real names carry the range they replace and come matched.
                 const word = this.currentWord(cursor);
                 if (word) {
                     const lw = word.toLowerCase();
-                    sugg = sugg.filter((s) => s.value.toLowerCase().startsWith(lw));
+                    sugg = sugg.filter((s) => s.from !== undefined || s.value.toLowerCase().startsWith(lw));
                 }
+                this._suggestionsFor = querySnapshot;
                 this.suggestions = sugg.slice(0, 20);
                 this.open = this.suggestions.length > 0;
-                this.selectedIndex = this.open ? 0 : -1;
+                this.selectedIndex = followsFinishedPart(sugg, word) ? -1 : this.firstChoice();
                 if (this.open) {
                     this._liveRegion?.announce(
                         `${this.suggestions.length} suggestion${this.suggestions.length === 1 ? '' : 's'} available.`);
@@ -1228,6 +1266,7 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
             if (!query) {
                 this._validateController?.abort();
                 this.error = '';
+                this.hints = this._hintState?.clear() ?? [];
                 return;
             }
             this._validateController?.abort();
@@ -1245,6 +1284,7 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
                 if (!resp.ok) return;
                 const data = await resp.json();
                 if (requestId !== this._validateRequestId || controller.signal.aborted) return;
+                this.hints = (data.valid ? this._hintState?.receive(data.hints, query) : this._hintState?.clear()) ?? [];
                 if (data.valid) {
                     this.error = '';
                 } else if (data.errors && data.errors.length > 0) {
@@ -1259,6 +1299,58 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
             } finally {
                 if (requestId === this._validateRequestId) this._validateController = null;
             }
+        },
+
+        // The suggestions were made for the query as it was. Until the next list
+        // arrives, keep those that still fit the typed text and let their range
+        // take it in, so that Enter never replaces something else.
+        narrowSuggestions() {
+            const previous = this._suggestionsFor;
+            this._suggestionsFor = this.query;
+            const range = this.suggestions[0];
+            if (!range) return;
+            if (range.from === undefined) {
+                const cursor = this.cursorPos();
+                const word = this.currentWord(cursor).toLowerCase();
+                // Letters directly behind a number are its unit.
+                const unit = /\d/.test(this.query[cursor - word.length - 1] ?? '');
+                const kept = word && !unit ? this.suggestions.filter((s) => s.value.toLowerCase().startsWith(word)) : [];
+                if (kept.length === 0) this.closeSuggestions();
+                this.suggestions = kept;
+                this.selectedIndex = this.firstChoice();
+                return;
+            }
+            const { from } = range;
+            const to = range.to + this.query.length - previous.length;
+            const cursor = this.cursorPos();
+            const sameStart = this.query.slice(0, from) === previous.slice(0, from);
+            const text = (literal) => literal.replace(/^"/, '').toLowerCase();
+            const written = this.query.slice(from, cursor);
+            const typed = text(written);
+            // The closing quote finishes the value, whatever names go on.
+            const kept = sameStart && cursor >= from && to >= cursor && !closedLiteral(written)
+                ? this.suggestions.filter((s) => text(s.value).startsWith(typed))
+                : [];
+            if (kept.length === 0) {
+                this.closeSuggestions();
+                return;
+            }
+            this.suggestions = kept.map((s) => ({ ...s, to }));
+            this.selectedIndex = this.firstChoice();
+        },
+
+        // firstChoice is the option highlighted in a new list: the one that
+        // stands in the query already, which Enter passes over, or the first.
+        firstChoice() {
+            if (!this.open) return -1;
+            const { start, end } = this.replacedBy(this.suggestions[0]);
+            return Math.max(0, writtenOption(this.suggestions, this.query.slice(start, end)));
+        },
+
+        // replacedBy is the part of the query that a suggestion replaces.
+        replacedBy(s) {
+            const cursor = this.cursorPos();
+            return { start: s.from ?? cursor - this.currentWord(cursor).length, end: s.to ?? cursor };
         },
 
         navigateDown() {
@@ -1287,15 +1379,12 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
         applySuggestion(i) {
             const s = this.suggestions[i];
             if (!s) return;
-            const cursor = this.cursorPos();
-            const before = this.query.slice(0, cursor);
-            const wordMatch = before.match(WORD_RE);
-            const start = cursor - (wordMatch ? wordMatch[0].length : 0);
-            const after = this.query.slice(cursor);
-            this.query = this.query.slice(0, start) + s.value + after;
-            this.closeSuggestions();
+            const { start, end } = this.replacedBy(s);
+            const text = insertText(s, this.query.slice(0, start));
+            this.query = this.query.slice(0, start) + text + this.query.slice(end);
+            this.dismissSuggestions();
             this.$nextTick(() => {
-                const pos = start + s.value.length;
+                const pos = start + text.length;
                 if (this.$refs.input) {
                     this.$refs.input.focus();
                     this.$refs.input.setSelectionRange(pos, pos);
@@ -1305,15 +1394,37 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
         },
 
         onEnter(e) {
+            // This Enter ends an IME composition; the text is not final yet.
+            if (e.isComposing) return;
             // With the suggestion popup open and an option highlighted, Enter
-            // accepts it; otherwise it falls through to submit the GET form.
-            if (this.open && this.selectedIndex >= 0) {
+            // accepts it; otherwise, or when the option is what stands there
+            // already, it falls through to submit the GET form.
+            const s = this.open ? this.suggestions[this.selectedIndex] : undefined;
+            if (!s) return;
+            const { start, end } = this.replacedBy(s);
+            if (s.value !== this.query.slice(start, end)) {
                 e.preventDefault();
                 this.applySuggestion(this.selectedIndex);
             }
         },
 
+        // cancelCompletion drops a lookup that waits or runs: its answer would
+        // open the list again over a choice, after Escape or after a blur.
+        cancelCompletion() {
+            clearTimeout(this._completeTimer);
+            this._completeController?.abort();
+            this._completeController = null;
+            this._completeRequestId++;
+        },
+
+        dismissSuggestions() {
+            this.cancelCompletion();
+            this.closeSuggestions();
+        },
+
         onBlur() {
+            this.refreshHints();
+            this.cancelCompletion();
             // Delay so a mousedown on an option registers before the list hides.
             setTimeout(() => this.closeSuggestions(), 150);
         },

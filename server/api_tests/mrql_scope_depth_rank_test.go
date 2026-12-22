@@ -122,6 +122,7 @@ func runMRQLConfinedRankIgnoresHiddenDocuments(t *testing.T, tc *TestContext) {
 		// A row that does not match sorts after every match.
 		`type = note AND (TEXT ~ "kestrel" OR name = "rank-other") ORDER BY RANK`,
 		`type = note AND NOT TEXT ~ "kestrel" ORDER BY RANK, name ASC`,
+		`type = note AND TEXT ~ "kestr*" ORDER BY RANK`,
 	}
 	// Only the visible notes, in the order they came.
 	visible := func(summary string) string {
@@ -155,7 +156,7 @@ func runMRQLConfinedRankIgnoresHiddenDocuments(t *testing.T, tc *TestContext) {
 			t.Errorf("%s: hidden documents changed a confined order: %q, then %q", q, before[i], after[i])
 		}
 	}
-	want := []string{"rank-long,rank-short", "rank-long,rank-short,rank-other", "rank-other"}
+	want := []string{"rank-long,rank-short", "rank-long,rank-short,rank-other", "rank-other", "rank-long,rank-short"}
 	if tc.AppCtx.MRQLStaticEnv().Postgres {
 		// ts_rank scores each row alone: three matches outrank one, for
 		// everyone, and hidden rows change nothing.

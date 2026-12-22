@@ -440,7 +440,11 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 		// them each query shortcode here would run unbudgeted and uncached.
 		reqCtx = application_context.WithMRQLRenderDataCache(reqCtx)
 		reqCtx = shortcodes.WithQueryBudget(reqCtx, appCtx.MRQLPageQueryBudget())
-		reqCtx = shortcodes.WithRelationLister(reqCtx, template_filters.BuildRelationLister(appCtx))
+		reqCtx = template_filters.WithEntityListers(reqCtx, appCtx)
+		if slots == jsonSlotsLightbox {
+			// Before the signer, which seals it into deferred bodies.
+			reqCtx = shortcodes.WithinLightbox(reqCtx)
+		}
 		seal := template_filters.BuildDeferredSigner(reqCtx, appCtx.DeferredSigningKey())
 		reqCtx = shortcodes.WithRefreshSigner(reqCtx, seal)
 		if slots == jsonSlotsLightbox {
@@ -484,6 +488,9 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 		slotCtx = shortcodes.WithActionResolver(reqCtx, template_filters.BuildActionResolver(pm, auth.PluginActionAccessFor(reqCtx, appCtx.PluginAllowsScopedPrincipals)))
 	}
 	processSlot := func(raw string, metaCtx shortcodes.MetaShortcodeContext) string {
+		if principal := auth.PrincipalFromContext(slotCtx); principal != nil {
+			metaCtx.ForceReadOnly = metaCtx.ForceReadOnly || !principal.CanWrite()
+		}
 		rendered := shortcodes.Process(slotCtx, raw, metaCtx, pluginRenderer, executor)
 		return template_filters.WrapReloadableRegion(slotCtx, rendered, raw, metaCtx, appCtx)
 	}
@@ -522,6 +529,9 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 				RootGroupID:   rootID,
 			}
 			template_filters.EnrichMetaContextPresentation(&metaCtx, r)
+			if appCtx != nil {
+				metaCtx.Relations = template_filters.EntityRelations(appCtx, &metaCtx)
+			}
 			if slots == jsonSlotsLightbox {
 				renderLightboxSlots(r.ResourceCategory, metaCtx, processSlot)
 				r.ResourceCategory.CustomCSS = shortcodes.Process(cssCtx, shortcodes.JoinCSS(r.ResourceCategory.TemplateCSSParts()...), metaCtx, pluginRenderer, executor)
@@ -564,6 +574,9 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 				RootGroupID:   appCtx.ResolveRootScopeID(g.ID),
 			}
 			template_filters.EnrichMetaContextPresentation(&metaCtx, g)
+			if appCtx != nil {
+				metaCtx.Relations = template_filters.EntityRelations(appCtx, &metaCtx)
+			}
 			g.Category.CustomHeader = processSlot(g.Category.CustomHeader, metaCtx)
 			g.Category.CustomSidebar = processSlot(g.Category.CustomSidebar, metaCtx)
 			g.Category.CustomSummary = processSlot(g.Category.CustomSummary, metaCtx)
@@ -591,6 +604,9 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 				RootGroupID:   rootID,
 			}
 			template_filters.EnrichMetaContextPresentation(&metaCtx, n)
+			if appCtx != nil {
+				metaCtx.Relations = template_filters.EntityRelations(appCtx, &metaCtx)
+			}
 			n.NoteType.CustomHeader = processSlot(n.NoteType.CustomHeader, metaCtx)
 			n.NoteType.CustomSidebar = processSlot(n.NoteType.CustomSidebar, metaCtx)
 			n.NoteType.CustomSummary = processSlot(n.NoteType.CustomSummary, metaCtx)
@@ -998,8 +1014,8 @@ func registerRoutes(router *mux.Router, appContext *application_context.Mahresou
 	router.Methods(http.MethodPost).Path("/v1/mrql").HandlerFunc(scopedMRQLAPI(appContext, api_handlers.GetExecuteMRQLHandler))
 	router.Methods(http.MethodPost).Path("/v1/mrql/explain").HandlerFunc(scopedMRQLAPI(appContext, api_handlers.GetExplainMRQLHandler))
 	router.Methods(http.MethodGet, http.MethodPost).Path("/v1/mrql/export").HandlerFunc(scopedMRQLAPI(appContext, api_handlers.GetExportMRQLHandler))
-	router.Methods(http.MethodPost).Path("/v1/mrql/validate").HandlerFunc(api_handlers.GetValidateMRQLHandler(appContext))
-	router.Methods(http.MethodPost).Path("/v1/mrql/complete").HandlerFunc(api_handlers.GetCompleteMRQLHandler(appContext))
+	router.Methods(http.MethodPost).Path("/v1/mrql/validate").HandlerFunc(scopedMRQLAPI(appContext, api_handlers.GetValidateMRQLHandler))
+	router.Methods(http.MethodPost).Path("/v1/mrql/complete").HandlerFunc(scopedMRQLAPI(appContext, api_handlers.GetCompleteMRQLHandler))
 	router.Methods(http.MethodPost).Path("/v1/mrql/generate").HandlerFunc(api_handlers.GetGenerateMRQLHandler(appContext))
 	router.Methods(http.MethodGet).Path("/v1/mrql/saved").HandlerFunc(api_handlers.GetSavedMRQLQueriesHandler(appContext))
 	router.Methods(http.MethodPost).Path("/v1/mrql/saved").HandlerFunc(api_handlers.GetCreateSavedMRQLQueryHandler(appContext))

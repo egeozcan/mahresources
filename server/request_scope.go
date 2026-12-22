@@ -233,7 +233,7 @@ func guardedFileServer(appCtx *application_context.MahresourcesContext, prefix, 
 // principals. For admins, the system (auth-off) super-user, and unscoped users
 // it returns an unrestricted context.
 func scopedCtx(appCtx *application_context.MahresourcesContext, r *http.Request) *application_context.MahresourcesContext {
-	return appCtx.WithPrincipal(auth.PrincipalFromContext(r.Context()))
+	return appCtx.WithRequestPrincipal(r)
 }
 
 // scopedAPI wraps an API handler factory so the handler runs against a

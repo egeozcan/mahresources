@@ -89,7 +89,7 @@ func (c *caller) mrqlReference(args map[string]any) *mcp.CallToolResult {
 		if f.DefaultLimit > 0 {
 			fmt.Fprintf(&b, "- A query without LIMIT runs with LIMIT %d: at most %d results, or %d items per bucket in a bucketed GROUP BY. Write an explicit LIMIT.\n", f.DefaultLimit, f.DefaultLimit, f.DefaultLimit)
 		}
-		b.WriteString("- Local names (tags, categories, note types, meta keys, saved queries) come from mrql_vocabulary. category and noteType take numeric IDs.\n\n")
+		b.WriteString("- Local names (tags, categories, note types, meta keys, saved queries) come from mrql_vocabulary. category and noteType take a name in quotes or a numeric ID.\n\n")
 		if len(f.Rules) > 0 {
 			b.WriteString("# Rules\n\n")
 			for _, r := range f.Rules {
@@ -131,9 +131,9 @@ var vocabularySections = map[string]vocabularySection{
 		}
 		return map[string]any{}
 	}},
-	"categories":         {opID: "listCategories", usedAs: "type = group AND category = <id>"},
-	"resourceCategories": {opID: "listResourceCategories", usedAs: "type = resource AND category = <id>"},
-	"noteTypes":          {opID: "getNoteTypes", usedAs: "type = note AND noteType = <id>"},
+	"categories":         {opID: "listCategories", usedAs: `type = group AND category = "<name>" (or category = <id>)`},
+	"resourceCategories": {opID: "listResourceCategories", usedAs: `type = resource AND category = "<name>" (or category = <id>)`},
+	"noteTypes":          {opID: "getNoteTypes", usedAs: `type = note AND noteType = "<name>" (or noteType = <id>)`},
 	"resourceMetaKeys":   {opID: "getResourceMetaKeys", metaKeys: true, usedAs: "type = resource AND meta.<key> ..."},
 	"noteMetaKeys":       {opID: "getNoteMetaKeys", metaKeys: true, usedAs: "type = note AND meta.<key> ..."},
 	"groupMetaKeys":      {opID: "getGroupMetaKeys", metaKeys: true, usedAs: "type = group AND meta.<key> ..."},
@@ -288,7 +288,7 @@ func mrqlQueryDescription() string {
 		"Shape: [type = resource|note|group AND] <conditions> [SCOPE <group>] [GROUP BY ...] [ORDER BY ...] [LIMIT n] [OFFSET n]. " +
 		"Example: type = resource AND tags = \"photo\" AND created > -30d ORDER BY created DESC LIMIT 20. " +
 		"Strings are double-quoted; ~ is a case-insensitive wildcard match (name ~ \"report*\"); there is no LIKE, HAS or CONTAINS. " +
-		"category and noteType take numeric IDs. " +
+		"category and noteType take a name in quotes or a numeric ID. " +
 		"Statistics: aggregates written right after the filter, with no GROUP BY, return one summary row (" + mrqlStatisticsExamples[0] + "); " +
 		"functions are COUNT, COUNT(DISTINCT), SUM, AVG, MIN, MAX, MEDIAN, PERCENTILE(field, p), IQR, STDDEV, VARIANCE (sample), STDDEV_POP, VARIANCE_POP (population), " +
 		"PERCENT, COUNT_IF and PERCENT_IF; GROUP BY BIN(field, width) makes histogram keys (" + mrqlStatisticsExamples[1] + "); AS names a column. " +
@@ -377,7 +377,7 @@ func buildMRQLTools(c *Catalog) ([]namedTool, error) {
 				Name:  "mrql_vocabulary",
 				Title: "MRQL vocabulary",
 				Description: "The names an MRQL query refers to on this server, as the caller sees them: tags, group categories and resource categories " +
-					"(with the numeric IDs category = <id> needs), note types (noteType = <id>), the meta keys in use per entity type, and saved queries. " +
+					"(category = \"<name>\" or category = <id>), note types (noteType = \"<name>\" or noteType = <id>), the meta keys in use per entity type, and saved queries. " +
 					"Paginated lists stop at 200 rows; pass tagName to find tags by name.",
 				InputSchema: map[string]any{"type": "object", "properties": map[string]any{
 					"sections": map[string]any{"type": "array", "items": map[string]any{"type": "string", "enum": vocabularySectionNames()},

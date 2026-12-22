@@ -145,6 +145,9 @@ func checkQueryText(src string, params []AppQueryParam, path string, errs *AppGr
 	if parsed.Scope != nil {
 		errs.add(path, "a SCOPE clause is not allowed in a grant's query; use scopeGroupId instead")
 	}
+	if containsScopeCondition(parsed.Where) {
+		errs.add(path, "a scope condition is not allowed in a grant's query; use scopeGroupId instead")
+	}
 	// A summary (aggregates with no GROUP BY key, parsed.IsSummary) also carries a
 	// GroupBy clause, so this refuses grouped queries and summaries alike: a grant
 	// returns entity rows, never aggregated ones.
@@ -163,6 +166,9 @@ func checkQueryText(src string, params []AppQueryParam, path string, errs *AppGr
 	}
 	if paramRegexOperator(parsed.Where) {
 		errs.add(path, "~* and !~* cannot be compared against a $param: a visitor-supplied regular expression can run for a long time and match more than a visitor is shown")
+	}
+	for _, name := range linkedRowFields(parsed) {
+		errs.add(path, "%s is not allowed in a grant's query: it tests linked rows the grant does not return, so the result would tell a visitor about them", name)
 	}
 	if containsSimilarTo(parsed.Where) {
 		errs.add(path, "SIMILAR TO is not allowed in a grant's query: it is heavy and needs resource ids from visitors")
@@ -241,6 +247,53 @@ func containsSimilarTo(n mrql.Node) bool {
 		return containsSimilarTo(x.Left) || containsSimilarTo(x.Right)
 	case *mrql.NotExpr:
 		return containsSimilarTo(x.Expr)
+	}
+	return false
+}
+
+// linkedRowFields returns the fields in the filter and in ORDER BY that read
+// rows other than the returned ones through a link, each once.
+func linkedRowFields(q *mrql.Query) []string {
+	seen := map[string]bool{}
+	var names []string
+	add := func(f *mrql.FieldExpr) {
+		if mrql.ReadsLinkedRows(f) && !seen[f.Name()] {
+			seen[f.Name()] = true
+			names = append(names, f.Name())
+		}
+	}
+	var walk func(n mrql.Node)
+	walk = func(n mrql.Node) {
+		switch x := n.(type) {
+		case *mrql.BinaryExpr:
+			walk(x.Left)
+			walk(x.Right)
+		case *mrql.NotExpr:
+			walk(x.Expr)
+		case *mrql.ComparisonExpr:
+			add(x.Field)
+		case *mrql.InExpr:
+			add(x.Field)
+		case *mrql.IsExpr:
+			add(x.Field)
+		}
+	}
+	walk(q.Where)
+	for _, ob := range q.OrderBy {
+		add(ob.Field)
+	}
+	return names
+}
+
+// containsScopeCondition reports a scope condition anywhere in the filter.
+func containsScopeCondition(n mrql.Node) bool {
+	switch x := n.(type) {
+	case *mrql.ScopeCondition:
+		return true
+	case *mrql.BinaryExpr:
+		return containsScopeCondition(x.Left) || containsScopeCondition(x.Right)
+	case *mrql.NotExpr:
+		return containsScopeCondition(x.Expr)
 	}
 	return false
 }

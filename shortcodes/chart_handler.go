@@ -35,6 +35,9 @@ func parseChart(attrs map[string]string) (chartPlan, error) {
 	if err != nil {
 		return plan, fmt.Errorf("[chart] query: %w", err)
 	}
+	if problem := refuseThis("chart", q); problem != "" {
+		return plan, errors.New(problem)
+	}
 	if len(mrql.ListParams(q)) != 0 {
 		return plan, errors.New("[chart] replace query parameters with literal values")
 	}

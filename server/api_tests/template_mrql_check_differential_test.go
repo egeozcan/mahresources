@@ -29,25 +29,30 @@ var mrqlDifferentialQueries = map[string][]string{
 	},
 	"resource fields": {
 		`type = resource AND groups = "x"`, `type = resource AND group = "x"`, `type = resource AND owner = "x"`,
-		`type = resource AND category = 1`, `type = resource AND contentType ~ "image/*"`, `type = resource AND fileSize > 1mb`,
+		`type = resource AND category = 1`, `type = resource AND category = "Photos"`, `type = resource AND contentType ~ "image/*"`, `type = resource AND fileSize > 1mb`,
 		`type = resource AND width >= 100`, `type = resource AND height < 50`, `type = resource AND originalName ~ "*.jpg"`,
 		`type = resource AND originalLocation ~ "http*"`, `type = resource AND hash = "abc"`, `type = resource AND notes = "x"`,
 		`type = resource AND similarImages IS NOT EMPTY`,
 	},
 	"note fields": {
 		`type = note AND groups = "x"`, `type = note AND group = "x"`, `type = note AND owner.name = "x"`,
-		`type = note AND noteType = 1`, `type = note AND startDate > -7d`, `type = note AND endDate IS NULL`,
+		`type = note AND noteType = 1`, `type = note AND noteType IN ("Meeting", 7)`, `type = note AND startDate > -7d`, `type = note AND endDate IS NULL`,
 		`type = note AND shared IS NOT NULL`, `type = note AND resources IS EMPTY`,
 	},
 	"group fields": {
-		`type = group AND category = 1`, `type = group AND url ~ "https*"`, `type = group AND parent = "x"`,
+		`type = group AND category = 1`, `type = group AND category NOT IN ("x")`, `type = group AND category ~ "p*"`, `type = group AND url ~ "https*"`, `type = group AND parent = "x"`,
 		`type = group AND children IS NOT EMPTY`, `type = group AND resources.count > 0`, `type = group AND notes IS EMPTY`,
+		`type = group AND ownResources = "x"`, `type = group AND ownResources IS EMPTY AND ownNotes IS EMPTY`, `type = group AND ownNotes !~ "x*"`,
+		`type = group AND ownResources IN ("x", 1)`, `type = group AND ownNotes.count >= 1`,
+		`type = resource AND notes.noteType = "x"`, `type = resource AND groups.category != "x"`, `type = resource AND notes.tags = "x"`,
+		`type = note AND resources.contentType ~ "image/*"`, `type = note AND groups.meta.n > 1`, `type = group AND notes.name NOT IN ("x")`,
+		`type = group AND ownResources.category = "x"`, `type = group AND ownNotes.noteType IS NULL`, `type = resource AND notes.name IS NOT NULL`,
 	},
 	"traversal and hierarchy": {
 		`type = group AND parent.name = "x"`, `type = group AND parent.meta.secret = "x"`, `type = group AND parent.tags = "x"`,
 		`type = resource AND owner.parent.name = "x"`, `type = group AND children.name = "x"`, `type = group AND parent.name IS NULL`,
 		`type = group AND ancestors.name = "x"`, `type = group AND descendants.tags = "x"`, `type = resource AND ancestors.meta.region = "eu"`,
-		`type = group AND parent.name != "x"`,
+		`type = group AND parent.name != "x"`, `type = resource AND owner.category != "x"`, `type = group AND descendants.category = "x"`,
 	},
 	"operators": {
 		`type = resource AND tags IN ("a", "b")`, `type = resource AND tags NOT IN ("a")`, `type = note AND name !~ "*draft*"`,
@@ -56,9 +61,13 @@ var mrqlDifferentialQueries = map[string][]string{
 		`type = note AND TEXT ~ "plan"`, `type = resource AND tags.count = 0`, `type = note AND groups.count >= 1`,
 		`type = resource AND SIMILAR TO resource(1) ORDER BY distance ASC`, `type = resource AND SIMILAR TO resource(1) WITHIN 2`,
 	},
+	"dates": {
+		`type = resource AND created = "2026-07"`, `type = note AND startDate <= "2026-07-14"`, `type = resource AND created IN (TODAY(), "2025")`,
+		`type = note AND endDate BETWEEN TODAY() AND +7d`, `type = note AND meta.due < NOW()`, `type = resource AND owner.created = LAST_WEEK()`,
+	},
 	"ordering and paging": {
 		`type = resource ORDER BY name ASC LIMIT 5`, `type = note ORDER BY created DESC, name ASC`, `type = resource ORDER BY RANDOM() LIMIT 5`,
-		`type = note AND TEXT ~ "plan" ORDER BY RANK`, `type = group ORDER BY resources.count DESC`, `type = resource LIMIT 5 OFFSET 2`,
+		`type = note AND TEXT ~ "plan" ORDER BY RANK`, `type = group ORDER BY resources.count DESC`, `type = group ORDER BY ownResources.count DESC`, `type = resource LIMIT 5 OFFSET 2`,
 		`type = resource LIMIT 50000`, `type = resource OFFSET 20000`,
 	},
 	"group by": {
@@ -66,18 +75,23 @@ var mrqlDifferentialQueries = map[string][]string{
 		`type = resource GROUP BY hash COUNT() HAVING COUNT() > 1`, `type = resource GROUP BY contentType COUNT() SUM(fileSize) AVG(width)`,
 		`type = group GROUP BY parent.meta.secret COUNT()`, `type = resource GROUP BY owner.parent.name COUNT()`, `name = "x" GROUP BY name`,
 		`type = resource GROUP BY contentType MIN(fileSize) MAX(fileSize)`, `type = note GROUP BY name MIN(meta.score) MAX(meta.score)`,
-		`type = note GROUP BY name MIN(created) MAX(updated)`,
+		`type = note GROUP BY name MIN(created) MAX(updated)`, `type = group GROUP BY ownNotes.count COUNT()`, `type = group GROUP BY ownResources COUNT()`,
 	},
 	"errors": {
 		`type = resource AND`, `type = "book"`, `type = group AND parent = $self`, `type = resource AND width = "wide"`,
+		`type = note AND created = "2026-13"`, `type = note AND created = LAST_QUARTER()`, `type = note AND created > +7`,
 		`contentType ~ "image/*"`, `type = note AND meta.due-date > "2026-01-01"`, `type = resource SCOPE 1.5`, `type = note AND HAS tags`,
+		`type = group AND category > "Photos"`, `type = group ORDER BY ownResources`, `type = resource AND ownNotes IS EMPTY`,
+		`type = resource AND groups.owner.name = "x"`, `type = resource AND tags.name = "x"`, `type = resource AND notes.shared = true`,
+		`type = resource ORDER BY notes.name`, `type = resource AND notes.name IS EMPTY`, `notes.name = "x"`,
 	},
 }
 
 // mrqlDifferentialFeatures are language features the corpus must exercise.
 var mrqlDifferentialFeatures = []string{
 	"GROUP BY", "COUNT()", "HAVING", "SUM(", "AVG(", "MIN(", "MAX(", "created.month", "BETWEEN", "NOT BETWEEN", "RANDOM()", "RANK", "SIMILAR TO", "WITHIN",
-	"ancestors.", "descendants.", "parent.", "owner.", "children.", ".count", "IS EMPTY", "IS NOT EMPTY", "IS NULL", " IN (", "NOT IN (",
+	"ancestors.", "descendants.", "parent.", "owner.", "children.", ".count", "ownResources.count", "IS EMPTY", "IS NOT EMPTY", "IS NULL", " IN (", "NOT IN (",
+	"TODAY()", "+7d", "NOW()", `= "2026-07"`,
 	"~*", "!~", "TEXT ~", "meta.", " OR ", "NOT ", "ORDER BY", "LIMIT", "OFFSET", "SCOPE",
 }
 
@@ -139,7 +153,9 @@ func runTemplateMRQLCheckMatchesRendering(t *testing.T, tc *TestContext) {
 	create(outsideParent)
 	outsideGroup := &models.Group{Name: "OUTSIDE-group"}
 	create(outsideGroup)
-	group := &models.Group{Name: "Differential", OwnerId: &outsideParent.ID}
+	category := &models.Category{Name: "Differential"}
+	create(category)
+	group := &models.Group{Name: "Differential", OwnerId: &outsideParent.ID, CategoryId: &category.ID, Meta: types.JSON(`{"size":2,"due":"2024-05-01","pub":true}`)}
 	create(group)
 	create(&models.Note{Name: "plan", OwnerId: &group.ID, Groups: []*models.Group{outsideGroup}})
 	create(&models.Resource{Name: "photo", OwnerId: &group.ID, Hash: "h", Location: "l", ContentType: "image/png", Groups: []*models.Group{outsideGroup}})
@@ -149,7 +165,10 @@ func runTemplateMRQLCheckMatchesRendering(t *testing.T, tc *TestContext) {
 	for _, feature := range sortedCorpusKeys() {
 		queries = append(queries, mrqlDifferentialQueries[feature]...)
 	}
-	queries = append(queries, fmt.Sprintf(`type = note SCOPE %d`, group.ID))
+	queries = append(queries, fmt.Sprintf(`type = note SCOPE %d`, group.ID),
+		fmt.Sprintf(`type = resource AND scope != %d`, group.ID),
+		`type = note AND scope IN ("Differential") COUNT_IF(scope = "Differential")`, `scope = "Differential"`,
+		`type = note AND scope = 0`, `type = note AND scope ~ "Differential"`)
 	// GROUP BY over every relation and field an entity groups by, rendered
 	// with the default scope="entity", which joins the scope subtree.
 	for _, et := range []string{"resource", "note", "group"} {
@@ -176,6 +195,24 @@ func runTemplateMRQLCheckMatchesRendering(t *testing.T, tc *TestContext) {
 		`[conditional path="x" eq="a"]A[elseif mrql="type = note" gt="-1"]B[/conditional]`,
 		`[conditional path="x" eq="a"]A[elseif path="y" eq="b" mrql2="type = resource" limit2="10001" gt2="0"]B[/conditional]`,
 	)
+	// $this values: the static check binds stand-ins, rendering binds the
+	// group's own. Which kind a Meta value has is the entity's data, so these
+	// read values of the kind the query wants.
+	for _, q := range []string{
+		`type = note AND owner = $this.id`, `type = note AND name = $this.name`, `type = group AND id = $this.owner`, `type = group AND category = $this.category`,
+		`type = resource AND fileSize > $this.meta.size`, `type = note AND created > $this.meta.due`, `type = note AND shared = $this.meta.pub`,
+		`type = group AND parent.name = $this.meta.due`, `type = group AND resources.count >= $this.meta.size`, `type = resource AND id IN ($this.id, $this.owner)`,
+		`type = note GROUP BY name COUNT() HAVING COUNT() > $this.meta.size`, `type = note GROUP BY name MAX(created) HAVING MAX(created) > $this.meta.due`,
+		`type = resource AND width BETWEEN $this.meta.size AND $this.id`, `type = note AND name = $this.meta.none`, `type = note AND name = $this.name AND tags = $t`,
+		`type = note AND scope = $this.id`, `type = group AND scope NOT IN ($this.owner, $this.name)`,
+		`type = group AND ownResources.fileSize > $this.meta.size`, `type = resource AND notes.created > $this.meta.due`, `type = group AND ownNotes.meta.x = $this.meta.size`,
+		`type = resource AND notes.noteType = $this.name`, `type = group AND ownResources = $this.name`,
+		`type = note AND created > $this.id`, `type = resource AND fileSize > $this.name`, `type = note AND bogus = $this.id`, `type = note AND bogus = $this.meta.none`,
+		`type = note AND name = $this.title`, `type = note AND name = $this.meta`, `type = note AND name = $this`, `type = note SCOPE $this.id`, `type = note AND TEXT ~ $this.name`,
+	} {
+		corpus = append(corpus, `[mrql query='`+q+`' format="table"]`, `[conditional mrql='`+q+`' gt="-1" aggregate="name"]x[/conditional]`,
+			`[conditional path="x" eq="a"]A[elseif mrql='`+q+`' gt="-1" aggregate="name"]B[/conditional]`)
+	}
 	// The built-in examples that run a query of their own (a saved= example
 	// depends on a stored query, and is out of reach).
 	for _, d := range shortcodes.BuiltinDocs() {
@@ -197,6 +234,10 @@ func runTemplateMRQLCheckMatchesRendering(t *testing.T, tc *TestContext) {
 		return shortcodes.Process(context.Background(), markup, *meta, nil, template_filters.BuildQueryExecutor(appCtx))
 	}
 
+	// An author's mistake renders the marker instead of the query error.
+	failed := func(out string) bool {
+		return strings.Contains(out, "mrql-error") || strings.Contains(out, `class="shortcode-error`)
+	}
 	staticErrors, runtimeErrors, outsideShown := 0, 0, 0
 	for _, markup := range corpus {
 		static := false
@@ -206,7 +247,7 @@ func runTemplateMRQLCheckMatchesRendering(t *testing.T, tc *TestContext) {
 			}
 		}
 		unconfined := render(tc.AppCtx, markup)
-		runtime := strings.Contains(unconfined, "mrql-error")
+		runtime := failed(unconfined)
 		if static != runtime {
 			t.Errorf("%s\nstatic error=%t, rendering error=%t: %s", markup, static, runtime, unconfined)
 		}
@@ -214,7 +255,7 @@ func runTemplateMRQLCheckMatchesRendering(t *testing.T, tc *TestContext) {
 			t.Errorf("%s renders pointers: %s", markup, unconfined)
 		}
 		scoped := render(confined, markup)
-		if scopedErr := strings.Contains(scoped, "mrql-error"); scopedErr != static {
+		if scopedErr := failed(scoped); scopedErr != static {
 			t.Errorf("%s\nstatic error=%t, confined rendering error=%t: %s", markup, static, scopedErr, scoped)
 		}
 		if strings.Contains(scoped, "OUTSIDE") {

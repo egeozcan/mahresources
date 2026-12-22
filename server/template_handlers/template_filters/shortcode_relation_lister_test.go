@@ -234,6 +234,10 @@ func (c *relationPageContext) ListGroupRelationsForTemplate(ctx context.Context,
 	return c.f.ListGroupRelationsForTemplate(ctx, req)
 }
 
+func (c *relationPageContext) ListGalleryImagesForTemplate(ctx context.Context, req shortcodes.GalleryRequest) ([]shortcodes.GalleryImage, int64, error) {
+	return c.f.ListGalleryImagesForTemplate(ctx, req)
+}
+
 func (c *relationPageContext) LoadRelatedGroupDetails(ctx context.Context, ids []uint) ([]models.Group, error) {
 	return c.f.LoadRelatedGroupDetails(ctx, ids)
 }

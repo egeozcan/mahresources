@@ -36,7 +36,7 @@ type TemplatePartialSummary struct {
 
 // SummarizeTemplatePartial summarises what a partial's content reads from the
 // entity that includes it, as the runtime reads it: the path= values per
-// shortcode, the fields a [conditional] tests, the item fields an [each] body
+// shortcode, the fields and tags a [conditional] tests, the item fields an [each] body
 // reads, the other shortcodes it uses and the partials it includes, each in
 // sorted order.
 func SummarizeTemplatePartial(name, description, content string) TemplatePartialSummary {
@@ -47,6 +47,9 @@ func SummarizeTemplatePartial(name, description, content string) TemplatePartial
 	}
 	if len(use.fields) > 0 {
 		parts = append(parts, "conditional field="+strings.Join(sortedKeys(use.fields), ", "))
+	}
+	if len(use.tags) > 0 {
+		parts = append(parts, "conditional tag="+strings.Join(sortedKeys(use.tags), ", "))
 	}
 	if len(use.itemPaths) > 0 {
 		parts = append(parts, "item path="+strings.Join(sortedKeys(use.itemPaths), ", ")+" (inside each)")
@@ -64,6 +67,7 @@ func SummarizeTemplatePartial(name, description, content string) TemplatePartial
 type templateShortcodeUse struct {
 	paths     map[string]map[string]bool // shortcode name -> entity path= values
 	fields    map[string]bool            // entity fields a [conditional] tests
+	tags      map[string]bool            // tag names a [conditional] tests
 	itemPaths map[string]bool            // [item] paths at the top of an [each] body
 	others    map[string]bool            // shortcodes used without reading a path
 	partials  map[string]bool            // [partial] names included
@@ -81,32 +85,40 @@ func (u templateShortcodeUse) addPath(shortcode, path string) {
 //   - a [conditional]'s condition sets are read like evaluateConditionSet
 //     reads them, numbered conditions included, for the opening tag and every
 //     [elseif] guard, and every branch body is walked;
-//   - an [each] body's top-level [item] tokens read the element, not the
-//     entity (markItems); an [item] anywhere else renders empty;
+//   - an [each] body's top-level [item] tokens, and those directly in a
+//     [conditional] there, read the element, not the entity (markItems), as
+//     do the [conditional]'s item= conditions; an [item] anywhere else renders
+//     empty;
 //   - an [mrql] body's per-result template renders against each result, so
 //     only its [header], [footer] and [else] are walked;
 //   - a [using] body renders against its target, so only its [else] is walked,
 //     and an id-path= is a path read from the entity;
 //   - other block bodies render against the entity and are walked.
 func collectTemplateShortcodeUse(content string) templateShortcodeUse {
-	use := templateShortcodeUse{paths: map[string]map[string]bool{}, fields: map[string]bool{}, itemPaths: map[string]bool{}, others: map[string]bool{}, partials: map[string]bool{}}
-	conditions := func(attrs map[string]string) {
+	use := templateShortcodeUse{paths: map[string]map[string]bool{}, fields: map[string]bool{}, tags: map[string]bool{}, itemPaths: map[string]bool{}, others: map[string]bool{}, partials: map[string]bool{}}
+	conditions := func(attrs map[string]string, eachBody bool) {
 		for i := 1; ; i++ {
 			suffix := ""
 			if i >= 2 {
 				suffix = strconv.Itoa(i)
-				if attrs["mrql"+suffix] == "" && attrs["field"+suffix] == "" && attrs["path"+suffix] == "" {
+				if attrs["mrql"+suffix] == "" && attrs["field"+suffix] == "" && attrs["item"+suffix] == "" && attrs["path"+suffix] == "" && attrs["tag"+suffix] == "" {
 					return
 				}
 			}
-			// The source the runtime uses: mrql, then field, then path.
+			// The source the runtime uses: mrql, then field, item, path and tag.
 			switch {
 			case attrs["mrql"+suffix] != "":
 				use.others["mrql"] = true
 			case attrs["field"+suffix] != "":
 				use.fields[attrs["field"+suffix]] = true
+			case attrs["item"+suffix] != "":
+				if eachBody {
+					use.itemPaths[attrs["item"+suffix]] = true
+				}
 			case attrs["path"+suffix] != "":
 				use.addPath("conditional", attrs["path"+suffix])
+			case attrs["tag"+suffix] != "":
+				use.tags[attrs["tag"+suffix]] = true
 			}
 		}
 	}
@@ -123,12 +135,12 @@ func collectTemplateShortcodeUse(content string) templateShortcodeUse {
 					use.itemPaths[sc.Attrs["path"]] = true
 				}
 			case "conditional":
-				conditions(sc.Attrs)
+				conditions(sc.Attrs, eachBody)
 				for i, branch := range shortcodes.SplitBranches(sc.InnerContent) {
 					if i > 0 && !branch.IsElse {
-						conditions(branch.Attrs)
+						conditions(branch.Attrs, eachBody)
 					}
-					walk(branch.Content, false)
+					walk(branch.Content, eachBody)
 				}
 			case "each":
 				if sc.Attrs["path"] != "" {

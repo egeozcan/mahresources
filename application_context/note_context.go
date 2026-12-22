@@ -364,6 +364,12 @@ func (ctx *MahresourcesContext) GetNote(id uint) (*models.Note, error) {
 }
 
 func (ctx *MahresourcesContext) GetNotes(offset, maxResults int, query *query_models.NoteQuery) ([]models.Note, error) {
+	return withMRQLFilterBound(ctx, mrql.EntityNote, query.MRQL, func(ctx *MahresourcesContext) ([]models.Note, error) {
+		return ctx.getNotes(offset, maxResults, query)
+	})
+}
+
+func (ctx *MahresourcesContext) getNotes(offset, maxResults int, query *query_models.NoteQuery) ([]models.Note, error) {
 	var notes []models.Note
 	noteScope := database_scopes.NoteQuery(query, false, ctx.db, ctx.listVisibility())
 
@@ -393,6 +399,12 @@ func (ctx *MahresourcesContext) GetNotesWithIds(ids *[]uint) ([]*models.Note, er
 }
 
 func (ctx *MahresourcesContext) GetNoteCount(query *query_models.NoteQuery) (int64, error) {
+	return withMRQLFilterBound(ctx, mrql.EntityNote, query.MRQL, func(ctx *MahresourcesContext) (int64, error) {
+		return ctx.getNoteCount(query)
+	})
+}
+
+func (ctx *MahresourcesContext) getNoteCount(query *query_models.NoteQuery) (int64, error) {
 	var note models.Note
 	var count int64
 
@@ -406,6 +418,12 @@ func (ctx *MahresourcesContext) GetNoteCount(query *query_models.NoteQuery) (int
 }
 
 func (ctx *MahresourcesContext) GetPopularNoteTags(query *query_models.NoteQuery) ([]PopularTag, error) {
+	return withMRQLFilterBound(ctx, mrql.EntityNote, query.MRQL, func(ctx *MahresourcesContext) ([]PopularTag, error) {
+		return ctx.getPopularNoteTags(query)
+	})
+}
+
+func (ctx *MahresourcesContext) getPopularNoteTags(query *query_models.NoteQuery) ([]PopularTag, error) {
 	var res []PopularTag
 
 	db := ctx.db.Model(&models.Note{}).

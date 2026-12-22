@@ -702,6 +702,12 @@ func (ctx *MahresourcesContext) BulkDeleteResources(query *query_models.BulkQuer
 }
 
 func (ctx *MahresourcesContext) GetPopularResourceTags(query *query_models.ResourceSearchQuery) ([]PopularTag, error) {
+	return withMRQLFilterBound(ctx, mrql.EntityResource, query.MRQL, func(ctx *MahresourcesContext) ([]PopularTag, error) {
+		return ctx.getPopularResourceTags(query)
+	})
+}
+
+func (ctx *MahresourcesContext) getPopularResourceTags(query *query_models.ResourceSearchQuery) ([]PopularTag, error) {
 	var res []PopularTag
 
 	db := ctx.db.Model(&models.Resource{}).

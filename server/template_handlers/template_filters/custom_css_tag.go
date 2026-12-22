@@ -77,6 +77,9 @@ func (node *customCSSNode) Execute(ctx *pongo2.ExecutionContext, writer pongo2.T
 
 		rendered := css
 		if metaCtx := buildMetaContext(e, metaResolver); metaCtx != nil {
+			if appCtx != nil {
+				attachCardRelations(reqCtx, appCtx, metaCtx)
+			}
 			rendered = shortcodes.Process(cssCtx, css, *metaCtx, pluginRenderer, executor)
 		}
 		if _, werr := writer.WriteString("<style data-mr-custom-css=\"" + key + "\">" + rendered + "</style>"); werr != nil {

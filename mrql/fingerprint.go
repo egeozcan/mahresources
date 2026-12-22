@@ -93,6 +93,9 @@ func shapeNode(h hash.Hash, node Node, comparisonField string) {
 	switch n := node.(type) {
 	case *BinaryExpr:
 		shapeWrite(h, "operator", strconv.Itoa(int(n.Operator.Type)))
+		if f := severalRowsBetween(n); f != nil {
+			shapeWrite(h, "between", "one-row")
+		}
 		shapeNode(h, n.Left, "")
 		shapeNode(h, n.Right, "")
 	case *NotExpr:
@@ -116,6 +119,12 @@ func shapeNode(h hash.Hash, node Node, comparisonField string) {
 		shapeField(h, n.Field)
 		shapeWrite(h, "negated", strconv.FormatBool(n.Negated))
 		shapeWrite(h, "is-null", strconv.FormatBool(n.IsNull))
+	case *ScopeCondition:
+		shapeWrite(h, "negated", strconv.FormatBool(n.Negated))
+		shapeWrite(h, "value-count", strconv.Itoa(len(n.Values)))
+		for _, value := range n.Values {
+			shapeNode(h, value, "")
+		}
 	case *TextSearchExpr:
 		shapeWrite(h, "text-class", map[bool]string{true: "empty", false: "nonempty"}[n.Value == nil || strings.TrimSpace(n.Value.Value) == ""])
 	case *SimilarToExpr:
@@ -137,6 +146,10 @@ func shapeNode(h hash.Hash, node Node, comparisonField string) {
 	case *RelDateLiteral:
 		shapeWrite(h, "literal", "relative-date")
 		shapeWrite(h, "relative-date-unit", strings.ToLower(n.Unit))
+		if n.Future {
+			// Only for the newer form, so older fingerprints stay as they are.
+			shapeWrite(h, "relative-date-future", "true")
+		}
 	case *FuncCall:
 		shapeWrite(h, "function", strings.ToUpper(n.Name))
 	case *ParamRef:

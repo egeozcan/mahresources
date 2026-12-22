@@ -20,6 +20,23 @@ import (
 	"gorm.io/gorm"
 )
 
+// loadGroupList reads the rows of a list page, their count and their tags. An
+// error in one of them returns none.
+func loadGroupList(context GroupPageContext, query *query_models.GroupQuery, offset, limit int, withGroups bool) (groups []models.Group, count int64, tags []application_context.PopularTag, err error) {
+	if withGroups {
+		if groups, err = context.GetGroups(offset, limit, query); err != nil {
+			return nil, 0, nil, err
+		}
+	}
+	if count, err = context.GetGroupsCount(query); err != nil {
+		return nil, 0, nil, err
+	}
+	if tags, err = context.GetPopularGroupTags(query); err != nil {
+		return nil, 0, nil, err
+	}
+	return groups, count, tags, nil
+}
+
 func GroupsListContextProvider(context GroupPageContext) func(request *http.Request) pongo2.Context {
 	return func(request *http.Request) pongo2.Context {
 		page := http_utils.GetPageParameter(request)
@@ -44,21 +61,12 @@ func GroupsListContextProvider(context GroupPageContext) func(request *http.Requ
 		var groupsCount int64
 		var popularTags []application_context.PopularTag
 		if mrqlError == "" {
-			groups, err = context.GetGroups(int(offset), resultsPerPage, &query)
-			if err != nil {
+			groups, groupsCount, popularTags, err = loadGroupList(context, &query, int(offset), resultsPerPage, true)
+			if mrqlError = mrqlFilterErrorText(err); err != nil && mrqlError == "" {
 				return addErrContext(err, baseContext)
 			}
-
-			groupsCount, err = context.GetGroupsCount(&query)
-			if err != nil {
-				return addErrContext(err, baseContext)
-			}
-
-			popularTags, err = context.GetPopularGroupTags(&query)
-			if err != nil {
-				return addErrContext(err, baseContext)
-			}
-		} else {
+		}
+		if mrqlError != "" {
 			groups = []models.Group{}
 			popularTags = []application_context.PopularTag{}
 		}
@@ -217,16 +225,12 @@ func GroupTimelineContextProvider(context GroupPageContext) func(request *http.R
 		var groupsCount int64
 		var popularTags []application_context.PopularTag
 		if mrqlError == "" {
-			groupsCount, err = context.GetGroupsCount(&query)
-			if err != nil {
+			_, groupsCount, popularTags, err = loadGroupList(context, &query, 0, 0, false)
+			if mrqlError = mrqlFilterErrorText(err); err != nil && mrqlError == "" {
 				return addErrContext(err, baseContext)
 			}
-
-			popularTags, err = context.GetPopularGroupTags(&query)
-			if err != nil {
-				return addErrContext(err, baseContext)
-			}
-		} else {
+		}
+		if mrqlError != "" {
 			popularTags = []application_context.PopularTag{}
 		}
 

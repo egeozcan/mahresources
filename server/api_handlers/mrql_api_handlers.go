@@ -164,6 +164,7 @@ type mrqlValidateResponse struct {
 	Valid  bool             `json:"valid"`
 	Errors []map[string]any `json:"errors,omitempty"`
 	Params []string         `json:"params,omitempty"`
+	Hints  []mrql.Hint      `json:"hints,omitempty"`
 }
 
 type mrqlCompleteResponse struct {
@@ -246,9 +247,9 @@ func buildMRQLAPIRenderContext(parent context.Context, appCtx mrqlRenderContext,
 	reqCtx = shortcodes.WithPartialResolver(reqCtx, template_filters.BuildPartialResolver(appCtx))
 	reqCtx = shortcodes.WithQueryBudget(reqCtx, appCtx.MRQLPageQueryBudget())
 	// The MRQL render API binds WithMRQLPrincipal, whose handle carries no ORM
-	// scope; the lister answers ErrRelationsUnavailable there for a confined
+	// scope; the listers answer ErrRelationsUnavailable there for a confined
 	// viewer rather than reading unscoped.
-	reqCtx = shortcodes.WithRelationLister(reqCtx, template_filters.BuildRelationLister(appCtx))
+	reqCtx = template_filters.WithEntityListers(reqCtx, appCtx)
 	if deferredSigner {
 		seal := template_filters.BuildDeferredSigner(reqCtx, appCtx.DeferredSigningKey())
 		reqCtx = shortcodes.WithDeferredSigner(reqCtx, seal)
@@ -349,6 +350,7 @@ func renderMRQLCustomTemplates(appCtx MRQLAPIContext, result *application_contex
 	executor := template_filters.BuildQueryExecutor(appCtx)
 	pluginRenderer := buildPluginRenderer(appCtx, reqCtx)
 	cssSeen := map[string]bool{}
+	relations := template_filters.MRQLResultRelations(appCtx, result)
 
 	for i := range result.Resources {
 		if err := reqCtx.Err(); err != nil {
@@ -363,7 +365,7 @@ func renderMRQLCustomTemplates(appCtx MRQLAPIContext, result *application_contex
 			mctx := shortcodes.MetaShortcodeContext{
 				EntityType: "resource", EntityID: r.ID,
 				Meta: json.RawMessage(r.Meta), MetaSchema: r.ResourceCategory.MetaSchema,
-				Entity: r, ScopeGroupID: scopeID, ParentGroupID: parentID, RootGroupID: rootID,
+				Entity: r, ScopeGroupID: scopeID, ParentGroupID: parentID, RootGroupID: rootID, Relations: relations,
 			}
 			applyAPIPresentationContext(&mctx, data, "resource", r.OwnerId, r.ID)
 			r.RenderedHTML = mrqlCategoryCSS(reqCtx, cssSeen, "resource", r.ResourceCategory.ID, shortcodes.JoinCSS(r.ResourceCategory.TemplateCSSParts()...), mctx, pluginRenderer, executor) +
@@ -384,7 +386,7 @@ func renderMRQLCustomTemplates(appCtx MRQLAPIContext, result *application_contex
 			mctx := shortcodes.MetaShortcodeContext{
 				EntityType: "note", EntityID: n.ID,
 				Meta: json.RawMessage(n.Meta), MetaSchema: n.NoteType.MetaSchema,
-				Entity: n, ScopeGroupID: scopeID, ParentGroupID: parentID, RootGroupID: rootID,
+				Entity: n, ScopeGroupID: scopeID, ParentGroupID: parentID, RootGroupID: rootID, Relations: relations,
 			}
 			applyAPIPresentationContext(&mctx, data, "note", n.OwnerId, n.ID)
 			n.RenderedHTML = mrqlCategoryCSS(reqCtx, cssSeen, "note", n.NoteType.ID, shortcodes.JoinCSS(n.NoteType.TemplateCSSParts()...), mctx, pluginRenderer, executor) +
@@ -405,7 +407,7 @@ func renderMRQLCustomTemplates(appCtx MRQLAPIContext, result *application_contex
 			mctx := shortcodes.MetaShortcodeContext{
 				EntityType: "group", EntityID: g.ID,
 				Meta: json.RawMessage(g.Meta), MetaSchema: g.Category.MetaSchema,
-				Entity: g, ScopeGroupID: scopeID, ParentGroupID: parentID, RootGroupID: rootID,
+				Entity: g, ScopeGroupID: scopeID, ParentGroupID: parentID, RootGroupID: rootID, Relations: relations,
 			}
 			applyAPIPresentationContext(&mctx, data, "group", g.OwnerId, g.ID)
 			g.RenderedHTML = mrqlCategoryCSS(reqCtx, cssSeen, "group", g.Category.ID, shortcodes.JoinCSS(g.Category.TemplateCSSParts()...), mctx, pluginRenderer, executor) +
@@ -430,6 +432,7 @@ func renderMRQLGroupedCustomTemplates(appCtx MRQLAPIContext, result *application
 	executor := template_filters.BuildQueryExecutor(appCtx)
 	pluginRenderer := buildPluginRenderer(appCtx, reqCtx)
 	cssSeen := map[string]bool{}
+	relations := template_filters.MRQLGroupedResultRelations(appCtx, result)
 
 	for bIdx := range result.Groups {
 		bucket := &result.Groups[bIdx]
@@ -448,7 +451,7 @@ func renderMRQLGroupedCustomTemplates(appCtx MRQLAPIContext, result *application
 					mctx := shortcodes.MetaShortcodeContext{
 						EntityType: "resource", EntityID: r.ID,
 						Meta: json.RawMessage(r.Meta), MetaSchema: r.ResourceCategory.MetaSchema,
-						Entity: r, ScopeGroupID: scopeID, ParentGroupID: parentID, RootGroupID: rootID,
+						Entity: r, ScopeGroupID: scopeID, ParentGroupID: parentID, RootGroupID: rootID, Relations: relations,
 					}
 					applyAPIPresentationContext(&mctx, data, "resource", r.OwnerId, r.ID)
 					r.RenderedHTML = mrqlCategoryCSS(reqCtx, cssSeen, "resource", r.ResourceCategory.ID, shortcodes.JoinCSS(r.ResourceCategory.TemplateCSSParts()...), mctx, pluginRenderer, executor) +
@@ -470,7 +473,7 @@ func renderMRQLGroupedCustomTemplates(appCtx MRQLAPIContext, result *application
 					mctx := shortcodes.MetaShortcodeContext{
 						EntityType: "note", EntityID: n.ID,
 						Meta: json.RawMessage(n.Meta), MetaSchema: n.NoteType.MetaSchema,
-						Entity: n, ScopeGroupID: scopeID, ParentGroupID: parentID, RootGroupID: rootID,
+						Entity: n, ScopeGroupID: scopeID, ParentGroupID: parentID, RootGroupID: rootID, Relations: relations,
 					}
 					applyAPIPresentationContext(&mctx, data, "note", n.OwnerId, n.ID)
 					n.RenderedHTML = mrqlCategoryCSS(reqCtx, cssSeen, "note", n.NoteType.ID, shortcodes.JoinCSS(n.NoteType.TemplateCSSParts()...), mctx, pluginRenderer, executor) +
@@ -492,7 +495,7 @@ func renderMRQLGroupedCustomTemplates(appCtx MRQLAPIContext, result *application
 					mctx := shortcodes.MetaShortcodeContext{
 						EntityType: "group", EntityID: g.ID,
 						Meta: json.RawMessage(g.Meta), MetaSchema: g.Category.MetaSchema,
-						Entity: g, ScopeGroupID: scopeID, ParentGroupID: parentID, RootGroupID: rootID,
+						Entity: g, ScopeGroupID: scopeID, ParentGroupID: parentID, RootGroupID: rootID, Relations: relations,
 					}
 					applyAPIPresentationContext(&mctx, data, "group", g.OwnerId, g.ID)
 					g.RenderedHTML = mrqlCategoryCSS(reqCtx, cssSeen, "group", g.Category.ID, shortcodes.JoinCSS(g.Category.TemplateCSSParts()...), mctx, pluginRenderer, executor) +
@@ -575,6 +578,8 @@ func GetExecuteMRQLHandler(ctx MRQLAPIContext) func(http.ResponseWriter, *http.R
 				return
 			}
 
+			grouped.Warnings = append(grouped.Warnings, ctx.MRQLHintMessages(request.Context(), parsed)...)
+
 			render := request.URL.Query().Get("render") == "1"
 			if render {
 				if err := renderMRQLGroupedCustomTemplates(ctx, grouped, request.Context()); err != nil {
@@ -634,6 +639,8 @@ func GetExecuteMRQLHandler(ctx MRQLAPIContext) func(http.ResponseWriter, *http.R
 			http_utils.HandleError(err, writer, request, statusCodeForError(err, http.StatusBadRequest))
 			return
 		}
+		// After the snapshot is sealed: it keeps the warnings about the rows.
+		result.Warnings = append(result.Warnings, ctx.MRQLHintMessages(request.Context(), parsed)...)
 
 		if listRender {
 			page, size := listPageRequest(req.DisplayPage, req.DisplaySize, 25)
@@ -674,20 +681,19 @@ func GetValidateMRQLHandler(ctx MRQLAPIContext) func(http.ResponseWriter, *http.
 			return
 		}
 
+		var result application_context.MRQLValidation
 		if et, ok := filterEntityType(req.EntityType, req.Filter); ok {
-			valid, errs := ctx.ValidateMRQLFilter(et, req.Query)
-			writer.Header().Set("Content-Type", constants.JSON)
-			_ = json.NewEncoder(writer).Encode(mrqlValidateResponse{Valid: valid, Errors: errs})
-			return
+			result = ctx.ValidateMRQLFilter(request.Context(), et, req.Query)
+		} else {
+			result = ctx.ValidateMRQLWithHints(request.Context(), req.Query)
 		}
-
-		valid, errs, params := ctx.ValidateMRQLWithParams(req.Query)
 
 		writer.Header().Set("Content-Type", constants.JSON)
 		_ = json.NewEncoder(writer).Encode(mrqlValidateResponse{
-			Valid:  valid,
-			Errors: errs,
-			Params: params,
+			Valid:  result.Valid,
+			Errors: result.Errors,
+			Params: result.Params,
+			Hints:  result.Hints,
 		})
 	}
 }
@@ -1064,6 +1070,8 @@ func GetRunSavedMRQLQueryHandler(ctx MRQLAPIContext) func(http.ResponseWriter, *
 				return
 			}
 
+			grouped.Warnings = append(grouped.Warnings, ctx.MRQLHintMessages(request.Context(), parsed)...)
+
 			render := request.URL.Query().Get("render") == "1"
 			if render {
 				if err := renderMRQLGroupedCustomTemplates(ctx, grouped, request.Context()); err != nil {
@@ -1082,6 +1090,7 @@ func GetRunSavedMRQLQueryHandler(ctx MRQLAPIContext) func(http.ResponseWriter, *
 			http_utils.HandleError(err, writer, request, statusCodeForError(err, http.StatusBadRequest))
 			return
 		}
+		result.Warnings = append(result.Warnings, ctx.MRQLHintMessages(request.Context(), parsed)...)
 
 		render := request.URL.Query().Get("render") == "1"
 		if render {

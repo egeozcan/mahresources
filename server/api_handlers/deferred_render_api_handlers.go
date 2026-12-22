@@ -90,12 +90,20 @@ func GetDeferredRenderHandler(ctx DeferredRenderContext) func(http.ResponseWrite
 		// A body sealed from user content renders with raw ignored, as it would
 		// have inline (#92).
 		metaCtx.UntrustedSource = renderContext.Untrusted
+		metaCtx.Relations = template_filters.EntityRelations(ctx, metaCtx)
+		// A reader who cannot write gets no edit controls, as on the page.
+		if principal := auth.PrincipalFromContext(request.Context()); principal != nil {
+			metaCtx.ForceReadOnly = metaCtx.ForceReadOnly || !principal.CanWrite()
+		}
 
 		// Recover the original surface before building the signer so that
-		// nested deferred blocks keep tooltip mode on subsequent round trips.
+		// nested deferred blocks keep it on subsequent round trips.
 		parent := request.Context()
 		if renderContext.WithinTooltip {
 			parent = shortcodes.WithinTooltip(parent)
+		}
+		if renderContext.WithinLightbox {
+			parent = shortcodes.WithinLightbox(parent)
 		}
 		reqCtx, cancel := buildMRQLAPIRenderContext(parent, ctx, true)
 		defer cancel()

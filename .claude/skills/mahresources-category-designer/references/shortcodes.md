@@ -19,6 +19,8 @@ Detail-page descriptions process shortcodes. List-preview descriptions do not.
 
 In stylesheets, a bare built-in opener immediately after an ASCII letter, digit, `-`, `_`, `*`, `]`, or `|` stays literal (e.g. `form[action]` and `.w[tabs]`). An attributed shortcode still expands. `[comment]` is stripped before that rule applies.
 
+In a Description or text block (Markdown), a shortcode that renders a block is placed outside the paragraph around it. Leave an empty line between a list or table and a closing tag such as `[/tab]`, or Markdown puts the tag into the last item or row.
+
 Built-in:
 
 ```text
@@ -103,6 +105,7 @@ Notes:
 - Output is escaped unless `raw=true`.
 - Times render as RFC3339 unless `format`/`layout` is set.
 - Slices join with `, `.
+- `Owner.Name`, `Owner.Category.Name` and `Tags` (with `format="list"`) work on the entity's page, on cards, and in `[mrql]` and `[using]` bodies, where a relation the page has not loaded loads once for all cards or results. `Groups`, `Notes` and `Resources` are never loaded there: use `[relations]`. A relation that could not be loaded renders an error element, so keep these paths out of HTML attributes.
 
 Use `[property]` when the data is not in `Meta`.
 
@@ -176,7 +179,7 @@ Use for a number derived from other fields: a line total, a discounted price, a 
 
 Attrs:
 
-- `expr` -- required. Operands `meta.<path>`, `property.<Field>` (numeric struct fields only) and, at the top level of the item branch of `[each]` or `[relations]`, `item` / `item.<path>`; numeric literals (plain decimals, no exponent); `+ - * / %`, parentheses; functions `min`, `max` (1-8 args), `abs`, `round(x[, digits])` (half away from zero, digits 0-10), `coalesce(a, b, …)` (first argument that has a value).
+- `expr` -- required. Operands `meta.<path>`, `property.<Field>` (numeric struct fields only) and, at the top level of the item branch of `[each]` or `[relations]` or in a `[conditional]` there, `item` / `item.<path>`; numeric literals (plain decimals, no exponent); `+ - * / %`, parentheses; functions `min`, `max` (1-8 args), `abs`, `round(x[, digits])` (half away from zero, digits 0-10), `coalesce(a, b, …)` (first argument that has a value).
 - `decimals=0..10` -- fixed fraction digits, trailing zeros kept. Unset: up to 10 digits, trailing zeros dropped.
 - `format=number|grouped|percent` -- `grouped` gives `1,234.50` (not locale-aware; `thousands=` and `point=` change the marks); `percent` multiplies by 100 and appends `%`. The number [value formats](#value-formats) also work (`currency`, `compact`, `duration`, `plural`, `unix`, ...); a result the format cannot show renders `default`.
 - `default="…"` -- escaped text when there is no numeric result.
@@ -186,7 +189,7 @@ Rules:
 - A Meta string counts only when it is wholly a decimal number of at most 64 bytes (`"12.50"` yes, `"12,5"` no). Missing, null, boolean, object, array, division by zero and overflow give no value, which renders `default` unless `coalesce` catches it: `coalesce(meta.discount, 0)`, `coalesce(meta.a / meta.b, 0)`.
 - Syntax errors, unknown names (`qty` without `meta.`), unknown functions, wrong arity, a bad `format`, a bad `decimals` with `number`/`grouped`/`percent`/no format (other formats ignore it with a lint warning), or an expression past 512 bytes / 128 tokens / 32 levels / 32 references render the `⚠ calc` marker; the linter flags them.
 - Only Meta keys of ASCII letters, digits and `_`, not starting with a digit, can be referenced (`meta.unit-price` is `meta.unit - price`). Design the schema with `snake_case` keys for anything `[calc]` reads.
-- Output is bare, HTML-escaped text, so it works inside attributes (`<meter value="[calc …]">`). `item` operands have no value outside the direct item branch (including inside nested blocks and in `[else]`), as for `[item]`.
+- Output is bare, HTML-escaped text, so it works inside attributes (`<meter value="[calc …]">`). `item` operands have no value outside the direct item branch (including in `[else]` and inside nested blocks other than `[conditional]`), as for `[item]`.
 - It never queries, so it is safe on every card of a long list, on share pages and in `CustomMRQLResult`.
 - Accessibility: label derived numbers (a `<th scope="col">` header, or "Total due: …"), give a `<meter>` an `aria-label` and fallback text, and prefer `default="not set"` over a lone dash outside tables.
 
@@ -204,14 +207,18 @@ Common attrs:
 
 - `query` or `saved`
 - `format=table|list|compact|custom`
-- `limit`
+- `columns="name, startDate, meta.status, owner, tags.count"` with `format="table"` -- up to 12 MRQL fields, `type`, `meta.<path>` or `<relation>.count`; for an aggregated query, its output columns
+- `labels="Task, Due"` with `columns` -- headers by position; an empty one keeps the default
+- `value="total"`: every match as a bare number (`value="count"` stops at `limit`); `aggregate="total"` does the same in `[conditional mrql=]`
+- `pager="true"`: Previous/Next under the results, `limit` per page. Not with `value=`, `GROUP BY`, aggregates or `ORDER BY RANDOM()`; in list headers and hover cards only "Showing 20 of 143"
+- `limit` (default 20): replaces a `LIMIT` in the query, so write `limit="5"`
 - `buckets`
 - `scope=entity|parent|root|global|<group-id>`
 
 Format behavior:
 
 - empty or auto -- tries `CustomMRQLResult` where available, otherwise default cards
-- `table` -- unified result table
+- `table` -- unified result table: name, type, description, or the ones in `columns`. Prefer `columns` to building a `<table>` out of `[header]`, a row template and `[footer]`
 - `list` -- vertical linked list
 - `compact` -- inline links
 - `custom` -- prefer each item's `CustomMRQLResult`, fallback to default for items without one
@@ -221,8 +228,35 @@ Scope behavior:
 - For Groups, `scope=entity` means the group and its subtree.
 - For Resources and Notes, `scope=entity` means the owner group's subtree.
 - An explicit `SCOPE` clause inside the MRQL query takes precedence.
+- A `scope` condition (`scope != "Trash"`, `scope IN ("Work", "Home")`) narrows the results within the `scope` attribute's group. It does not replace the attribute. To test groups elsewhere, add `scope="global"`.
+
+Values of the current entity in a query (`query=` of `[mrql]`, `[using]` and `[gallery]`, `mrql=` of `[conditional]` and `[elseif]`): `$this.id`, `$this.name`, `$this.owner` (the owner group's ID), `$this.category` (the ID of the category, resource category or note type) and `$this.meta.<path>` (one text, number or boolean).
+
+```html
+[mrql query='type = note AND owner = $this.id' format="list"]
+[mrql query='type = group AND meta.client = $this.meta.client AND id != $this.id' scope="global"]
+```
+
+- Inside an `[mrql]` or `[using]` body it is the row or target; inside `[each]` still the page's entity.
+- No value (missing key, empty text, no owner) means an empty result, also under `!=`: `[else]` renders, and a summary's count is 0.
+- A list or object is an error. So is `$this` in `[chart]`, `[pivot]`, `[calendar]`, a list header or footer, or a saved query.
+- Looking beyond the current group needs `scope="global"`.
 
 Use `[mrql]` in `CustomHeader` or `CustomSidebar` for "recent related items", "children by type", "open tasks", or rollups.
+
+### `[conditional]`
+
+Renders its body when a condition holds, with `[elseif …]` and `[else]` branches. Test exactly one of `path` (Meta), `field` (entity field), `mrql` (result count, or `aggregate`) or `item` (a loop's current element) per condition; `path2`/`eq2` and so on add conditions, and `combine="any"` makes them "or".
+
+- Operators: `eq`, `neq`, `gt`, `lt`, `gte`, `lte` (numbers), `in`, `contains`, `matches`, `empty`, `not-empty`, and for dates `before`, `after`, `on`.
+- Dates take `today`, `yesterday`, `tomorrow`, a signed offset (`-7d`, `+2w`, `-6m`, `+1y`; `m` is months), a date, and, for `before` and `after`, `now` or a time (`2026-05-01T14:00`). Days compare calendar days on the server's clock, for timestamps too; `now` compares the moment, and a date-only value is then the whole day. Never use `gt`/`lt` or `eq="today"` for dates. A missing value or text that is not an ISO date matches nothing.
+- `item="done"` reads the current `[each]` element or `[relations]` entry, `item="."` the element itself. `path=` in a loop still reads the page's Meta. `[item]`, `[calc]` with `item`, `[using id-item]` and nested `[conditional]`s in the branches see the same element. A `[partial]` in the loop sees no element. It works directly in the loop's item branch, before its `[else]`; elsewhere, for example in `[lazy]` or `[tabs]`, it is an error.
+
+```html
+[conditional path="due" before="today"]Overdue[elseif path="due" on="today"]Due today[/conditional]
+[conditional field="CreatedAt" after="-7d"]New[/conditional]
+[each path="tasks"]<li>[conditional item="done" eq="true"]&#10003; [/conditional][item path="title"]</li>[/each]
+```
 
 ### `[lazy]` and `[details]`
 
@@ -326,7 +360,7 @@ Name the target with exactly one source:
 - `type="group|resource|note" id="42"` -- a fixed ID.
 - `type="…" id-path="links.client"` -- an ID stored in this entity's Meta (number or numeric string).
 - `type="…" id-prop="OwnerId"` -- an ID field on this entity.
-- `type="…" id-item="id"` (or `type-item="EntityType" id-item="EntityID"` in a `[relations]` body) -- an ID from the current `[each]` element or `[relations]` entry; `id-item="."` is the element itself. Only at the top level of the loop's item branch; elsewhere it renders `[else]`.
+- `type="…" id-item="id"` (or `type-item="EntityType" id-item="EntityID"` in a `[relations]` body) -- an ID from the current `[each]` element or `[relations]` entry; `id-item="."` is the element itself. Only at the top level of the loop's item branch or in a `[conditional]` there; elsewhere it renders `[else]`.
 - `query='type = note AND name = $n ORDER BY created DESC' param-n="Index"` -- first result of an MRQL query (`scope=` and `param-*` apply only here; no `GROUP BY`).
 
 `[else]` renders, against the original entity, when there is no target or the viewer cannot see it. The lookup runs as the viewer and costs one query per render (counted by the page budget, cached for identical lookups), so wrap it in `[lazy]` in `CustomSummary`. It is unavailable on share pages. Inside the block there is no way back to the original entity, an `[item]` from an enclosing `[each]` renders nothing, and the target category's CustomCSS is not loaded.
@@ -343,7 +377,7 @@ Reach for it when a template needs fields from a related entity, typically the o
 
 ### `[relations]`
 
-**The shortcode for "list the entities linked to this one".** On a resource: its groups and notes. On a note: its groups and resources. On a group: its **typed relations** (GroupRelations) by default, or with `kind="links"` its related groups, resources and notes. Do not use `[mrql]` for this: MRQL relation fields match by name and a template cannot put this entity's ID into a query. Ownership is not a link: the owner is `[using rel="owner"]`, what a group owns is `[mrql]`.
+**The shortcode for "list the entities linked to this one".** On a resource: its groups and notes. On a note: its groups and resources. On a group: its **typed relations** (GroupRelations) by default, or with `kind="links"` its related groups, resources and notes. It is the short form of an `[mrql]` query on the relation field, e.g. `type = note AND groups = $this.id` on a group; write that query for a filter, an order or another format. Compare with `$this.id`, not `$this.name`, which also matches others of the same name. Ownership is not a link: the owner is `[using rel="owner"]`, what a group owns is `[mrql query='type = note AND owner = $this.id']`.
 
 `kind`: `typed` (group default), `links` (resource and note default: every link kind it has), or one of `groups`, `resources`, `notes`. A kind the entity lacks (typed on a resource or note, resources on a resource, notes on a note) renders a comment. Output is nested native lists, one run per relation type or link kind (labelled `Groups`, `Resources`, `Notes`), each entry a link to the far entity with its category, resource category or note type in parentheses. `limit` 1–100, default 20, caps all runs together.
 
@@ -395,6 +429,28 @@ Resources only: on a group or note it renders an error marker, so use `[using ty
 [similar]
 [similar max-distance="2" limit="12" size="sm" label="Possible duplicates"]
 [using type="resource" id-path="cover"][similar label="Lookalikes of the cover"][/using]
+```
+
+### `[thumbnail]`
+
+The preview picture of the current resource as one `<img>`, with its name as alt text. Attributes: `size` (`sm` 48 px, `md` 96 px default, `lg` 200 px) or `height` (16 to 1024), never both; `alt` (default the name, `alt=""` for decoration). The size is a height and the width follows the picture, where `[similar]` and `[gallery]` crop to a square. It has no link: wrap it in `[link]`, and never pair a lone `alt=""` picture with `[link]`, which leaves the link unnamed. Resources only: on anything else it renders an error marker, so use it in an `[mrql]` body whose query has `type = resource`, or in `[using type="resource" …]`. Free of query budget, allowed inside a `[reload]` face and in the preview replacement slots. An "unavailable" comment on share pages. Prefer it to a hand-written `<img src="/v1/resource/preview?…">`.
+
+```
+[thumbnail]
+[mrql query='type = resource AND contentType ~ "image/*"' limit="12"][link][thumbnail size="sm"][/link][/mrql]
+[using type="resource" id-path="cover_id"][thumbnail size="lg" alt="Cover"][/using]
+```
+
+### `[gallery]`
+
+Square image tiles that open in the lightbox, which steps through this gallery only. On a group: its owned and linked images, each once, without those of subgroups. On a note: its linked images. Newest first. Attributes: `query` (an MRQL query whose images replace the entity's own; `type = resource` may be left out; `SCOPE` and `ORDER BY` allowed, `GROUP BY`, `LIMIT`, `OFFSET` and `$params` not), `scope` (as `[mrql]`, only with `query`; the default is the group and everything below it, not only its own images), `limit` (1 to 60, default 12), `size` (`sm`, `md` default, `lg`, as `[similar]`), `label` (accessible name, default "Gallery"), `default` (text when empty; unset, an empty gallery renders nothing).
+
+A resource and the list header and footer have no images of their own: `query` is required there, and without it they get an error marker. One page-query budget unit each. Hover cards show the pictures without links; the lightbox's info panel links them to their resource pages; share pages render an "unavailable" comment. Inline only: `[gallery]…[/gallery]` is an error. Not allowed inside a `[reload]` face. For a layout of your own, use `[mrql]` with `[thumbnail]`.
+
+```
+[gallery]
+[gallery limit="24" size="lg" default="No photos yet"]
+[gallery query="type = resource" scope="global" label="Latest images"]
 ```
 
 ### `[calendar]`
@@ -569,6 +625,7 @@ Use this order of preference:
 2. `[property]` for built-in entity fields.
    - `[calc]` for numbers derived from either, instead of storing them.
    - `[excerpt]` for a bounded preview of a Description or other long text on cards, instead of `[property path="Description"]`.
+   - `[conditional tag="urgent"]…[/conditional]` to branch on a tag, `[conditional tag="paid"][else]…[/conditional]` for "not tagged". Never test `field="Tags"` with `contains`: it searches the tags' JSON.
 3. `data-views` for presentation widgets.
 4. `meta-editors` for frequent inline edits.
 5. `[relations]` to list the entities linked to this one (a resource's groups and notes, a note's groups and resources, a group's relations); `[using]` for fields of one related entity (owner, Meta-referenced ID); `[mrql]` for searches, owned entities and rollups.

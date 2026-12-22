@@ -32,6 +32,10 @@ type MetaShortcodeContext struct {
 	ParentCategoryName string
 	RootGroupName      string
 	RootCategoryName   string
+	// Relations loads the owner, tags and series of a query result's row when a
+	// template asks for them. Nil on every other surface, where a related record
+	// is there only if the page preloaded it.
+	Relations *ResultRelations
 	// decodedMeta memoizes the parsed Meta for every reader of it — the [meta]
 	// widget's value, its schema slice, inline values, and the paths [each] and
 	// [conditional] resolve. It is a pointer because this struct travels by value

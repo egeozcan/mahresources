@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"html"
-	"reflect"
 	"strconv"
 	"strings"
 )
@@ -13,31 +11,39 @@ import (
 // resolveConditionalValue resolves the tested value for one condition, reading
 // its source attributes with the given numbered suffix ("" for the base
 // condition, "2"/"3"/… for additional multi-value conditions). Priority mirrors
-// the single-condition behavior: mrql, then field, then meta path.
-func resolveConditionalValue(reqCtx context.Context, attrs map[string]string, suffix string, ctx MetaShortcodeContext, executor QueryExecutor, params map[string]string) (any, error) {
+// the single-condition behavior: mrql, then field, then the loop element el,
+// then meta path.
+func resolveConditionalValue(reqCtx context.Context, attrs map[string]string, suffix string, ctx MetaShortcodeContext, el *loopElement, executor QueryExecutor, params map[string]string) (any, error) {
 	attr := func(base string) string { return attrs[base+suffix] }
 
 	if query := attr("mrql"); query != "" && executor != nil {
 		scope := resolveScopeKeyword(attr("scope"), ctx)
 		limit := parseIntAttr(attr("limit"), defaultMRQLShortcodeLimit)
 		buckets := parseIntAttr(attr("buckets"), defaultMRQLShortcodeBuckets)
-		result, err := executor(reqCtx, query, QueryOptions{
+		opts := QueryOptions{
 			Params:       params,
 			Limit:        limit,
 			Buckets:      buckets,
 			ScopeGroupID: scope,
-		})
+		}
+		agg := attr("aggregate")
+		if agg == totalKey {
+			opts = totalOptions(opts)
+		}
+		result, err := runTemplateQuery(reqCtx, executor, query, opts, ctx)
 		if err != nil {
 			return nil, err
 		}
 		if result == nil {
 			return nil, nil
 		}
+		if agg == totalKey {
+			return totalFromResult(result)
+		}
 		// Aggregated results need an explicit column to test; other modes fold to
 		// a count. extractScalarFromResult is the shared value-extraction helper
 		// (also used by inline [mrql value=]), so the two can never drift apart.
 		if result.Mode == "aggregated" {
-			agg := attr("aggregate")
 			if agg == "" {
 				return nil, fmt.Errorf("mrql aggregated results require aggregate=\"column_name\" attribute")
 			}
@@ -46,31 +52,28 @@ func resolveConditionalValue(reqCtx context.Context, attrs map[string]string, su
 		return extractScalarFromResult(result, "count"), nil
 	}
 	if fieldName := attr("field"); fieldName != "" && ctx.Entity != nil {
-		v := reflect.ValueOf(ctx.Entity)
-		if v.Kind() == reflect.Ptr {
-			if v.IsNil() {
-				return nil, nil
-			}
-			v = v.Elem()
-		}
-		if v.Kind() != reflect.Struct {
-			return nil, nil
-		}
-		if credentialFields[fieldName] && !ctx.credentialsVisible {
-			return nil, nil
-		}
-		field := v.FieldByName(fieldName)
-		if !field.IsValid() || !field.CanInterface() {
-			return nil, nil
+		field, ok, err := ctx.property(fieldName)
+		if err != nil || !ok {
+			return nil, err
 		}
 		return formatFieldValue(field), nil
+	}
+	if path := strings.TrimSpace(attr("item")); path != "" && el != nil {
+		return conditionItemValue(el.value, path), nil
 	}
 	return ctx.rawValueAtPath(attr("path")), nil
 }
 
 // hasConditionSource reports whether a numbered-suffix condition names any value
-// source (mrql/field/path). Used to stop the multi-value suffix loop.
+// source (mrql/field/path), a tag or a loop element (item). Used to stop the
+// multi-value suffix loop. An empty tag= or item= counts: it is a mistake
+// conditionProblem reports.
 func hasConditionSource(attrs map[string]string, suffix string) bool {
+	for _, source := range []string{"tag", "item"} {
+		if _, ok := attrs[source+suffix]; ok {
+			return true
+		}
+	}
 	return attrs["mrql"+suffix] != "" || attrs["field"+suffix] != "" || attrs["path"+suffix] != ""
 }
 
@@ -103,7 +106,7 @@ func (f *condFold) result() bool { return f.seen && f.val }
 // error only when a source (e.g. an MRQL query) fails to resolve. Every source
 // is still resolved, as before; the context is consulted before each condition,
 // operator and result fold, and a stopped render ends the loop.
-func evaluateConditionSet(reqCtx context.Context, attrs map[string]string, ctx MetaShortcodeContext, executor QueryExecutor) (bool, error) {
+func evaluateConditionSet(reqCtx context.Context, attrs map[string]string, ctx MetaShortcodeContext, el *loopElement, executor QueryExecutor) (bool, error) {
 	m := meterFrom(reqCtx)
 	fold := condFold{any: attrs["combine"] == "any"}
 	// The param-* attributes are the same for every numbered source of this
@@ -120,10 +123,19 @@ func evaluateConditionSet(reqCtx context.Context, attrs map[string]string, ctx M
 		if !m.alive() {
 			return false, m.Err()
 		}
-		value, err := resolveConditionalValue(reqCtx, attrs, suffix, ctx, executor, params)
+		if name := attrs["tag"+suffix]; name != "" {
+			tagged, err := entityHasTag(reqCtx, ctx, name)
+			if err != nil {
+				return false, err
+			}
+			fold.add(tagged)
+			continue
+		}
+		value, err := resolveConditionalValue(reqCtx, attrs, suffix, ctx, el, executor, params)
 		if err != nil {
 			return false, err
 		}
+		observeUnreadableDate(reqCtx, attrs, suffix, value)
 		fold.add(evaluateConditionM(m, value, attrs, suffix, fold.any))
 	}
 	if err := m.Err(); err != nil {
@@ -200,6 +212,8 @@ func evaluateOperatorM(m *renderMeter, value any, str func() string, op, operand
 			return false
 		}
 		return re.MatchString(str())
+	case "before", "after", "on":
+		return evaluateDateOperator(m.renderNow(), value, op, operand)
 	case "empty":
 		return value == nil || str() == ""
 	case "not-empty":
@@ -228,6 +242,12 @@ func toFloat(v any) (float64, bool) {
 }
 
 func RenderConditionalShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShortcodeContext, renderer PluginRenderer, executor QueryExecutor, depth int) string {
+	return renderConditional(reqCtx, sc, ctx, nil, renderer, executor, depth)
+}
+
+// renderConditional is RenderConditionalShortcode with the loop element el
+// bound, or none when el is nil.
+func renderConditional(reqCtx context.Context, sc Shortcode, ctx MetaShortcodeContext, el *loopElement, renderer PluginRenderer, executor QueryExecutor, depth int) string {
 	if !sc.IsBlock {
 		// A [conditional] with no closing tag can't gate anything — surface it as
 		// an author-facing marker instead of leaking the raw opening tag.
@@ -239,38 +259,42 @@ func RenderConditionalShortcode(reqCtx context.Context, sc Shortcode, ctx MetaSh
 	if m.Err() != nil {
 		return ""
 	}
-	for i, br := range branches {
+	for i := range branches {
+		if i == 0 {
+			// Branch 0 is guarded by the opening tag's attrs; [elseif] arms by
+			// their own attrs.
+			branches[i].Attrs = sc.Attrs
+		}
+		if _, problem := conditionProblem(branches[i].Attrs, el != nil); problem != "" {
+			return shortcodeErrorMarker("conditional", problem)
+		}
+	}
+	for _, br := range branches {
 		if !m.alive() {
 			return ""
 		}
 		matched := true
 		if !br.IsElse {
-			// Branch 0 is guarded by the opening tag's attrs; [elseif] arms by
-			// their own attrs.
-			guard := sc.Attrs
-			if i > 0 {
-				guard = br.Attrs
-			}
-			ok, err := evaluateConditionSet(reqCtx, guard, ctx, executor)
+			ok, err := evaluateConditionSet(reqCtx, br.Attrs, ctx, el, executor)
 			if err != nil {
-				if errors.Is(err, ErrQueryUnavailable) {
-					// Not "no match": no [elseif] or [else] arm may be taken,
-					// so the whole conditional becomes the inert comment.
-					return unavailableComment(err)
+				if errors.Is(err, errTagsUnavailable) {
+					return shortcodeComment("conditional tag= unavailable in this context")
 				}
-				if m.Err() != nil {
+				if m.Err() != nil && !errors.Is(err, ErrQueryUnavailable) {
 					return ""
 				}
-				return fmt.Sprintf(
-					`<div class="mrql-results mrql-error text-sm text-red-700 bg-red-50 border border-red-200 rounded-md p-3 font-mono">%s</div>`,
-					html.EscapeString(err.Error()),
-				)
+				// Not "no match": no [elseif] or [else] arm may be taken, so
+				// the failure stands for the whole conditional.
+				return queryFailureHTML("conditional", err, false)
 			}
 			matched = ok
 		}
 		if matched {
 			if br.Content == "" {
 				return ""
+			}
+			if el != nil {
+				return renderElementBranch(reqCtx, br.Content, ctx, *el, renderer, executor, depth)
 			}
 			return processWithDepth(reqCtx, br.Content, ctx, renderer, executor, depth+1)
 		}

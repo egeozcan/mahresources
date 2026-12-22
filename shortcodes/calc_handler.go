@@ -366,6 +366,9 @@ type calcEnv struct {
 	ctx     MetaShortcodeContext
 	elem    any
 	hasElem bool
+	// relErr receives the failure to read a relation a property path crosses.
+	// Nil where nobody asks for it.
+	relErr *error
 }
 
 // eval returns the node's value, or ok=false for "no value": a missing or
@@ -472,7 +475,10 @@ func (e calcEnv) resolve(r calcRef) (float64, bool) {
 		if e.ctx.Entity == nil {
 			return 0, false
 		}
-		field, ok := traversePropertyPath(e.ctx.Entity, r.path, e.ctx.credentialsVisible)
+		field, ok, err := e.ctx.property(r.path)
+		if err != nil && e.relErr != nil {
+			*e.relErr = err
+		}
 		if !ok {
 			return 0, false
 		}
@@ -707,7 +713,12 @@ func renderCalc(ctx MetaShortcodeContext, sc Shortcode, elem any, hasElem bool) 
 		}
 		return shortcodeErrorMarker("calc", detail)
 	}
-	if v, ok := (calcEnv{ctx: ctx, elem: elem, hasElem: hasElem}).eval(prog.root); ok {
+	var relErr error
+	v, ok := (calcEnv{ctx: ctx, elem: elem, hasElem: hasElem, relErr: &relErr}).eval(prog.root)
+	if relErr != nil {
+		return relationErrorHTML(relErr)
+	}
+	if ok {
 		spec := ctx.valueSpec(sc.Attrs)
 		spec.Layout = "" // [calc] has no layout attribute
 		if text, ok := calcFormat(v, decimals, format, spec); ok {

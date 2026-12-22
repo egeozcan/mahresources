@@ -17,6 +17,8 @@ var (
 	_ QueryExecutorContext   = (*application_context.MahresourcesContext)(nil)
 	_ MetaScopeResolver      = (*application_context.MahresourcesContext)(nil)
 	_ RelationListerContext  = (*application_context.MahresourcesContext)(nil)
+	_ ResultRelationsContext = (*application_context.MahresourcesContext)(nil)
+	_ EntityListersContext   = (*application_context.MahresourcesContext)(nil)
 )
 
 // PartialResolverContext resolves [partial] references by name.
@@ -28,8 +30,8 @@ type PartialResolverContext interface {
 // execution, the per-page query budget, and the logger the budget warning uses.
 type QueryExecutorContext interface {
 	mrqlShortcodeRunner
+	ResultRelationsContext
 	MRQLPageQueryBudget() int
-	Logger() *application_context.Logger
 }
 
 // MetaScopeResolver supplies the group-scope walk and the signing key the
@@ -65,7 +67,7 @@ type PageRenderContext interface {
 	QueryExecutorContext
 	PartialResolverContext
 	MetaScopeResolver
-	RelationListerContext
+	EntityListersContext
 }
 
 func pageRenderContext(value any) PageRenderContext {

@@ -97,12 +97,13 @@ func renderMRQLListCards(ctx MRQLAPIContext, request *http.Request, result *appl
 		headingLevel = 4
 	}
 	// The render context started on the MRQL-only handle. Rebind just
-	// [relations] to the ORM-scoped hydration handle, keeping the page budget
-	// and other caches shared. render=1 never goes through card hydration.
-	renderCtx := shortcodes.WithRelationLister(request.Context(), template_filters.BuildRelationLister(app))
+	// [relations] and [gallery] to the ORM-scoped hydration handle, keeping the
+	// page budget and other caches shared. render=1 never goes through card
+	// hydration.
+	renderCtx, cards := template_filters.WithCards(template_filters.WithEntityListers(request.Context(), app))
 	render := template_handlers.NewListCardRenderer(app, request.WithContext(renderCtx), headingLevel)
 	var err error
-	result.Resources, err = hydrateListCards(result.Resources, func(r models.Resource) uint { return r.ID },
+	result.Resources, err = hydrateListCards(cards, result.Resources, func(r models.Resource) uint { return r.ID },
 		func(ids []uint) ([]models.Resource, error) {
 			return app.GetResources(0, len(ids), &query_models.ResourceSearchQuery{Ids: ids})
 		},
@@ -110,7 +111,7 @@ func renderMRQLListCards(ctx MRQLAPIContext, request *http.Request, result *appl
 	if err != nil {
 		return err
 	}
-	result.Notes, err = hydrateListCards(result.Notes, func(n models.Note) uint { return n.ID },
+	result.Notes, err = hydrateListCards(cards, result.Notes, func(n models.Note) uint { return n.ID },
 		func(ids []uint) ([]models.Note, error) {
 			return app.GetNotes(0, len(ids), &query_models.NoteQuery{Ids: ids})
 		},
@@ -123,7 +124,7 @@ func renderMRQLListCards(ctx MRQLAPIContext, request *http.Request, result *appl
 	if err != nil {
 		return err
 	}
-	result.Groups, err = hydrateListCards(result.Groups, func(g models.Group) uint { return g.ID },
+	result.Groups, err = hydrateListCards(cards, result.Groups, func(g models.Group) uint { return g.ID },
 		func(ids []uint) ([]models.Group, error) {
 			return app.GetGroups(0, len(ids), &query_models.GroupQuery{Ids: ids})
 		},
@@ -134,7 +135,9 @@ func renderMRQLListCards(ctx MRQLAPIContext, request *http.Request, result *appl
 	return err
 }
 
-func hydrateListCards[T any](rows []T, identity func(T) uint, load func([]uint) ([]T, error), render func(*T) error) ([]T, error) {
+// hydrateListCards loads the entities of rows and renders each. cards gets them
+// first, so the templates load what they ask for once for all of them.
+func hydrateListCards[T any](cards *template_filters.Cards, rows []T, identity func(T) uint, load func([]uint) ([]T, error), render func(*T) error) ([]T, error) {
 	ids := make([]uint, 0, len(rows))
 	seen := map[uint]bool{}
 	for _, row := range rows {
@@ -145,6 +148,7 @@ func hydrateListCards[T any](rows []T, identity func(T) uint, load func([]uint) 
 		}
 	}
 	byID := map[uint]T{}
+	var all []T
 	for start := 0; start < len(ids); start += 500 {
 		loaded, err := load(ids[start:min(start+500, len(ids))])
 		if err != nil {
@@ -153,7 +157,9 @@ func hydrateListCards[T any](rows []T, identity func(T) uint, load func([]uint) 
 		for _, row := range loaded {
 			byID[identity(row)] = row
 		}
+		all = append(all, loaded...)
 	}
+	cards.Show(all)
 	visible := make([]T, 0, len(rows))
 	for _, row := range rows {
 		entity, exists := byID[identity(row)]

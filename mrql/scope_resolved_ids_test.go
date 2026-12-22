@@ -3,6 +3,7 @@ package mrql
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -16,11 +17,11 @@ import (
 
 func TestScope_ResolvedSubtreeIsInlinedBesideTheCTE(t *testing.T) {
 	db := setupTestDB(t)
-	var asked uint
+	var asked []uint
 	opts := TranslateOptions{
 		ScopeGroupID: 1,
-		ResolveSubtree: func(_ context.Context, root uint) ([]uint, bool) {
-			asked = root
+		ResolveSubtree: func(_ context.Context, roots []uint) ([]uint, bool) {
+			asked = roots
 			return []uint{1, 7}, true
 		},
 	}
@@ -38,8 +39,8 @@ func TestScope_ResolvedSubtreeIsInlinedBesideTheCTE(t *testing.T) {
 			t.Errorf("%s: want %q in %s", et, col, st.SQL)
 		}
 	}
-	if asked != 1 {
-		t.Errorf("resolver asked for root %d, want 1", asked)
+	if !reflect.DeepEqual(asked, []uint{1}) {
+		t.Errorf("resolver asked for roots %v, want 1", asked)
 	}
 }
 
@@ -47,7 +48,7 @@ func TestScope_UnresolvedSubtreeKeepsTheCTE(t *testing.T) {
 	db := setupTestDB(t)
 	opts := TranslateOptions{
 		ScopeGroupID:   1,
-		ResolveSubtree: func(context.Context, uint) ([]uint, bool) { return nil, false },
+		ResolveSubtree: func(context.Context, []uint) ([]uint, bool) { return nil, false },
 	}
 	st := explainFlat(t, db, `type = "resource"`, EntityResource, opts)
 	if !strings.Contains(strings.ToUpper(st.SQL), "RECURSIVE") || strings.Contains(st.SQL, "owner_id IN ?") || strings.Contains(st.SQL, "owner_id IN (?") {
@@ -64,7 +65,7 @@ func TestScope_EmptyResolvedSubtreeMatchesNothing(t *testing.T) {
 	q.EntityType = EntityResource
 	built, err := TranslateWithOptions(q, db, TranslateOptions{
 		ScopeGroupID:   1,
-		ResolveSubtree: func(context.Context, uint) ([]uint, bool) { return []uint{}, true },
+		ResolveSubtree: func(context.Context, []uint) ([]uint, bool) { return []uint{}, true },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -101,7 +102,7 @@ func TestScope_StaleResolvedSubtreeCannotWidenTheScope(t *testing.T) {
 	q.EntityType = EntityResource
 	built, err := TranslateWithOptions(q, db, TranslateOptions{
 		ScopeGroupID:   1,
-		ResolveSubtree: func(context.Context, uint) ([]uint, bool) { return []uint{1, 2, 3, 4, 5}, true },
+		ResolveSubtree: func(context.Context, []uint) ([]uint, bool) { return []uint{1, 2, 3, 4, 5}, true },
 	})
 	if err != nil {
 		t.Fatal(err)
