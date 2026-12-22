@@ -336,3 +336,55 @@ func TestVersionThumbnailIsUpright(t *testing.T) {
 		assertPicture(t, data, int(c.w), int(c.h), uprightCorners)
 	}
 }
+
+func storedFile(t *testing.T, ctx *MahresourcesContext, id uint) (*models.Resource, []byte) {
+	t.Helper()
+	res, err := ctx.GetResourceByID(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := ctx.fs.Open(res.GetCleanLocation())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var buf bytes.Buffer
+	if _, err := buf.ReadFrom(f); err != nil {
+		t.Fatal(err)
+	}
+	return res, buf.Bytes()
+}
+
+// The new file has no tag, so its pixels must be what the user asked for: one
+// quarter turn from the upright picture.
+func TestRotateStartsFromTheUprightPicture(t *testing.T) {
+	ctx := newThumbnailTestContext(t, "orientation_rotate")
+	turned := [4]color.RGBA{cornerBlue, cornerRed, cornerYellow, cornerGreen}
+	for orientation := 1; orientation <= 8; orientation++ {
+		res := addPhoto(t, ctx, fmt.Sprintf("rotate%d", orientation), photoJPEG(t, 120, 160, orientation))
+		loadPreview(t, ctx, res.ID, 80, 0)
+		if err := ctx.RotateResource(context.Background(), res.ID, 90); err != nil {
+			t.Fatal(err)
+		}
+		after, data := storedFile(t, ctx, res.ID)
+		assertPicture(t, data, 160, 120, turned)
+		if after.Width != 160 || after.Height != 120 {
+			t.Errorf("orientation %d: resource is %dx%d, want 160x120", orientation, after.Width, after.Height)
+		}
+		assertPicture(t, loadPreview(t, ctx, res.ID, 80, 0).Data, 80, 60, turned)
+	}
+}
+
+// The crop dialog measures in the browser's pixels, which are upright.
+func TestCropMeasuresInTheUprightPicture(t *testing.T) {
+	ctx := newThumbnailTestContext(t, "orientation_crop")
+	for orientation := 1; orientation <= 8; orientation++ {
+		res := addPhoto(t, ctx, fmt.Sprintf("crop%d", orientation), photoJPEG(t, 120, 160, orientation))
+		// The lower right quarter, outside the stored bounds of 5 to 8.
+		if err := ctx.CropResource(context.Background(), res.ID, 64, 88, 48, 64, ""); err != nil {
+			t.Fatalf("orientation %d: %v", orientation, err)
+		}
+		_, data := storedFile(t, ctx, res.ID)
+		assertPicture(t, data, 48, 64, [4]color.RGBA{cornerYellow, cornerYellow, cornerYellow, cornerYellow})
+	}
+}

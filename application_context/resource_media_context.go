@@ -1826,6 +1826,9 @@ func (ctx *MahresourcesContext) RotateResource(httpContext context.Context, reso
 		format = decodeFallbackFormat
 	}
 
+	// The new file has no EXIF, so the turn starts from the picture as it is shown.
+	img = makeUpright(img, exifOrientation(srcBytes))
+
 	rotatedImage := transform.Rotate(img, float64(degrees), &transform.RotationOptions{ResizeBounds: true})
 
 	// Preserve the source format. This used to be an unconditional
@@ -2029,6 +2032,10 @@ func (ctx *MahresourcesContext) cropResourceImage(
 		format = decodeFallbackFormat
 	}
 
+	// The rectangle was drawn on the picture as it is shown, and the new file has
+	// no EXIF.
+	img = makeUpright(img, exifOrientation(srcBytes))
+
 	bounds := img.Bounds()
 	imgW, imgH := bounds.Dx(), bounds.Dy()
 	if x+width > imgW || y+height > imgH {
@@ -2057,7 +2064,7 @@ func (ctx *MahresourcesContext) cropResourceImage(
 }
 
 // CropResource crops the resource's current image to the given rectangle
-// (in the current image's natural pixel coordinates) and stores the result
+// (in the pixel coordinates of the upright image, as a browser shows it) and stores the result
 // as a new ResourceVersion that becomes the current version.
 func (ctx *MahresourcesContext) CropResource(
 	httpContext context.Context,
