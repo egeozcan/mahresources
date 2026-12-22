@@ -62,7 +62,7 @@ func TestGalleryImagesForTemplateUseIndexes_Postgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			plan := strings.Join(lines, "\n")
-			for _, bad := range []string{"Seq Scan on resources", "Seq Scan on groups_related_resources", "Seq Scan on resource_notes", "idx_resources_created_at_id"} {
+			for _, bad := range []string{"Seq Scan on resources", "Seq Scan on groups_related_resources", "Seq Scan on resource_notes"} {
 				if strings.Contains(plan, bad) {
 					t.Errorf("%s (scoped=%v) has %q:\n%s", typ, scope != nil, bad, plan)
 				}
@@ -71,5 +71,16 @@ func TestGalleryImagesForTemplateUseIndexes_Postgres(t *testing.T) {
 				t.Errorf("owned images (scoped=%v) are not read by owner and date:\n%s", scope != nil, plan)
 			}
 		}
+	}
+
+	// With many links, reading all resources newest first until enough of them
+	// are linked looks cheap to the planner. It is not when the links are old.
+	sql, args := galleryQuery(ctx.db, shortcodes.GalleryRequest{EntityType: "note", EntityID: w.nOut.ID}, 12, nil)
+	var lines []string
+	if err := ctx.db.Raw("EXPLAIN "+sql, args...).Scan(&lines).Error; err != nil {
+		t.Fatal(err)
+	}
+	if plan := strings.Join(lines, "\n"); strings.Contains(plan, "using idx_resources_created_at") {
+		t.Errorf("a note with many links walks every resource by date:\n%s", plan)
 	}
 }
