@@ -2,7 +2,6 @@ package shortcodes
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"html"
 	"strconv"
@@ -104,6 +103,14 @@ func RenderMRQLShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShortcode
 	value := sc.Attrs["value"]
 	inline := value != ""
 
+	pager := sc.Attrs["pager"] == "true"
+	if pager && inline {
+		return shortcodeErrorMarker("mrql", pagerValueProblem)
+	}
+	if pager && withinReloadFace(reqCtx) {
+		return shortcodeErrorMarker("mrql", pagerReloadProblem)
+	}
+
 	// Decompose the block body into header/footer/else slots + per-item template
 	// up front: a {total} placeholder in any slot must set WantTotal before the
 	// query runs (otherwise the extra COUNT query never happens).
@@ -120,19 +127,27 @@ func RenderMRQLShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShortcode
 	if problem != "" {
 		return shortcodeErrorMarker("mrql", problem)
 	}
-	result, err := executor(reqCtx, query, QueryOptions{
+	opts := QueryOptions{
 		SavedName:    saved,
 		Params:       params,
 		Limit:        limit,
 		Buckets:      buckets,
 		ScopeGroupID: scopeGroupID,
 		WantTotal:    slots.mentionsTotal(),
-	})
-	if err != nil {
-		if errors.Is(err, ErrQueryUnavailable) {
-			return unavailableComment(err)
+	}
+	var result *QueryResult
+	var err error
+	page := mrqlPage{number: parseIntAttr(sc.Attrs["page"], 1), limit: limit}
+	if pager {
+		result, page, err = runPagedQuery(reqCtx, executor, query, opts, page, ctx)
+	} else {
+		if value == totalKey {
+			opts = totalOptions(opts)
 		}
-		return mrqlErrorHTML(err, inline)
+		result, err = runTemplateQuery(reqCtx, executor, query, opts, ctx)
+	}
+	if err != nil {
+		return queryFailureHTML("mrql", err, inline)
 	}
 	if !m.alive() {
 		return ""
@@ -144,6 +159,11 @@ func RenderMRQLShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShortcode
 
 	if inline {
 		scalar := extractScalarFromResult(result, value)
+		if value == totalKey {
+			if scalar, err = totalFromResult(result); err != nil {
+				return queryFailureHTML("mrql", err, inline)
+			}
+		}
 		return html.EscapeString(formatJSONScalarObserved(ctx, scalar, ctx.valueSpec(sc.Attrs).aggregate()))
 	}
 
@@ -153,6 +173,21 @@ func RenderMRQLShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShortcode
 		}
 	}
 
+	body := renderMRQLResults(reqCtx, sc, slots, result, columns, format, ctx, renderer, executor, depth)
+	if !pager || m.Err() != nil {
+		return body
+	}
+	out := renderMRQLPager(reqCtx, sc, ctx, result, page, body)
+	if !m.chargeOut(int64(len(out) - len(body))) {
+		return ""
+	}
+	return out
+}
+
+// renderMRQLResults renders a query's results with the shortcode's layout: the
+// item template or format, inside the header, footer or [else] slots.
+func renderMRQLResults(reqCtx context.Context, sc Shortcode, slots mrqlSlots, result *QueryResult, columns *tableColumns, format string, ctx MetaShortcodeContext, renderer PluginRenderer, executor QueryExecutor, depth int) string {
+	m := meterFrom(reqCtx)
 	// Per-item template (block body minus slots). Non-empty content overrides
 	// CustomMRQLResult on every item and forces custom rendering.
 	itemTemplate := strings.TrimSpace(slots.Item)

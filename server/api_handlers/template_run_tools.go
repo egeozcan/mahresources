@@ -640,7 +640,7 @@ func (e *templateToolExecutor) lint(ctx context.Context, mc *application_context
 
 func (e *templateToolExecutor) checkMRQL(mc *application_context.MahresourcesContext, a application_context.CheckMRQLArgs) (string, error) {
 	// The same checker lint reaches through LintOptions.ValidateMRQL.
-	err := templateMRQLValidator(mc.MRQLStaticEnv())(a.Query, shortcodes.MRQLCheckOptions{Params: a.Params, Limit: a.Limit, Buckets: a.Buckets})
+	err := templateMRQLValidator(mc.MRQLStaticEnv())(a.Query, shortcodes.MRQLCheckOptions{This: true, Params: a.Params, Limit: a.Limit, Buckets: a.Buckets})
 	if err != nil {
 		// The checker's text describes the model's own query.
 		e.cfg.Privacy.Keep(err.Error())

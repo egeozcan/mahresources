@@ -23,8 +23,16 @@ type QueryOptions struct {
 	SavedName string
 	// Params binds $name placeholders (nil/empty when none).
 	Params map[string]string
+	// This binds the query's $this references, keyed like mrql.ThisRefs (see
+	// mrql.BindThis). Unlike Params, text here is always text.
+	This map[string]any
 	// Limit caps the number of returned items.
 	Limit int
+	// Paged asks for one page of [mrql pager="true"]: Offset replaces any
+	// OFFSET in the query, as Limit does LIMIT, and a query CheckPagedQuery
+	// refuses is an error.
+	Paged  bool
+	Offset int
 	// Buckets controls the grouping bucket count.
 	Buckets int
 	// ScopeGroupID restricts results to a group subtree (0 means global/no filter).

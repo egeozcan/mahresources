@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"html"
 	"strconv"
 	"strings"
 )
@@ -21,23 +20,30 @@ func resolveConditionalValue(reqCtx context.Context, attrs map[string]string, su
 		scope := resolveScopeKeyword(attr("scope"), ctx)
 		limit := parseIntAttr(attr("limit"), defaultMRQLShortcodeLimit)
 		buckets := parseIntAttr(attr("buckets"), defaultMRQLShortcodeBuckets)
-		result, err := executor(reqCtx, query, QueryOptions{
+		opts := QueryOptions{
 			Params:       params,
 			Limit:        limit,
 			Buckets:      buckets,
 			ScopeGroupID: scope,
-		})
+		}
+		agg := attr("aggregate")
+		if agg == totalKey {
+			opts = totalOptions(opts)
+		}
+		result, err := runTemplateQuery(reqCtx, executor, query, opts, ctx)
 		if err != nil {
 			return nil, err
 		}
 		if result == nil {
 			return nil, nil
 		}
+		if agg == totalKey {
+			return totalFromResult(result)
+		}
 		// Aggregated results need an explicit column to test; other modes fold to
 		// a count. extractScalarFromResult is the shared value-extraction helper
 		// (also used by inline [mrql value=]), so the two can never drift apart.
 		if result.Mode == "aggregated" {
-			agg := attr("aggregate")
 			if agg == "" {
 				return nil, fmt.Errorf("mrql aggregated results require aggregate=\"column_name\" attribute")
 			}
@@ -274,18 +280,12 @@ func renderConditional(reqCtx context.Context, sc Shortcode, ctx MetaShortcodeCo
 				if errors.Is(err, errTagsUnavailable) {
 					return shortcodeComment("conditional tag= unavailable in this context")
 				}
-				if errors.Is(err, ErrQueryUnavailable) {
-					// Not "no match": no [elseif] or [else] arm may be taken,
-					// so the whole conditional becomes the inert comment.
-					return unavailableComment(err)
-				}
-				if m.Err() != nil {
+				if m.Err() != nil && !errors.Is(err, ErrQueryUnavailable) {
 					return ""
 				}
-				return fmt.Sprintf(
-					`<div class="mrql-results mrql-error text-sm text-red-700 bg-red-50 border border-red-200 rounded-md p-3 font-mono">%s</div>`,
-					html.EscapeString(err.Error()),
-				)
+				// Not "no match": no [elseif] or [else] arm may be taken, so
+				// the failure stands for the whole conditional.
+				return queryFailureHTML("conditional", err, false)
 			}
 			matched = ok
 		}

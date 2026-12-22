@@ -470,15 +470,15 @@ func TestCalendarNavigationTokens(t *testing.T) {
 }
 
 func TestCalendarSerializeQuoting(t *testing.T) {
-	body, ok := serializeCalendarShortcode(map[string]string{"mrql": `type = "note"`, "date": "created"}, "2026-05")
+	body, ok := serializeOpener("calendar", map[string]string{"mrql": `type = "note"`, "date": "created"}, "month", "2026-05")
 	require.True(t, ok)
 	assert.Equal(t, `[calendar date="created" month="2026-05" mrql='type = "note"']`, body)
-	_, ok = serializeCalendarShortcode(map[string]string{"mrql": `a "b'c`}, "2026-05")
+	_, ok = serializeOpener("calendar", map[string]string{"mrql": `a "b'c`}, "month", "2026-05")
 	assert.False(t, ok, "both quotes and a space cannot be written back")
 
 	// Both quotes but no space: written unquoted, read back the same.
 	compact := map[string]string{"mrql": `(type=resource)AND(name="Bob's")`}
-	body, ok = serializeCalendarShortcode(compact, "2026-05")
+	body, ok = serializeOpener("calendar", compact, "month", "2026-05")
 	require.True(t, ok)
 	back := Parse(body)
 	require.Len(t, back, 1)
@@ -488,7 +488,7 @@ func TestCalendarSerializeQuoting(t *testing.T) {
 	// The deferred render unescapes the attributes again: a value holding an
 	// entity reference must come back exactly as it was parsed.
 	attrs := map[string]string{"mrql": `name = "&lt;b&gt; & co"`}
-	body, ok = serializeCalendarShortcode(attrs, "2026-05")
+	body, ok = serializeOpener("calendar", attrs, "month", "2026-05")
 	require.True(t, ok)
 	parsed := Parse(body)
 	require.Len(t, parsed, 1)

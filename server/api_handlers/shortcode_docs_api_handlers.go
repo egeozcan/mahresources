@@ -166,6 +166,7 @@ func GetShortcodeLintHandler(ctx ShortcodeLintContext) func(http.ResponseWriter,
 			ValidateMRQL:  templateMRQLValidator(ctx.MRQLStaticEnv()),
 			PartialExists: partialExistsFn(ctx),
 			TagExists:     tagExistsFn(ctx),
+			SavedQuery:    savedQueryTextFn(ctx),
 			ActionExists:  actionExistsFn(ctx.PluginManager(), auth.PluginActionAccessFor(request.Context(), ctx.PluginAllowsScopedPrincipals)),
 			CSSMode:       strings.EqualFold(req.Mode, "css"),
 		})
@@ -272,6 +273,22 @@ func tagExistsFn(ctx tagNameResolver) func(string) bool {
 	return func(name string) bool {
 		exists, err := ctx.TagNameExists(name)
 		return err != nil || exists
+	}
+}
+
+// savedQueryTextFn reads the text of the saved queries a template names, once
+// per name. A name that cannot be read has no text, so lint says nothing.
+func savedQueryTextFn(ctx savedQueryNameReader) func(string) (string, bool) {
+	seen := map[string]string{}
+	return func(name string) (string, bool) {
+		text, ok := seen[name]
+		if !ok {
+			if saved, err := ctx.GetSavedMRQLQueryByName(name); err == nil && saved != nil {
+				text = saved.Query
+			}
+			seen[name] = text
+		}
+		return text, text != ""
 	}
 }
 

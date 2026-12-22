@@ -700,7 +700,7 @@ Embeds MRQL query results inline. Executes a query and renders the results in on
 |-----------|----------|---------|-------------|
 | `query` | Yes* | -- | MRQL query expression (e.g., `type = resource AND tags = "photos"`) |
 | `saved` | Yes* | -- | Name of a saved MRQL query to execute |
-| `value` | No | -- | [Inline scalar mode](#inline-scalar-value): renders a single escaped value with no wrapper. `count` for the result count, or a column name from an aggregated result. Conflicts with a block body |
+| `value` | No | -- | [Inline scalar mode](#inline-scalar-value): renders a single escaped value with no wrapper. `total` for the number of matches, `count` for the number of returned rows (at most `limit`), or a column name from an aggregated result. Conflicts with a block body |
 | `format` | No | auto | Render format: `table`, `list`, `compact`, `custom`, or empty for auto. With `value=`, one of the [value formats](#value-formats) for the scalar |
 | `layout` | No | -- | Custom Go time layout for a `value=` time scalar (e.g., `Jan 2, 2006`). Wins over `date`/`datetime`/`time` and reshapes `unix` |
 | `columns` | No | -- | With `format="table"`: the columns to show, separated by commas. See [Table columns](#table-columns) |
@@ -709,6 +709,8 @@ Embeds MRQL query results inline. Executes a query and renders the results in on
 | `buckets` | No | `5` | Number of buckets for bucketed GROUP BY queries |
 | `scope` | No | `"entity"` | Scope filter: `entity` (default), `parent`, `root`, `global`, or a numeric group ID |
 | `link-all` | No | `false` | Appends a default "View all →" link to the `/mrql` page for this query (see [Totals and the view-all link](#totals-and-the-view-all-link)) |
+| `pager` | No | `false` | `true` shows one page of `limit` results with [Previous and Next buttons](#pages) |
+| `page` | No | `1` | The page `pager="true"` shows first |
 | `param-*` | No | -- | Wildcard family that binds an MRQL `$name` placeholder, e.g. `param-tag="x"` fills `$tag`, `param-since="-7d"` fills `$since` |
 
 *Either `query` or `saved` is required.
@@ -718,7 +720,8 @@ Embeds MRQL query results inline. Executes a query and renders the results in on
 `value=` turns `[mrql]` into an inline scalar: it renders a single escaped text value with **no wrapper `<div>`**, usable mid-sentence.
 
 ```html
-<p>Uploads this week: <strong>[mrql query="type = resource AND created > -7d" value="count" limit="100"]</strong> (at most 100 are counted)</p>
+<p>Uploads this week: <strong>[mrql query="type = resource AND created > -7d" value="total"]</strong></p>
+<p>[mrql query="type = resource" value="total" format="plural" one="file" other="files"] in this project</p>
 ```
 
 Pick the row a scalar reads with `ORDER BY` on an aggregated query: `value=` reads the first row. A `LIMIT` in the query text is replaced by the shortcode's `limit` attribute, so leave it out. This gives the largest file size across all resources, in bytes:
@@ -727,6 +730,7 @@ Pick the row a scalar reads with `ORDER BY` on an aggregated query: `value=` rea
 <p>Largest file: [mrql query="type = resource GROUP BY contentType MAX(fileSize) ORDER BY max_fileSize DESC" value="max_fileSize"] bytes</p>
 ```
 
+- `value="total"` -- every match the viewer may see. `limit`, and a `LIMIT` or `OFFSET` in the query, do not change it. It needs a query that lists entities. On an aggregated query `total` is a column name like any other, so without a column of that name it is an error, and so it is on a bucketed query.
 - `value="count"` -- the flat item count, the bucket count (bucketed), or the row count (aggregated; a summary has one row, so this is 1, or 0 when `HAVING` or `LIMIT 0` removed it). It is never read as a column, so a summary's `COUNT()` needs an `AS` name (see the caution below).
 - `value="<column>"` -- `Rows[0][<column>]` from an aggregated result (the same contract as `aggregate=` on `[conditional]`). A column has no meaning on a non-aggregated result and renders empty.
 - `format=` / `layout=` post-process the value with the [value formats](#value-formats) (e.g. `format="filesize"` on a byte count, `format="date"` on a timestamp column, `format="compact"` on a count).
@@ -734,7 +738,7 @@ Pick the row a scalar reads with `ORDER BY` on an aggregated query: `value=` rea
 - A `value=` shortcode with a block body is a lint error; the body is ignored at render time.
 
 :::caution `value="count"` is capped by `limit`
-`value="count"` counts the **returned** rows, so it is bounded by `limit` (default 20). For a true total, use the `{total}` placeholder in a [block slot](#totals-and-the-view-all-link). Do not try an aggregated `COUNT()` with `value=`: its output key is `count`, and `value="count"` reads the number of rows, so you get the number of groups (for a summary, 1) instead of the count. Name the column, `COUNT() AS n`, and read `value="n"`.
+`value="count"` counts the **returned** rows, so it is bounded by `limit` (default 20). For a true total, write `value="total"`, or use the `{total}` placeholder in a [block slot](#totals-and-the-view-all-link). Do not try an aggregated `COUNT()` with `value=`: its output key is `count`, and `value="count"` reads the number of rows, so you get the number of groups (for a summary, 1) instead of the count. Name the column, `COUNT() AS n`, and read `value="n"`.
 :::
 
 ### Render Formats
@@ -793,6 +797,42 @@ The `scope` attribute limits query results to a group's subtree. By default, it 
 - `global` -- no scope filter
 
 An explicit `SCOPE` clause in the MRQL query takes precedence over the attribute. A [`scope` condition](./mrql.md#scope-as-a-condition) such as `scope != "Trash"` does not: it narrows the results further, within the attribute's group.
+
+### The current entity: `$this` {#the-current-entity-this}
+
+A query can use values of the entity the shortcode is rendered for:
+
+| Name | Value |
+|------|-------|
+| `$this.id` | The entity's ID |
+| `$this.name` | Its name |
+| `$this.owner` | The ID of the group that owns it |
+| `$this.category` | The ID of its category, resource category or note type |
+| `$this.meta.<path>` | One text, number or true/false value from its Meta, with a dot path for nested keys |
+
+`$this.owner` and `$this.category` are IDs, not names. Compare them with `owner`, `category`, `noteType` or `id`.
+
+The notes a group owns:
+
+```
+[mrql query='type = note AND owner = $this.id' format="list"]
+```
+
+Every other group with the same client. The default scope is the current group and what it owns, so a query that looks beyond it needs `scope="global"`:
+
+```
+[mrql query='type = group AND meta.client = $this.meta.client AND id != $this.id' scope="global"]
+```
+
+`$this` works in `query=` of `[mrql]`, `[using]` and `[gallery]`, and in `mrql=` (also `mrql2=` and so on) of `[conditional]` and `[elseif]`. It works wherever a `$name` parameter works: on the right of a comparison, in an `IN` list, and in `HAVING`.
+
+- **Which entity.** Inside an `[mrql]` or `[using]` body, `$this` is the row or target the body renders for. Inside `[each]` it is still the page's entity.
+- **Text stays text.** A group named `-7d` is compared as that name, not as a date, and quotes in a value cannot change the query. Numbers are compared as numbers.
+- **No value.** When the entity has no such Meta key, an empty value, or no owner the viewer can see, the query does not run and the result is empty. `[else]` renders, also when the comparison is `!=`.
+- **A list or an object** in Meta is an error: use a path to one value.
+- **The view-all link** has the values written into the query. A negative number cannot be written in MRQL, so a query that reads one has no link.
+
+`$this` does not work in `[chart]`, `[pivot]`, `[calendar]` or a list header or footer, which has no current entity. A saved query, the `/mrql` page and the `mr` CLI have none either: use a `$name` parameter there.
 
 ### Per-page query budget
 
@@ -913,6 +953,26 @@ The link points at the `/mrql` page and always reproduces the same result set, s
 - **Scoped saved queries** link by text as well (`/mrql?q=…`), because `/mrql?saved=<id>` would open the query globally and lose the scope. The saved-query identity is traded for a correct, scoped result set.
 - Parameterized (`param-*`) queries link with their `$placeholders` unbound; the `/mrql` page renders inputs for the user to fill.
 
+#### Pages
+
+`pager="true"` shows one page of results and, when there are more, a bar under them with "Showing 21-40 of 143" and Previous and Next buttons:
+
+```
+[mrql query='type = note ORDER BY created DESC' pager="true"]
+[mrql query='type = resource' limit="12" pager="true"]
+  <li>[link][property path="Name"][/link]</li>
+[/mrql]
+```
+
+- A page has `limit` results (default 20). A `LIMIT` in the query does not cap the number of pages, and an `OFFSET` is ignored: page 1 starts at the first match. A page can start at result 10,001 at the latest. Past that the bar links to the full list.
+- A button replaces the whole block, header and footer included, without reloading the page. Changes not yet saved inside the old page are lost. The page address does not change, so the browser's Back button leaves the page.
+- Keyboard focus stays on the button, or moves to the bar when there is no further page. The new range is announced to screen readers.
+- Results that share a sort value are ordered by ID, so no result is skipped or shown twice while the data stays the same.
+- It costs one unit of the [per-page query budget](#per-page-query-budget) and runs one more `COUNT` query. Each button press is a request with its own budget, checked against what the viewer may see.
+- It needs a query that lists entities. `value=`, `GROUP BY`, aggregates and `ORDER BY RANDOM()` are errors, and so is a pager inside a `[reload]` button.
+- List headers and footers, the live preview and `/mrql` result cards have no buttons. They show "Showing 20 of 143" with a link to the full list. Hover cards show the text without the link.
+- Without JavaScript a link to the full list is shown.
+
 #### Combining with other attributes
 
 Block mode composes with every non-`format` attribute. `query` or `saved`, `limit`, `buckets`, and `scope` all still apply; only `format` is superseded by the body.
@@ -1018,7 +1078,7 @@ Conditionally renders content based on a metadata value, entity field, or query 
 | `mrql` | No* | -- | MRQL query expression; result is used as the condition value |
 | `item` | No* | -- | Inside `[each]` or `[relations]`: dot-path into the current element, e.g. `done`; `.` is the element itself. See [Testing a loop's element](#testing-a-loops-element) |
 | `scope` | No | `entity` | Scope for MRQL queries: `entity`, `parent`, `root`, `global`, or a numeric group ID |
-| `aggregate` | No* | -- | Column name for aggregated MRQL results. *Required when the `mrql` source returns aggregated rows; the block renders an error if it is unset |
+| `aggregate` | No* | -- | Column name for aggregated MRQL results. `total` on a query that lists entities compares the number of matches. *Required when the `mrql` source returns aggregated rows; the block renders an error if it is unset |
 | `limit` | No | `20` | Result limit for the `mrql` condition source |
 | `buckets` | No | `5` | Bucket count for a grouped `mrql` condition source |
 | `param-*` | No | -- | Wildcard family that binds an MRQL `$name` placeholder for the `mrql` condition source (e.g. `param-tag="x"`) |
@@ -1242,7 +1302,15 @@ More operators, one per use:
 [/conditional]
 ```
 
-The condition counts at most `limit` results (default 20). A threshold test is exact only when `limit` is above the threshold: to test for more than 100, set `limit="101"`, because a count of 101 means "more than 100". Each `mrql=` condition runs a query when the page renders, so wrap it in `[lazy]` on list pages.
+The condition counts at most `limit` results (default 20), so `gt="20"` is never true. The linter reports a threshold the limit makes unreachable. Add `aggregate="total"` to compare the number of matches instead:
+
+```
+[conditional mrql='type = note AND tags = "todo"' aggregate="total" gt="100"]
+  <p>Time to tidy up</p>
+[/conditional]
+```
+
+Each `mrql=` condition runs a query when the page renders, so wrap it in `[lazy]` on list pages.
 
 ## `[link]` -- Detail-page URLs
 
@@ -1355,7 +1423,7 @@ For an array of objects, `[item path="..."]` reads a field of each element. Inne
 - on a **note**: the groups it is in and the resources linked to it;
 - on a **group**: its typed [relations](../concepts/relationships.md) to other groups, or, with `kind="links"`, its related groups, resources and notes (the Related Groups, Resources and Notes sections of its page).
 
-Use it to list the entities linked to this one. `[mrql]` is the wrong tool for that: its relation fields match by name, and a template cannot put this entity's ID into a query. Ownership is not a link: read the owner with [`[using rel="owner"]`](#using----switch-to-another-entity), and list what a group owns with `[mrql]`.
+Use it to list the entities linked to this one. `[mrql]` is the wrong tool for that: its relation fields other than `owner` and `parent` match by name, so entities that share a name are mixed up. Ownership is not a link: read the owner with [`[using rel="owner"]`](#using----switch-to-another-entity), and list what a group owns with `[mrql]` and [`$this.id`](#the-current-entity-this).
 
 ```
 [relations]
@@ -2203,7 +2271,13 @@ The newest come first.
 
 The query replaces the entity's own images. Images are always the only results kept, and `type = resource` may be left out. With `query=`, the default scope is the group and everything below it, not only its own images. On a resource or a note, that group is its owner.
 
-`SCOPE` and `ORDER BY` are allowed. `GROUP BY`, aggregates, `LIMIT`, `OFFSET` and `$parameters` are not; use the `limit` attribute. Without an `ORDER BY` the newest come first.
+`SCOPE` and `ORDER BY` are allowed. `GROUP BY`, aggregates, `LIMIT`, `OFFSET` and `$name` parameters are not; use the `limit` attribute. Without an `ORDER BY` the newest come first.
+
+[`$this`](#the-current-entity-this) works, for example to show the other images of a photo's group:
+
+```
+[gallery query="owner = $this.owner AND id != $this.id" label="More from this group"]
+```
 
 ### More images than the limit
 
@@ -2630,7 +2704,8 @@ Owned by [using rel="owner"]<a href="[link]">[property path="Name"]</a>[else]no 
 - **`path=` for a loop's element.** Inside `[each]` or `[relations]`, `[conditional path="done"]` reads the page's Meta. Write [`item="done"`](#testing-a-loops-element) to test the current element.
 - **`gt` or `lt` with a date.** They compare numbers, so with a date they are always false. Use [`before`, `after` and `on`](#dates).
 - **`[item]` outside its item branch.** `[item]` renders only directly in the item branch of `[each]` or `[relations]`, or in a `[conditional]` there. It renders nothing in the loop's `[else]` or inside another block shortcode such as `[mrql]`, `[using]`, `[tabs]`, `[lazy]` or `[details]`.
-- **Counting with `value="count"`.** It counts returned rows, capped by `limit`. Use `{total}` for the real number.
+- **Counting with `value="count"`.** It counts returned rows, capped by `limit`. Use `value="total"`, or `{total}` in a slot, for the real number.
+- **`LIMIT` in an `[mrql]` query.** The shortcode's `limit` attribute (default 20) replaces it. Write `limit="5"`, not `LIMIT 5`. The linter warns about it.
 - **Per-card queries on a list page.** Every card runs an entity-scoped `[mrql]` in `CustomSummary`. Wrap it in `[lazy]` so the query runs only for cards on screen.
 - **Per-card values in CSS.** A `CustomCSS` slot is rendered once per category per page, so on a list page its `[meta]` values come from the first entity of that category in the list.
 - **Meta in a script, style or unquoted attribute.** Escaping does not protect these contexts. See [Inline values inside HTML attributes](#inline-values-inside-html-attributes) for the list.

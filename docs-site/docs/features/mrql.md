@@ -1024,6 +1024,11 @@ type = resource GROUP BY contentType COUNT() HAVING COUNT() > $min
 tags IN ($a, $b)
 ```
 
+`$this.id`, `$this.name`, `$this.owner`, `$this.category` and `$this.meta.<path>`
+are not parameters. They read the entity a [shortcode](./shortcodes.md#the-current-entity-this)
+is rendered for, so they work only in a shortcode's query. On the `/mrql` page, in the
+CLI and in a saved query they are an error.
+
 Parameters make a saved query reusable as a **report**: save it once with
 placeholders, then supply values at run time.
 

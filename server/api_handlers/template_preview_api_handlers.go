@@ -167,6 +167,7 @@ func GetPreviewTemplateHandler(ctx TemplatePreviewContext, entityType string) fu
 			// reading the editor gutter or the preview.
 			PartialExists: partialExistsFn(ctx),
 			TagExists:     tagExistsFn(ctx),
+			SavedQuery:    savedQueryTextFn(ctx),
 			ActionExists:  actionExistsFn(ctx.PluginManager(), auth.PluginActionAccessFor(request.Context(), ctx.PluginAllowsScopedPrincipals)),
 		}
 		// The slot says which document Content is, and nothing else does. An

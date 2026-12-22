@@ -5148,6 +5148,47 @@ calendar-shortcode {
 calendar-shortcode.deferred-reloading {
   cursor: progress;
 }
+/* [mrql pager="true"]: the bar of page buttons under a page of results. */
+mrql-pager {
+  display: block;
+}
+.mrql-pager-bar,
+.mrql-pager-static {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+  font-size: 0.75rem;
+  line-height: 1.5rem;
+}
+.mrql-pager-button {
+  min-height: 1.5rem;
+  padding: 0 0.5rem;
+  border: 1px solid color-mix(in srgb, currentColor 60%, transparent);
+  border-radius: 0.25rem;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.mrql-pager-button:hover {
+  border-color: currentColor;
+}
+.mrql-pager-all {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.mrql-pager-button:focus-visible,
+.mrql-pager-bar:focus-visible,
+.mrql-pager-all:focus-visible {
+  outline: 2px solid #b45309;
+  outline-offset: 1px;
+}
+mrql-pager.deferred-reloading {
+  cursor: progress;
+}
 
 /* [relations] nested lists. Like [calendar] it takes the slot's text colour,
    so it reads on the page and on the lightbox's dark panel; links are told

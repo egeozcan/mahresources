@@ -252,16 +252,13 @@ func queryGallery(reqCtx context.Context, opts galleryOptions, ctx MetaShortcode
 	if err != nil {
 		return view, mrqlErrorHTML(err, false)
 	}
-	result, err := executor(reqCtx, query, QueryOptions{
+	result, err := runTemplateQuery(reqCtx, executor, query, QueryOptions{
 		Limit:        opts.limit,
 		ScopeGroupID: resolveScopeKeyword(opts.scope, ctx),
 		WantTotal:    true,
-	})
+	}, ctx)
 	if err != nil {
-		if errors.Is(err, ErrQueryUnavailable) {
-			return view, unavailableComment(err)
-		}
-		return view, mrqlErrorHTML(err, false)
+		return view, queryFailureHTML("gallery", err, false)
 	}
 	if result == nil {
 		return view, ""

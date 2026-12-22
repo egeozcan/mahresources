@@ -69,6 +69,13 @@ type ShortcodeLintContext interface {
 	partialNameResolver
 	tagNameResolver
 	mrqlStaticEnvProvider
+	savedQueryNameReader
+}
+
+// savedQueryNameReader reads a saved MRQL query by name, for the linter's look
+// at what [mrql saved=] runs.
+type savedQueryNameReader interface {
+	GetSavedMRQLQueryByName(name string) (*models.SavedMRQLQuery, error)
 }
 
 // mrqlStaticEnvProvider gives the dialect and full-text availability that

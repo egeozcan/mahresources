@@ -224,7 +224,19 @@
 [mrql query='type = note' format="table" columns="name, startDate, owner" labels="Task, Due, Client"]
 [mrql query='type = resource AND contentType ~ "image/*"' format="list" limit="5"]
 [mrql query='type = group AND category = 3 GROUP BY meta.status' buckets="10"]
-[mrql saved="recent-uploads" format="compact"]</code></pre>
+[mrql saved="recent-uploads" format="compact"]
+[mrql query='type = resource' value="total"]
+[mrql query='type = resource AND meta.client = $this.meta.client AND id != $this.id' scope="global"]</code></pre>
+                        <p class="mt-1 text-stone-600">
+                            <code class="bg-stone-100 px-1 rounded">$this.id</code>, <code class="bg-stone-100 px-1 rounded">$this.name</code>, <code class="bg-stone-100 px-1 rounded">$this.owner</code>, <code class="bg-stone-100 px-1 rounded">$this.category</code> (both IDs) and <code class="bg-stone-100 px-1 rounded">$this.meta.path</code>
+                            in a query are values of the resource this renders for. With no value the result is empty.
+                            They also work in [conditional mrql=] and [using query=].
+                        </p>
+                        <p class="mt-1 text-stone-600">
+                            <b class="text-stone-500">value</b>="total" prints the number of matches; "count" stops at <b class="text-stone-500">limit</b>.
+                            <b class="text-stone-500">limit</b> replaces a LIMIT in the query.
+                            <b class="text-stone-500">pager</b>="true" adds Previous and Next buttons, with <b class="text-stone-500">limit</b> results per page.
+                        </p>
                         <p class="mt-1 text-stone-600">
                             <b class="text-stone-500">scope</b>=entity|parent|root|global
                             &mdash; filter to a group subtree. Default: <code class="bg-stone-100 px-1 rounded">entity</code> (owning group).

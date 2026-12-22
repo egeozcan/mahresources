@@ -59,7 +59,7 @@ const SVG_ATTRS = new Set([
 // data-value, so it is shown as text (metaShortcodeText).
 const SCRIPTED_COMPONENTS = new Set([
   'lazy-shortcode', 'details-shortcode', 'reload-shortcode', 'autorefresh-shortcode',
-  'calendar-shortcode', 'tabs-shortcode', 'action-shortcode', 'inline-edit', 'expandable-text',
+  'calendar-shortcode', 'mrql-pager', 'tabs-shortcode', 'action-shortcode', 'inline-edit', 'expandable-text',
 ]);
 
 // As schema-core's titleCase, which <meta-shortcode> labels an empty value with.

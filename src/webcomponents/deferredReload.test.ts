@@ -127,6 +127,15 @@ describe('reloadInto', () => {
     expect(seen).toEqual(['second saw original']);
   });
 
+  it('keeps the old content when beforeSwap refuses the new markup', async () => {
+    const el = fakeEl();
+    const only = reloadInto(el, el, 'token-a', undefined, (html: string) => html !== 'an error');
+    pending[0].resolve('an error');
+    await expect(only).resolves.toBe(false);
+    expect(el.innerHTML).toBe('original');
+    expect(el.getAttribute('aria-busy')).toBeNull();
+  });
+
   it('rejects a failure that is still the current attempt', async () => {
     const el = fakeEl();
 

@@ -45,6 +45,9 @@ type KnownShortcode struct {
 // render time: param-<name> binds $name, limit replaces any LIMIT in the
 // query, and buckets caps the buckets of a GROUP BY.
 type MRQLCheckOptions struct {
+	// This says the shortcode binds $this references (runTemplateQuery), so
+	// they are checked with stand-in values. Elsewhere they are an error.
+	This    bool
 	Params  map[string]string
 	Limit   int
 	Buckets int
@@ -58,6 +61,7 @@ type MRQLCheckOptions struct {
 // collected from attrs, shared read-only across the numbered queries.
 func mrqlCheckOptionsWith(attrs map[string]string, suffix string, params map[string]string) MRQLCheckOptions {
 	return MRQLCheckOptions{
+		This:    true,
 		Params:  params,
 		Limit:   parseIntAttr(attrs["limit"+suffix], defaultMRQLShortcodeLimit),
 		Buckets: parseIntAttr(attrs["buckets"+suffix], defaultMRQLShortcodeBuckets),
@@ -104,6 +108,10 @@ type LintOptions struct {
 	// warning, with one wording for "missing" and "not yours", so lint cannot be
 	// used to enumerate plugins. nil disables the check. Lint memoizes it.
 	ActionExists func(plugin, name string) bool
+	// SavedQuery, when non-nil, returns the text of a saved MRQL query, or false
+	// when there is none. It lets lint see a LIMIT that [mrql saved=] replaces.
+	// nil skips that check.
+	SavedQuery func(name string) (string, bool)
 	// Context, when set, cancels the lint. A lint that is cancelled or runs past
 	// its work allowance reports one error issue instead of its findings.
 	Context context.Context
@@ -693,13 +701,23 @@ func lintText(input string, opts LintOptions) []LintIssue {
 				// saved query alone is the only one left unchecked.
 				start, end := attrOffsetW(w, tk, "query")
 				check(tk.attrs["query"], checkOptions(tk.attrs, ""), start, end, "query")
+				text := tk.attrs["query"]
+				if saved := tk.attrs["saved"]; text == "" && saved != "" && opts.SavedQuery != nil {
+					start, end = attrOffsetW(w, tk, "saved")
+					text, _ = opts.SavedQuery(saved)
+				}
+				note := func(severity, msg string) { add(start, end, severity, msg) }
+				if strings.TrimSpace(text) != "" {
+					lintMRQLCount(tk.attrs, text, note)
+				}
+				lintMRQLPager(tk.attrs, text, insideSpans(tk.start, reloadSpans), note)
 			case "using":
 				start, end := attrOffsetW(w, tk, "query")
-				check(tk.attrs["query"], MRQLCheckOptions{Params: sharedParams, Limit: 1}, start, end, "query")
+				check(tk.attrs["query"], MRQLCheckOptions{This: true, Params: sharedParams, Limit: 1}, start, end, "query")
 			case "gallery":
 				if query, limit, ok := galleryLintQuery(tk.attrs); ok {
 					start, end := attrOffsetW(w, tk, "query")
-					check(query, MRQLCheckOptions{Limit: limit}, start, end, "query")
+					check(query, MRQLCheckOptions{This: true, Limit: limit}, start, end, "query")
 				}
 			case "calendar":
 				start, end := attrOffsetW(w, tk, "mrql")
@@ -717,6 +735,7 @@ func lintText(input string, opts LintOptions) []LintIssue {
 				forEachConditionalQuery(tk.attrs, func(attr, suffix string) {
 					start, end := attrOffsetW(w, tk, attr)
 					check(tk.attrs[attr], checkOptions(tk.attrs, suffix), start, end, attr)
+					lintConditionCount(tk.attrs, suffix, func(severity, msg string) { add(start, end, severity, msg) })
 				})
 				// [elseif] is a divider, not a token, but its guard runs.
 				if inner, ok := condInner[tk.start]; ok {
@@ -736,6 +755,7 @@ func lintText(input string, opts LintOptions) []LintIssue {
 						forEachConditionalQuery(branch.Attrs, func(attr, suffix string) {
 							start, end := attrOffsetW(w, guard, attr)
 							check(branch.Attrs[attr], mrqlCheckOptionsWith(branch.Attrs, suffix, guardParams), start, end, "[elseif] "+attr)
+							lintConditionCount(branch.Attrs, suffix, func(severity, msg string) { add(start, end, severity, msg) })
 						})
 					}
 				}
