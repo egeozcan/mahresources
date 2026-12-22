@@ -643,7 +643,10 @@ export const navigationMethods = {
     // The gallery the session was opened from first: a resource listed twice (a Group's own
     // and related resources) would otherwise reopen among the other gallery's neighbours.
     const gallery = this._historyGallery?.isConnected ? this._historyGallery : null;
-    return gallery?.querySelector(selector) ?? findListContainer(document)?.querySelector(selector) ?? document.querySelector(selector);
+    const list = findListContainer(document);
+    // The list's own image before one in a card's [gallery], which has other neighbours.
+    const own = list && ownLightboxLinks(list).find(link => link.dataset.resourceId === String(id));
+    return gallery?.querySelector(selector) ?? own ?? document.querySelector(selector);
   },
 
   // Back (or Forward) moved off our entry while the viewer is open: close without touching

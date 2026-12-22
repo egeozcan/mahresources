@@ -1394,6 +1394,8 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
         },
 
         onEnter(e) {
+            // This Enter ends an IME composition; the text is not final yet.
+            if (e.isComposing) return;
             // With the suggestion popup open and an option highlighted, Enter
             // accepts it; otherwise, or when the option is what stands there
             // already, it falls through to submit the GET form.

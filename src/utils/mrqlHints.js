@@ -25,9 +25,10 @@ export function createMRQLHints({ currentText, cursor, announce }) {
         // A cursor behind trailing spaces, which are not sent, is past the text.
         const byteAt = at === null ? null
             : encoder.encode(sentText.slice(0, Math.max(0, at))).length + Math.max(0, at - sentText.length);
-        shown = hints
+        // Two places can earn the same message, and the lists are keyed by it.
+        shown = [...new Set(hints
             .filter(({ pos, length }) => byteAt === null || byteAt < pos || byteAt > pos + length)
-            .map(({ message }) => message);
+            .map(({ message }) => message))];
         const fresh = shown.filter((message) => !announced.has(message));
         if (fresh.length) {
             fresh.forEach((message) => announced.add(message));

@@ -53,4 +53,13 @@ describe('a self-contained gallery inside a list', () => {
     store.initFromDOM();
     expect(ids(store)).toEqual([1, 2]);
   });
+
+  it('does not take over the list image a Forward reopens', () => {
+    document.body.innerHTML =
+      `<div class="list-container"><div data-lightbox-scope>${link(8)}${link(2)}</div>${link(1)}${link(2)}</div>`;
+    const store = makeStore();
+    expect(store._historyThumbnail(2)).toBe(document.querySelector('.list-container > [data-resource-id="2"]'));
+    // An image that only a nested gallery shows is still found.
+    expect(store._historyThumbnail(8)).toBe(tile(8));
+  });
 });

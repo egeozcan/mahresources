@@ -219,4 +219,15 @@ describe('MRQL bar value suggestions', () => {
         bar.applySuggestion(0);
         expect(bar.query).toBe('tags');
     });
+
+    test('Enter that ends an IME composition is left to the composition', async () => {
+        const { bar } = barWithInput('tags = "東', 9);
+        serve(ranged(7, 9, '東京'));
+        await bar.fetchSuggestions();
+        const preventDefault = vi.fn();
+        bar.onEnter({ isComposing: true, preventDefault });
+        expect(bar.query).toBe('tags = "東');
+        expect(preventDefault).not.toHaveBeenCalled();
+        expect(bar.open).toBe(true);
+    });
 });

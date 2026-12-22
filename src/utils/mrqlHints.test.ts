@@ -80,4 +80,10 @@ describe('createMRQLHints', () => {
         expect(hints.clear()).toEqual([]);
         expect(hints.refresh()).toEqual([]);
     });
+
+    it('says a message once when two places earn it', () => {
+        const { hints, announce } = setup(query, null);
+        expect(hints.receive([hint, { ...hint, pos: 24, length: 3 }], query)).toEqual([hint.message]);
+        expect(announce).toHaveBeenCalledExactlyOnceWith(hint.message);
+    });
 });

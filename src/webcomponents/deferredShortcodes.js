@@ -292,7 +292,12 @@ class LazyShortcode extends HTMLElement {
   }
 
   connectedCallback() {
-    if (this._init) return;
+    if (this._init) {
+      // Moved, as a page of a pager is out of the old one: leaving the old
+      // place stopped the observer.
+      this._observeOrReveal();
+      return;
+    }
     this._init = true;
     this._token = this.getAttribute('data-token') || '';
     this._loaded = false;
