@@ -7,7 +7,7 @@ vi.mock('../index.js', () => ({ abortableFetch: abortableFetchMock }));
 
 import { setupHoverCard } from './hoverCard.js';
 
-describe('hoverCard on a touch screen', () => {
+describe('hoverCard and the pointer', () => {
   let teardown: (() => void) | null = null;
   let link: HTMLAnchorElement;
 
@@ -53,6 +53,18 @@ describe('hoverCard on a touch screen', () => {
 
   it('opens again once a mouse moves', () => {
     pointer('pointerdown', 'touch');
+    pointer('pointermove', 'mouse');
+    over();
+    expect(opened()).toBe(true);
+  });
+
+  it('opens nothing when the page moves a link under a mouse that lies still', () => {
+    document.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' }));
+    over();
+    expect(opened()).toBe(false);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    over();
+    expect(opened()).toBe(false);
     pointer('pointermove', 'mouse');
     over();
     expect(opened()).toBe(true);
