@@ -63,7 +63,11 @@ func TestThisMissingValueIsAnEmptyResult(t *testing.T) {
 			assert.Equal(t, "none", render(`[using query='`+q+`']some[else]none[/using]`), q)
 			assert.Empty(t, exec.calls, q)
 			assert.Equal(t, "0", render(`[mrql query='`+q+` GROUP BY name COUNT()' value="count"]`), q)
-			assert.Equal(t, `<div class="mrql-results">none</div>`, render(`[mrql query='`+q+` COUNT() AS n']row[else]none[/mrql]`), q)
+			// A summary has its row without a match too, as when it runs.
+			assert.Equal(t, "0", render(`[mrql query='`+q+` COUNT() AS n SUM(meta.x) AS s' value="n"]`), q)
+			assert.Equal(t, "", render(`[mrql query='`+q+` COUNT() AS n SUM(meta.x) AS s' value="s"]`), q)
+			assert.Equal(t, "all done", render(`[conditional mrql='`+q+` COUNT() AS n' aggregate="n" eq="0"]all done[else]open[/conditional]`), q)
+			assert.Equal(t, `<div class="mrql-results">none</div>`, render(`[mrql query='`+q+` COUNT() AS n HAVING COUNT() > 0']row[else]none[/mrql]`), q)
 			assert.NotContains(t, render(`[conditional mrql='`+q+` GROUP BY name COUNT()' aggregate="count" gt="0"]some[/conditional]`), "mrql-error", q)
 		}
 	}
@@ -153,5 +157,53 @@ func TestThisValuesArePartOfTheCacheKey(t *testing.T) {
 			t.Errorf("%v and %v share the key %q", prev, this, key)
 		}
 		seen[key] = this
+	}
+}
+
+func TestLintThisWithoutAnEntity(t *testing.T) {
+	assert.True(t, IsCarrierSlot("CustomListHeader") && IsCarrierSlot("CustomListFooterCSS") && !IsCarrierSlot("CustomHeader") && !IsCarrierSlot(""))
+	opts := LintOptions{Known: KnownFromBuiltins(), ValidateMRQL: func(string, MRQLCheckOptions) error { return nil }}
+	const message = "$this.id: there is no current entity here"
+	for markup, bad := range map[string]bool{
+		`[mrql query="owner = $this.id"]`:                                                                 true,
+		`[gallery query="owner = $this.id"]`:                                                              true,
+		`[using query="owner = $this.id"]x[/using]`:                                                       true,
+		`[conditional mrql="owner = $this.id" gt="0"]x[/conditional]`:                                     true,
+		`[conditional path="a" eq="1"]x[elseif mrql="owner = $this.id" gt="0"]y[/conditional]`:            true,
+		`[mrql query="type = note"]x[/mrql]`:                                                              false,
+		`[mrql query="type = group"][gallery query="owner = $this.id"][/mrql]`:                            false,
+		`[using query="type = group"][conditional mrql="owner = $this.id" gt="0"]x[/conditional][/using]`: false,
+	} {
+		for _, carrier := range []bool{true, false} {
+			opts.Carrier = carrier
+			found := false
+			for _, issue := range Lint(markup, opts) {
+				if issue.Message == message {
+					found = true
+					assert.Equal(t, SeverityError, issue.Severity)
+				}
+			}
+			assert.Equal(t, bad && carrier, found, "carrier=%t %s", carrier, markup)
+		}
+	}
+}
+
+func TestLintThisMetaPathAgainstTheSchema(t *testing.T) {
+	opts := LintOptions{Known: KnownFromBuiltins(), ValidateMRQL: func(string, MRQLCheckOptions) error { return nil }, MetaSchema: `{"properties":{"client":{"type":"string"},"a":{"type":"object"}}}`}
+	const message = `$this.meta path "cleint.x": "cleint" is not declared in the metadata schema (declared: a, client); if it is a typo, the query finds nothing`
+	for markup, want := range map[string]int{
+		`[mrql query="meta.client = $this.meta.cleint.x"]`:                                      1,
+		`[conditional mrql="meta.client = $this.meta.cleint.x" gt="0"]x[/conditional]`:          1,
+		`[mrql query="meta.client = $this.meta.client AND meta.a.b = $this.meta.a.b"]`:          0,
+		`[mrql query="type = group"][gallery query="meta.client = $this.meta.cleint.x"][/mrql]`: 0,
+	} {
+		got := 0
+		for _, issue := range Lint(markup, opts) {
+			if issue.Message == message {
+				got++
+				assert.Equal(t, SeverityWarning, issue.Severity)
+			}
+		}
+		assert.Equal(t, want, got, markup)
 	}
 }

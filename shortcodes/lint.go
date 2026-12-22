@@ -89,6 +89,9 @@ type LintOptions struct {
 	// <style> wrapper of its own — so an inline [meta] there has to be judged as
 	// landing in CSS rather than as ordinary text.
 	CSSMode bool
+	// Carrier marks content that renders for a category or type rather than for
+	// a group, resource or note (IsCarrierSlot), so $this has nothing to read.
+	Carrier bool
 	// PartialExists, when non-nil, reports whether a template partial with that
 	// name exists. A [partial] reference to a name it rejects is flagged
 	// (finding 155: a reference to a partial that does not exist rendered nothing
@@ -392,6 +395,15 @@ func lintText(input string, opts LintOptions) []LintIssue {
 		otherContext = append(append(otherContext, otherEntity...), namedBlockSpans(tokens, "each")...)
 	}
 
+	// pageProps is what a Meta path read off the entity at pos is checked
+	// against: only the page's own entity has the schema.
+	pageProps := func(pos int) []string {
+		if withinSpans(pos, otherEntity) {
+			return nil
+		}
+		return opts.metaProps
+	}
+
 	// Bodies whose entity is a query row or an entity [using] switched to.
 	mrqlSpans := namedBlockSpans(tokens, "mrql")
 	rowContext := append(namedBlockSpans(tokens, "using"), mrqlSpans...)
@@ -666,12 +678,7 @@ func lintText(input string, opts LintOptions) []LintIssue {
 					}
 				}
 			}
-			// Only the page's own Meta can be checked against the schema.
-			pageProps := opts.metaProps
-			if withinSpans(tk.start, otherEntity) {
-				pageProps = nil
-			}
-			lintConditionSets(w, lm, tk, condInner[tk.start], bindings[tk.start], pageProps, tagExists, add)
+			lintConditionSets(w, lm, tk, condInner[tk.start], bindings[tk.start], pageProps(tk.start), tagExists, add)
 			if inner, ok := condInner[tk.start]; ok && w.charge(1+len(inner)/8) && countTopLevelElseM(lm, inner) > 1 {
 				add(tk.start, tk.end, SeverityError,
 					"[conditional] has more than one [else] divider")
@@ -693,6 +700,10 @@ func lintText(input string, opts LintOptions) []LintIssue {
 				}
 				if err := opts.ValidateMRQL(query, checkOpts); err != nil {
 					add(start, end, SeverityError, "MRQL error in "+label+": "+err.Error())
+				} else if checkOpts.This {
+					lintThis(query, opts.Carrier && !withinSpans(tk.start, rowContext), pageProps(tk.start), func(severity, msg string) {
+						add(start, end, severity, msg)
+					})
 				}
 			}
 			switch tk.name {

@@ -178,6 +178,7 @@ func GetPreviewTemplateHandler(ctx TemplatePreviewContext, entityType string) fu
 		// "becomes real elements on the page" warning, which is the XSS one.
 		// Markup is the safe reading and was the endpoint's only one.
 		lintOpts.CSSMode = contentIsCSS
+		lintOpts.Carrier = req.Carrier
 		issues := shortcodes.Lint(req.Content, lintOpts)
 		if strings.TrimSpace(req.Content) != "" {
 			live := html

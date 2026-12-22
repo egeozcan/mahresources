@@ -129,7 +129,7 @@ export function codeEditor({ mode = 'sql', dbType = 'SQLITE', label = '', shortc
             return el ? el.value : '';
           };
           shortcodeExtensions = [
-            ...lintMod.shortcodeLintExtensions(mode),
+            ...lintMod.shortcodeLintExtensions(mode, fieldName),
             ...commentMod.templateCommentExtensions(templateCommentRanges),
             // Override completion with a combined source: shortcode completions
             // inside [ ... ] brackets, delegating to the html/css source elsewhere.

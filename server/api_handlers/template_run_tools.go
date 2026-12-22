@@ -718,7 +718,7 @@ func (e *templateToolExecutor) preview(ctx context.Context, mc *application_cont
 	e.cfg.Privacy.Keep(content)
 	e.cfg.Privacy.Keep(css)
 
-	carrierMode := strings.HasPrefix(a.Field, "CustomListHeader") || strings.HasPrefix(a.Field, "CustomListFooter")
+	carrierMode := shortcodes.IsCarrierSlot(a.Field)
 	var entity any
 	switch {
 	case carrierMode:

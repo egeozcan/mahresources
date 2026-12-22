@@ -21,6 +21,7 @@ var mrqlGroupByConsumers = map[string]string{
 	"mrql/ast.go":                                    "defines Query.IsSummary",
 	"mrql/completer.go":                              "aggregate-list context and aggregated ORDER BY keys",
 	"mrql/date_hints.go":                             "walks COUNT_IF conditions and HAVING; a summary is walked like any aggregated query",
+	"mrql/empty_summary.go":                          "the row of a summary that matches nothing: aliases, HAVING, text LIMIT/OFFSET (TestEmptySummaryRow)",
 	"mrql/explain.go":                                "EXPLAIN statements (reaches GroupBy through the translator)",
 	"mrql/fingerprint.go":                            "shape fingerprint of keys, aggregates and a summary's text LIMIT/OFFSET",
 	"mrql/name_refs.go":                              "names in COUNT_IF / PERCENT_IF conditions, summaries included (TestNameRefs)",
@@ -47,7 +48,7 @@ var mrqlGroupByConsumers = map[string]string{
 	"shortcodes/lint.go":                                                    "[using] query shape lint",
 	"shortcodes/mrql_pager.go":                                              "refuses GROUP BY and summaries (TestMRQLPagerMistakes)",
 	"shortcodes/mrql_total.go":                                              "total is a column of any aggregated query, a summary included; LIMIT lint skips a summary (TestMRQLTotalOnGroupedQueries, TestLintMRQLCounts)",
-	"shortcodes/this_query.go":                                              "the empty result of a query $this has no value for: a summary is aggregated, with no row (TestThisMissingValueIsAnEmptyResult)",
+	"shortcodes/this_query.go":                                              "the empty result of a query $this has no value for: a summary is aggregated, with the row of zero matches (TestThisMissingValueIsAnEmptyResult)",
 	"shortcodes/pivot_handler.go":                                           "rejects GROUP BY and aggregated input; reads AggregatedColumns",
 }
 
@@ -145,15 +146,17 @@ var (
 
 // summaryChokepoint names where GroupByClause.SummaryLimit / SummaryOffset may
 // appear: declared in ast.go, assigned only by the parser, read only by the SQL
-// builder (translator.go) and the fingerprint. Request code (the API handlers,
+// builder (translator.go), its zero-match shortcut (empty_summary.go) and the
+// fingerprint. Request code (the API handlers,
 // executeMRQLParsed, the template check) writes Query.Limit/Offset; a summary
 // ignores those by construction, and this guard keeps anyone from turning the
 // side channel into a second pagination path.
 var summaryChokepoint = map[string]string{
-	"mrql/ast.go":         "declaration",
-	"mrql/parser.go":      "the only writer",
-	"mrql/translator.go":  "the SQL builder, and SummaryTextLimit for reporting applied_limit",
-	"mrql/fingerprint.go": "shape fingerprint",
+	"mrql/ast.go":           "declaration",
+	"mrql/parser.go":        "the only writer",
+	"mrql/translator.go":    "the SQL builder, and SummaryTextLimit for reporting applied_limit",
+	"mrql/fingerprint.go":   "shape fingerprint",
+	"mrql/empty_summary.go": "whether they cut the row of a summary that matches nothing",
 }
 
 func TestSummaryLimitOffsetChokepoint(t *testing.T) {

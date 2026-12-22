@@ -70,7 +70,7 @@ func resolveThis(query string, ctx MetaShortcodeContext) (values map[string]any,
 	}
 	if len(names) > 0 && !isDeferrableEntity(ctx) {
 		// A list header has a category, not a group, resource or note.
-		return nil, false, mistakef("$this.%s: there is no current entity here", names[0])
+		return nil, false, &templateMistake{msg: noEntityProblem(names[0])}
 	}
 	values = make(map[string]any, len(names))
 	for _, name := range names {
@@ -118,8 +118,9 @@ func thisValue(name string, ctx MetaShortcodeContext) (any, error) {
 }
 
 // emptyTemplateResult is the result of a query that matches nothing, in the
-// mode the query has. The query is still checked, with stand-in values, so an
-// invalid one fails for every entity and not only for those with the value.
+// mode the query has: a summary still has its row, with 0 for a count. The
+// query is checked, with stand-in values, so an invalid one fails for every
+// entity and not only for those with the value.
 func emptyTemplateResult(query string, opts QueryOptions) (*QueryResult, error) {
 	q, err := mrql.Parse(query)
 	if err != nil {
@@ -148,6 +149,9 @@ func emptyTemplateResult(query string, opts QueryOptions) (*QueryResult, error) 
 		result.Mode = "bucketed"
 		if result.Columns = mrql.AggregatedColumns(q); result.Columns != nil {
 			result.Mode = "aggregated"
+			if row, ok := mrql.EmptySummaryRow(q); ok {
+				result.Rows = []map[string]any{row}
+			}
 		}
 	} else if opts.WantTotal {
 		result.Total = new(int64)
@@ -162,4 +166,38 @@ func refuseThis(name string, q *mrql.Query) string {
 		return ""
 	}
 	return "$this does not work in [" + name + "]"
+}
+
+// IsCarrierSlot reports whether a template field renders for the category or
+// type itself instead of one of its entities.
+func IsCarrierSlot(field string) bool {
+	return strings.HasPrefix(field, "CustomListHeader") || strings.HasPrefix(field, "CustomListFooter")
+}
+
+// lintThis reports a $this reference with nothing to read: noEntity says that
+// no entity is rendered where the query runs, and props are the entity's
+// declared Meta keys, nil when they are not known.
+func lintThis(query string, noEntity bool, props []string, add func(severity, msg string)) {
+	if !noEntity && len(props) == 0 {
+		return
+	}
+	q, err := mrql.Parse(query)
+	if err != nil {
+		return
+	}
+	for _, name := range mrql.ThisRefs(q) {
+		if noEntity {
+			add(SeverityError, noEntityProblem(name))
+			return
+		}
+		if path, ok := mrql.ThisMetaPath(name); ok {
+			if issue := metaPathIssueFor("$this.meta", "the query finds nothing", path, props); issue != "" {
+				add(SeverityWarning, issue)
+			}
+		}
+	}
+}
+
+func noEntityProblem(name string) string {
+	return "$this." + name + ": there is no current entity here"
 }
