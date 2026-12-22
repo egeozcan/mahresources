@@ -239,7 +239,8 @@ type OrderByClause struct {
 	Random    bool // true = ORDER BY RANDOM()
 }
 
-// ScopeClause restricts query results to a group's ownership subtree.
+// ScopeClause restricts query results to a group's ownership subtree. The same
+// test inside the filter is a ScopeCondition.
 // Value is either a NumberLiteral (group ID) or StringLiteral (group name).
 type ScopeClause struct {
 	Token Token // the SCOPE keyword token

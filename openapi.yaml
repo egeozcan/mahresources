@@ -10029,6 +10029,9 @@ paths:
                     pass both continuation offsets back to reach every item. An inline query
                     budget warning asks readers to reduce displaySize if card content is omitted.
 
+                "warnings" lists what the reader should know about a result: rows that a limit
+                or a timeout cut off, or a name in the query that does not exist.
+
                 An aggregated GROUP BY response carries "columns": the result's column names in
                 the order the query wrote them (group-by fields first, then aggregates), matching
                 the header /v1/mrql/export?format=csv emits. "rows" is unchanged — each row is
@@ -10078,8 +10081,15 @@ paths:
                 Returns completion suggestions for the MRQL token at the given cursor offset.
 
                 Request body fields:
-                  - query  (string, required)
-                  - cursor (integer)          — byte offset in the query
+                  - query      (string, required)
+                  - cursor     (integer) — cursor position in the query, in UTF-16 units (a JavaScript string index)
+                  - entityType (string)  — resource, note or group, with filter
+                  - filter     (boolean) — the query is a bare filter for entityType, as in the list pages
+
+                Where a tag, group, category, note type, content type, Meta key or Meta value can stand,
+                the suggestions are the real names the caller may see, at most 20. Each of these carries
+                from and to, the UTF-16 range in the query that its value replaces. A suggestion without
+                them replaces the word before the cursor.
             operationId: completeMRQL
             responses:
                 "200":
@@ -10388,8 +10398,14 @@ paths:
 
                 Request body fields:
                   - query (string, required)
+                  - filter (boolean) and entityType (string): check a list page's filter
+                    expression for that entity instead of a full query
 
-                Response: {"valid": bool, "errors": [...]}
+                Response: {"valid": bool, "errors": [...], "params": [...], "hints": [...]}
+
+                "hints" is advice about a valid query, such as a tag name that does not exist:
+                {"message", "pos", "length"}. A hint never makes a query invalid. "pos" and
+                "length" of an error or a hint are bytes in the query as it was sent.
             operationId: validateMRQL
             responses:
                 "200":

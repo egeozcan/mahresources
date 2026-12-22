@@ -157,7 +157,10 @@ func runTemplateMRQLCheckMatchesRendering(t *testing.T, tc *TestContext) {
 	for _, feature := range sortedCorpusKeys() {
 		queries = append(queries, mrqlDifferentialQueries[feature]...)
 	}
-	queries = append(queries, fmt.Sprintf(`type = note SCOPE %d`, group.ID))
+	queries = append(queries, fmt.Sprintf(`type = note SCOPE %d`, group.ID),
+		fmt.Sprintf(`type = resource AND scope != %d`, group.ID),
+		`type = note AND scope IN ("Differential") COUNT_IF(scope = "Differential")`, `scope = "Differential"`,
+		`type = note AND scope = 0`, `type = note AND scope ~ "Differential"`)
 	// GROUP BY over every relation and field an entity groups by, rendered
 	// with the default scope="entity", which joins the scope subtree.
 	for _, et := range []string{"resource", "note", "group"} {

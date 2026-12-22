@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -131,6 +132,7 @@ func newMRQLFilterError(err error) *MRQLFilterError {
 	var pe *mrql.ParseError
 	var ve *mrql.ValidationError
 	var te *mrql.TranslateError
+	var se *mrql.ScopeError
 	switch {
 	case errors.As(err, &pe):
 		fe.Message, fe.Pos, fe.Length = pe.Message, pe.Pos, pe.Length
@@ -138,6 +140,8 @@ func newMRQLFilterError(err error) *MRQLFilterError {
 		fe.Message, fe.Pos, fe.Length = ve.Message, ve.Pos, ve.Length
 	case errors.As(err, &te):
 		fe.Message, fe.Pos = te.Message, te.Pos
+	case errors.As(err, &se):
+		fe.Message, fe.Pos, fe.Length = se.Message, se.Pos, se.Length
 	}
 	return fe
 }
@@ -452,11 +456,12 @@ func (ctx *MahresourcesContext) mrqlTranslateOptions() mrql.TranslateOptions {
 		readyIndexes = ctx.metadataIndexer.ReadyIndexes()
 	}
 	opts := mrql.TranslateOptions{
-		SimilarityThreshold:  &pThreshold,
-		AHashThreshold:       aThreshold,
-		FTSAvailable:         &ftsAvailable,
-		ReadyMetadataIndexes: readyIndexes,
-		ResolveSubtree:       ctx.mrqlScopeSubtreeResolver(),
+		SimilarityThreshold:   &pThreshold,
+		AHashThreshold:        aThreshold,
+		FTSAvailable:          &ftsAvailable,
+		ReadyMetadataIndexes:  readyIndexes,
+		ResolveSubtree:        ctx.mrqlScopeSubtreeResolver(),
+		ResolveScopeCondition: ctx.mrqlScopeConditionResolver(),
 	}
 	// A confined principal's queries reach only rows it can see, through
 	// joins and subqueries too; one that may see nothing reaches nothing.
@@ -519,7 +524,7 @@ func (ctx *MahresourcesContext) mrqlQueryTranslateOptions(parsed *mrql.Query) (m
 	if parsed.Scope != nil {
 		scopeID, err := mrql.ResolveScope(parsed, ctx.db)
 		if err != nil {
-			return opts, false, err
+			return opts, false, ctx.suggestScopeGroup(context.Background(), err)
 		}
 		opts.ScopeGroupID = scopeID
 	}
@@ -1607,30 +1612,65 @@ func (ctx *MahresourcesContext) mrqlExplainScopeShape(parsed *mrql.Query, opts m
 	return mrql.ScopeShapeNone
 }
 
-// ValidateMRQL parses and validates an MRQL query string.
-func (ctx *MahresourcesContext) ValidateMRQL(queryStr string) (bool, []map[string]any) {
-	valid, errs, _ := ctx.ValidateMRQLWithParams(queryStr)
-	return valid, errs
+// MRQLValidation is the outcome of checking an MRQL text without running it.
+// Hints are advice about a valid query. Positions are byte offsets in the text
+// as the caller sent it.
+type MRQLValidation struct {
+	Valid  bool
+	Errors []map[string]any
+	Params []string
+	Hints  []mrql.Hint
 }
 
-// ValidateMRQLWithParams returns validation and placeholder names from one AST,
-// avoiding the validation endpoint's historical second full parse.
-func (ctx *MahresourcesContext) ValidateMRQLWithParams(queryStr string) (bool, []map[string]any, []string) {
-	queryStr = strings.TrimSpace(queryStr)
-	if queryStr == "" {
-		return false, []map[string]any{
+// ValidateMRQL parses and validates an MRQL query string.
+func (ctx *MahresourcesContext) ValidateMRQL(queryStr string) (bool, []map[string]any) {
+	result := checkMRQLText(queryStr, mrql.Parse, nil)
+	return result.Valid, result.Errors
+}
+
+// ValidateMRQLWithHints validates a full query and returns its placeholder
+// names, its errors and, when it is valid, its hints.
+func (ctx *MahresourcesContext) ValidateMRQLWithHints(reqCtx context.Context, queryStr string) MRQLValidation {
+	return checkMRQLText(queryStr, mrql.Parse, func(parsed *mrql.Query) []mrql.Hint {
+		return ctx.MRQLHints(reqCtx, parsed)
+	})
+}
+
+// checkMRQLText parses and validates one text, asking hints about a valid
+// query. The text is trimmed first, so every position is moved back by what the
+// trim took off the front.
+func checkMRQLText(text string, parse func(string) (*mrql.Query, error), hints func(*mrql.Query) []mrql.Hint) MRQLValidation {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return MRQLValidation{Errors: []map[string]any{
 			{"message": "query string must not be empty", "pos": 0, "length": 0},
-		}, nil
+		}}
 	}
-	parsed, err := mrql.Parse(queryStr)
+	lead := len(text) - len(strings.TrimLeftFunc(text, unicode.IsSpace))
+	invalid := func(err error, params []string) MRQLValidation {
+		errs := mrqlErrorPayload(err)
+		for _, e := range errs {
+			if pos, ok := e["pos"].(int); ok {
+				e["pos"] = pos + lead
+			}
+		}
+		return MRQLValidation{Errors: errs, Params: params}
+	}
+	parsed, err := parse(trimmed)
 	if err != nil {
-		return false, mrqlErrorPayload(err), nil
+		return invalid(err, nil)
 	}
-	params := mrql.ListParams(parsed)
+	result := MRQLValidation{Valid: true, Params: mrql.ListParams(parsed)}
 	if err := mrql.Validate(parsed); err != nil {
-		return false, mrqlErrorPayload(err), params
+		return invalid(err, result.Params)
 	}
-	return true, nil, params
+	if hints != nil {
+		result.Hints = hints(parsed)
+		for i := range result.Hints {
+			result.Hints[i].Pos += lead
+		}
+	}
+	return result
 }
 
 // MRQLParams returns the parameter placeholder names ($name, without the '$')
@@ -1645,25 +1685,13 @@ func (ctx *MahresourcesContext) MRQLParams(queryStr string) []string {
 
 // ValidateMRQLFilter parses and validates a bare MRQL filter expression (the
 // package 5 list-page bar) for the given entity type, using mrql.ParseFilter so
-// error positions match the bar input 1:1. Returns whether it is valid and any
-// errors with position information. Filter expressions carry no $name params, so
-// no params are reported.
-func (ctx *MahresourcesContext) ValidateMRQLFilter(entity mrql.EntityType, queryStr string) (bool, []map[string]any) {
-	queryStr = strings.TrimSpace(queryStr)
-	if queryStr == "" {
-		return false, []map[string]any{
-			{"message": "query string must not be empty", "pos": 0, "length": 0},
-		}
-	}
-
-	parsed, err := mrql.ParseFilter(entity, queryStr)
-	if err != nil {
-		return false, mrqlErrorPayload(err)
-	}
-	if err := mrql.Validate(parsed); err != nil {
-		return false, mrqlErrorPayload(err)
-	}
-	return true, nil
+// error positions match the bar input 1:1. Filter expressions carry no $name
+// params, so no params are reported.
+func (ctx *MahresourcesContext) ValidateMRQLFilter(reqCtx context.Context, entity mrql.EntityType, queryStr string) MRQLValidation {
+	parse := func(text string) (*mrql.Query, error) { return mrql.ParseFilter(entity, text) }
+	return checkMRQLText(queryStr, parse, func(parsed *mrql.Query) []mrql.Hint {
+		return ctx.MRQLHints(reqCtx, parsed)
+	})
 }
 
 // mrqlErrorPayload converts an mrql parse/validation error into the positioned
@@ -1676,6 +1704,10 @@ func mrqlErrorPayload(err error) []map[string]any {
 	var validationErr *mrql.ValidationError
 	if errors.As(err, &validationErr) {
 		return []map[string]any{{"message": validationErr.Message, "pos": validationErr.Pos, "length": validationErr.Length}}
+	}
+	var scopeErr *mrql.ScopeError
+	if errors.As(err, &scopeErr) {
+		return []map[string]any{{"message": scopeErr.Message, "pos": scopeErr.Pos, "length": scopeErr.Length}}
 	}
 	return []map[string]any{{"message": err.Error(), "pos": 0, "length": 0}}
 }
@@ -2152,14 +2184,12 @@ func (ctx *MahresourcesContext) effectiveMRQLRequestedScope(requested uint) (uin
 // ResolveMRQLScope resolves a parsed query's SCOPE clause to a group ID without
 // allowing scoped principals to probe names or IDs outside their subtree.
 func (ctx *MahresourcesContext) ResolveMRQLScope(q *mrql.Query) (uint, error) {
-	forcedRoot, forced, deny := ctx.principalForcedScope()
+	forcedRoot, _, deny := ctx.principalForcedScope()
 	if deny {
 		return mrql.UnresolvedScopeSentinel, nil
 	}
-	if forced {
-		return mrql.ResolveScopeWithin(q, ctx.db, forcedRoot)
-	}
-	return mrql.ResolveScope(q, ctx.db)
+	id, err := mrql.ResolveScopeWithin(q, ctx.db, forcedRoot)
+	return id, ctx.suggestScopeGroup(context.Background(), err)
 }
 
 // ExecuteMRQLScoped executes a pre-parsed MRQL query with scope filtering.

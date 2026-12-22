@@ -36,6 +36,9 @@ type mrqlResponse struct {
 	Resources  []mrqlEntity `json:"resources,omitempty"`
 	Notes      []mrqlEntity `json:"notes,omitempty"`
 	Groups     []mrqlEntity `json:"groups,omitempty"`
+	// Warnings are about the rows (a limit or a timeout cut them short) or
+	// about the query (a name in it that does not exist).
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // mrqlSavedQuery represents a saved MRQL query.
@@ -578,9 +581,7 @@ func printMRQLResponse(opts output.Options, raw json.RawMessage) {
 	// Try grouped response first (has "mode" field)
 	var grouped mrqlGroupedResponse
 	if err := json.Unmarshal(raw, &grouped); err == nil && grouped.Mode != "" {
-		for _, w := range grouped.Warnings {
-			fmt.Fprintf(os.Stderr, "Warning: %s\n", w)
-		}
+		printMRQLNotes(grouped.Warnings)
 		if grouped.Mode == "aggregated" {
 			columns, rows := aggregatedToTable(grouped.Columns, grouped.Rows)
 			if len(rows) == 0 && !opts.JSON && !opts.Quiet {
@@ -611,10 +612,19 @@ func printMRQLResponse(opts output.Options, raw json.RawMessage) {
 		output.PrintSingle(opts, nil, raw)
 		return
 	}
+	printMRQLNotes(resp.Warnings)
 
 	columns := []string{"ID", "TYPE", "NAME", "CREATED"}
 	rows := mrqlResponseToRows(resp)
 	output.Print(opts, columns, rows, raw)
+}
+
+// printMRQLNotes writes the server's notes on a result to stderr, so they never
+// mix with the rows on stdout.
+func printMRQLNotes(notes []string) {
+	for _, note := range notes {
+		fmt.Fprintf(os.Stderr, "Note: %s\n", note)
+	}
 }
 
 // mrqlResponseToRows converts the API response into unified table rows.

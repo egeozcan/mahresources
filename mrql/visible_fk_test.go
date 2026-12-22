@@ -1,6 +1,7 @@
 package mrql
 
 import (
+	"context"
 	"regexp"
 	"strings"
 	"testing"
@@ -27,6 +28,7 @@ func TestNoRawGroupFKReadWhenConfined(t *testing.T) {
 	db := setupTestDB(t)
 	const root = 7
 	opts := TranslateOptions{VisibleRootID: root, ScopeGroupID: root}
+	opts.ResolveScopeCondition = func(context.Context, *ScopeCondition) ([]uint, error) { return []uint{root}, nil }
 	tc := &translateContext{visibleRoot: root}
 
 	queries := []string{
@@ -44,6 +46,7 @@ func TestNoRawGroupFKReadWhenConfined(t *testing.T) {
 		`type = group AND ownResources IS EMPTY`, `type = group AND ownNotes != "x"`, `type = group AND ownResources IN ("x", 1) ORDER BY ownNotes.count`,
 		`type = group AND ownNotes.name != "x"`, `type = group AND ownResources.category IS NULL`, `type = resource AND notes.name = "x"`,
 		`type = note AND groups.category NOT IN ("x")`, `type = resource AND groups.name IS NULL`,
+		`type = resource AND scope = 7`, `type = note AND scope NOT IN (7, 8)`, `type = group AND scope != 7`,
 	}
 	grouped := []string{
 		`type = group GROUP BY parent COUNT()`, `type = group GROUP BY parent`, `type = group GROUP BY parent.name COUNT()`,
@@ -74,6 +77,7 @@ func TestNoRawGroupFKReadWhenConfined(t *testing.T) {
 		}
 		sql = strings.ReplaceAll(sql, tc.visibleGroupIDs(), "VISIBLE_IDS")
 		sql = strings.ReplaceAll(sql, scopeCTE, "SCOPE_IDS")
+		sql = strings.ReplaceAll(sql, strings.Replace(subtreesCTE, "IN ?", "IN (?)", 1), "SCOPE_IDS")
 		sql = caseFK.ReplaceAllString(sql, "GROUP_FK")
 		sql = walks.ReplaceAllString(sql, "WALK")
 		for _, re := range allowed {

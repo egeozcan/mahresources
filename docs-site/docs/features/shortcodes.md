@@ -792,7 +792,7 @@ The `scope` attribute limits query results to a group's subtree. By default, it 
 - `root` -- the root group's subtree (everything in the hierarchy)
 - `global` -- no scope filter
 
-An explicit `SCOPE` clause in the MRQL query takes precedence over the attribute.
+An explicit `SCOPE` clause in the MRQL query takes precedence over the attribute. A [`scope` condition](./mrql.md#scope-as-a-condition) such as `scope != "Trash"` does not: it narrows the results further, within the attribute's group.
 
 ### Per-page query budget
 

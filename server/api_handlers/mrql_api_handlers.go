@@ -164,6 +164,7 @@ type mrqlValidateResponse struct {
 	Valid  bool             `json:"valid"`
 	Errors []map[string]any `json:"errors,omitempty"`
 	Params []string         `json:"params,omitempty"`
+	Hints  []mrql.Hint      `json:"hints,omitempty"`
 }
 
 type mrqlCompleteResponse struct {
@@ -577,6 +578,8 @@ func GetExecuteMRQLHandler(ctx MRQLAPIContext) func(http.ResponseWriter, *http.R
 				return
 			}
 
+			grouped.Warnings = append(grouped.Warnings, ctx.MRQLHintMessages(request.Context(), parsed)...)
+
 			render := request.URL.Query().Get("render") == "1"
 			if render {
 				if err := renderMRQLGroupedCustomTemplates(ctx, grouped, request.Context()); err != nil {
@@ -636,6 +639,8 @@ func GetExecuteMRQLHandler(ctx MRQLAPIContext) func(http.ResponseWriter, *http.R
 			http_utils.HandleError(err, writer, request, statusCodeForError(err, http.StatusBadRequest))
 			return
 		}
+		// After the snapshot is sealed: it keeps the warnings about the rows.
+		result.Warnings = append(result.Warnings, ctx.MRQLHintMessages(request.Context(), parsed)...)
 
 		if listRender {
 			page, size := listPageRequest(req.DisplayPage, req.DisplaySize, 25)
@@ -676,20 +681,19 @@ func GetValidateMRQLHandler(ctx MRQLAPIContext) func(http.ResponseWriter, *http.
 			return
 		}
 
+		var result application_context.MRQLValidation
 		if et, ok := filterEntityType(req.EntityType, req.Filter); ok {
-			valid, errs := ctx.ValidateMRQLFilter(et, req.Query)
-			writer.Header().Set("Content-Type", constants.JSON)
-			_ = json.NewEncoder(writer).Encode(mrqlValidateResponse{Valid: valid, Errors: errs})
-			return
+			result = ctx.ValidateMRQLFilter(request.Context(), et, req.Query)
+		} else {
+			result = ctx.ValidateMRQLWithHints(request.Context(), req.Query)
 		}
-
-		valid, errs, params := ctx.ValidateMRQLWithParams(req.Query)
 
 		writer.Header().Set("Content-Type", constants.JSON)
 		_ = json.NewEncoder(writer).Encode(mrqlValidateResponse{
-			Valid:  valid,
-			Errors: errs,
-			Params: params,
+			Valid:  result.Valid,
+			Errors: result.Errors,
+			Params: result.Params,
+			Hints:  result.Hints,
 		})
 	}
 }
@@ -1066,6 +1070,8 @@ func GetRunSavedMRQLQueryHandler(ctx MRQLAPIContext) func(http.ResponseWriter, *
 				return
 			}
 
+			grouped.Warnings = append(grouped.Warnings, ctx.MRQLHintMessages(request.Context(), parsed)...)
+
 			render := request.URL.Query().Get("render") == "1"
 			if render {
 				if err := renderMRQLGroupedCustomTemplates(ctx, grouped, request.Context()); err != nil {
@@ -1084,6 +1090,7 @@ func GetRunSavedMRQLQueryHandler(ctx MRQLAPIContext) func(http.ResponseWriter, *
 			http_utils.HandleError(err, writer, request, statusCodeForError(err, http.StatusBadRequest))
 			return
 		}
+		result.Warnings = append(result.Warnings, ctx.MRQLHintMessages(request.Context(), parsed)...)
 
 		render := request.URL.Query().Get("render") == "1"
 		if render {

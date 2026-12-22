@@ -3,6 +3,7 @@ package mrql
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"gorm.io/gorm"
@@ -28,39 +29,52 @@ func resolveScope(q *Query, db *gorm.DB, allowedRoot uint) (uint, error) {
 	if q.Scope == nil {
 		return 0, nil
 	}
+	if err := CheckScopeLiteral(q); err != nil {
+		return 0, err
+	}
+	if v, ok := q.Scope.Value.(*NumberLiteral); ok && v.Value == 0 {
+		return 0, nil
+	}
+	return resolveScopeValue(q.Scope.Value, db, allowedRoot, "SCOPE <id>")
+}
+
+// resolveScopeValue finds the group a scope value names. byID is how the caller
+// writes a scope by ID, for the message about an ambiguous name.
+func resolveScopeValue(value Node, db *gorm.DB, allowedRoot uint, byID string) (uint, error) {
 	groups := db.Table("groups")
 	if allowedRoot > 0 {
 		groups = ApplyScopeCTE(groups, EntityGroup, allowedRoot)
 	}
-
-	if err := CheckScopeLiteral(q); err != nil {
-		return 0, err
-	}
-	switch v := q.Scope.Value.(type) {
+	switch v := value.(type) {
 	case *NumberLiteral:
 		id := uint(v.Value)
-		if id == 0 {
-			return 0, nil
-		}
 		var count int64
 		if err := groups.Where("groups.id = ?", id).Count(&count).Error; err != nil {
 			return 0, fmt.Errorf("scope resolution failed: %w", err)
 		}
 		if count == 0 {
-			return 0, &ScopeError{
-				Message: fmt.Sprintf("scope group not found: id %d", id),
-				Pos:     v.Token.Pos,
-				Length:  v.Token.Length,
-			}
+			return 0, scopeNotFound(fmt.Sprintf("id %d", id), v.Token, allowedRoot)
 		}
 		return id, nil
 
 	case *StringLiteral:
-		return resolveScopeByName(v, groups, allowedRoot)
+		return resolveScopeByName(v, groups, allowedRoot, byID)
 
 	default:
-		return 0, fmt.Errorf("unexpected scope value type: %T", q.Scope.Value)
+		return 0, fmt.Errorf("unexpected scope value type: %T", value)
 	}
+}
+
+// scopeNotFound says a group does not exist. For a confined caller the message
+// covers both reasons at once, so a group outside its subtree cannot be told
+// from one that does not exist, and the reader still learns that the group may
+// be there for others.
+func scopeNotFound(group string, tok Token, allowedRoot uint) *ScopeError {
+	message := "scope group not found: " + group
+	if allowedRoot > 0 {
+		message = "scope group not found, or outside your part of the archive: " + group
+	}
+	return &ScopeError{Message: message, Pos: tok.Pos, Length: tok.Length}
 }
 
 // CheckScopeLiteral checks the parts of a SCOPE clause that do not depend on
@@ -107,7 +121,7 @@ func ScopeContains(db *gorm.DB, allowedRoot, candidate uint) (bool, error) {
 // resolveScopeByName resolves a named scope. allowedRoot, when non-zero, is the
 // confined caller's scope root: its parent lies outside the subtree, so the
 // ambiguity diagnostic leaves that one parent out (#158).
-func resolveScopeByName(v *StringLiteral, groups *gorm.DB, allowedRoot uint) (uint, error) {
+func resolveScopeByName(v *StringLiteral, groups *gorm.DB, allowedRoot uint, byID string) (uint, error) {
 	type scopeMatch struct {
 		ID         uint
 		Name       string
@@ -125,11 +139,13 @@ func resolveScopeByName(v *StringLiteral, groups *gorm.DB, allowedRoot uint) (ui
 	}
 
 	if len(matches) == 0 {
-		return 0, &ScopeError{
-			Message: fmt.Sprintf("scope group not found: %q", v.Value),
-			Pos:     v.Token.Pos,
-			Length:  v.Token.Length,
+		missing := scopeNotFound(strconv.Quote(v.Value), v.Token, allowedRoot)
+		missing.MissingName = v.Value
+		if strings.EqualFold(v.Value, "root") {
+			// A word of the shortcodes' scope attribute, but a name in a query.
+			missing.Message += `; for the current root group use the attribute scope="root"`
 		}
+		return 0, missing
 	}
 
 	if len(matches) == 1 {
@@ -148,8 +164,8 @@ func resolveScopeByName(v *StringLiteral, groups *gorm.DB, allowedRoot uint) (ui
 		lines = append(lines, line)
 	}
 	return 0, &ScopeError{
-		Message: fmt.Sprintf("ambiguous scope %q: found %d groups:\n%s\nUse SCOPE <id> to specify which group.",
-			v.Value, len(matches), strings.Join(lines, "\n")),
+		Message: fmt.Sprintf("ambiguous scope %q: found %d groups:\n%s\nUse %s to specify which group.",
+			v.Value, len(matches), strings.Join(lines, "\n"), byID),
 		Pos:    v.Token.Pos,
 		Length: v.Token.Length,
 	}
@@ -164,6 +180,9 @@ type ScopeError struct {
 	Message string
 	Pos     int
 	Length  int
+	// MissingName is the group name that was not found, so that a caller who
+	// can read the visible names may suggest one.
+	MissingName string
 }
 
 func (e *ScopeError) Error() string { return e.Message }

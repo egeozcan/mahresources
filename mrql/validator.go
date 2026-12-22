@@ -145,6 +145,12 @@ func rejectFilterConstructs(node Node) error {
 		if isTypeField(n.Field) {
 			return filterTypeFieldError(n.Field)
 		}
+	case *ScopeCondition:
+		for _, v := range n.Values {
+			if err := rejectParamValue(v); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -741,6 +747,9 @@ func validateNode(node Node, entityType EntityType) error {
 			}
 		}
 		return validateFieldExpr(n.Field, entityType)
+
+	case *ScopeCondition:
+		return validateScopeCondition(n)
 
 	case *TextSearchExpr:
 		// TEXT ~ "..." has no field reference to validate

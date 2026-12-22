@@ -241,6 +241,9 @@
                 <p class="text-xs"><code class="bg-stone-200 px-1 rounded">SCOPE &lt;id&gt;</code> or <code class="bg-stone-200 px-1 rounded">SCOPE "name"</code> restricts results to a group and all of its descendants. It comes after the filter expression and before <code class="bg-stone-200 px-1 rounded">GROUP BY</code> / <code class="bg-stone-200 px-1 rounded">ORDER BY</code>.</p>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = resource AND tags = "photo" SCOPE 5</code></pre>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = note SCOPE "Field Work" ORDER BY created DESC</code></pre>
+                <p class="text-xs mt-1">Inside the filter, <code class="bg-stone-200 px-1 rounded">scope</code> tests the same thing with <code class="bg-stone-200 px-1 rounded">=</code>, <code class="bg-stone-200 px-1 rounded">!=</code>, <code class="bg-stone-200 px-1 rounded">IN</code> and <code class="bg-stone-200 px-1 rounded">NOT IN</code>. <code class="bg-stone-200 px-1 rounded">scope != "Trash"</code> also matches items that no group owns.</p>
+                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = resource AND scope != "Trash"</code></pre>
+                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = note AND scope IN ("Work", "Home")</code></pre>
             </div>
             <div>
                 <h3 class="font-semibold text-stone-700">ORDER BY / LIMIT / OFFSET</h3>
@@ -365,6 +368,12 @@
             <template x-if="validationError">
                 <p class="text-sm text-red-600 font-mono" role="alert" x-text="validationError"></p>
             </template>
+            {# Hints are advice about a valid query. A live region says a new one once, so this list is silent. #}
+            <ul id="mrql-query-hints" x-show="hints.length > 0" x-cloak data-testid="mrql-hints" class="space-y-0.5 text-sm font-mono text-stone-700">
+                <template x-for="hint in hints" :key="hint">
+                    <li><span class="font-semibold">Note:</span> <span x-text="hint"></span></li>
+                </template>
+            </ul>
         </div>
 
         {# Package 4: parameter inputs — one labeled text field per $placeholder. #}

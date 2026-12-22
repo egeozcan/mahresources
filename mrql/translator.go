@@ -32,6 +32,11 @@ type TranslateOptions struct {
 	// so the executor supplies this; EXPLAIN-only callers may leave it nil.
 	ResolveSubtree SubtreeResolver
 
+	// ResolveScopeCondition returns the groups a scope condition in the filter
+	// names. Without it such a condition is an error, so a caller that forgets
+	// it cannot run the query with the condition left out.
+	ResolveScopeCondition ScopeConditionResolver
+
 	// VisibleRootID is the root of the subtree a confined principal may see;
 	// 0 means the caller is not confined. ScopeGroupID limits the rows a
 	// query returns; this limits every row the query reaches through a join
@@ -198,6 +203,8 @@ type translateContext struct {
 	// or a COUNT_IF subquery builds a fresh context and applies the same scope
 	// with them.
 	opts TranslateOptions
+	// inAggregate is set while translating a COUNT_IF / PERCENT_IF condition.
+	inAggregate bool
 	// query is the query being translated. A PERCENT denominator rebuilds its
 	// FROM, WHERE and joins from it.
 	query *Query
@@ -958,6 +965,8 @@ func (tc *translateContext) translateNode(db *gorm.DB, node Node) (*gorm.DB, err
 		return tc.translateTextSearch(db, n)
 	case *SimilarToExpr:
 		return tc.translateSimilarTo(db, n)
+	case *ScopeCondition:
+		return tc.translateScopeCondition(db, n)
 	default:
 		return nil, &TranslateError{
 			Message: fmt.Sprintf("unsupported AST node type %T", node),

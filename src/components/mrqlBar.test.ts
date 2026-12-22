@@ -245,6 +245,12 @@ describe('MRQL list form synchronization', () => {
         expect(mrqlToFormValues('group', 'name ~ "*\\\\*.jpg*"').values.get('Name')).toEqual(['*.jpg']);
     });
 
+    test('leaves a scope condition to MRQL, because no form field means a subtree', () => {
+        for (const query of ['scope = "Work"', 'scope != 5', 'tags = "a" AND scope IN ("Work", "Home")']) {
+            expect(mrqlToFormValues('resource', query).compatible).toBe(false);
+        }
+    });
+
     test('rejects contains patterns that are not a literal substring', () => {
         expect(mrqlToFormValues('resource', 'name ~ "*foo*bar*"').compatible).toBe(false);
         expect(mrqlToFormValues('resource', 'name ~ "*fo?o*"').compatible).toBe(false);

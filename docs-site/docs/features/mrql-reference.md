@@ -133,6 +133,10 @@ Strings are double-quoted. `\"` is a literal quote and `\\` a literal backslash:
 
 In a `~` or `!~` pattern a backslash also makes the next character literal, so a literal `*`, `?` or backslash in a pattern is written `\\*`, `\\?` or `\\\\`: `name ~ "\\*"` contains a `*`, `name ~ "what\\?*"` starts with `what?`, and `originalName ~ "C:\\\\Users\\\\*"` starts with `C:\Users\`. A backslash at the end of a pattern is a literal backslash.
 
+## Unknown Names
+
+An exact name (`=`, `!=`, `IN`) of a tag, group, category, or note type that does not exist is not an error. The query runs, and its `warnings` say `No tag named "vacaton". Did you mean "vacation"?`. `POST /v1/mrql/validate` returns the same text in `hints`, with its position. The CLI prints it on stderr as `Note: ...`.
+
 ## Relation Counts
 
 Compare how many related entities exist with `<relation>.count` and a comparison operator (`=`, `!=`, `>`, `>=`, `<`, `<=`) against a non-negative integer. Valid on `tags`, `groups`/`group`, `notes`, `resources`, and on groups `children`, `ownResources` and `ownNotes`; also valid as an `ORDER BY` key, as a `GROUP BY` key and as an aggregate argument (`GROUP BY tags.count COUNT()`, `AVG(tags.count)`). A row with no related entities counts as 0.
@@ -191,6 +195,20 @@ type = "resource" SCOPE 7 GROUP BY contentType COUNT()
 - `SCOPE "name"` -- lookup by name (case-insensitive); errors listing all matches if multiple groups share the name.
 - Resources / notes scope by `owner_id`; groups scope by `id`.
 - Omit `SCOPE` or use `SCOPE 0` for unfiltered queries.
+
+### `scope` as a condition
+
+```
+type = resource AND scope != "Trash"
+type = note AND scope IN ("Work", "Home")
+type = resource COUNT_IF(scope = "Work") COUNT()
+```
+
+- `scope = X` matches the rows `SCOPE X` returns. `scope != X` matches all others, including rows without an owner.
+- Operators: `=`, `!=`, `IN`, `NOT IN`. Values: a group ID or name. `0` is refused.
+- An unknown group is an error, for `!=` and `NOT IN` too.
+- Allowed in list-page filters, in `COUNT_IF`/`PERCENT_IF`, without `type`, and together with the `SCOPE` clause. Not allowed in note app grants.
+- A user confined to a group's subtree gets the same error for a group outside it as for a missing one. The `SCOPE` clause is ignored for such a user; a condition is not.
 
 ## GROUP BY -- Aggregated Mode
 
@@ -512,7 +530,7 @@ notes IS EMPTY AND fileSize > 10mb
 descendants.category = "Archive"
 ```
 
-- Filter grammar only. No `LIMIT`, `OFFSET`, `GROUP BY`, aggregates, `SCOPE`, `$name` params, or `type`. `SIMILAR TO resource(N)` is allowed. The web bar additionally accepts a trailing `ORDER BY` and applies it as the list's sort; `ORDER BY` is rejected on `mrql=` and `--mrql`.
+- Filter grammar only. No `LIMIT`, `OFFSET`, `GROUP BY`, aggregates, `SCOPE` clause, `$name` params, or `type`. `SIMILAR TO resource(N)` and `scope = "Group"` conditions are allowed. The web bar additionally accepts a trailing `ORDER BY` and applies it as the list's sort; `ORDER BY` is rejected on `mrql=` and `--mrql`.
 - Web: type in the bar above the list; submitting sets `?mrql=<expr>`. An invalid expression fails closed (error banner, zero results). The **Edit in MRQL editor** link opens `/mrql?q=type = <entity> AND (<expr>)`.
 - API: `mrql=<expr>` on `GET /v1/resources`, `/v1/notes`, `/v1/groups`. Invalid returns HTTP 400 with a positioned error.
 - CLI: `--mrql "<expr>"` on `mr resources list`, `mr notes list`, `mr groups list`.

@@ -31,6 +31,17 @@ var operators = []Suggestion{
 	{Value: "IS", Type: "operator"},
 }
 
+// scopeValueSuggestion follows SCOPE and the operator of a scope condition.
+var scopeValueSuggestion = Suggestion{Value: `"group name"`, Type: "value", Label: "group name or ID"}
+
+// scopeOperatorSuggestions are the operators of a scope condition.
+var scopeOperatorSuggestions = []Suggestion{
+	{Value: "=", Type: "operator"},
+	{Value: "!=", Type: "operator"},
+	{Value: "IN", Type: "operator"},
+	{Value: "NOT IN", Type: "operator"},
+}
+
 // postValueKeywords are suggested after a complete field=value expression or ")".
 var postValueKeywords = []Suggestion{
 	{Value: "AND", Type: "keyword"},
@@ -368,6 +379,8 @@ func fieldSuggestions(entityType EntityType) []Suggestion {
 		suggs = append(suggs, Suggestion{Value: "ancestors.name", Type: "field", Label: "any ancestor group"})
 		suggs = append(suggs, Suggestion{Value: "descendants.name", Type: "field", Label: "any descendant group"})
 	}
+
+	suggs = append(suggs, Suggestion{Value: scopeFieldName, Type: "field", Label: "in a group's tree"})
 
 	// Perceptual similarity predicate — resources only.
 	if entityType == EntityResource {
@@ -797,7 +810,13 @@ func suggestionsForContext(prefix string, tokens []Token, entityType EntityType,
 
 	// Right after "COUNT(": DISTINCT, or a field.
 	if last.Type == TokenLParen && len(tokens) >= 2 && tokens[len(tokens)-2].Type == TokenCount {
-		return append([]Suggestion{{Value: "DISTINCT", Type: "keyword", Label: "count distinct values"}}, fieldSuggestions(entityType)...)
+		suggs := []Suggestion{{Value: "DISTINCT", Type: "keyword", Label: "count distinct values"}}
+		for _, s := range fieldSuggestions(entityType) {
+			if s.Value != scopeFieldName { // a condition, not a value to count
+				suggs = append(suggs, s)
+			}
+		}
+		return suggs
 	}
 
 	// Inside BIN(field, width): numeric fields, then example widths.
@@ -960,6 +979,27 @@ func suggestionsForContext(prefix string, tokens []Token, entityType EntityType,
 		return operators
 	}
 
+	// After SCOPE: the clause's group, or the condition's operator. Directly after
+	// a connective or an opening parenthesis only a condition is possible.
+	if last.Type == TokenScope {
+		before := TokenEOF
+		if len(tokens) >= 2 {
+			before = tokens[len(tokens)-2].Type
+		}
+		inFilter := before == TokenAnd || before == TokenOr || before == TokenNot || before == TokenLParen
+		if inFilter && cursorAtTokenEnd {
+			return fieldSuggestions(entityType)
+		}
+		var suggs []Suggestion
+		if !inFilter {
+			suggs = append(suggs, scopeValueSuggestion)
+		}
+		if inFilter || before == TokenEOF {
+			suggs = append(suggs, scopeOperatorSuggestions...)
+		}
+		return suggs
+	}
+
 	// After an operator — decide what value to suggest.
 	if isOperatorToken(last) {
 		return valuesuggestions(tokens, entityType)
@@ -1006,13 +1046,6 @@ func suggestionsForContext(prefix string, tokens []Token, entityType EntityType,
 		return suggs
 	}
 
-	// After SCOPE — suggest a value hint (group ID or name).
-	if last.Type == TokenScope {
-		return []Suggestion{
-			{Value: `"group name"`, Type: "value", Label: "group name or ID"},
-		}
-	}
-
 	// After ORDER BY, ASC, DESC, LIMIT, OFFSET — no further field completions needed here.
 	// Return empty for now (the API layer may add numeric hints).
 	return nil
@@ -1036,6 +1069,10 @@ func valuesuggestions(tokens []Token, entityType EntityType) []Suggestion {
 	// "type" field → suggest entity types.
 	if strings.ToLower(fieldName) == "type" {
 		return entityTypeSuggestions
+	}
+
+	if strings.EqualFold(fieldName, scopeFieldName) {
+		return []Suggestion{scopeValueSuggestion}
 	}
 
 	// Date fields, also behind a relation (owner.created) → suggest relative

@@ -175,6 +175,7 @@ const mrqlRegexReferenceLine = "Use field ~* \"<regex>\" (or !~* for negation) f
 func mrqlLanguageReferenceLines() []string {
 	return []string{
 		"Clause order: expression, SCOPE, GROUP BY, ORDER BY, LIMIT, OFFSET.",
+		"Inside the expression, scope = \"<group>\" tests a group and everything below it. It takes =, !=, IN and NOT IN only. Use it to leave a group out or name several; use the SCOPE clause to restrict the whole query to one group.",
 		"Start with type = resource, type = note, or type = group when using entity-specific fields.",
 		"Common fields: " + mrqlFieldList(mrql.EntityUnspecified) + ", meta.<key>, TEXT.",
 		"Resource fields: " + mrqlFieldList(mrql.EntityResource) + ".",
@@ -247,6 +248,7 @@ func mrqlExampleLines() []string {
 		"untagged resources -> type = resource AND tags.count = 0 LIMIT 50",
 		"resources anywhere under a group named <name> -> type = resource AND ancestors.name = \"<name>\" LIMIT 50",
 		"groups containing a descendant tagged <tag> -> type = group AND descendants.tags = \"<tag>\" LIMIT 50",
+		"resources outside the group <name> and everything below it -> type = resource AND scope != \"<name>\" LIMIT 50",
 		"resources similar to resource <id> -> type = resource AND SIMILAR TO resource(<id>) ORDER BY distance ASC LIMIT 50",
 		"near-duplicates of resource <id> -> type = resource AND SIMILAR TO resource(<id>) WITHIN 2 ORDER BY distance ASC LIMIT 50",
 		"photos created between <date1> and <date2> -> type = resource AND contentType ~ \"image/*\" AND created BETWEEN \"<date1>\" AND \"<date2>\" LIMIT 50",

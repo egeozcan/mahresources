@@ -54,7 +54,7 @@ func (p *parser) parseQuery() (*Query, error) {
 	// Parse optional WHERE expression — but only if the next token looks like
 	// the start of an expression. ORDER BY, LIMIT, OFFSET signal no WHERE clause.
 	tok := p.lexer.Peek()
-	if tok.Type != TokenEOF && tok.Type != TokenOrderBy && tok.Type != TokenLimit && tok.Type != TokenOffset && tok.Type != TokenGroupBy && tok.Type != TokenScope && !isAggregateToken(tok.Type) {
+	if tok.Type != TokenEOF && tok.Type != TokenOrderBy && tok.Type != TokenLimit && tok.Type != TokenOffset && tok.Type != TokenGroupBy && (tok.Type != TokenScope || scopeConditionNext(p.lexer)) && !isAggregateToken(tok.Type) {
 		var err error
 		q.Where, err = p.parseExpression()
 		if err != nil {
@@ -208,6 +208,10 @@ func ParseFilter(entity EntityType, input string) (*Query, error) {
 	// Anything left after a complete expression is a clause keyword (ORDER BY,
 	// LIMIT, OFFSET, GROUP BY, HAVING, SCOPE) or stray input — none allowed here.
 	if tok := p.lexer.Peek(); tok.Type != TokenEOF {
+		if tok.Type == TokenScope && scopeConditionNext(p.lexer) {
+			_, err := p.parseScope()
+			return nil, err
+		}
 		return nil, filterTrailingTokenError(tok)
 	}
 
@@ -324,6 +328,9 @@ func (p *parser) parseNotExpr() (Node, error) {
 // primary = "(" expression ")" | textSearch | fieldExpr
 func (p *parser) parsePrimary() (Node, error) {
 	tok := p.lexer.Peek()
+	if tok.Type == TokenScope && scopeConditionNext(p.lexer) {
+		return p.parseScopeCondition()
+	}
 
 	switch tok.Type {
 	case TokenLParen:
@@ -761,10 +768,25 @@ func (p *parser) parseValue() (Node, error) {
 // SCOPE accepts a plain integer (group ID) or a string (group name).
 // Unit suffixes (kb, mb, gb) are not allowed for scope IDs.
 func (p *parser) parseScope() (*ScopeClause, error) {
+	condition := scopeConditionNext(p.lexer)
 	scopeTok := p.lexer.Next() // consume SCOPE
+	if condition {
+		return nil, &ParseError{
+			Message: "a scope condition is part of the filter; write AND before it",
+			Pos:     scopeTok.Pos,
+			Length:  scopeTok.Length,
+		}
+	}
 
 	valTok := p.lexer.Next()
 	switch valTok.Type {
+	case TokenLParen:
+		return nil, &ParseError{
+			Message: `SCOPE takes one group; use scope IN ("A", "B")`,
+			Pos:     valTok.Pos,
+			Length:  valTok.Length,
+		}
+
 	case TokenNumber:
 		// Reject unit suffixes — scope IDs must be plain integers.
 		lower := strings.ToLower(valTok.Value)

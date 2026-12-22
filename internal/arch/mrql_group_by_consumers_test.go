@@ -22,6 +22,7 @@ var mrqlGroupByConsumers = map[string]string{
 	"mrql/completer.go":                              "aggregate-list context and aggregated ORDER BY keys",
 	"mrql/explain.go":                                "EXPLAIN statements (reaches GroupBy through the translator)",
 	"mrql/fingerprint.go":                            "shape fingerprint of keys, aggregates and a summary's text LIMIT/OFFSET",
+	"mrql/name_refs.go":                              "names in COUNT_IF / PERCENT_IF conditions, summaries included (TestNameRefs)",
 	"mrql/params.go":                                 "AggregatedColumns, BucketKeyColumns, ListParams",
 	"mrql/parser.go":                                 "summary parsing and SummaryLimit/SummaryOffset",
 	"mrql/translator.go":                             "aggregated SQL builder",
