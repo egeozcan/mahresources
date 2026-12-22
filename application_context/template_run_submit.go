@@ -26,6 +26,7 @@ func ValidateTemplateRunField(ctx context.Context, in TemplateGenerationInput, f
 		DisplayTypesTruncated: in.DisplayTypesTruncated,
 		PartialExists:         in.PartialExists,
 		MetaSchema:            in.MetaSchema,
+		EntityType:            in.EntityType,
 	}, field, content)
 }
 

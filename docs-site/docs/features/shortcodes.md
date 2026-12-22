@@ -89,6 +89,23 @@ A `CustomCSS` slot is expanded once per category per page. Its shortcodes resolv
 
 In stylesheets, a bare built-in opener immediately after an ASCII letter, digit, `-`, `_`, `*`, `]`, or `|` is kept as a CSS attribute selector: `form[action]` and `.w[tabs]` work as written. Attributed shortcodes still expand normally. This rule does not apply to `[comment]`, which is stripped before shortcodes are parsed.
 
+### In Descriptions and text blocks
+
+Descriptions and text blocks are Markdown, and Markdown puts text into paragraphs. A shortcode that renders a block, such as `[tabs]`, `[calendar]` or a query with `pager="true"`, is placed outside its paragraph. Text before and after it keeps paragraphs of its own, so the shortcode may stand alone, inside a sentence, or around several paragraphs.
+
+Leave an empty line between a list or table and a closing tag such as `[/tab]` or `[/autorefresh]`. Without it, Markdown puts the tag into the last list item or table row:
+
+```
+[tabs]
+[tab label="To do"]
+
+- Call Bob
+- Pay rent
+
+[/tab]
+[/tabs]
+```
+
 ### Failure markers
 
 A shortcode that cannot be expanded never leaks its raw `[…]` source. Instead, the rendered page carries a diagnosable marker:
@@ -947,7 +964,7 @@ Set `link-all="true"` to append a default **"View all →"** link after the resu
 [/mrql]
 ```
 
-The link points at the `/mrql` page and reproduces the same result set, scope included. When the shortcode counts every match (`{total}` or `pager="true"`), the link leaves out the query's `LIMIT` and `OFFSET`, so it shows as many results as were counted:
+The link points at the `/mrql` page and shows every result of the block's query, scope included. It leaves out a `LIMIT` in the query, which the shortcode's `limit` replaces. When the shortcode counts every match (`{total}` or `pager="true"`), it leaves out the `OFFSET` too, so it shows as many results as were counted:
 
 - **Unscoped saved queries** link by ID (`/mrql?saved=<id>`) unless a `LIMIT` or `OFFSET` was left out, preserving the saved-query identity (the name→ID lookup is resolved server-side).
 - **Inline queries** link by their text (`/mrql?q=<query>`). When the shortcode applied a scope (via `scope=` or the default entity scope) and the query has no explicit `SCOPE` clause, a `SCOPE <id>` clause is spliced in at the correct position (before the first of `GROUP BY` / `HAVING` / `ORDER BY` / `LIMIT` / `OFFSET`) so the query stays valid.
@@ -1183,7 +1200,7 @@ Inside `[each]` and `[relations]`, `item=` tests the current element. It takes t
 - Every operator, `[elseif item=…]`, `item2` and `combine` work as for the other sources, and the sources can be mixed.
 - `path=` reads the page's Meta inside a loop too, so `path="done"` does not test the element. When the MetaSchema shows that the page has no such property, the editor suggests `item=`.
 - In every branch, `[item]`, `[calc]` with `item`, `[using id-item=…]` and a nested `[conditional]` read the same element.
-- It works where `[item]` does: directly in the loop's item branch, before the loop's `[else]`, and in a `[conditional]` there. Anywhere else, a `[partial]` in the loop included, and with an empty `item=""`, the block renders an error marker, and the editor reports it.
+- It works where `[item]` does: directly in the loop's item branch, before the loop's `[else]`, and in a `[conditional]` there. Anywhere else, a `[partial]` in the loop included, and with an empty `item=""`, the block renders an error marker. The editor reports it, except for a `[partial]`: it checks a partial's text on its own, not in the places that include it.
 - A missing key counts as empty. For a list or an object use only `empty`, `not-empty` and `contains`.
 - `item=` runs no query and works on share pages. An `mrql=` condition inside a loop runs once per element.
 

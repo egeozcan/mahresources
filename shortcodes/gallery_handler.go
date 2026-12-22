@@ -231,9 +231,9 @@ func ownGallery(reqCtx context.Context, opts galleryOptions, ctx MetaShortcodeCo
 	switch ctx.EntityType {
 	case "group", "note":
 	case "resource":
-		return view, shortcodeErrorMarker("gallery", "[gallery] on a resource needs query=; for lookalikes use [similar]")
+		return view, shortcodeErrorMarker("gallery", galleryResourceProblem)
 	default:
-		return view, shortcodeErrorMarker("gallery", "[gallery] needs query= here; only a group or a note has images of its own")
+		return view, shortcodeErrorMarker("gallery", galleryCarrierProblem)
 	}
 	list := galleryListerFrom(reqCtx)
 	if list == nil || ctx.EntityID == 0 {

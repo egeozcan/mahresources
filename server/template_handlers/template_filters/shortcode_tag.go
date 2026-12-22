@@ -24,7 +24,9 @@ type processShortcodesNode struct {
 	// untrustedExpr is the optional untrusted=<expr> argument, given where the
 	// content is a Description or a note text block. It is true under -auth
 	// (the page's authEnabled), and only an explicit false leaves the render
-	// trusted, as with sanitize_under_auth (#92).
+	// trusted, as with sanitize_under_auth (#92). Such content is rendered
+	// Markdown, so its paragraphs are fitted to the shortcodes in them
+	// (shortcodes.FreeBlockShortcodes).
 	untrustedExpr pongo2.IEvaluator
 	capture       string
 }
@@ -139,6 +141,7 @@ func (node *processShortcodesNode) render(ctx *pongo2.ExecutionContext, writer p
 		}
 		untrusted, isBool := untrustedVal.Interface().(bool)
 		metaCtx.UntrustedSource = untrusted || !isBool
+		content = shortcodes.FreeBlockShortcodes(content)
 	}
 	// [action] buttons follow the run endpoint's rule (auth.PluginActionAccessFor):
 	// a writer, and a plugin this caller may reach. The resolver goes on a copy

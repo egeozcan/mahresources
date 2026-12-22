@@ -78,11 +78,21 @@ func attachCardRelations(reqCtx context.Context, appCtx ResultRelationsContext, 
 // EntityRelations returns the relations of the one entity metaCtx renders; nil
 // for a category or a type, which has none.
 func EntityRelations(appCtx ResultRelationsContext, metaCtx *shortcodes.MetaShortcodeContext) *shortcodes.ResultRelations {
+	return entityRelations(metaCtx, BuildRelationReader(appCtx))
+}
+
+// ModelPreviewRelations is EntityRelations for a preview a model asked for,
+// which writes no log rows.
+func ModelPreviewRelations(appCtx ResultRelationsContext, metaCtx *shortcodes.MetaShortcodeContext) *shortcodes.ResultRelations {
+	return entityRelations(metaCtx, relationReader(appCtx, false))
+}
+
+func entityRelations(metaCtx *shortcodes.MetaShortcodeContext, read shortcodes.RelationReader) *shortcodes.ResultRelations {
 	row, ok := relationRowOf(metaCtx)
 	if !ok {
 		return nil
 	}
-	return shortcodes.NewResultRelations([]shortcodes.RelationRow{row}, BuildRelationReader(appCtx))
+	return shortcodes.NewResultRelations([]shortcodes.RelationRow{row}, read)
 }
 
 func relationRowOf(metaCtx *shortcodes.MetaShortcodeContext) (shortcodes.RelationRow, bool) {

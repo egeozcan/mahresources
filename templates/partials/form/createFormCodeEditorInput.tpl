@@ -19,7 +19,7 @@
     {# without it the block's min-content width propagates up and overflows the    #}
     {# viewport (findings 19/101).                                                 #}
     <div class="{% if stacked %}min-w-0{% else %}mt-1 sm:mt-0 sm:col-span-2 min-w-0{% endif %}"
-         x-data="codeEditor({ mode: '{{ mode }}', dbType: '{{ dbType }}', label: '{{ title }}', shortcodes: {% if shortcodes %}true{% else %}false{% endif %}, generate: {% if generate %}true{% else %}false{% endif %}{% if minLines %}, minLines: {{ minLines }}{% endif %} })">
+         x-data="codeEditor({ mode: '{{ mode }}', dbType: '{{ dbType }}', label: '{{ title }}', shortcodes: {% if shortcodes %}true{% else %}false{% endif %}, generate: {% if generate %}true{% else %}false{% endif %}{% if minLines %}, minLines: {{ minLines }}{% endif %}{% if tpEntityType %}, entityType: '{{ tpEntityType }}'{% endif %} })">
         <input type="hidden" id="{{ field_id }}" name="{{ name }}" x-ref="hiddenInput" value="{{ value }}">
         {% if generate %}
         {% include "/partials/form/templateGenerationControls.tpl" %}

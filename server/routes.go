@@ -488,6 +488,9 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 		slotCtx = shortcodes.WithActionResolver(reqCtx, template_filters.BuildActionResolver(pm, auth.PluginActionAccessFor(reqCtx, appCtx.PluginAllowsScopedPrincipals)))
 	}
 	processSlot := func(raw string, metaCtx shortcodes.MetaShortcodeContext) string {
+		if principal := auth.PrincipalFromContext(slotCtx); principal != nil {
+			metaCtx.ForceReadOnly = metaCtx.ForceReadOnly || !principal.CanWrite()
+		}
 		rendered := shortcodes.Process(slotCtx, raw, metaCtx, pluginRenderer, executor)
 		return template_filters.WrapReloadableRegion(slotCtx, rendered, raw, metaCtx, appCtx)
 	}

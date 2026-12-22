@@ -10,8 +10,8 @@ import (
 // adds the hints for conditions that cannot do what the author meant. bound says
 // a loop element is in reach; pageProps are the schema's top-level properties,
 // nil when there is nothing to check a path against.
-func lintConditionSets(w *schemaWork, lm *renderMeter, tk token, inner string, bound bool, pageProps []string, tagExists func(string) bool, add func(start, end int, severity, msg string)) {
-	lintConditionSet(w, tk, tk.attrs, bound, pageProps, tagExists, add)
+func lintConditionSets(w *schemaWork, lm *renderMeter, tk token, inner string, bound, noEntity bool, pageProps []string, tagExists func(string) bool, add func(start, end int, severity, msg string)) {
+	lintConditionSet(w, tk, tk.attrs, bound, noEntity, pageProps, tagExists, add)
 	if !w.charge(1+len(inner)/64) || !strings.Contains(inner, "[elseif") || !w.charge(1+2*len(inner)/8) {
 		return
 	}
@@ -21,14 +21,17 @@ func lintConditionSets(w *schemaWork, lm *renderMeter, tk token, inner string, b
 			continue
 		}
 		span := dividers[i-1]
-		lintConditionSet(w, token{start: tk.end + span[0], end: tk.end + span[1], raw: inner[span[0]:span[1]]}, branch.Attrs, bound, pageProps, tagExists, add)
+		lintConditionSet(w, token{start: tk.end + span[0], end: tk.end + span[1], raw: inner[span[0]:span[1]]}, branch.Attrs, bound, noEntity, pageProps, tagExists, add)
 	}
 }
 
-func lintConditionSet(w *schemaWork, guard token, attrs map[string]string, bound bool, pageProps []string, tagExists func(string) bool, add func(start, end int, severity, msg string)) {
+func lintConditionSet(w *schemaWork, guard token, attrs map[string]string, bound, noEntity bool, pageProps []string, tagExists func(string) bool, add func(start, end int, severity, msg string)) {
 	if attr, problem := conditionProblem(attrs, bound); problem != "" {
 		start, end := attrOffsetW(w, guard, attr)
 		add(start, end, SeverityError, "[conditional] "+problem)
+	} else if attr := tagAttr(attrs); noEntity && attr != "" {
+		start, end := attrOffsetW(w, guard, attr)
+		add(start, end, SeverityError, errNoTags.Error())
 	} else {
 		lintTagCondition(w, guard, attrs, tagExists, add)
 	}
