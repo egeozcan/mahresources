@@ -6,7 +6,6 @@ import (
 	"fmt"
 	stdlog "log"
 	"math/rand/v2"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -1014,14 +1013,10 @@ func (ctx *MahresourcesContext) executeBucketedQuery(reqCtx context.Context, par
 	}, nil
 }
 
-// crossEntityItem wraps any entity with its common sortable fields for global ordering.
+// crossEntityItem is one fetched row of any type.
 type crossEntityItem struct {
 	entityType string
-	name       string
-	created    time.Time
-	updated    time.Time
-	index      int // original index within its type slice
-	rand       int // random sort key for ORDER BY RANDOM() (unique via rand.Perm)
+	index      int // index within its type slice
 }
 
 var crossEntityTypes = []mrql.EntityType{mrql.EntityResource, mrql.EntityNote, mrql.EntityGroup}
@@ -1035,7 +1030,8 @@ func crossEntitySelectQuery(parsed *mrql.Query, entityType mrql.EntityType, perE
 }
 
 // executeCrossEntity runs the query against resources, notes, and groups
-// concurrently, then globally sorts and paginates the merged result set.
+// concurrently, then lets the database put them into one order (mergedOrder) and
+// paginates the merged result set.
 // Each entity query gets its own timeout so a slow table doesn't block the
 // others. If an entity times out, its results are omitted and a warning is
 // included in the response.
@@ -1151,70 +1147,12 @@ func (ctx *MahresourcesContext) executeCrossEntity(reqCtx context.Context, parse
 	var items []crossEntityItem
 	if len(parsed.OrderBy) > 0 && parsed.OrderBy[0].Random {
 		items = ctx.proportionalRandomItems(reqCtx, parsed, opts, allResources, allNotes, allGroups, perEntityCap, globalOffset+globalLimit)
+		rand.Shuffle(len(items), func(i, j int) { items[i], items[j] = items[j], items[i] })
 	} else {
-		items = make([]crossEntityItem, 0, len(allResources)+len(allNotes)+len(allGroups))
-		for i, r := range allResources {
-			items = append(items, crossEntityItem{entityType: "resource", name: r.Name, created: r.CreatedAt, updated: r.UpdatedAt, index: i})
+		items, err = ctx.mergedOrder(reqCtx, parsed, opts, allResources, allNotes, allGroups)
+		if err != nil {
+			return nil, err
 		}
-		for i, n := range allNotes {
-			items = append(items, crossEntityItem{entityType: "note", name: n.Name, created: n.CreatedAt, updated: n.UpdatedAt, index: i})
-		}
-		for i, g := range allGroups {
-			items = append(items, crossEntityItem{entityType: "group", name: g.Name, created: g.CreatedAt, updated: g.UpdatedAt, index: i})
-		}
-	}
-
-	// ORDER BY RANDOM() clauses (Field == nil) compare on a per-item random key.
-	// A permutation keeps the keys unique, so the comparator stays a strict
-	// order at the clause's position — `ORDER BY RANDOM()` is a global shuffle,
-	// `ORDER BY created, RANDOM()` a random tiebreak, matching SQL semantics.
-	for _, ob := range parsed.OrderBy {
-		if ob.Random {
-			for k, p := range rand.Perm(len(items)) {
-				items[k].rand = p
-			}
-			break
-		}
-	}
-
-	// Global sort if ORDER BY is specified
-	if len(parsed.OrderBy) > 0 {
-		sort.SliceStable(items, func(i, j int) bool {
-			for _, ob := range parsed.OrderBy {
-				if ob.Random {
-					// Unique keys: never a tie, no direction (parser enforces).
-					return items[i].rand < items[j].rand
-				}
-				fieldName := ob.Field.Name()
-				cmp := 0
-				switch fieldName {
-				case "name":
-					cmp = strings.Compare(strings.ToLower(items[i].name), strings.ToLower(items[j].name))
-				case "created":
-					if items[i].created.Before(items[j].created) {
-						cmp = -1
-					} else if items[i].created.After(items[j].created) {
-						cmp = 1
-					}
-				case "updated":
-					if items[i].updated.Before(items[j].updated) {
-						cmp = -1
-					} else if items[i].updated.After(items[j].updated) {
-						cmp = 1
-					}
-				default:
-					continue // unsortable field in cross-entity context
-				}
-				if cmp == 0 {
-					continue // tie, try next ORDER BY column
-				}
-				if !ob.Ascending {
-					cmp = -cmp
-				}
-				return cmp < 0
-			}
-			return false // all equal
-		})
 	}
 
 	// Apply global OFFSET
@@ -1265,6 +1203,52 @@ func (ctx *MahresourcesContext) executeCrossEntity(reqCtx context.Context, parse
 	}
 
 	return result, nil
+}
+
+// mergedOrder puts the fetched rows of the three types into the order the query
+// asks for, ties by type and ID. Each type was fetched in that order already,
+// so only rows of different types have to be compared, and mrql.MergeOrder lets
+// the database do it. A row deleted since it was fetched is left out.
+func (ctx *MahresourcesContext) mergedOrder(reqCtx context.Context, parsed *mrql.Query, opts mrql.TranslateOptions, resources []models.Resource, notes []models.Note, groups []models.Group) ([]crossEntityItem, error) {
+	items := make([]crossEntityItem, 0, len(resources)+len(notes)+len(groups))
+	ids := map[mrql.EntityType][]uint{}
+	byRow := make(map[mrql.MergeRow]crossEntityItem, cap(items))
+	add := func(entity mrql.EntityType, id uint, index int) {
+		item := crossEntityItem{entityType: entity.String(), index: index}
+		items = append(items, item)
+		ids[entity] = append(ids[entity], id)
+		byRow[mrql.MergeRow{Entity: entity, ID: id}] = item
+	}
+	for i := range resources {
+		add(mrql.EntityResource, resources[i].ID, i)
+	}
+	for i := range notes {
+		add(mrql.EntityNote, notes[i].ID, i)
+	}
+	for i := range groups {
+		add(mrql.EntityGroup, groups[i].ID, i)
+	}
+	if len(ids) < 2 {
+		return items, nil
+	}
+
+	mergeCtx, cancel := context.WithTimeout(reqCtx, ctx.mrqlQueryTimeout())
+	defer cancel()
+	merge, err := mrql.MergeOrder(parsed, ctx.db.WithContext(mergeCtx), opts, ids)
+	if err != nil || merge == nil {
+		return items, err
+	}
+	var rows []mrql.MergeRow
+	if err := ctx.executeMRQLFind(merge, &rows, parsed, "cross-entity merge"); err != nil {
+		return nil, fmt.Errorf("sorting the merged results failed: %w", err)
+	}
+	items = items[:0]
+	for _, row := range rows {
+		if item, ok := byRow[row]; ok {
+			items = append(items, item)
+		}
+	}
+	return items, nil
 }
 
 // proportionalRandomItems selects up to k items across the three entity types
@@ -1329,16 +1313,13 @@ func (ctx *MahresourcesContext) proportionalRandomItems(
 
 	items := make([]crossEntityItem, 0, take["resource"]+take["note"]+take["group"])
 	for i := 0; i < take["resource"]; i++ {
-		r := resources[i]
-		items = append(items, crossEntityItem{entityType: "resource", name: r.Name, created: r.CreatedAt, updated: r.UpdatedAt, index: i})
+		items = append(items, crossEntityItem{entityType: "resource", index: i})
 	}
 	for i := 0; i < take["note"]; i++ {
-		n := notes[i]
-		items = append(items, crossEntityItem{entityType: "note", name: n.Name, created: n.CreatedAt, updated: n.UpdatedAt, index: i})
+		items = append(items, crossEntityItem{entityType: "note", index: i})
 	}
 	for i := 0; i < take["group"]; i++ {
-		g := groups[i]
-		items = append(items, crossEntityItem{entityType: "group", name: g.Name, created: g.CreatedAt, updated: g.UpdatedAt, index: i})
+		items = append(items, crossEntityItem{entityType: "group", index: i})
 	}
 	return items
 }
@@ -1559,6 +1540,10 @@ func (ctx *MahresourcesContext) ExplainMRQLWithOptions(reqCtx context.Context, p
 			result.ExecutionShape.DataDependent = true
 			result.ExecutionShape.MaximumStatements += len(crossEntityTypes)
 			result.ExecutionShape.Description = "entity selects plus up to one population count per capped entity branch"
+		} else if len(parsed.OrderBy) > 0 {
+			result.ExecutionShape.DataDependent = true
+			result.ExecutionShape.MaximumStatements++
+			result.ExecutionShape.Description = "entity selects plus one statement that merges their order when more than one type has rows"
 		}
 	}
 
