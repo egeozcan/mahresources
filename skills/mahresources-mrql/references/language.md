@@ -71,7 +71,7 @@ editable at runtime as `mrql_default_limit`.
 
 **Groups only:** `category`, `url`, `parent`, `children`, `ownResources`, `ownNotes`, `resources`, `notes`.
 
-Relation fields (`tags`, `groups`/`group`, `notes`, `resources`, `ownResources`, `ownNotes`, `children`) match related entities by name or numeric ID with `=` and `!=`, by name with `~` and `!~`, and support `IS [NOT] EMPTY`. All of them except `children` also support `IN` / `NOT IN`; `owner` and `parent` do not.
+Relation fields (`tags`, `groups`/`group`, `notes`, `resources`, `ownResources`, `ownNotes`, `children`) match related entities by name or numeric ID with `=` and `!=`, by name with `~` and `!~`, and support `IS [NOT] EMPTY`. All of them except `children` also support `IN` / `NOT IN`; `owner` and `parent` do not. A list reads each value as `=` does, and can mix both: `tags IN ("urgent", 12)` finds the tag named "urgent" and the tag with ID 12.
 
 ### Items in a group and related items
 
@@ -121,7 +121,7 @@ Two derived fields behave differently from the rest:
 
 ## Metadata Fields
 
-`meta.<key>` reads dynamic metadata and accepts `=`, `!=`, `>`, `>=`, `<`, `<=`, `~`, `!~`, `BETWEEN`, `IS NULL`, `IS NOT NULL`, and the PostgreSQL regex operators.
+`meta.<key>` reads dynamic metadata and accepts `=`, `!=`, `>`, `>=`, `<`, `<=`, `~`, `!~`, `BETWEEN`, `IN`, `IS NULL`, `IS NOT NULL`, and the PostgreSQL regex operators. A number in a list is compared as a number: `meta.rating IN (5)` also finds `5.0`.
 
 ```
 type = resource AND meta.rating > 4
@@ -141,7 +141,7 @@ In a `~` or `!~` pattern a backslash also makes the next character literal, so a
 
 ## Unknown Names
 
-An exact name (`=`, `!=`, `IN`) of a tag, group, category, or note type that does not exist is not an error. The query runs, and its `warnings` say `No tag named "vacaton". Did you mean "vacation"?`. `POST /v1/mrql/validate` returns the same text in `hints`, with its position. The CLI prints it on stderr as `Note: ...`.
+An exact name (`=`, `!=`, `IN`) of a tag, group, category, or note type that does not exist is not an error. The query runs, and its `warnings` say `No tag named "vacaton". Did you mean "vacation"?`. `POST /v1/mrql/validate` returns the same text in `hints`, with its position. `mr mrql` and `mr mrql run` print it on stderr as `Note: ...`; `mr mrql explain` and `mr mrql export` do not.
 
 ## Relation Counts
 
@@ -197,7 +197,9 @@ type = resource GROUP BY owner COUNT() HAVING MAX(created) <= "2026-06-30"
 - `created >= LAST_WEEK()` includes this week. `created = LAST_WEEK()` does not.
 - A date that does not exist, such as `"2026-13"` or `"2026-02-30"`, is an error.
 - Functions use the server's time zone and need their parentheses. All dates in one query read the clock once.
-- A typed date begins and ends at midnight. On SQLite that is midnight in the time zone each timestamp was stored in. On PostgreSQL it is midnight in the database session's time zone.
+- A typed date begins and ends at midnight. For `created` and `updated`, SQLite uses midnight in the time zone each timestamp was stored in, and PostgreSQL uses midnight in the database session's time zone.
+- `startDate` and `endDate` hold the clock time that was typed in the note form. They have no time zone. A typed date, `TODAY()`, `NOW()` and offsets such as `+7d` compare with that clock time, on both databases.
+- `created = "2026-07-14T09:30:00"` matches exactly that second, without a fraction.
 
 ### Moments
 
@@ -208,6 +210,7 @@ type = resource GROUP BY owner COUNT() HAVING MAX(created) <= "2026-06-30"
 | `NOW()` | now |
 | `START_OF_DAY()` `START_OF_WEEK()` `START_OF_MONTH()` `START_OF_YEAR()` | the first instant of today, this week, month or year |
 | `"2026-07-14T10:00"` | that date and time |
+| `"2026-07-14T10:00+02:00"` | that date and time in the zone, `Z` for UTC. `startDate` and `endDate` ignore the zone |
 
 On a datetime field these are moments. `created > -7d` is the last 7 times 24 hours, while `created >= LAST_WEEK()` starts on a Monday at midnight. Hours are not supported, and `m` is months. A month offset keeps the day of the month: one month after 31 January is 3 March (2 March in a leap year).
 
@@ -454,9 +457,10 @@ type = group AND ownNotes.tags = "todo"                  # groups holding a note
 type = group AND ownResources.meta.rating >= 4
 ```
 
-- The field is a plain field of the linked item, `tags`, `category`/`noteType` (by name or ID) or `meta.<key>`, with its usual operators, including `IN`. `shared` is not available through a link.
+- The field is a plain field of the linked item, `tags`, `category`/`noteType` (by name or ID) or `meta.<key>`, with its usual operators, including `IN`. `~` and `!~` do not work on a linked number or date, such as `notes.startDate`. `shared` is not available through a link.
 - A condition is true when **at least one** linked item matches. A negated one (`!=`, `!~`, `NOT IN`) is true when **no** linked item matches, so a row without links matches it: `notes.noteType != "Meeting"` finds resources with no meeting note.
 - **Two conditions may be met by two different linked items.** `notes.noteType = "Meeting" AND notes.tags = "urgent"` finds a resource attached to an ordinary meeting note and to an urgent shopping list. It does not ask for one note that is both.
+- `BETWEEN` is one condition: `notes.startDate BETWEEN "2024" AND "2026"` asks for one note that starts in that range, and `NOT BETWEEN` for no such note. `children.`, `descendants.` and `ancestors.` work the same way.
 - `notes.startDate IS NULL` is true when some linked note has no start date, or when there is no linked note. `IS NOT NULL` is true when some linked note has one. For "no linked items at all" use `notes IS EMPTY`.
 - Only one step: `groups.owner.name` is an error. Tags have only a name, so write `tags = "x"`, not `tags.name = "x"`.
 - Filter only. To sort or group, use the number of links: `ORDER BY notes.count DESC`.
@@ -540,7 +544,7 @@ TEXT ~ "quarterly review"
 ```
 
 - Only the fields common to all three types are allowed: `id`, `name`, `description`, `created`, `updated`, `tags`, `guid`, `meta.<key>`, `TEXT`.
-- `ORDER BY` accepts `name`, `created`, `updated`.
+- `ORDER BY` accepts these fields too, except `tags` and `TEXT`. Equal values are ordered by type, then by ID.
 - `GROUP BY`, aggregates and summaries are rejected (they need an explicit `type =`).
 - Results are grouped by entity type in the response: resources, then notes, then groups.
 
@@ -575,7 +579,7 @@ type = "resource" GROUP BY contentType COUNT() HAVING COUNT() > $min
 ```
 
 - Binding is value-level (bind placeholders), never string interpolation -- injection-safe.
-- A supplied string coerces like a typed literal (`-7d`, `+7d`, `10mb`, `TODAY()`, quoted-string unwraps); otherwise a plain string. Force a string with quotes: `--param n='"42"'`.
+- A supplied string coerces like a typed literal (`-7d`, `+7d`, `10mb`, `TODAY()`, quoted-string unwraps); otherwise a plain string. `-7d` and `TODAY()` stay text next to a text field such as `name` or `tags`. Force a string with quotes: `--param n='"42"'`.
 - Every placeholder must be supplied (missing → 400); unknown params rejected. Case-sensitive.
 
 ```bash
@@ -632,7 +636,7 @@ descendants.category = "Archive"
 
 - Filter grammar only. No `LIMIT`, `OFFSET`, `GROUP BY`, aggregates, `SCOPE` clause, `$name` params, or `type`. `SIMILAR TO resource(N)` and `scope = "Group"` conditions are allowed. The web bar additionally accepts a trailing `ORDER BY` and applies it as the list's sort; `ORDER BY` is rejected on `mrql=` and `--mrql`.
 - Web: type in the bar above the list; submitting sets `?mrql=<expr>`. An invalid expression fails closed (error banner, zero results). The **Edit in MRQL editor** link opens `/mrql?q=type = <entity> AND (<expr>)`.
-- API: `mrql=<expr>` on `GET /v1/resources`, `/v1/notes`, `/v1/groups`. Invalid returns HTTP 400 with a positioned error.
+- API: `mrql=<expr>` on `GET /v1/resources`, `/v1/notes`, `/v1/groups`. Invalid returns HTTP 400 with a positioned error. A filter stopped by the MRQL query timeout returns HTTP 504.
 - CLI: `--mrql "<expr>"` on `mr resources list`, `mr notes list`, `mr groups list`.
 
 ```bash
