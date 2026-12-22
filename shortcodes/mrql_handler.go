@@ -116,6 +116,10 @@ func RenderMRQLShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShortcode
 	}
 
 	m := meterFrom(reqCtx)
+	columns, _, problem := parseTableColumns(sc.Attrs, slots.Item)
+	if problem != "" {
+		return shortcodeErrorMarker("mrql", problem)
+	}
 	result, err := executor(reqCtx, query, QueryOptions{
 		SavedName:    saved,
 		Params:       params,
@@ -141,6 +145,12 @@ func RenderMRQLShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShortcode
 	if inline {
 		scalar := extractScalarFromResult(result, value)
 		return html.EscapeString(formatJSONScalarObserved(ctx, scalar, ctx.valueSpec(sc.Attrs).aggregate()))
+	}
+
+	if columns != nil {
+		if problem := columns.problem(result); problem != "" {
+			return shortcodeErrorMarker("mrql", problem)
+		}
 	}
 
 	// Per-item template (block body minus slots). Non-empty content overrides
@@ -171,10 +181,12 @@ func RenderMRQLShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShortcode
 
 	var inner string
 
-	switch result.Mode {
-	case "aggregated":
+	switch {
+	case columns != nil:
+		inner = renderResultTable(reqCtx, result, columns, ctx)
+	case result.Mode == "aggregated":
 		inner = renderAggregatedTable(m, result.Columns, result.Rows)
-	case "bucketed":
+	case result.Mode == "bucketed":
 		inner = renderBucketed(reqCtx, result.Groups, format, ctx, renderer, executor, depth)
 	default: // "flat" or empty
 		inner = renderFlat(reqCtx, result.Items, format, ctx, renderer, executor, depth)
@@ -280,6 +292,7 @@ func renderResultCSS(reqCtx context.Context, result *QueryResult, parent MetaSho
 				ScopeGroupName: it.ScopeGroupName, ScopeCategoryName: it.ScopeCategoryName,
 				ParentGroupName: it.ParentGroupName, ParentCategoryName: it.ParentCategoryName,
 				RootGroupName: it.RootGroupName, RootCategoryName: it.RootCategoryName,
+				Relations:       it.Relations,
 				UntrustedSource: parent.UntrustedSource,
 			}
 			css := processWithDepth(cssCtx, it.CustomCSS, childCtx, renderer, executor, depth+1)
@@ -389,6 +402,7 @@ func contextFromItem(item QueryResultItem, parent MetaShortcodeContext) MetaShor
 		ScopeGroupName: item.ScopeGroupName, ScopeCategoryName: item.ScopeCategoryName,
 		ParentGroupName: item.ParentGroupName, ParentCategoryName: item.ParentCategoryName,
 		RootGroupName: item.RootGroupName, RootCategoryName: item.RootCategoryName,
+		Relations:       item.Relations,
 		ForceReadOnly:   parent.ForceReadOnly,
 		UntrustedSource: parent.UntrustedSource,
 	}
@@ -396,11 +410,17 @@ func contextFromItem(item QueryResultItem, parent MetaShortcodeContext) MetaShor
 
 // renderBucketed renders bucketed GROUP BY results.
 func renderBucketed(reqCtx context.Context, groups []QueryResultGroup, format string, parentCtx MetaShortcodeContext, renderer PluginRenderer, executor QueryExecutor, depth int) string {
+	return renderBuckets(meterFrom(reqCtx), groups, func(items []QueryResultItem) string {
+		return renderFlat(reqCtx, items, format, parentCtx, renderer, executor, depth)
+	})
+}
+
+// renderBuckets renders each bucket's heading and, with render, its items.
+func renderBuckets(m *renderMeter, groups []QueryResultGroup, render func([]QueryResultItem) string) string {
 	if len(groups) == 0 {
-		return `<p class="text-sm text-stone-500 font-mono py-2 text-center">No results.</p>`
+		return noResultsHTML
 	}
 
-	m := meterFrom(reqCtx)
 	var b strings.Builder
 	c := charged{m: m}
 	b.WriteString(`<div class="space-y-4">`)
@@ -414,7 +434,7 @@ func renderBucketed(reqCtx context.Context, groups []QueryResultGroup, format st
 			return ""
 		}
 		b.WriteString(`<div class="p-3">`)
-		inner := renderFlat(reqCtx, group.Items, format, parentCtx, renderer, executor, depth)
+		inner := render(group.Items)
 		if !c.flush(&b) || !m.chargeOut(int64(len(inner))) {
 			return ""
 		}

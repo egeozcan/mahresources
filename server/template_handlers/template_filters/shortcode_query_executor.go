@@ -21,9 +21,7 @@ import (
 // budget is spent it refuses further misses with a budget error — rendered as
 // the standard MRQL error box — and logs a single warning per page.
 func BuildQueryExecutor(appCtx QueryExecutorContext) shortcodes.QueryExecutor {
-	base := func(reqCtx context.Context, query string, opts shortcodes.QueryOptions) (*shortcodes.QueryResult, error) {
-		return executeMRQLForShortcode(reqCtx, appCtx, query, opts)
-	}
+	base := withResultRelations(appCtx, BuildRelationReader(appCtx))
 	return shortcodes.BudgetedExecutor(base, func(limit int) {
 		logPageQueryBudgetExceeded(appCtx, limit)
 	})
@@ -34,10 +32,7 @@ func BuildQueryExecutor(appCtx QueryExecutorContext) shortcodes.QueryExecutor {
 // exhaustion callback, because that callback writes an application log row and
 // a harness Tool must not write. Human previews and pages keep the callback.
 func BuildModelPreviewQueryExecutor(appCtx QueryExecutorContext) shortcodes.QueryExecutor {
-	base := func(reqCtx context.Context, query string, opts shortcodes.QueryOptions) (*shortcodes.QueryResult, error) {
-		return executeMRQLForShortcode(reqCtx, appCtx, query, opts)
-	}
-	return shortcodes.BudgetedExecutor(base, nil)
+	return shortcodes.BudgetedExecutor(withResultRelations(appCtx, relationReader(appCtx, false)), nil)
 }
 
 // UnavailableQueryExecutor is the executor of a model preview whose MRQL

@@ -872,7 +872,7 @@ func (ctx *MahresourcesContext) GetResources(offset, maxResults int, query *quer
 
 	return resources, db.
 		Preload("Tags").
-		Preload("Owner").
+		Preload("Owner.Category").
 		Preload("ResourceCategory").
 		Preload("Series").
 		Find(&resources).

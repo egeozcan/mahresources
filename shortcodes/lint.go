@@ -94,6 +94,10 @@ type LintOptions struct {
 	// missing. Lint memoizes it, so a template referencing one partial ten times
 	// asks once.
 	PartialExists func(name string) bool
+	// TagExists, when non-nil, reports whether a tag has that name, ignoring
+	// case. A [conditional tag=] it rejects is flagged as a warning. nil
+	// disables the check. Lint memoizes it.
+	TagExists func(name string) bool
 	// ActionExists, when non-nil, reports whether the caller could see an
 	// [action] button for that plugin action: the plugin is reachable for them
 	// and the action is registered. An [action] it rejects is flagged as a
@@ -240,6 +244,19 @@ func lintText(input string, opts LintOptions) []LintIssue {
 		}
 	}
 
+	var tagExists func(string) bool
+	if opts.TagExists != nil {
+		seen := map[string]bool{}
+		tagExists = func(name string) bool {
+			if got, ok := seen[name]; ok {
+				return got
+			}
+			got := opts.TagExists(name)
+			seen[name] = got
+			return got
+		}
+	}
+
 	// Memoized like partialExists: a list template with one [action] per row
 	// type asks once per (plugin, name).
 	var actionExists func(plugin, name string) bool
@@ -361,6 +378,10 @@ func lintText(input string, opts LintOptions) []LintIssue {
 			otherContext = append(otherContext, namedBlockSpans(tokens, name)...)
 		}
 	}
+
+	// Bodies whose entity is a query row or an entity [using] switched to.
+	mrqlSpans := namedBlockSpans(tokens, "mrql")
+	rowContext := append(namedBlockSpans(tokens, "using"), mrqlSpans...)
 
 	// --- Attribute and semantic checks over opener tokens ---
 	zones := &zoneLookups{} // one tz= lookup allowance for the whole pass
@@ -579,6 +600,7 @@ func lintText(input string, opts LintOptions) []LintIssue {
 				add(tk.start, tk.end, SeverityError,
 					"[mrql] requires a \"query\" or \"saved\" attribute")
 			}
+			lintTableColumns(w, tk, mrqlItemTemplate(lm, input, tk, mrqlSpans), add)
 			// Inline scalar mode (value=) and a block body are mutually exclusive:
 			// value= renders a single value, so the body is silently ignored.
 			// The renderer's predicate: any non-empty value=, even blank.
@@ -586,14 +608,19 @@ func lintText(input string, opts LintOptions) []LintIssue {
 				add(tk.start, tk.end, SeverityError,
 					"[mrql value=…] renders a single value and cannot have a block body; the body is ignored")
 			}
+		case "property":
+			lintRelationPath(w, tk, "path", rowContext, add)
 		case "conditional":
-			if strings.TrimSpace(tk.attrs["path"]) == "" &&
+			lintRelationPath(w, tk, "field", rowContext, add)
+			lintTagConditions(w, lm, tk, condInner[tk.start], tagExists, add)
+			_, isTag := tk.attrs["tag"]
+			if !isTag && strings.TrimSpace(tk.attrs["path"]) == "" &&
 				strings.TrimSpace(tk.attrs["field"]) == "" &&
 				strings.TrimSpace(tk.attrs["mrql"]) == "" {
 				add(tk.start, tk.end, SeverityError,
-					"[conditional] needs a \"path\", \"field\", or \"mrql\" attribute to test")
+					"[conditional] needs a \"path\", \"field\", or \"mrql\" attribute to test, or a \"tag\"")
 			}
-			if !hasAnyOperator(tk.attrs) {
+			if !isTag && !hasAnyOperator(tk.attrs) {
 				add(tk.start, tk.end, SeverityError,
 					"[conditional] needs a comparison operator (eq, neq, gt, lt, gte, lte, in, contains, matches, empty, not-empty)")
 			}

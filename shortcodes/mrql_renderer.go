@@ -57,41 +57,34 @@ func renderFlatDefault(m *renderMeter, items []QueryResultItem) string {
 	return b.String()
 }
 
-// renderFlatTable renders flat result items as an HTML table.
+// renderFlatTable renders flat result items as an HTML table of their name, type
+// and description.
 func renderFlatTable(m *renderMeter, items []QueryResultItem) string {
 	if len(items) == 0 {
-		return `<p class="text-sm text-stone-500 font-mono py-2 text-center">No results.</p>`
+		return noResultsHTML
 	}
 
 	var b strings.Builder
 	c := charged{m: m}
-	b.WriteString(`<div class="overflow-x-auto"><table class="min-w-full text-sm border border-stone-200 rounded-md">`)
-	b.WriteString(`<thead class="bg-stone-100"><tr>`)
-	b.WriteString(`<th class="px-3 py-2 text-left text-xs font-semibold text-stone-600 uppercase border-b border-stone-200">Name</th>`)
-	b.WriteString(`<th class="px-3 py-2 text-left text-xs font-semibold text-stone-600 uppercase border-b border-stone-200">Type</th>`)
-	b.WriteString(`<th class="px-3 py-2 text-left text-xs font-semibold text-stone-600 uppercase border-b border-stone-200">Description</th>`)
-	b.WriteString(`</tr></thead><tbody class="divide-y divide-stone-100">`)
+	writeTableHead(&b, "", []string{"Name", "Type", "Description"})
 
 	for _, item := range items {
 		if !m.tick() {
 			return ""
 		}
-		name := extractEntityName(item)
-		desc := extractEntityDescription(item)
+		b.WriteString(`<tr class="hover:bg-stone-50">`)
+		writeNameCell(&b, item)
 		b.WriteString(fmt.Sprintf(
-			`<tr class="hover:bg-stone-50"><td class="px-3 py-2"><a href="/%s?id=%d" class="text-amber-700 hover:text-amber-900 underline">%s</a></td><td class="px-3 py-2 text-stone-500">%s</td><td class="px-3 py-2 text-stone-500 truncate max-w-xs">%s</td></tr>`,
+			`<td class="px-3 py-2 text-stone-500">%s</td><td class="px-3 py-2 text-stone-500 truncate max-w-xs">%s</td></tr>`,
 			html.EscapeString(item.EntityType),
-			item.EntityID,
-			html.EscapeString(name),
-			html.EscapeString(item.EntityType),
-			html.EscapeString(desc),
+			html.EscapeString(extractEntityDescription(item)),
 		))
 		if !c.flush(&b) {
 			return ""
 		}
 	}
 
-	b.WriteString(`</tbody></table></div>`)
+	b.WriteString(tableClose)
 	return b.String()
 }
 
@@ -166,30 +159,31 @@ func renderFlatCompact(m *renderMeter, items []QueryResultItem) string {
 // result carries no column list (an older caller) the first row's keys are used
 // in sorted order. A NULL cell is empty.
 func renderAggregatedTable(m *renderMeter, columns []string, rows []map[string]any) string {
-	if len(rows) == 0 {
-		return `<p class="text-sm text-stone-500 font-mono py-2 text-center">No results.</p>`
-	}
-
 	keys := columns
-	if len(keys) == 0 {
-		keys = make([]string, 0, len(rows[0]))
-		for k := range rows[0] {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
+	if len(keys) == 0 && len(rows) > 0 {
+		keys = sortedKeys(rows[0])
+	}
+	return renderAggregatedColumns(m, keys, keys, rows)
+}
+
+func sortedKeys(row map[string]any) []string {
+	keys := make([]string, 0, len(row))
+	for k := range row {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// renderAggregatedColumns renders the values of keys, in order, under headers.
+func renderAggregatedColumns(m *renderMeter, keys, headers []string, rows []map[string]any) string {
+	if len(rows) == 0 {
+		return noResultsHTML
 	}
 
 	var b strings.Builder
 	c := charged{m: m}
-	b.WriteString(`<div class="overflow-x-auto"><table class="min-w-full text-sm font-mono border border-stone-200 rounded-md">`)
-	b.WriteString(`<thead class="bg-stone-100"><tr>`)
-	for _, k := range keys {
-		b.WriteString(fmt.Sprintf(
-			`<th class="px-3 py-2 text-left text-xs font-semibold text-stone-600 uppercase border-b border-stone-200">%s</th>`,
-			html.EscapeString(k),
-		))
-	}
-	b.WriteString(`</tr></thead><tbody class="divide-y divide-stone-100">`)
+	writeTableHead(&b, "font-mono ", headers)
 	if !c.flush(&b) {
 		return ""
 	}
@@ -218,7 +212,7 @@ func renderAggregatedTable(m *renderMeter, columns []string, rows []map[string]a
 		b.WriteString(`</tr>`)
 	}
 
-	b.WriteString(`</tbody></table></div>`)
+	b.WriteString(tableClose)
 	return b.String()
 }
 

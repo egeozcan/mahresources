@@ -50,6 +50,14 @@ func (ctx *MahresourcesContext) GetTagByName(name string) (*models.Tag, error) {
 	return &tag, ctx.db.Where("name = ?", name).First(&tag).Error
 }
 
+// TagNameExists reports whether a tag has this name, ignoring case as MRQL's
+// tags = "..." does.
+func (ctx *MahresourcesContext) TagNameExists(name string) (bool, error) {
+	var found []uint
+	err := ctx.db.Model(&models.Tag{}).Where("name = ? OR LOWER(name) = LOWER(?)", name, name).Limit(1).Pluck("id", &found).Error
+	return len(found) > 0, err
+}
+
 func (ctx *MahresourcesContext) GetTagsWithIds(ids *[]uint, limit int) ([]models.Tag, error) {
 	var tags []models.Tag
 

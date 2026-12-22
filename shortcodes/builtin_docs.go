@@ -150,7 +150,7 @@ func builtinDocsBase() []BuiltinDoc {
 		{
 			Name:        "property",
 			Syntax:      `[property path="..."]`,
-			Description: "Renders a scalar property of the entity itself (a struct field such as Name or Description), HTML-escaped by default. The path may traverse preloaded related structs and slices with dot notation (e.g. Owner.Name, Tags.0.Name); it never triggers DB loads, so related structs render only where the page already loaded them.",
+			Description: "Renders a scalar property of the entity itself (a struct field such as Name or Description), HTML-escaped by default. The path may traverse related structs and slices with dot notation (e.g. Owner.Name, Tags.0.Name). Detail pages and cards already have the owner and tags. Inside [mrql] and [using], an Owner, Tags or (for resources) Series path loads that relation for all results in one step, for one unit of the page query budget; Groups, Notes and Resources are never loaded there, use [relations]. A relation that could not be loaded renders a visible error, never the default.",
 			IsBlock:     BlockNo,
 			Attrs: []DocAttr{
 				{Name: "path", Type: "string", Required: true, Description: "Entity field name or dot path, e.g. Name, Owner.Name, or Tags.0.Name."},
@@ -163,6 +163,7 @@ func builtinDocsBase() []BuiltinDoc {
 				{Title: "Entity name", Code: `[property path="Name"]`},
 				{Title: "Related field", Code: `[property path="Owner.Name" default="Unassigned"]`},
 				{Title: "Formatted date", Code: `[property path="CreatedAt" format="date"]`},
+				{Title: "Tag names in query results", Code: `[mrql query="type = note"]<li>[property path="Name"]: [property path="Tags" format="list" default="no tags"]</li>[/mrql]`},
 			},
 		},
 		{
@@ -214,6 +215,8 @@ func builtinDocsBase() []BuiltinDoc {
 				{Name: "value", Type: "string", Required: false, Description: "Inline scalar mode: renders a single escaped value with no wrapper. Use \"count\" for the result count (returned rows, capped by limit) or a column name from an aggregated result. Conflicts with a block body."},
 				{Name: "format", Type: "enum", Default: "auto", Description: "Result layout, or (with value=) the scalar's format like [property]: date/datetime/time/filesize. Auto-resolves to custom templates when available.", Enum: []string{"table", "list", "compact", "custom"}},
 				{Name: "layout", Type: "string", Required: false, Description: "Custom Go time layout for a value= time scalar (e.g. Jan 2, 2006). Wins over date/datetime/time and reshapes unix; the other new value formats ignore it, while filesize, an unknown format and no format keep the older rule that it applies to any time value."},
+				{Name: "columns", Type: "string", Required: false, Description: "With format=\"table\": up to 12 comma-separated columns. Every MRQL field of the entity, spelled as in the query, plus type, meta.<path> and <relation>.count. For an aggregated query, its output columns. Each owner, relation or count column loads once for all rows, for one unit of the page query budget."},
+				{Name: "labels", Type: "string", Required: false, Description: "With columns: comma-separated headers by position. An empty one keeps the default header."},
 				{Name: "limit", Type: "number", Default: "20", Description: "Maximum number of results."},
 				{Name: "buckets", Type: "number", Default: "5", Description: "Bucket count for grouped (GROUP BY) results."},
 				{Name: "scope", Type: "enum", Default: "entity", Description: "Group subtree to scope results to: entity (the current entity's group), parent, root, global, or a numeric group ID.", Enum: []string{"entity", "parent", "root", "global"}},
@@ -222,6 +225,7 @@ func builtinDocsBase() []BuiltinDoc {
 			},
 			Examples: []DocExample{
 				{Title: "Inline query", Code: `[mrql query='type = resource AND tags = "draft"' format="list"]`},
+				{Title: "Table with chosen columns", Code: `[mrql query='type = note' format="table" columns="name, startDate, meta.status, owner" labels="Task, Due, Status, Client"]`},
 				{Title: "Inline count value", Code: `[mrql query='type = resource' value="count"]`, Notes: "Counts returned rows, capped by limit. For a true total use an aggregated count() query or the {total} slot placeholder."},
 				{Title: "Saved query with params", Code: `[mrql saved="recent" param-since="-7d"]`},
 				{Title: "Custom item template (block)", Code: "[mrql query='type = resource LIMIT 3']\n  <div>[property path=\"Name\"]</div>\n[/mrql]"},
@@ -231,12 +235,13 @@ func builtinDocsBase() []BuiltinDoc {
 		{
 			Name:        "conditional",
 			Syntax:      `[conditional path="..." eq="..."]...[/conditional]`,
-			Description: "Renders its inner content only when a condition holds. Test a meta path, an entity field, or an MRQL result count against one or more operators. Every operator present must pass (use combine=\"any\" for OR). Add numbered-suffix sources (path2, eq2, …) for extra conditions. Supports [elseif …] and [else] dividers inside the block; the first matching branch renders. [elseif] and [else] are dividers with no closing tag: never write [/elseif] or [/else], they render as literal text.",
+			Description: "Renders its inner content only when a condition holds. Test a meta path, an entity field, or an MRQL result count against one or more operators, or test for a tag with tag=, which takes no operator. Every operator present must pass (use combine=\"any\" for OR). Add numbered-suffix sources (path2, eq2, …) for extra conditions. Supports [elseif …] and [else] dividers inside the block; the first matching branch renders. [elseif] and [else] are dividers with no closing tag: never write [/elseif] or [/else], they render as literal text.",
 			IsBlock:     BlockRequired,
 			Attrs: []DocAttr{
-				{Name: "path", Type: "string", Required: false, Description: "Meta path to test. Provide one of path / field / mrql."},
-				{Name: "field", Type: "string", Required: false, Description: "Entity field name to test. Provide one of path / field / mrql."},
-				{Name: "mrql", Type: "string", Required: false, Description: "MRQL query whose result count (or aggregate) is tested. Provide one of path / field / mrql."},
+				{Name: "path", Type: "string", Required: false, Description: "Meta path to test. Provide one of path / field / tag / mrql."},
+				{Name: "field", Type: "string", Required: false, Description: "Entity field name or dot path to test, e.g. Name or Owner.Name. Provide one of path / field / tag / mrql."},
+				{Name: "tag", Type: "string", Required: false, Description: "Tag name: true when the entity has a tag with exactly this name, ignoring case. A complete test, so no operator. One name per attribute; add a second as tag2."},
+				{Name: "mrql", Type: "string", Required: false, Description: "MRQL query whose result count (or aggregate) is tested. Provide one of path / field / tag / mrql."},
 				{Name: "eq", Type: "string", Required: false, Description: "Condition: value equals this."},
 				{Name: "neq", Type: "string", Required: false, Description: "Condition: value does not equal this."},
 				{Name: "gt", Type: "number", Required: false, Description: "Condition: value is greater than this."},
@@ -259,6 +264,7 @@ func builtinDocsBase() []BuiltinDoc {
 				{Title: "Show when field set", Code: "[conditional path=\"rating\" not-empty=\"true\"]\n  Rated: [meta path=\"rating\"]\n[/conditional]"},
 				{Title: "Numeric range (AND)", Code: "[conditional path=\"score\" gte=\"1\" lte=\"10\"]\n  In range\n[/conditional]"},
 				{Title: "elseif chain", Code: "[conditional path=\"tier\" eq=\"gold\"]\n  Gold\n[elseif path=\"tier\" eq=\"silver\"]\n  Silver\n[else]\n  Basic\n[/conditional]"},
+				{Title: "Tagged or not", Code: "[conditional tag=\"urgent\"]\n  <strong>Urgent</strong>\n[/conditional]\n[conditional tag=\"paid\"][else]Open[/conditional]"},
 				{Title: "With else branch", Code: "[conditional field=\"Name\" eq=\"Draft\"]\n  Draft\n[else]\n  Published\n[/conditional]"},
 			},
 		},

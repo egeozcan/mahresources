@@ -165,6 +165,7 @@ func GetShortcodeLintHandler(ctx ShortcodeLintContext) func(http.ResponseWriter,
 			Known:         known,
 			ValidateMRQL:  templateMRQLValidator(ctx.MRQLStaticEnv()),
 			PartialExists: partialExistsFn(ctx),
+			TagExists:     tagExistsFn(ctx),
 			ActionExists:  actionExistsFn(ctx.PluginManager(), auth.PluginActionAccessFor(request.Context(), ctx.PluginAllowsScopedPrincipals)),
 			CSSMode:       strings.EqualFold(req.Mode, "css"),
 		})
@@ -264,6 +265,16 @@ func partialExistsFn(ctx partialNameResolver) func(string) bool {
 	}
 }
 
+// tagExistsFn is the resolver the linter uses to flag a [conditional tag=] no
+// entity can match. Tags are visible to every reader. Like a partial, a tag
+// whose lookup failed counts as existing.
+func tagExistsFn(ctx tagNameResolver) func(string) bool {
+	return func(name string) bool {
+		exists, err := ctx.TagNameExists(name)
+		return err != nil || exists
+	}
+}
+
 // actionExistsFn is the resolver the linter uses to flag an [action] that would
 // render nothing for this caller: the plugin is not one they may run actions of
 // (access is auth.PluginActionAccessFor, the run endpoint's rule), or it has no
@@ -286,4 +297,9 @@ func actionExistsFn(pm *plugin_system.PluginManager, access auth.PluginAccess) f
 // not depend on the render layer for a name lookup.
 type partialNameResolver interface {
 	GetTemplatePartialByName(name string) (*models.TemplatePartial, error)
+}
+
+// tagNameResolver is the one method tagExistsFn needs.
+type tagNameResolver interface {
+	TagNameExists(name string) (bool, error)
 }

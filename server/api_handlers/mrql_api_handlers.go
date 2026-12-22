@@ -349,6 +349,7 @@ func renderMRQLCustomTemplates(appCtx MRQLAPIContext, result *application_contex
 	executor := template_filters.BuildQueryExecutor(appCtx)
 	pluginRenderer := buildPluginRenderer(appCtx, reqCtx)
 	cssSeen := map[string]bool{}
+	relations := template_filters.MRQLResultRelations(appCtx, result)
 
 	for i := range result.Resources {
 		if err := reqCtx.Err(); err != nil {
@@ -363,7 +364,7 @@ func renderMRQLCustomTemplates(appCtx MRQLAPIContext, result *application_contex
 			mctx := shortcodes.MetaShortcodeContext{
 				EntityType: "resource", EntityID: r.ID,
 				Meta: json.RawMessage(r.Meta), MetaSchema: r.ResourceCategory.MetaSchema,
-				Entity: r, ScopeGroupID: scopeID, ParentGroupID: parentID, RootGroupID: rootID,
+				Entity: r, ScopeGroupID: scopeID, ParentGroupID: parentID, RootGroupID: rootID, Relations: relations,
 			}
 			applyAPIPresentationContext(&mctx, data, "resource", r.OwnerId, r.ID)
 			r.RenderedHTML = mrqlCategoryCSS(reqCtx, cssSeen, "resource", r.ResourceCategory.ID, shortcodes.JoinCSS(r.ResourceCategory.TemplateCSSParts()...), mctx, pluginRenderer, executor) +
@@ -384,7 +385,7 @@ func renderMRQLCustomTemplates(appCtx MRQLAPIContext, result *application_contex
 			mctx := shortcodes.MetaShortcodeContext{
 				EntityType: "note", EntityID: n.ID,
 				Meta: json.RawMessage(n.Meta), MetaSchema: n.NoteType.MetaSchema,
-				Entity: n, ScopeGroupID: scopeID, ParentGroupID: parentID, RootGroupID: rootID,
+				Entity: n, ScopeGroupID: scopeID, ParentGroupID: parentID, RootGroupID: rootID, Relations: relations,
 			}
 			applyAPIPresentationContext(&mctx, data, "note", n.OwnerId, n.ID)
 			n.RenderedHTML = mrqlCategoryCSS(reqCtx, cssSeen, "note", n.NoteType.ID, shortcodes.JoinCSS(n.NoteType.TemplateCSSParts()...), mctx, pluginRenderer, executor) +
@@ -405,7 +406,7 @@ func renderMRQLCustomTemplates(appCtx MRQLAPIContext, result *application_contex
 			mctx := shortcodes.MetaShortcodeContext{
 				EntityType: "group", EntityID: g.ID,
 				Meta: json.RawMessage(g.Meta), MetaSchema: g.Category.MetaSchema,
-				Entity: g, ScopeGroupID: scopeID, ParentGroupID: parentID, RootGroupID: rootID,
+				Entity: g, ScopeGroupID: scopeID, ParentGroupID: parentID, RootGroupID: rootID, Relations: relations,
 			}
 			applyAPIPresentationContext(&mctx, data, "group", g.OwnerId, g.ID)
 			g.RenderedHTML = mrqlCategoryCSS(reqCtx, cssSeen, "group", g.Category.ID, shortcodes.JoinCSS(g.Category.TemplateCSSParts()...), mctx, pluginRenderer, executor) +
@@ -430,6 +431,7 @@ func renderMRQLGroupedCustomTemplates(appCtx MRQLAPIContext, result *application
 	executor := template_filters.BuildQueryExecutor(appCtx)
 	pluginRenderer := buildPluginRenderer(appCtx, reqCtx)
 	cssSeen := map[string]bool{}
+	relations := template_filters.MRQLGroupedResultRelations(appCtx, result)
 
 	for bIdx := range result.Groups {
 		bucket := &result.Groups[bIdx]
@@ -448,7 +450,7 @@ func renderMRQLGroupedCustomTemplates(appCtx MRQLAPIContext, result *application
 					mctx := shortcodes.MetaShortcodeContext{
 						EntityType: "resource", EntityID: r.ID,
 						Meta: json.RawMessage(r.Meta), MetaSchema: r.ResourceCategory.MetaSchema,
-						Entity: r, ScopeGroupID: scopeID, ParentGroupID: parentID, RootGroupID: rootID,
+						Entity: r, ScopeGroupID: scopeID, ParentGroupID: parentID, RootGroupID: rootID, Relations: relations,
 					}
 					applyAPIPresentationContext(&mctx, data, "resource", r.OwnerId, r.ID)
 					r.RenderedHTML = mrqlCategoryCSS(reqCtx, cssSeen, "resource", r.ResourceCategory.ID, shortcodes.JoinCSS(r.ResourceCategory.TemplateCSSParts()...), mctx, pluginRenderer, executor) +
@@ -470,7 +472,7 @@ func renderMRQLGroupedCustomTemplates(appCtx MRQLAPIContext, result *application
 					mctx := shortcodes.MetaShortcodeContext{
 						EntityType: "note", EntityID: n.ID,
 						Meta: json.RawMessage(n.Meta), MetaSchema: n.NoteType.MetaSchema,
-						Entity: n, ScopeGroupID: scopeID, ParentGroupID: parentID, RootGroupID: rootID,
+						Entity: n, ScopeGroupID: scopeID, ParentGroupID: parentID, RootGroupID: rootID, Relations: relations,
 					}
 					applyAPIPresentationContext(&mctx, data, "note", n.OwnerId, n.ID)
 					n.RenderedHTML = mrqlCategoryCSS(reqCtx, cssSeen, "note", n.NoteType.ID, shortcodes.JoinCSS(n.NoteType.TemplateCSSParts()...), mctx, pluginRenderer, executor) +
@@ -492,7 +494,7 @@ func renderMRQLGroupedCustomTemplates(appCtx MRQLAPIContext, result *application
 					mctx := shortcodes.MetaShortcodeContext{
 						EntityType: "group", EntityID: g.ID,
 						Meta: json.RawMessage(g.Meta), MetaSchema: g.Category.MetaSchema,
-						Entity: g, ScopeGroupID: scopeID, ParentGroupID: parentID, RootGroupID: rootID,
+						Entity: g, ScopeGroupID: scopeID, ParentGroupID: parentID, RootGroupID: rootID, Relations: relations,
 					}
 					applyAPIPresentationContext(&mctx, data, "group", g.OwnerId, g.ID)
 					g.RenderedHTML = mrqlCategoryCSS(reqCtx, cssSeen, "group", g.Category.ID, shortcodes.JoinCSS(g.Category.TemplateCSSParts()...), mctx, pluginRenderer, executor) +
