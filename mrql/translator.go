@@ -790,7 +790,10 @@ func (tc *translateContext) translateRecursiveComparison(db *gorm.DB, expr *Comp
 }
 
 // recursiveSet selects the IDs of the groups below the groups of mSub, for the
-// root "ancestors", or above them, for "descendants".
+// root "ancestors", or above them, for "descendants". DISTINCT also tells
+// PostgreSQL that the list is short: it expects a recursion to give many times
+// the rows of its table, and reads a NOT IN list it thinks too long for a hash
+// table again for every row.
 func recursiveSet(root, mSub string) string {
 	if root == "ancestors" {
 		// strict descendants of M
@@ -799,7 +802,7 @@ func recursiveSet(root, mSub string) string {
 				"SELECT g.id, 0 FROM groups g WHERE g.owner_id IN (%s) "+
 				"UNION ALL "+
 				"SELECT c.id, a.depth + 1 FROM groups c JOIN _mrql_anc a ON c.owner_id = a.id WHERE a.depth < %d"+
-				") SELECT id FROM _mrql_anc",
+				") SELECT DISTINCT id FROM _mrql_anc",
 			mSub, recursiveDepthGuard)
 	}
 	// strict ancestors of M
@@ -808,7 +811,7 @@ func recursiveSet(root, mSub string) string {
 			"SELECT g.owner_id, 0 FROM groups g WHERE g.id IN (%s) AND g.owner_id IS NOT NULL "+
 			"UNION ALL "+
 			"SELECT p.owner_id, d.depth + 1 FROM groups p JOIN _mrql_desc d ON p.id = d.id WHERE p.owner_id IS NOT NULL AND d.depth < %d"+
-			") SELECT id FROM _mrql_desc",
+			") SELECT DISTINCT id FROM _mrql_desc",
 		mSub, recursiveDepthGuard)
 }
 

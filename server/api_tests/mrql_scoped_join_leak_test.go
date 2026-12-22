@@ -493,10 +493,15 @@ func runMRQLStatisticsStayInsideTheSubtree(t *testing.T, tc *TestContext, rootID
 	}
 
 	// The statement a confined principal runs carries the confinement on the
-	// outer table and inside every subquery the statistics add.
-	for _, q := range []string{
-		`type = resource GROUP BY contentType COUNT() PERCENT()`,
-		`type = resource GROUP BY contentType COUNT_IF(tags IS EMPTY) PERCENT_IF(contentType = "image/png")`,
+	// outer table and inside every subquery the statistics add. PostgreSQL tests
+	// the condition of COUNT_IF on the confined row itself, without a subquery.
+	conditionReads := 3
+	if tc.DB.Dialector.Name() == "postgres" {
+		conditionReads = 1
+	}
+	for q, reads := range map[string]int{
+		`type = resource GROUP BY contentType COUNT() PERCENT()`:                                            2,
+		`type = resource GROUP BY contentType COUNT_IF(tags IS EMPTY) PERCENT_IF(contentType = "image/png")`: conditionReads,
 	} {
 		parsed, err := mrql.Parse(q)
 		if err == nil {
@@ -513,8 +518,8 @@ func runMRQLStatisticsStayInsideTheSubtree(t *testing.T, tc *TestContext, rootID
 		sql := explain.Statements[0].SQL
 		outer := strings.Count(sql, "FROM `resources`") + strings.Count(sql, `FROM "resources"`)
 		confined := strings.Count(sql, "owner_id")
-		if outer < 2 || confined < outer {
-			t.Errorf("%s: %d resources reads but %d owner_id predicates:\n%s", q, outer, confined, sql)
+		if outer != reads || confined < outer {
+			t.Errorf("%s: %d resources reads, want %d, with %d owner_id predicates:\n%s", q, outer, reads, confined, sql)
 		}
 	}
 }

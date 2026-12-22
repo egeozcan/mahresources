@@ -2,6 +2,7 @@ package mrql
 
 import (
 	"fmt"
+	"strings"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -207,46 +208,91 @@ func (tc *translateContext) translateLinked(db *gorm.DB, f *FieldExpr, negated b
 		return nil, err
 	}
 
-	in := "IN"
-	if negated {
-		in = "NOT IN"
-	}
+	key, from := tc.linkedRows(link)
 	return db.Where(clause.Expr{
-		SQL:  fmt.Sprintf("%s.id %s (%s AND (?))", tc.tableName, in, tc.linkedRows(link)),
+		SQL:  tc.namedByRow(negated, tc.tableName+".id", key, from, "(?)"),
 		Vars: []interface{}{match},
 	}), nil
 }
 
+// namedByRow tests whether the column key of some row in from, a FROM list,
+// holds base; where, when not empty, limits those rows. A NULL key names
+// nothing. With negated it tests that no row does.
+//
+// The two databases need different forms. PostgreSQL runs EXISTS, negated and
+// under NOT or OR too, as a join or an index lookup per row. A NOT IN there
+// needs a hash table with one entry per row of from, and when that outgrows
+// work_mem PostgreSQL reads the whole list again for each outer row. SQLite
+// reads an IN list once and keeps it, but always runs EXISTS per outer row, and
+// after ANALYZE it can choose the index of where for that, which reads every
+// match again for each outer row.
+//
+// base stands inside the EXISTS, so its table alias must differ from those of
+// from.
+func (tc *translateContext) namedByRow(negated bool, base, key, from, where string) string {
+	if where != "" {
+		if tc.inAggregate && tc.isPostgres() {
+			// An EXISTS inside COUNT_IF is always run per row. IS TRUE keeps it
+			// on the index of key: that of where would read every match again.
+			where = "(" + where + ") IS TRUE"
+		}
+		where = " AND " + where
+	}
+	not := ""
+	if negated {
+		not = "NOT "
+	}
+	if tc.isPostgres() {
+		return fmt.Sprintf("%sEXISTS (SELECT 1 FROM %s WHERE %s = %s%s)", not, from, key, base, where)
+	}
+	return fmt.Sprintf("%s %sIN (SELECT %s FROM %s WHERE %s IS NOT NULL%s)", base, not, key, from, key, where)
+}
+
 // linkedMatch translates a condition on a row of another type, or on another
-// row of this one, that a subquery reads under linkedAlias. f is the whole
+// row of this one, that a subquery reads under tc.linkedAlias(). f is the whole
 // field, for an error message.
 func (tc *translateContext) linkedMatch(entityType EntityType, f *FieldExpr, leaf Node) (clause.Expression, error) {
 	inner := *tc
 	inner.entityType = entityType
-	inner.tableName = linkedAlias
+	inner.tableName = tc.linkedAlias()
 	match, err := inner.translateNode(tc.db.Session(&gorm.Session{NewDB: true}), leaf)
 	if err != nil {
 		return nil, err
 	}
-	where, ok := match.Statement.Clauses["WHERE"].Expression.(clause.Where)
+	where, ok := whereOf(match)
 	if !ok {
 		return nil, &TranslateError{Message: fmt.Sprintf("cannot translate %s", f.Name()), Pos: f.Pos()}
 	}
-	return clause.And(where.Exprs...), nil
+	return where, nil
 }
 
-// linkedAlias is the SQL alias of the linked item in the subqueries below.
-const linkedAlias = "l"
-
-// linkedRows selects the IDs of the rows that have a linked item the caller
-// can see. A condition on that item can be added with AND.
-func (tc *translateContext) linkedRows(link linkedRoot) string {
-	visible := tc.visibleTable(link.table)
-	if j := link.junction; j != nil {
-		return fmt.Sprintf("SELECT jt.%s FROM %s jt JOIN %s l ON l.id = jt.%s WHERE jt.%s IS NOT NULL",
-			j.entityCol, j.junctionTable, visible, j.relatedCol, j.entityCol)
+// whereOf is the condition a translated query holds, to build into another
+// statement. ok is false for a query without one.
+func whereOf(db *gorm.DB) (where clause.Expression, ok bool) {
+	w, ok := db.Statement.Clauses["WHERE"].Expression.(clause.Where)
+	if !ok {
+		return nil, false
 	}
-	return fmt.Sprintf("SELECT l.owner_id FROM %s l WHERE l.owner_id IS NOT NULL", visible)
+	return clause.And(w.Exprs...), true
+}
+
+// linkedAlias is the SQL alias of the linked item in the subqueries below: "l",
+// "ll" in a subquery of that one, and so on.
+func (tc *translateContext) linkedAlias() string {
+	if strings.Trim(tc.tableName, "l") == "" {
+		return tc.tableName + "l"
+	}
+	return "l"
+}
+
+// linkedRows is the FROM list of the linked items the caller can see, and the
+// column in it that holds the ID of the row they are linked to.
+func (tc *translateContext) linkedRows(link linkedRoot) (key, from string) {
+	l, visible := tc.linkedAlias(), tc.visibleTable(link.table)
+	if j := link.junction; j != nil {
+		return "jt." + j.entityCol, fmt.Sprintf("%s jt JOIN %s %s ON %s.id = jt.%s", j.junctionTable, visible, l, l, j.relatedCol)
+	}
+	return l + ".owner_id", visible + " " + l
 }
 
 func (tc *translateContext) translateLinkedComparison(db *gorm.DB, expr *ComparisonExpr) (*gorm.DB, error) {
@@ -277,6 +323,7 @@ func (tc *translateContext) translateLinkedIsNull(db *gorm.DB, expr *IsExpr) (*g
 	if expr.Negated || !ok {
 		return db.Where(found), nil
 	}
-	none := fmt.Sprintf("%s.id NOT IN (%s)", tc.tableName, tc.linkedRows(link))
+	key, from := tc.linkedRows(link)
+	none := tc.namedByRow(true, tc.tableName+".id", key, from, "")
 	return db.Where(tc.db.Session(&gorm.Session{NewDB: true}).Where(found).Or(none)), nil
 }
