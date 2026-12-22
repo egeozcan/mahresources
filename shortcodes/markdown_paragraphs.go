@@ -37,7 +37,11 @@ type markdownParagraph struct {
 	// asDiv says the paragraph can hold a block element in a place it cannot
 	// be split at, so it is written as a <div>.
 	asDiv bool
-	cuts  [][2]int
+	// half says a tag of a pair that reaches out of the paragraph stays in it.
+	// The render can drop what is on one side of that tag, and half a <div>
+	// closes or opens an element around it, so the paragraph stays a <p>.
+	half bool
+	cuts [][2]int
 }
 
 // shortcodeNode is one shortcode of a parsed text.
@@ -81,8 +85,8 @@ func repeatsBody(name string) bool {
 //   - A paragraph with a shortcode of unknown output (a partial, a plugin's),
 //     or with block markup inside an element such as <strong>, becomes a <div>.
 //
-// It only removes <p>, </p> and <br> tags and writes bare <p> and <div> tags in
-// their place, so the result holds no markup the input did not allow. A <p>
+// It only removes <p>, </p> and <br> tags and writes bare <p> tags and
+// <div class="md-paragraph"> in their place, so the result holds no markup the input did not allow. A <p>
 // with attributes is the author's own HTML and is left alone.
 func FreeBlockShortcodes(markup string) string {
 	if !strings.Contains(markup, "[") || !strings.Contains(markup, "<p>") {
@@ -131,6 +135,11 @@ func FreeBlockShortcodes(markup string) string {
 			if q, _ := at(n.close.start); q != p {
 				n.free = true
 			}
+			for _, s := range n.slots {
+				if q, _ := at(s[0]); q != p {
+					n.free = true
+				}
+			}
 		}
 		if n.free && n.parent >= 0 {
 			nodes[n.parent].free = true
@@ -160,29 +169,37 @@ func FreeBlockShortcodes(markup string) string {
 			paragraphs[p].asDiv = true
 		}
 	}
+	cutTag := func(start, end int) {
+		cut(start, end)
+		if p, direct := at(start); p >= 0 && !direct {
+			paragraphs[p].half = true
+		}
+	}
 	for i := range nodes {
 		n := &nodes[i]
 		if !n.free {
 			continue
 		}
 		p, _ := at(n.open.start)
-		if p >= 0 {
+		// Beside a pair that only holds a block, a space can stand between words.
+		block := rendersBlock(n.open.name, n.open.attrs)
+		if p >= 0 && block {
 			breaksBefore(n.open.start)
 		}
 		if !n.paired {
-			if p >= 0 {
+			if p >= 0 && block {
 				breaksAfter(n.open.end)
 			}
 			cut(n.open.start, n.open.end)
 			continue
 		}
 		q, _ := at(n.close.start)
-		if q >= 0 {
+		if q >= 0 && block {
 			breaksAfter(n.close.end)
 		}
-		if p == q {
+		if p == q && p >= 0 {
 			// The whole pair moves out together, its body as it is.
-			if p >= 0 && !repeatsBody(n.open.name) {
+			if block && !repeatsBody(n.open.name) {
 				breaksAfter(n.open.end)
 				breaksBefore(n.close.start)
 				if n.open.name == "tabs" {
@@ -195,11 +212,11 @@ func FreeBlockShortcodes(markup string) string {
 			cut(n.open.start, n.close.end)
 			continue
 		}
-		cut(n.open.start, n.open.end)
+		cutTag(n.open.start, n.open.end)
 		for _, s := range n.slots {
-			cut(s[0], s[1])
+			cutTag(s[0], s[1])
 		}
-		cut(n.close.start, n.close.end)
+		cutTag(n.close.start, n.close.end)
 	}
 	sort.Slice(drop, func(i, j int) bool { return drop[i][0] < drop[j][0] })
 
@@ -208,6 +225,9 @@ func FreeBlockShortcodes(markup string) string {
 	pos := 0
 	for i := range paragraphs {
 		p := &paragraphs[i]
+		if p.half {
+			p.asDiv = false
+		}
 		if len(p.cuts) == 0 && !p.asDiv {
 			continue
 		}
@@ -215,7 +235,7 @@ func FreeBlockShortcodes(markup string) string {
 		pos = p.end
 		open, shut := "<p>", "</p>"
 		if p.asDiv {
-			open, shut = "<div>", "</div>"
+			open, shut = `<div class="md-paragraph">`, "</div>"
 		}
 		piece := func(start, end int) {
 			text := markup[start:end]

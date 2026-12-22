@@ -16,9 +16,9 @@ func TestFreeBlockShortcodesInMarkdown(t *testing.T) {
 			`<p>Due [meta path=&quot;due&quot; inline=&quot;true&quot;] with [mrql query=&quot;type = note&quot; value=&quot;count&quot;] [link][property path=&quot;Name&quot;][/link]</p>`},
 		{"text around", "Before **bold** [calendar]\nafter", "<p>Before <strong>bold</strong></p>[calendar]<p>after</p>"},
 		{"several in a paragraph", "[calendar]\n[gallery]\n[mrql pager=\"true\"]", `[calendar][gallery][mrql pager=&quot;true&quot;]`},
-		{"in an inline element", "**All: [calendar]** done", "<div><strong>All: [calendar]</strong> done</div>"},
-		{"unknown output", `See [partial name="x"] or [plugin:a:b]`, `<div>See [partial name=&quot;x&quot;] or [plugin:a:b]</div>`},
-		{"unknown and block", "a [partial name=x] [calendar] b", "<div>a [partial name=x]</div>[calendar]<div>b</div>"},
+		{"in an inline element", "**All: [calendar]** done", "<div class=\"md-paragraph\"><strong>All: [calendar]</strong> done</div>"},
+		{"unknown output", `See [partial name="x"] or [plugin:a:b]`, `<div class="md-paragraph">See [partial name=&quot;x&quot;] or [plugin:a:b]</div>`},
+		{"unknown and block", "a [partial name=x] [calendar] b", "<div class=\"md-paragraph\">a [partial name=x]</div>[calendar]<div class=\"md-paragraph\">b</div>"},
 		{"tabs on lines", "[tabs]\n[tab label=\"A\"]\none\ntwo\n[/tab]\n[tab label=\"B\"]\nthree\n[/tab]\n[/tabs]",
 			"[tabs][tab label=&quot;A&quot;]one<br>\ntwo[/tab][tab label=&quot;B&quot;]three[/tab][/tabs]"},
 		{"tabs over paragraphs", "Intro\n[tabs]\n[tab label=\"A\"]\n\none\n\n- item\n\n[/tab]\n[/tabs]\nOutro",
@@ -38,6 +38,14 @@ func TestFreeBlockShortcodesInMarkdown(t *testing.T) {
 			"[mrql query=x][header]\n<h1 id=\"h\">H</h1>\n[/header]\n<p>[property path=Name]</p>\n[else]\n<p>none</p>\n[/mrql]"},
 		{"tight list and table", "- [calendar]\n\n| a |\n|---|\n| [gallery] |\n", "<ul>\n<li>[calendar]</li>\n</ul>\n<table>\n<thead>\n<tr>\n<th>a</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>[gallery]</td>\n</tr>\n</tbody>\n</table>"},
 		{"loose list and quote", "- [calendar]\n\n- b\n\n> [gallery]", "<ul>\n<li>\n[calendar]\n</li>\n<li>\n<p>b</p>\n</li>\n</ul>\n<blockquote>\n[gallery]\n</blockquote>"},
+		{"spaces around an inline pair in one that moves", "[autorefresh]Status: [conditional path=a eq=1]ok[else][calendar][/conditional] today[/autorefresh]",
+			"[autorefresh]Status: [conditional path=a eq=1]ok[else][calendar][/conditional] today[/autorefresh]"},
+		{"a slot in an inline element of another paragraph", "[conditional path=a eq=2]\n\nyes\n\n**[else]**\n\nno\n\n[/conditional]\n\nrest",
+			"[conditional path=a eq=2]\n<p>yes</p>\n<p><strong>[else]</strong></p>\n<p>no</p>\n[/conditional]\n<p>rest</p>"},
+		{"a closer in an inline element of another paragraph", "[lazy]\n\nyes\n\n**Note [calendar] [/lazy]**\n\nrest",
+			"[lazy]\n<p>yes</p>\n<p><strong>Note [calendar] [/lazy]</strong></p>\n<p>rest</p>"},
+		{"a slot in a paragraph between list items", "- [conditional path=a eq=2]\n\n[plugin:a:b] [else] x\n\n- [/conditional]",
+			"<ul>\n<li>[conditional path=a eq=2]</li>\n</ul>\n<div class=\"md-paragraph\">[plugin:a:b]</div>[else]<div class=\"md-paragraph\">x</div>\n<ul>\n<li>[/conditional]</li>\n</ul>"},
 		{"code and unknown names", "`[calendarx]` [calendars] [note]", "<p><code>[calendarx]</code> [calendars] [note]</p>"},
 	}
 	for _, c := range cases {
@@ -74,7 +82,7 @@ func TestFreeBlockShortcodesLeavesOtherMarkupAlone(t *testing.T) {
 }
 
 // What the pass writes must be as safe as what it was given: the same elements
-// and attributes, but for the paragraphs, line breaks and bare <div>s.
+// and attributes, but for the paragraphs, line breaks and the <div>s it writes.
 func FuzzFreeBlockShortcodes(f *testing.F) {
 	for _, s := range []string{
 		"[tabs]\n\n[tab label=\"<img src=x onerror=1>\"]\n\nx\n\n[/tab][/tabs]", "a [autorefresh] **b\n\n[calendar]** [/autorefresh]",
@@ -98,7 +106,7 @@ func tagsOf(s string) string {
 	var out []string
 	for z := html.NewTokenizer(strings.NewReader(s)); z.Next() != html.ErrorToken; {
 		tk := z.Token()
-		if tk.Type == html.TextToken || tk.DataAtom == atom.P || tk.DataAtom == atom.Br || tk.DataAtom == atom.Div && len(tk.Attr) == 0 {
+		if tk.Type == html.TextToken || tk.DataAtom == atom.P || tk.DataAtom == atom.Br || tk.DataAtom == atom.Div && (len(tk.Attr) == 0 || tk.String() == `<div class="md-paragraph">`) {
 			continue
 		}
 		out = append(out, tk.String())

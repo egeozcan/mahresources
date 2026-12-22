@@ -1848,6 +1848,12 @@ html.note-editing {
 }
 
 /* Query display styles */
+/* A paragraph of Markdown that can hold a block element, written as a <div>
+   (shortcodes/markdown_paragraphs.go). prose spaces only <p>. */
+.prose .md-paragraph {
+  margin-block: 1.25em;
+}
+
 /* The query page's description spans the column at body size: prose's 65ch
    cap made it narrower than the SQL and run panels below it, and lg:prose-xl
    made a one-line summary twice their size. */
