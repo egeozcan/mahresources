@@ -480,8 +480,8 @@ func (tc *translateContext) translateFKChainScalar(db *gorm.DB, steps []fkStep, 
 		// Children negation uses NOT EXISTS semantics: flip to positive match with NOT IN wrapper.
 		positiveOp := tc.flipOperator(op)
 		innerAlias := steps[len(steps)-1].alias
-		innerWhere, innerVal := tc.buildScalarClause(innerAlias+"."+leafCol, positiveOp, val, leafFd)
-		sql, vals := tc.wrapChainSubqueries(steps, innerWhere, []interface{}{innerVal})
+		innerWhere, innerVals := tc.scalarLeafClause(innerAlias+"."+leafCol, positiveOp, val, leafFd)
+		sql, vals := tc.wrapChainSubqueries(steps, innerWhere, innerVals)
 		// Replace the outermost IN with NOT IN
 		sql = strings.Replace(sql, steps[0].fkExpr+" IN ", steps[0].fkExpr+" NOT IN ", 1)
 		sql = "(" + sql + " OR " + tc.negatedNullClause(steps[0]) + ")"
@@ -490,8 +490,8 @@ func (tc *translateContext) translateFKChainScalar(db *gorm.DB, steps []fkStep, 
 	}
 
 	innerAlias := steps[len(steps)-1].alias
-	innerWhere, innerVal := tc.buildScalarClause(innerAlias+"."+leafCol, op, val, leafFd)
-	sql, vals := tc.wrapChainSubqueries(steps, innerWhere, []interface{}{innerVal})
+	innerWhere, innerVals := tc.scalarLeafClause(innerAlias+"."+leafCol, op, val, leafFd)
+	sql, vals := tc.wrapChainSubqueries(steps, innerWhere, innerVals)
 	if isNegated {
 		sql = "(" + sql + " OR " + tc.negatedNullClause(steps[0]) + ")"
 	}
@@ -830,8 +830,8 @@ func (tc *translateContext) buildRecursiveMatchSubquery(expr *ComparisonExpr) (s
 	}
 
 	// Scalar leaf.
-	clause, clauseVal := tc.buildScalarClause("gm."+subFd.Column, posOp, val, subFd)
-	return "SELECT gm.id FROM " + tc.visibleTable("groups") + " gm WHERE " + clause, []interface{}{clauseVal}, nil
+	clause, clauseVals := tc.scalarLeafClause("gm."+subFd.Column, posOp, val, subFd)
+	return "SELECT gm.id FROM " + tc.visibleTable("groups") + " gm WHERE " + clause, clauseVals, nil
 }
 
 // buildMetaClause builds a WHERE clause for a meta JSON comparison.
@@ -1175,6 +1175,11 @@ func (tc *translateContext) translateComparisonExpr(db *gorm.DB, expr *Compariso
 	// Regular scalar field comparison
 	column := tc.qualifiedColumn(fd.Column)
 	op := tc.sqlOperator(expr.Operator)
+
+	if matchesLookupName(fd, expr.Operator, val) {
+		sql, vals := tc.lookupNameClause(column, fd, expr.Operator, val)
+		return db.Where(sql, vals...), nil
+	}
 
 	if expr.Operator.Type == TokenLike || expr.Operator.Type == TokenNotLike {
 		return tc.translateLikeComparison(db, column, expr.Operator, val)
@@ -1624,6 +1629,11 @@ func (tc *translateContext) translateInExpr(db *gorm.DB, expr *InExpr) (*gorm.DB
 
 	column := tc.qualifiedColumn(fd.Column)
 
+	if lookupNameTables[fd.Column] != "" && hasStringValue(values) {
+		sql, vals := tc.lookupNamesClause(column, fd, expr.Negated, values)
+		return db.Where(sql, vals...), nil
+	}
+
 	if fd.Type == FieldString {
 		// Case-insensitive IN for strings
 		lowerValues := make([]interface{}, len(values))
@@ -1739,6 +1749,14 @@ func (tc *translateContext) translateIsExpr(db *gorm.DB, expr *IsExpr) (*gorm.DB
 		column = tc.metaJsonExpr(segments)
 	} else {
 		column = tc.qualifiedColumn(fd.Column)
+		if fd.Type != FieldString {
+			// A number or a date has no empty text to compare with; PostgreSQL
+			// refuses the comparison.
+			if expr.Negated {
+				return db.Where(column + " IS NOT NULL"), nil
+			}
+			return db.Where(column + " IS NULL"), nil
+		}
 	}
 	if expr.Negated {
 		db = db.Where(column + " IS NOT NULL AND " + column + " != ''")

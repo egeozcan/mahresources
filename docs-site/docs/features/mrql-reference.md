@@ -71,7 +71,27 @@ Relation fields (`tags`, `groups`/`group`, `notes`, `resources`, `children`) mat
 
 `owner` and `parent` accept either form: a number compares the foreign key, and a string matches the referenced group's **name** (`owner = 42` and `owner = "Project Alpha"` both work).
 
-`category` and `noteType` are numeric only. A name there is not an error, it simply matches nothing, so `category = "Photos"` returns an empty result rather than a complaint. Match a category by name through the group instead (`owner.category`, `SCOPE "Name"`).
+`category` and `noteType` match by ID or by name. A number is the ID, a quoted value is the name in any case. The same rules hold after `owner.`, `parent.`, `children.`, `ancestors.` and `descendants.`.
+
+| Written | Matches |
+|---|---|
+| `category = 3` | the category with ID 3 |
+| `category != 3` | every other category; rows with no category are left out |
+| `category = "Photos"` | the category named Photos |
+| `category = "3"` | the category with ID 3, or one named "3" |
+| `category != "Photos"`, `category !~ "photo*"` | everything else, rows with no category included |
+| `category ~ "photo*"` | categories by name pattern |
+| `category IN ("Photos", 7)` | either one; names and IDs can be mixed |
+| `category NOT IN (3, 7)` | every other category; rows with no category are left out |
+| `category NOT IN ("Photos", 7)` | everything else, rows with no category included, as soon as one value is a name |
+
+`>`, `>=`, `<`, `<=` and `BETWEEN` compare IDs; with a name they are an error. Several note types can share a name, and all of them match. `ORDER BY category`, `GROUP BY category` and aggregates use the ID.
+
+```
+type = resource AND category = "Photos" AND created > -30d
+type = note AND noteType IN ("Meeting", "Interview") ORDER BY startDate DESC
+type = group AND descendants.category = "Archive"
+```
 
 Two derived fields behave differently from the rest:
 

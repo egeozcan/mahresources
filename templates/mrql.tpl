@@ -76,8 +76,9 @@
                     <code class="bg-stone-200 px-1 rounded">owner</code>,
                     <code class="bg-stone-200 px-1 rounded">noteType</code>,
                     <code class="bg-stone-200 px-1 rounded">resources</code>
+                    &mdash; <code class="bg-stone-200 px-1 rounded">noteType</code> and <code class="bg-stone-200 px-1 rounded">category</code> match by name in quotes or by ID.
                 </p>
-                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = note AND owner = "Project Alpha" AND noteType = "2"</code></pre>
+                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = note AND owner = "Project Alpha" AND noteType = "Meeting"</code></pre>
             </div>
             <div>
                 <h3 class="font-semibold text-stone-700">Group Fields</h3>

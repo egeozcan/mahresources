@@ -117,7 +117,7 @@ Omit the `type` selector entirely to search all entity types at once (cross-enti
 |-------|------|-------------|
 | `groups` / `group` | relation | Associated groups (match by name) |
 | `owner` | relation | Owner group (match by ID or by name, supports traversal) |
-| `category` | number | Resource category ID. A name here matches nothing rather than erroring |
+| `category` | number | Resource category, by ID or by name (`category = 3`, `category = "Photos"`) |
 | `contentType` | string | MIME type (e.g. `image/png`) |
 | `fileSize` | number | File size in bytes (supports `kb`, `mb`, `gb` units) |
 | `width` | number | Image/video width in pixels |
@@ -134,7 +134,7 @@ Omit the `type` selector entirely to search all entity types at once (cross-enti
 |-------|------|-------------|
 | `groups` / `group` | relation | Associated groups (match by name) |
 | `owner` | relation | Owner group (match by ID or by name, supports traversal) |
-| `noteType` | number | Note type ID. A name here matches nothing rather than erroring |
+| `noteType` | number | Note type, by ID or by name (`noteType IN ("Meeting", 7)`) |
 | `startDate` | datetime | Event start date |
 | `endDate` | datetime | Event end date |
 | `shared` | boolean | Whether the note has a share token. Only `= true` / `!= false` and their inverses |
@@ -144,7 +144,7 @@ Omit the `type` selector entirely to search all entity types at once (cross-enti
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `category` | number | Group category ID. A name here matches nothing rather than erroring |
+| `category` | number | Group category, by ID or by name (`category = "Person"`) |
 | `url` | string | Associated URL |
 | `parent` | relation | Parent group (match by ID or by name) |
 | `children` | relation | Child groups (match by name) |
@@ -751,7 +751,7 @@ type = note AND TEXT ~ "budget forecast" AND created >= -90d ORDER BY created DE
 ### Groups in a specific category added this year
 
 ```
-type = group AND category = 5 AND created >= START_OF_YEAR()
+type = group AND category = "Person" AND created >= START_OF_YEAR()
 ```
 
 ### Resources with metadata rating above threshold

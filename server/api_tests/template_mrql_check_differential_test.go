@@ -29,25 +29,25 @@ var mrqlDifferentialQueries = map[string][]string{
 	},
 	"resource fields": {
 		`type = resource AND groups = "x"`, `type = resource AND group = "x"`, `type = resource AND owner = "x"`,
-		`type = resource AND category = 1`, `type = resource AND contentType ~ "image/*"`, `type = resource AND fileSize > 1mb`,
+		`type = resource AND category = 1`, `type = resource AND category = "Photos"`, `type = resource AND contentType ~ "image/*"`, `type = resource AND fileSize > 1mb`,
 		`type = resource AND width >= 100`, `type = resource AND height < 50`, `type = resource AND originalName ~ "*.jpg"`,
 		`type = resource AND originalLocation ~ "http*"`, `type = resource AND hash = "abc"`, `type = resource AND notes = "x"`,
 		`type = resource AND similarImages IS NOT EMPTY`,
 	},
 	"note fields": {
 		`type = note AND groups = "x"`, `type = note AND group = "x"`, `type = note AND owner.name = "x"`,
-		`type = note AND noteType = 1`, `type = note AND startDate > -7d`, `type = note AND endDate IS NULL`,
+		`type = note AND noteType = 1`, `type = note AND noteType IN ("Meeting", 7)`, `type = note AND startDate > -7d`, `type = note AND endDate IS NULL`,
 		`type = note AND shared IS NOT NULL`, `type = note AND resources IS EMPTY`,
 	},
 	"group fields": {
-		`type = group AND category = 1`, `type = group AND url ~ "https*"`, `type = group AND parent = "x"`,
+		`type = group AND category = 1`, `type = group AND category NOT IN ("x")`, `type = group AND category ~ "p*"`, `type = group AND url ~ "https*"`, `type = group AND parent = "x"`,
 		`type = group AND children IS NOT EMPTY`, `type = group AND resources.count > 0`, `type = group AND notes IS EMPTY`,
 	},
 	"traversal and hierarchy": {
 		`type = group AND parent.name = "x"`, `type = group AND parent.meta.secret = "x"`, `type = group AND parent.tags = "x"`,
 		`type = resource AND owner.parent.name = "x"`, `type = group AND children.name = "x"`, `type = group AND parent.name IS NULL`,
 		`type = group AND ancestors.name = "x"`, `type = group AND descendants.tags = "x"`, `type = resource AND ancestors.meta.region = "eu"`,
-		`type = group AND parent.name != "x"`,
+		`type = group AND parent.name != "x"`, `type = resource AND owner.category != "x"`, `type = group AND descendants.category = "x"`,
 	},
 	"operators": {
 		`type = resource AND tags IN ("a", "b")`, `type = resource AND tags NOT IN ("a")`, `type = note AND name !~ "*draft*"`,
@@ -71,6 +71,7 @@ var mrqlDifferentialQueries = map[string][]string{
 	"errors": {
 		`type = resource AND`, `type = "book"`, `type = group AND parent = $self`, `type = resource AND width = "wide"`,
 		`contentType ~ "image/*"`, `type = note AND meta.due-date > "2026-01-01"`, `type = resource SCOPE 1.5`, `type = note AND HAS tags`,
+		`type = group AND category > "Photos"`,
 	},
 }
 

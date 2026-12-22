@@ -169,11 +169,10 @@ merges resource, note and group IDs into one undifferentiated list. Use `--json`
 
 ## Pitfalls
 
-- **`category` and `noteType` are numeric IDs, and a name there fails silently.**
-  `category = "Photos"` is accepted and matches nothing, so it looks like "no results"
-  rather than a mistake. Write `category = 3`, or go through the group
-  (`owner.category = 3`, `SCOPE "Photos"`). `owner` and `parent` are the exception: they
-  take an ID *or* a group name, so `owner = "Project Alpha"` works.
+- **`category` and `noteType` match by ID or by name, and `!=` differs.** `category = 3` is
+  the ID, `category = "Photos"` the name. `category != "Photos"` includes rows without a
+  category; `category != 3` leaves them out. `owner` and `parent` take an ID or a group
+  name too.
 - **`~` is not a regex.** It is a case-insensitive substring/wildcard match (`*`, `?`),
   auto-wrapped in `*…*` when the value contains no unescaped wildcard (`name ~ "\\*"` contains a literal `*`). Real POSIX regex is
   `~*` / `!~*`, and those are **PostgreSQL-only**: they error on SQLite.

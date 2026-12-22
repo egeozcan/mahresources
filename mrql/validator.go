@@ -579,6 +579,9 @@ func validateNode(node Node, entityType EntityType) error {
 				return err
 			}
 		}
+		if _, named := namedIDField(n.Field, entityType); named && n.Value != nil {
+			return validateLookupValue(n.Field, n.Operator, n.Value)
+		}
 		// Validate value type compatibility with field type
 		if !isTypeField(n.Field) && n.Value != nil {
 			if err := validateValueType(n.Field, n.Value, entityType); err != nil {
@@ -645,7 +648,17 @@ func validateNode(node Node, entityType EntityType) error {
 				}
 			}
 		}
-		return validateFieldExpr(n.Field, entityType)
+		if err := validateFieldExpr(n.Field, entityType); err != nil {
+			return err
+		}
+		if _, named := namedIDField(n.Field, entityType); named {
+			for _, v := range n.Values {
+				if err := validateLookupValue(n.Field, Token{Type: TokenIn}, v); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
 
 	case *IsExpr:
 		// Count pseudo-fields do not support IS EMPTY / IS NULL.
@@ -858,21 +871,16 @@ func validateValueType(field *FieldExpr, value Node, entityType EntityType) erro
 
 	switch fd.Type {
 	case FieldNumber:
-		// Number fields only accept numeric values.
-		// FK fields (category, noteType) are typed as FieldNumber but users
-		// may pass string values (which just won't match — no crash). Only
-		// enforce for non-FK numeric fields.
-		isFKField := strings.HasSuffix(fd.Column, "_id")
-		if !isFKField {
-			switch value.(type) {
-			case *NumberLiteral:
-				// ok
-			default:
-				return &ValidationError{
-					Message: fmt.Sprintf("field %q is numeric but got a non-numeric value", fieldName),
-					Pos:     value.Pos(),
-					Length:  0,
-				}
+		// Number fields only accept numeric values. category and noteType also
+		// take a name and are checked by validateLookupValue instead.
+		switch value.(type) {
+		case *NumberLiteral:
+			// ok
+		default:
+			return &ValidationError{
+				Message: fmt.Sprintf("field %q is numeric but got a non-numeric value", fieldName),
+				Pos:     value.Pos(),
+				Length:  0,
 			}
 		}
 	case FieldDateTime:

@@ -2,7 +2,7 @@
 
 MRQL is the structured query DSL for mahresources. It runs server-side and returns matching entities (or aggregates). Reach for it instead of `resources list` / `notes list` when you need boolean logic, cross-entity search, relative dates, metadata predicates, group-subtree scoping, traversal across the group hierarchy, or `GROUP BY` aggregation.
 
-> Field types verified against `mrql/fields.go`. Note that `category`, `noteType`, and `owner` are **numeric IDs**, not names — query them as `category = 3`, `owner = 12`. (Some older prose docs mislabel these as strings.) To match a category/owner by *name*, use `SCOPE "Name"` or traversal (`owner.name = "…"`).
+> Field types verified against `mrql/fields.go`. `category`, `noteType` and `owner` match by ID or by name: `category = 3`, `category = "Photos"`, `owner = "Project Alpha"`. Sorting, grouping and `>`/`<` use the ID.
 
 
 ## Query Shape
@@ -48,7 +48,7 @@ Entity type (`type = "..."`) is optional; omitting it triggers **cross-entity mo
 |-------|------|-----------|
 | `groups` / `group` | relation | `=`, `!=`, `~`, `!~`, `IS EMPTY`, `IS NOT EMPTY`, `IN`, `NOT IN` |
 | `owner` | relation | `=`, `!=`, traversal supported |
-| `category` | number | `=`, `!=`, `>`, `>=`, `<`, `<=` |
+| `category` | number | `=`, `!=`, `~`, `!~`, `IN`, `NOT IN` (ID or name), `>`, `>=`, `<`, `<=` (ID) |
 | `contentType` | string | `=`, `!=`, `~`, `!~` |
 | `fileSize` | number | `=`, `!=`, `>`, `>=`, `<`, `<=` (supports `kb`, `mb`, `gb` units) |
 | `width` | number | `=`, `!=`, `>`, `>=`, `<`, `<=` |
@@ -62,13 +62,13 @@ Entity type (`type = "..."`) is optional; omitting it triggers **cross-entity mo
 |-------|------|-----------|
 | `groups` / `group` | relation | `=`, `!=`, `~`, `!~`, `IS EMPTY`, `IS NOT EMPTY`, `IN`, `NOT IN` |
 | `owner` | relation | `=`, `!=`, traversal supported |
-| `noteType` | number | `=`, `!=`, `>`, `>=`, `<`, `<=` |
+| `noteType` | number | `=`, `!=`, `~`, `!~`, `IN`, `NOT IN` (ID or name), `>`, `>=`, `<`, `<=` (ID) |
 
 ### Group-only Fields
 
 | Field | Type | Operators |
 |-------|------|-----------|
-| `category` | number | `=`, `!=`, `>`, `>=`, `<`, `<=` |
+| `category` | number | `=`, `!=`, `~`, `!~`, `IN`, `NOT IN` (ID or name), `>`, `>=`, `<`, `<=` (ID) |
 | `parent` | relation | `=`, `!=`, traversal supported, `IS EMPTY`, `IS NOT EMPTY` |
 | `children` | relation | `=`, `!=`, `~`, `!~`, `IS EMPTY`, `IS NOT EMPTY`, `IN`, `NOT IN` |
 

@@ -499,6 +499,10 @@ func TestValidateAppGrants_QueryAllowedShapes(t *testing.T) {
 			}
 		},
 		"total": func(c map[string]any) { c["total"] = true },
+		"category by name": func(c map[string]any) {
+			c["mrql"] = "type = note AND noteType IN (\"Meeting\", 7) AND owner.category != \"Archive\""
+			c["params"] = []any{}
+		},
 		"no params": func(c map[string]any) {
 			c["mrql"] = "type = group AND tags = \"x\""
 			c["params"] = []any{}
