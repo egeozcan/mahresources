@@ -229,7 +229,7 @@
                     </div>
                     <div>
                         <code class="bg-stone-100 px-1 rounded">[conditional path="..." eq="..."]…[/conditional]</code>
-                        &mdash; render the inner content only when a condition holds. Test a <b class="text-stone-500">path</b> (Meta), <b class="text-stone-500">field</b> (struct field), or <b class="text-stone-500">mrql</b> result count.
+                        &mdash; render the inner content only when a condition holds. Test a <b class="text-stone-500">path</b> (Meta), <b class="text-stone-500">field</b> (struct field), <b class="text-stone-500">mrql</b> result count or, inside [each] and [relations], the current element (<b class="text-stone-500">item</b>).
                         <br><span class="text-stone-600 ml-4">
                             Operators: <span class="font-mono">eq neq gt lt gte lte in contains matches before after on empty not-empty</span>
                             &middot; <b class="text-stone-500">combine</b>="all"|"any" (AND / OR)
@@ -247,7 +247,7 @@
                         <code class="bg-stone-100 px-1 rounded">[each path="arrayPath"]…[item]…[/each]</code>
                         &mdash; iterate an array in Meta, rendering the block once per element. Reference the element with <code class="bg-stone-100 px-1 rounded">[item]</code> (<code class="bg-stone-100 px-1 rounded">[item path="field"]</code> for objects, <code class="bg-stone-100 px-1 rounded">[item index="true"]</code> for its 1-based position). An optional <code class="bg-stone-100 px-1 rounded">[else]</code> branch renders when the array is empty.
                         <pre class="mt-1 bg-stone-50 border border-stone-200 rounded p-2 text-[11px] leading-relaxed whitespace-pre-wrap break-words"><code>[each path="ingredients"]
-  &lt;li&gt;[item path="name"] &mdash; [item path="qty" default="?"]&lt;/li&gt;
+  &lt;li&gt;[item path="name"] &mdash; [item path="qty" default="?"][conditional item="optional" eq="true"] (optional)[/conditional]&lt;/li&gt;
 [else]
   &lt;li&gt;No items&lt;/li&gt;
 [/each]</code></pre>

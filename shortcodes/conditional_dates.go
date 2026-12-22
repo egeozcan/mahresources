@@ -174,7 +174,7 @@ func observeUnreadableDate(ctx context.Context, attrs map[string]string, suffix 
 	}
 	name := "the query result"
 	if attrs["mrql"+suffix] == "" {
-		for _, source := range []string{"field", "path"} {
+		for _, source := range []string{"field", "item", "path"} {
 			if name = attrs[source+suffix]; name != "" {
 				break
 			}
@@ -204,11 +204,19 @@ func conditionSuffixes(attrs map[string]string) []string {
 }
 
 // conditionProblem is the first author mistake in one condition set, with the
-// attribute that holds it. The renderer
+// attribute that holds it. bound says a loop element is in reach. The renderer
 // turns the problem into the error marker and lint into an error, so the page
 // and the editor say the same thing.
-func conditionProblem(attrs map[string]string) (attr, problem string) {
+func conditionProblem(attrs map[string]string, bound bool) (attr, problem string) {
 	for _, suffix := range conditionSuffixes(attrs) {
+		if path, ok := attrs["item"+suffix]; ok {
+			switch {
+			case !bound:
+				return "item" + suffix, "item= only works inside [each] or [relations]"
+			case strings.TrimSpace(path) == "":
+				return "item" + suffix, `item is empty; use item="." for the element itself`
+			}
+		}
 		for _, op := range conditionalDateOperators {
 			operand, ok := attrs[op+suffix]
 			if !ok {

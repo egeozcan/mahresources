@@ -7,9 +7,11 @@ import (
 
 // lintConditionSets checks the condition set of a [conditional] opener and of
 // every [elseif] in its body, inner, with the renderer's own validation, and
-// adds the hints for conditions that cannot do what the author meant.
-func lintConditionSets(w *schemaWork, lm *renderMeter, tk token, inner string, add func(start, end int, severity, msg string)) {
-	lintConditionSet(w, tk, tk.attrs, add)
+// adds the hints for conditions that cannot do what the author meant. bound says
+// a loop element is in reach; pageProps are the schema's top-level properties,
+// nil when there is nothing to check a path against.
+func lintConditionSets(w *schemaWork, lm *renderMeter, tk token, inner string, bound bool, pageProps []string, add func(start, end int, severity, msg string)) {
+	lintConditionSet(w, tk, tk.attrs, bound, pageProps, add)
 	if !w.charge(1+len(inner)/64) || !strings.Contains(inner, "[elseif") || !w.charge(1+2*len(inner)/8) {
 		return
 	}
@@ -19,18 +21,24 @@ func lintConditionSets(w *schemaWork, lm *renderMeter, tk token, inner string, a
 			continue
 		}
 		span := dividers[i-1]
-		lintConditionSet(w, token{start: tk.end + span[0], end: tk.end + span[1], raw: inner[span[0]:span[1]]}, branch.Attrs, add)
+		lintConditionSet(w, token{start: tk.end + span[0], end: tk.end + span[1], raw: inner[span[0]:span[1]]}, branch.Attrs, bound, pageProps, add)
 	}
 }
 
-func lintConditionSet(w *schemaWork, guard token, attrs map[string]string, add func(start, end int, severity, msg string)) {
-	if attr, problem := conditionProblem(attrs); problem != "" {
+func lintConditionSet(w *schemaWork, guard token, attrs map[string]string, bound bool, pageProps []string, add func(start, end int, severity, msg string)) {
+	if attr, problem := conditionProblem(attrs, bound); problem != "" {
 		start, end := attrOffsetW(w, guard, attr)
 		add(start, end, SeverityError, "[conditional] "+problem)
 	}
 	for _, suffix := range conditionSuffixes(attrs) {
 		if !w.step() {
 			return
+		}
+		if path := strings.TrimSpace(attrs["path"+suffix]); bound && metaPathIssue(path, pageProps) != "" &&
+			attrs["mrql"+suffix] == "" && attrs["field"+suffix] == "" {
+			start, end := attrOffsetW(w, guard, "path"+suffix)
+			add(start, end, SeverityWarning,
+				`[conditional] path="`+path+`" reads the page's Meta, whose schema has no such property; use item="`+path+`" to test the current element`)
 		}
 		for _, op := range []string{"gt", "gte", "lt", "lte"} {
 			operand, set := attrs[op+suffix]

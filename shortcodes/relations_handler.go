@@ -199,7 +199,10 @@ func RenderRelationsShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShor
 			if m.Err() != nil {
 				return ""
 			}
-			details = readsFarEntityDetails(items)
+			details = readsFarEntityDetails(m, items)
+			if m.Err() != nil {
+				return ""
+			}
 		}
 	}
 
@@ -274,18 +277,7 @@ func RenderRelationsShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShor
 			}
 			elem := relationElement(e, details)
 			spliced, ok := spliceLazy(m, rendered, len(items), func(idx int) string {
-				switch items[idx].Name {
-				case "calc":
-					return stripNUL(renderCalc(ctx, items[idx], elem, true))
-				case "inspect":
-					if i != 0 {
-						return ""
-					}
-					return renderInspectGated(reqCtx, items[idx], ctx, elem, true)
-				case "using":
-					return renderUsingForElement(reqCtx, items[idx], ctx, elem, renderer, executor, depth)
-				}
-				return stripNUL(renderItemValueFor(ctx, items[idx], elem, i+1, true))
+				return renderElementToken(reqCtx, items[idx], ctx, loopElement{value: elem, index: i + 1, relationEdge: true}, renderer, executor, depth)
 			})
 			if !ok {
 				return ""
@@ -430,26 +422,12 @@ func relationElement(e RelationEntry, details bool) map[string]any {
 	return elem
 }
 
-func readsFarEntityDetails(items []Shortcode) bool {
+func readsFarEntityDetails(m *renderMeter, items []Shortcode) bool {
+	found := false
 	for _, sc := range items {
-		switch sc.Name {
-		case "item":
-			if sc.Attrs["index"] != "true" && isFarEntityDetailPath(sc.Attrs["path"]) {
-				return true
-			}
-		case "calc":
-			prog, err := parseCalcExpr(sc.Attrs["expr"])
-			if err != nil {
-				continue
-			}
-			for _, ref := range prog.refs {
-				if ref.root == "item" && isFarEntityDetailPath(ref.path) {
-					return true
-				}
-			}
-		}
+		visitElementPaths(m, sc, 0, func(path string) { found = found || isFarEntityDetailPath(path) })
 	}
-	return false
+	return found
 }
 
 func isFarEntityDetailPath(path string) bool {

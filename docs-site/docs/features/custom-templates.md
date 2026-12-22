@@ -597,7 +597,7 @@ Shortcodes let you embed dynamic content in custom templates without writing Alp
 - **`[pills]`** -- Pill selector using enum or manual choices, e.g. `[pills path="priority" editable="true"]`
 - **`[property]`** -- Entity field values (Name, CreatedAt, etc.)
 - **`[mrql]`** -- Inline MRQL query results in various formats
-- **`[conditional]`** -- Show or hide content based on a field, a Meta value, a date or an MRQL result
+- **`[conditional]`** -- Show or hide content based on a field, a Meta value, a date, an MRQL result or the current element of a loop
 - **`[link]`** -- The detail-page URL of the current entity
 - **`[each]`** / **`[item]`** -- Iterate over an array in the entity's metadata
 - **`[partial]`** -- Include a reusable shared snippet by name

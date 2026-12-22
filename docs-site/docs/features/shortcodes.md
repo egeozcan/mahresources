@@ -629,7 +629,7 @@ At the top level of the item branch of `[each]` or `[relations]`, `item` is the 
 [/each]
 ```
 
-The same rules as for `[item]` apply. In `[else]` or inside a nested block (such as `[conditional]`, `[tabs]`, or `[using]`), `item` operands have no value, though `coalesce` can supply one. `meta.` and `property.` still read the entity. A nested `[each]` or `[relations]` binds its own item. The linter warns when the expression uses `item` where it has no value.
+The same rules as for `[item]` apply. A `[conditional]` in the item branch passes the element on. In `[else]` or inside any other nested block (such as `[tabs]` or `[using]`), `item` operands have no value, though `coalesce` can supply one. `meta.` and `property.` still read the entity. A nested `[each]` or `[relations]` binds its own item. The linter warns when the expression uses `item` where it has no value.
 
 ### Limits
 
@@ -966,6 +966,7 @@ Conditionally renders content based on a metadata value, entity field, or query 
 | `path` | No* | -- | Dot-notation path into the entity's Meta JSON |
 | `field` | No* | -- | Entity struct field name (e.g., `Name`, `CreatedAt`) |
 | `mrql` | No* | -- | MRQL query expression; result is used as the condition value |
+| `item` | No* | -- | Inside `[each]` or `[relations]`: dot-path into the current element, e.g. `done`; `.` is the element itself. See [Testing a loop's element](#testing-a-loops-element) |
 | `scope` | No | `entity` | Scope for MRQL queries: `entity`, `parent`, `root`, `global`, or a numeric group ID |
 | `aggregate` | No* | -- | Column name for aggregated MRQL results. *Required when the `mrql` source returns aggregated rows; the block renders an error if it is unset |
 | `limit` | No | `20` | Result limit for the `mrql` condition source |
@@ -987,7 +988,7 @@ Conditionally renders content based on a metadata value, entity field, or query 
 | `not-empty` | No | -- | True when value is non-nil and non-empty. Write `not-empty="true"`; the value is ignored. An empty array counts as non-empty, so use `[each]`'s `[else]` for an empty list |
 | `combine` | No | `all` | How to fold multiple operators and numbered-suffix conditions: `all` (AND) or `any` (OR) |
 
-*One of `path`, `field`, or `mrql` is required as the condition source.
+*One of `path`, `field`, `mrql` or `item` is required as the condition source.
 
 ### Multiple Operators and Conditions
 
@@ -999,7 +1000,7 @@ When more than one operator is present on the same tag, **every operator must pa
 
 Set `combine="any"` to OR across the present operators instead.
 
-For conditions on *different* values, add numbered-suffix sources and operators (`path2`, `field2`, `mrql2`, `eq2`, `gte2`, …). Each numbered group is an additional condition, folded with the same `combine` mode (default AND). The loop stops at the first suffix with no source:
+For conditions on *different* values, add numbered-suffix sources and operators (`path2`, `field2`, `mrql2`, `item2`, `eq2`, `gte2`, …). Each numbered group is an additional condition, folded with the same `combine` mode (default AND). The loop stops at the first suffix with no source:
 
 ```
 [conditional path="status" eq="active" path2="score" gte2="5"]
@@ -1016,6 +1017,37 @@ Nesting `[conditional]` blocks remains the readable way to AND several condition
 **Field**: reads a struct field from the entity object using reflection. Unlike `[property]`, this resolves a single top-level struct field only (`Name`, `ContentType`, `CreatedAt`, ...); it does not follow dot-paths or slice indices (`Owner.Name`, `Tags.0.Name`).
 
 **MRQL**: runs a query and extracts a scalar value. For flat results, the value is the item count. For aggregated results, use the `aggregate` attribute to name the column. For bucketed results, the value is the number of groups.
+
+**Item**: inside a loop, reads the current element. See below.
+
+### Testing a loop's element
+
+Inside `[each]` and `[relations]`, `item=` tests the current element. It takes the path `[item path=]` takes, and `item="."` is the element itself, for a list of plain values:
+
+```
+[each path="tasks"]
+  <li>[conditional item="done" eq="true"]&#10003; [/conditional][item path="title"]</li>
+[/each]
+
+[each path="phones"]
+  [item path="number"][conditional item="label" not-empty="true"] ([item path="label"])[/conditional]
+[/each]
+
+[each path="colors"]
+  [conditional item="." eq="red"]<strong>[item]</strong>[else][item][/conditional]
+[/each]
+
+[relations]
+  [conditional item="EntityMeta.status" eq="blocked"]Blocked: [/conditional][item path="EntityName"]
+[/relations]
+```
+
+- Every operator, `[elseif item=…]`, `item2` and `combine` work as for the other sources, and the sources can be mixed.
+- `path=` reads the page's Meta inside a loop too, so `path="done"` does not test the element. When the MetaSchema shows that the page has no such property, the editor suggests `item=`.
+- In every branch, `[item]`, `[calc]` with `item`, `[using id-item=…]` and a nested `[conditional]` read the same element.
+- It works where `[item]` does: directly in the loop's item branch, before the loop's `[else]`, and in a `[conditional]` there. Anywhere else, and with an empty `item=""`, the block renders an error marker, and the editor reports it.
+- A missing key counts as empty. For a list or an object use only `empty`, `not-empty` and `contains`.
+- `item=` runs no query and works on share pages. An `mrql=` condition inside a loop runs once per element.
 
 ### Dates
 
@@ -1194,11 +1226,11 @@ Renders its inner content once per element of an array meta value.
 
 ### How It Works
 
-`[each]` is a block shortcode. Reference the current element with `[item]` directly in the item branch, before `[else]`. A non-array or empty value renders the `[else]` branch, or nothing when there is no `[else]`. `[else]` is a divider with no closing tag; end the block with `[/each]`. Inner `[meta]`, `[conditional]`, `[mrql]`, and `[property]` shortcodes run against the **parent entity**, not the element -- use `[item]` for element data.
+`[each]` is a block shortcode. Reference the current element with `[item]` directly in the item branch, before `[else]`. A non-array or empty value renders the `[else]` branch, or nothing when there is no `[else]`. `[else]` is a divider with no closing tag; end the block with `[/each]`. Inner `[meta]`, `[mrql]`, `[property]` and `[conditional path=…]` read the **parent entity**, not the element. Use `[item]` for element data, and [`[conditional item=…]`](#testing-a-loops-element) to test it.
 
 ### `[item]`
 
-`[item]` renders the current `[each]` element or [`[relations]`](#relations----relations-and-links) entry. It uses the same `format`, `layout`, and `default` helpers as `[property]`, and is HTML-escaped unless `raw="true"`. It binds only at the top level of the item branch (before `[else]`). In `[else]`, in another nested block (including eager and lazy tabs), or outside a loop, it renders nothing. A nested loop binds its own item.
+`[item]` renders the current `[each]` element or [`[relations]`](#relations----relations-and-links) entry. It uses the same `format`, `layout`, and `default` helpers as `[property]`, and is HTML-escaped unless `raw="true"`. It binds at the top level of the item branch (before `[else]`) and directly in a `[conditional]` there. In the loop's `[else]`, in any other nested block (including eager and lazy tabs), or outside a loop, it renders nothing. A nested loop binds its own item.
 
 | Attribute | Required | Default | Description |
 |-----------|----------|---------|-------------|
@@ -1231,7 +1263,7 @@ A list of plain values, numbered, with no path needed:
 [/each]
 ```
 
-For an array of objects, `[item path="..."]` reads a field of each element. Inner `[meta]`, `[conditional]` and `[property]` still read the parent entity, so use `[item]` for element values. This example puts a value in an `href`, so the value gets a relative prefix and no scheme:
+For an array of objects, `[item path="..."]` reads a field of each element. Inner `[meta]` and `[property]` still read the parent entity, so use `[item]` for element values. This example puts a value in an `href`, so the value gets a relative prefix and no scheme:
 
 ```
 [each path="links"]
@@ -1318,7 +1350,7 @@ A group's related groups are directed too: `out` lists the groups this group nam
 
 ### Block form
 
-As a block, each entry renders the body instead of the default entry, inside its own list item. `[item]` reads the entry directly in the item branch, not inside a nested shortcode block or `[else]`:
+As a block, each entry renders the body instead of the default entry, inside its own list item. `[item]` reads the entry directly in the item branch and in a `[conditional]` there, not inside another nested block or `[else]`:
 
 | `[item path=…]` | Value |
 |---|---|
@@ -1371,7 +1403,7 @@ The visibility filter uses the same group scope as other reads on the page and i
 
 ### Cost
 
-- One query per kind listed, each one unit of the [per-page query budget](#per-page-query-budget): `links` costs two units on a resource or note and three on a group, and a single kind costs one. For typed relations, if there are visible relations, a top-level `[item]` value path or a `[calc]` `item` operand referring to `EntityDescription`, `EntityMeta`, `GroupDescription` or `GroupMeta` adds a second, small query by primary key and counts a second unit. Mentioning those names in fallback text or in a reference to the current entity's Meta does not trigger that query. A link reads the far entity's description and Meta in its own query, at no extra cost. An identical `[relations]` repeated on the same page is free. Unavailable lookups and group carriers the viewer may not see do not spend budget; a resource or note the viewer may not see is checked inside the query, so it spends a unit per kind and lists nothing. Past the budget it renders an error marker.
+- One query per kind listed, each one unit of the [per-page query budget](#per-page-query-budget): `links` costs two units on a resource or note and three on a group, and a single kind costs one. For typed relations, if there are visible relations, an `[item]`, a `[calc]` `item` operand, a `[conditional item=]` or an `id-item` that reads `EntityDescription`, `EntityMeta`, `GroupDescription` or `GroupMeta` adds a second, small query by primary key and counts a second unit. Mentioning those names in fallback text or in a reference to the current entity's Meta does not trigger that query. A link reads the far entity's description and Meta in its own query, at no extra cost. An identical `[relations]` repeated on the same page is free. Unavailable lookups and group carriers the viewer may not see do not spend budget; a resource or note the viewer may not see is checked inside the query, so it spends a unit per kind and lists nothing. Past the budget it renders an error marker.
 - In a per-card slot it runs once per card. A list page shows 50 cards by default (the resources simple view 200, and `?pageSize=` up to 200), so on a default resource list an inline `[relations]` in the resource category's `CustomSummary` spends 100 of the default 200 units (two kinds per card), leaving 100 for `[mrql]` and the rest. Use one `kind`, or raise `-mrql-page-query-budget`, if a dense page needs more.
 - Each lookup is bounded by the MRQL query timeout (`-mrql-query-timeout`), and one that runs out of time renders "lookup timed out".
 - Every lookup reads its table by an index. Typed `direction="out"` reads the relation table's unique index, typed `direction="in"` uses `idx__group_relations__to_group_id`, and a group's incoming related groups use `idx__group_related_groups__related_group_id`. PostgreSQL builds those two concurrently on a dedicated connection and serves correct (possibly slower) results while they build; SQLite builds them before serving, under the writer lock on first build.
@@ -1502,7 +1534,7 @@ On each `[tab]`:
 
 A tab without `lazy="true"` renders with the page, whether it is open or not, so its queries run on every page view. Put `lazy="true"` on every tab after the first that holds an `[mrql]`, a gallery or a plugin data view. A lazy tab costs nothing until a reader opens it, and then one request to the same endpoint `[lazy]` uses, under the same scope checks. A lazy first tab is open on load, so it loads right after the page does.
 
-Neither eager nor lazy tabs can read `[item]` from an enclosing `[each]` or `[relations]`: only the direct item branch of a loop binds it. On share pages, in the live preview and in list headers, lazy tabs render inline. See [Where deferral applies](#where-deferral-applies).
+Neither eager nor lazy tabs can read `[item]` from an enclosing `[each]` or `[relations]`: only the direct item branch of a loop, and a `[conditional]` there, binds it. On share pages, in the live preview and in list headers, lazy tabs render inline. See [Where deferral applies](#where-deferral-applies).
 
 A lazy tab inside `[using]` renders its shortcodes against the target entity. Loading it does not change the surrounding Alpine `entity` bindings if they refer to a different entity, even when their numeric IDs match.
 
@@ -1786,7 +1818,7 @@ A lookup by `id`, `id-path`, `id-prop` or `rel` searches globally: the `[mrql]` 
 [/each]
 ```
 
-- It binds where `[item]` binds: at the top level of the loop's item branch, before `[else]`. Anywhere else, including inside another block in the loop body, there is no element and the block renders its `[else]` branch. The linter warns about it.
+- It binds where `[item]` binds: at the top level of the loop's item branch, before `[else]`, and directly in a `[conditional]` there. Anywhere else, including inside another block in the loop body, there is no element and the block renders its `[else]` branch. The linter warns about it.
 - Each element runs its own lookup, one unit of the [per-page query budget](#per-page-query-budget), so a loop over 20 different entities costs 20. Identical lookups on one page are cached and cost one.
 - Inside the block `[item]` reads nothing, as in any nested block.
 
@@ -1857,7 +1889,7 @@ The summary names the entity in context, for example `Inspect: group #42`. It ad
 
 Inside an `[mrql]` block body, a `CustomMRQLResult` template or a `[using]` block, the panel describes the result item or target entity, because that is what the context has switched to.
 
-An `[inspect]` nested in another block inside a loop (for example in a `[conditional]` within an `[each]`) is not at the loop's top level. It shows the entity only, just as an `[item]` there renders empty.
+An `[inspect]` nested in another block inside a loop (for example in a `[conditional]` within an `[each]`) is not at the loop's top level. It shows the entity only.
 
 ### Copying a snippet
 
@@ -2426,8 +2458,9 @@ Owned by [using rel="owner"]<a href="[link]">[property path="Name"]</a>[else]no 
 - **Closing a divider.** `[/else]` and `[/elseif]` are not closers. They render as literal text. Only `[/conditional]`, `[/each]` and the other block closers take a `[/name]` tag.
 - **Unquoted values with spaces.** The value stops at the first space and the rest is dropped without an error. Quote it (see [Quoting](#quoting)).
 - **`value=` with a block body.** The body is ignored at render time, and the linter reports it as an error.
+- **`path=` for a loop's element.** Inside `[each]` or `[relations]`, `[conditional path="done"]` reads the page's Meta. Write [`item="done"`](#testing-a-loops-element) to test the current element.
 - **`gt` or `lt` with a date.** They compare numbers, so with a date they are always false. Use [`before`, `after` and `on`](#dates).
-- **`[item]` outside its item branch.** `[item]` renders only directly in the item branch of `[each]` or `[relations]`. It renders nothing in `[else]` or inside another block shortcode such as `[conditional]`, `[mrql]`, `[using]`, `[tabs]`, `[lazy]` or `[details]`.
+- **`[item]` outside its item branch.** `[item]` renders only directly in the item branch of `[each]` or `[relations]`, or in a `[conditional]` there. It renders nothing in the loop's `[else]` or inside another block shortcode such as `[mrql]`, `[using]`, `[tabs]`, `[lazy]` or `[details]`.
 - **Counting with `value="count"`.** It counts returned rows, capped by `limit`. Use `{total}` for the real number.
 - **Per-card queries on a list page.** Every card runs an entity-scoped `[mrql]` in `CustomSummary`. Wrap it in `[lazy]` so the query runs only for cards on screen.
 - **Per-card values in CSS.** A `CustomCSS` slot is rendered once per category per page, so on a list page its `[meta]` values come from the first entity of that category in the list.
