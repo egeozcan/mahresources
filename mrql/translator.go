@@ -2210,9 +2210,9 @@ func (tc *translateContext) rankOrderExpr() (string, error) {
 		return "COALESCE(" + rank + ", 0)", nil
 	}
 
-	// bm25 of a match is negative (smaller = better); the 1e9 sentinel pins
-	// non-matching rows (possible when the TEXT predicate sits under OR/NOT) to
-	// the end in ASC order.
+	// The matches are read once, into a list the rest of the query looks rows up
+	// in. A lookup of one row in an FTS5 table reads the matches of every word
+	// again, and a common word can match a large part of the table.
 	ftsTable := tc.tableName + "_fts"
 	lit := fts.SQLiteLiteral(search.SQLiteMatch())
 	if tc.visibleRoot != 0 {
@@ -2222,12 +2222,17 @@ func (tc *translateContext) rankOrderExpr() (string, error) {
 		// principal gets matches first, newest ID first: an order that depends
 		// on each row alone.
 		return fmt.Sprintf(
-			"COALESCE((SELECT -%s.id FROM %s WHERE rowid = %s.id AND %s MATCH %s), 1e18)",
-			tc.tableName, ftsTable, tc.tableName, ftsTable, lit), nil
+			"CASE WHEN %s.id IN (SELECT rowid FROM %s WHERE %s MATCH %s) THEN -%s.id ELSE 1e18 END",
+			tc.tableName, ftsTable, ftsTable, lit, tc.tableName), nil
 	}
+	// bm25 of a match is negative (smaller = better); the 1e9 sentinel pins
+	// non-matching rows (possible when the TEXT predicate sits under OR/NOT) to
+	// the end in ASC order. Without MATERIALIZED, SQLite would look each row up
+	// in the FTS5 table after all.
 	return fmt.Sprintf(
-		"COALESCE((SELECT bm25(%s) FROM %s WHERE rowid = %s.id AND %s MATCH %s), 1e9)",
-		ftsTable, ftsTable, tc.tableName, ftsTable, lit), nil
+		"COALESCE((WITH _mrql_rank AS MATERIALIZED (SELECT rowid AS id, bm25(%s) AS score FROM %s WHERE %s MATCH %s) "+
+			"SELECT _mrql_rank.score FROM _mrql_rank WHERE _mrql_rank.id = %s.id), 1e9)",
+		ftsTable, ftsTable, ftsTable, lit, tc.tableName), nil
 }
 
 // translateLikeComparison handles ~ and !~ operators with MRQL wildcard conversion.
