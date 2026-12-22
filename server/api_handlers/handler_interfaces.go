@@ -62,11 +62,12 @@ type ShortcodeDocsContext interface {
 // ShortcodeLintContext serves /v1/shortcodes/lint. Beyond the plugin registry
 // (for the plugin shortcode catalogue) it reads the template-partial *names*, so
 // a [partial] reference to a partial that does not exist can be reported
-// (finding 155).
+// (finding 155), and the tag names a [conditional tag=] asks for.
 type ShortcodeLintContext interface {
 	PluginManagerProvider
 	PluginAllowsScopedPrincipals(pluginName string) bool
 	partialNameResolver
+	tagNameResolver
 	mrqlStaticEnvProvider
 }
 
@@ -270,6 +271,7 @@ type TemplatePreviewContext interface {
 	// seam that renders plugin code needs the name to ask about.
 	PluginAllowsScopedPrincipals(pluginName string) bool
 	templateRenderContext
+	tagNameResolver
 	mrqlStaticEnvProvider
 	GetGroup(id uint) (*models.Group, error)
 	GetNote(id uint) (*models.Note, error)

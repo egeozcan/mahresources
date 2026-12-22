@@ -94,6 +94,9 @@ type QueryResultItem struct {
 	// not asked for, or when the pair is gone. Shared read-only between cached
 	// copies.
 	SimilarityDistance *int
+	// Relations loads this row's owner, tags and series together with those of
+	// the result's other rows (AttachRelations). Nil when nothing can load them.
+	Relations *ResultRelations
 }
 
 // QueryResultGroup is a bucket of QueryResultItems sharing a common key.

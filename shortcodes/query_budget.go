@@ -159,13 +159,8 @@ func BudgetedExecutor(base QueryExecutor, onExceeded func(limit int)) QueryExecu
 		if cached, ok := budget.lookupKey(key); ok {
 			return cached, nil
 		}
-		if !budget.Allow() {
-			if budget.MarkExceeded() && onExceeded != nil {
-				onExceeded(budget.Limit())
-			}
-			return nil, fmt.Errorf(
-				"inline query budget exceeded (%d per page); refine templates or raise -mrql-page-query-budget",
-				budget.Limit())
+		if err := ChargeQueryBudget(reqCtx, onExceeded); err != nil {
+			return nil, err
 		}
 		result, err := base(reqCtx, query, opts)
 		if err != nil {
@@ -174,6 +169,22 @@ func BudgetedExecutor(base QueryExecutor, onExceeded func(limit int)) QueryExecu
 		budget.storeKey(key, result)
 		return result, nil
 	}
+}
+
+// ChargeQueryBudget takes one unit of the page's query budget, or returns the
+// budget error when it is spent. onExceeded (may be nil) fires once per page.
+// A context without a budget is never refused.
+func ChargeQueryBudget(reqCtx context.Context, onExceeded func(limit int)) error {
+	budget := QueryBudgetFrom(reqCtx)
+	if budget == nil || budget.Allow() {
+		return nil
+	}
+	if budget.MarkExceeded() && onExceeded != nil {
+		onExceeded(budget.Limit())
+	}
+	return fmt.Errorf(
+		"inline query budget exceeded (%d per page); refine templates or raise -mrql-page-query-budget",
+		budget.Limit())
 }
 
 // budgetCacheKey builds a deterministic key from the executor inputs. Two calls

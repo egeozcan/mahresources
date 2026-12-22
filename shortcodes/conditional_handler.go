@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"html"
-	"reflect"
 	"strconv"
 	"strings"
 )
@@ -46,22 +45,9 @@ func resolveConditionalValue(reqCtx context.Context, attrs map[string]string, su
 		return extractScalarFromResult(result, "count"), nil
 	}
 	if fieldName := attr("field"); fieldName != "" && ctx.Entity != nil {
-		v := reflect.ValueOf(ctx.Entity)
-		if v.Kind() == reflect.Ptr {
-			if v.IsNil() {
-				return nil, nil
-			}
-			v = v.Elem()
-		}
-		if v.Kind() != reflect.Struct {
-			return nil, nil
-		}
-		if credentialFields[fieldName] && !ctx.credentialsVisible {
-			return nil, nil
-		}
-		field := v.FieldByName(fieldName)
-		if !field.IsValid() || !field.CanInterface() {
-			return nil, nil
+		field, ok, err := ctx.property(fieldName)
+		if err != nil || !ok {
+			return nil, err
 		}
 		return formatFieldValue(field), nil
 	}
@@ -69,9 +55,9 @@ func resolveConditionalValue(reqCtx context.Context, attrs map[string]string, su
 }
 
 // hasConditionSource reports whether a numbered-suffix condition names any value
-// source (mrql/field/path). Used to stop the multi-value suffix loop.
+// source (mrql/field/path) or a tag. Used to stop the multi-value suffix loop.
 func hasConditionSource(attrs map[string]string, suffix string) bool {
-	return attrs["mrql"+suffix] != "" || attrs["field"+suffix] != "" || attrs["path"+suffix] != ""
+	return attrs["tag"+suffix] != "" || attrs["mrql"+suffix] != "" || attrs["field"+suffix] != "" || attrs["path"+suffix] != ""
 }
 
 // condFold folds booleans incrementally with the combine mode, so no slice of
@@ -119,6 +105,14 @@ func evaluateConditionSet(reqCtx context.Context, attrs map[string]string, ctx M
 		}
 		if !m.alive() {
 			return false, m.Err()
+		}
+		if name := attrs["tag"+suffix]; name != "" {
+			tagged, err := entityHasTag(reqCtx, ctx, name)
+			if err != nil {
+				return false, err
+			}
+			fold.add(tagged)
+			continue
 		}
 		value, err := resolveConditionalValue(reqCtx, attrs, suffix, ctx, executor, params)
 		if err != nil {
@@ -240,6 +234,15 @@ func RenderConditionalShortcode(reqCtx context.Context, sc Shortcode, ctx MetaSh
 		return ""
 	}
 	for i, br := range branches {
+		attrs := br.Attrs
+		if i == 0 {
+			attrs = sc.Attrs
+		}
+		if _, problem := tagConditionProblem(attrs); problem != "" {
+			return shortcodeErrorMarker("conditional", problem)
+		}
+	}
+	for i, br := range branches {
 		if !m.alive() {
 			return ""
 		}
@@ -253,6 +256,9 @@ func RenderConditionalShortcode(reqCtx context.Context, sc Shortcode, ctx MetaSh
 			}
 			ok, err := evaluateConditionSet(reqCtx, guard, ctx, executor)
 			if err != nil {
+				if errors.Is(err, errTagsUnavailable) {
+					return shortcodeComment("conditional tag= unavailable in this context")
+				}
 				if errors.Is(err, ErrQueryUnavailable) {
 					// Not "no match": no [elseif] or [else] arm may be taken,
 					// so the whole conditional becomes the inert comment.

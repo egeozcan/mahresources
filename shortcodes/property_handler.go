@@ -19,8 +19,9 @@ import (
 // structs and slices with dot notation (e.g. path="Owner.Name", path="Tags.0.Name").
 // Output is HTML-escaped by default; pass raw="true" to opt out. The format/layout
 // attrs post-process time and integer values; default="…" substitutes for an empty
-// result. The shortcode never triggers DB loads — related structs render only where
-// the page already preloaded them.
+// result. On a row of a query result a path may cross the relations
+// ResultRelations loads; one that could not be read renders a visible error.
+// Everywhere else related structs render only where the page preloaded them.
 func RenderPropertyShortcode(sc Shortcode, ctx MetaShortcodeContext) string {
 	path := sc.Attrs["path"]
 	if path == "" || ctx.Entity == nil {
@@ -29,7 +30,10 @@ func RenderPropertyShortcode(sc Shortcode, ctx MetaShortcodeContext) string {
 
 	raw := sc.Attrs["raw"] == "true" && !ctx.UntrustedSource
 
-	field, ok := traversePropertyPath(ctx.Entity, path, ctx.credentialsVisible)
+	field, ok, err := ctx.property(path)
+	if err != nil {
+		return relationErrorHTML(err)
+	}
 	var text string
 	if ok {
 		spec := ctx.valueSpec(sc.Attrs)
