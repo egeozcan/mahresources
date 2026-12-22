@@ -392,7 +392,7 @@ func fieldSuggestions(entityType EntityType) []Suggestion {
 	}
 
 	// Always add TEXT keyword as a special entry.
-	suggs = append(suggs, Suggestion{Value: "TEXT", Type: "keyword", Label: "full-text search"})
+	suggs = append(suggs, Suggestion{Value: "TEXT", Type: "keyword", Label: "full-text search, invoi* for the start of a word"})
 
 	return suggs
 }

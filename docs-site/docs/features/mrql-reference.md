@@ -30,6 +30,7 @@ MRQL applies fixed safety limits before translation or execution:
 | Lexer tokens | 2,048 |
 | Nested `NOT` / boolean parentheses | 64 |
 | Values in one `IN` / `NOT IN` list | 500 |
+| Different words in one `TEXT ~` search | 64 |
 | Interactive `LIMIT` | 10,000 |
 | Interactive `OFFSET` | 10,000 |
 | Export `LIMIT` | 10,000 |
@@ -59,7 +60,7 @@ editable at runtime as `mrql_default_limit`.
 
 ## Fields (by entity type)
 
-**Common to all types:** `id`, `name`, `description`, `created`, `updated`, `tags`, `guid` (stable UUIDv7), `meta.<key>`, `TEXT` (full-text search). `TEXT` searches one index shared by every account, so for a user confined to a group's subtree, how long a query takes can reflect content outside that subtree.
+**Common to all types:** `id`, `name`, `description`, `created`, `updated`, `tags`, `guid` (stable UUIDv7), `meta.<key>`, `TEXT` (full-text search). `TEXT` searches one index shared by every account, so for a user confined to a group's subtree, how long a query takes can reflect content outside that subtree. See [Text Search](#text-search).
 
 **Resources only:** `groups` (alias `group`), `owner`, `category`, `contentType`, `fileSize`, `width`, `height`, `originalName`, `originalLocation`, `hash`, `notes`, `similarImages`.
 
@@ -499,6 +500,31 @@ type = resource AND SIMILAR TO resource(1234) ORDER BY distance ASC LIMIT 20
 - `ORDER BY distance` (ASC/DESC) sorts by the distance to the target and
   requires exactly one `SIMILAR TO` predicate. Rows without a stored pair
   (matched via other OR branches) sort last.
+
+## Text Search
+
+`TEXT ~` finds the words of its text in the name and description, and for resources also in the original file name:
+
+```
+type = note AND TEXT ~ "kubernetes migration"
+type = resource AND TEXT ~ "report.pdf"
+type = resource AND TEXT ~ "photogr* 2024"
+```
+
+- Every word must occur, in any order. Case does not matter.
+- A word matches a whole word. A `*` at the end of a word matches every word that starts with it: `"photogr*"` finds "photograph" and "photography". It needs at least two letters or digits before it; `"a*"` is the word "a". Anywhere else a `*` is ignored.
+- `AND`, `OR`, `NOT` and `NEAR` inside the text are ordinary words. There is no phrase or fuzzy syntax.
+- Letters and digits of every script count. Other characters, such as punctuation and emoji, only separate words. On SQLite the parts of `"covid-19"` or `"IMG_001"` must stand next to each other.
+- Text without spaces, as in Chinese or Japanese, is one word: `"東京*"` finds "東京タワー" and `"東京"` does not.
+- A text without a letter or digit (`"!!!"`, `"*"`) matches nothing. An empty text (`""`) is no condition: a query built around an empty search box then lists everything instead of nothing.
+
+The databases differ in how they compare words:
+
+- SQLite ignores accents: `"uber"` finds "über".
+- PostgreSQL compares accents, but matches English word forms: `"invoices"` finds "invoice". It ignores common English words such as "the".
+- PostgreSQL reads a file name with its extension as one word. `"IMG_001"` does not find "IMG_001.jpg" there, `"IMG_001*"` does.
+
+Without the full-text index (`-skip-fts`), `TEXT ~` looks for each word anywhere in the name or description, also inside a longer word. SQLite then folds the case of ASCII letters only.
 
 ## Cross-Entity Queries
 

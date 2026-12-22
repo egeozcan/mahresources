@@ -129,9 +129,11 @@
             </div>
             <div>
                 <h3 class="font-semibold text-stone-700">Full-Text Search</h3>
-                <p class="text-xs"><code class="bg-stone-200 px-1 rounded">TEXT ~ "phrase"</code> searches across name, description, and content. Uses indexed full-text search when available, falls back to name/description substring match otherwise.</p>
+                <p class="text-xs"><code class="bg-stone-200 px-1 rounded">TEXT ~ "words"</code> finds items whose name or description has every word, in any order. A <code class="bg-stone-200 px-1 rounded">*</code> at the end of a word matches the start of a word. Uses the full-text index when available, and looks for each word anywhere in the name or description otherwise.</p>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto">TEXT ~ "quarterly earnings"</pre>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = note AND TEXT ~ "action items" ORDER BY created DESC</code></pre>
+                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = resource AND TEXT ~ "report.pdf"</code></pre>
+                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = resource AND TEXT ~ "photogr*"</code></pre>
             </div>
             <div>
                 <h3 class="font-semibold text-stone-700">Existence Checks</h3>

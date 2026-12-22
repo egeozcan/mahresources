@@ -1,6 +1,6 @@
 package mrql
 
-import "unicode"
+import "mahresources/fts"
 
 const (
 	MaxGeneratedLimit  = 500
@@ -31,7 +31,7 @@ func LintGeneratedQuery(q *Query) []map[string]any {
 	}
 
 	walkGeneratedNode(q.Where, func(n Node) {
-		if expr, ok := n.(*TextSearchExpr); ok && !containsAlphaNum(expr.Value.Value) {
+		if expr, ok := n.(*TextSearchExpr); ok && len(fts.ParseTextSearch(expr.Value.Value)) == 0 {
 			add(expr.Pos(), "TEXT search must contain at least one alphanumeric term")
 		}
 	})
@@ -51,13 +51,4 @@ func walkGeneratedNode(n Node, visit func(Node)) {
 	case *NotExpr:
 		walkGeneratedNode(x.Expr, visit)
 	}
-}
-
-func containsAlphaNum(s string) bool {
-	for _, r := range s {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			return true
-		}
-	}
-	return false
 }
