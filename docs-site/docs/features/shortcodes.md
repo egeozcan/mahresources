@@ -46,7 +46,7 @@ Attribute values can be double-quoted, single-quoted, or unquoted. When a key ap
 | `[excerpt]` | Inline | Plain-text, length-bounded preview of a Description, string field or Meta string |
 | `[calc]` | Inline | Compute a number from Meta, entity fields or [each] elements |
 | `[mrql]` | Inline or block | Run an MRQL query and render results, a scalar value, or a custom item template |
-| `[conditional]` | Block | Render the first matching branch from a meta, field, or MRQL condition |
+| `[conditional]` | Block | Render the first matching branch from a meta, field, tag, or MRQL condition |
 | `[link]` | Inline or block | Resolve a detail-page URL or wrap content in a link |
 | `[each]` | Block | Iterate an array in Meta |
 | `[item]` | Inline | Render the current element inside an `[each]` or `[relations]` block |
@@ -320,7 +320,21 @@ Renders a struct field value from the entity object itself (not metadata). Uses 
 - `Tags.0.Name` indexes into a slice (a purely numeric segment); an out-of-range index renders empty.
 - A `nil` pointer, missing field, or out-of-range index anywhere along the path renders empty (or the `default`).
 
-The shortcode never triggers database loads by design (list pages render many cards). Related structs resolve only where the page already preloaded them -- detail pages preload `Owner`; card contexts may not. When a related struct is not loaded, the path renders empty.
+Detail pages and list cards already have the entity's `Owner` with its `Category`, and its `Tags`, so these paths cost nothing there. For notes and groups the owner's own `Owner` is there too; on a resource's page or card `Owner.Owner` renders empty.
+
+The results of a query load them on demand. In an `[mrql]` body, a Custom MRQL Result and a `[using]` body, the first `Owner`, `Tags` or (for resources) `Series` path loads that relation for **every** result in one step:
+
+```
+[mrql query='type = note AND tags = "todo"']
+  <li>[property path="Name"]: [property path="Owner.Name" default="no owner"], [property path="Tags" format="list"]</li>
+[/mrql]
+```
+
+- These steps exist: `Owner`, `Owner.Category`, `Owner.Owner`, `Owner.Owner.Category`, `Tags` and `Series`. Each takes one unit of the [per-page query budget](#per-page-query-budget) for the whole result, however many rows it has. A result whose template names none of them costs nothing extra, and a repeated query reuses what was loaded.
+- `Groups`, `Notes` and `Resources` can be long lists and are never loaded in a query result or `[using]`. Use [`[relations]`](#relations----relations-and-links) there. The linter points this out.
+- An owner the viewer may not see looks like no owner, so `default` renders.
+- When a relation could not be loaded (the page's query budget is used up, a timeout, a database error), the path renders a visible error element and never `default`. Keep such paths out of HTML attributes.
+- Anywhere else, a related struct the page did not load renders empty.
 
 ### Formatting
 
@@ -687,6 +701,8 @@ Embeds MRQL query results inline. Executes a query and renders the results in on
 | `value` | No | -- | [Inline scalar mode](#inline-scalar-value): renders a single escaped value with no wrapper. `count` for the result count, or a column name from an aggregated result. Conflicts with a block body |
 | `format` | No | auto | Render format: `table`, `list`, `compact`, `custom`, or empty for auto. With `value=`, one of the [value formats](#value-formats) for the scalar |
 | `layout` | No | -- | Custom Go time layout for a `value=` time scalar (e.g., `Jan 2, 2006`). Wins over `date`/`datetime`/`time` and reshapes `unix` |
+| `columns` | No | -- | With `format="table"`: the columns to show, separated by commas. See [Table columns](#table-columns) |
+| `labels` | No | -- | With `columns`: the column headers, separated by commas, by position. An empty one keeps the default header |
 | `limit` | No | `20` | Maximum number of results |
 | `buckets` | No | `5` | Number of buckets for bucketed GROUP BY queries |
 | `scope` | No | `"entity"` | Scope filter: `entity` (default), `parent`, `root`, `global`, or a numeric group ID |
@@ -726,7 +742,7 @@ Pick the row a scalar reads with `ORDER BY` on an aggregated query: `value=` rea
 | Format | Description |
 |--------|-------------|
 | (empty/auto) | Tries custom templates first (if any entity has CustomMRQLResult), falls back to card layout |
-| `table` | HTML table with columns for name (linked), entity type, and description |
+| `table` | HTML table with columns for name (linked), entity type, and description, or the ones [`columns`](#table-columns) names |
 | `list` | Vertical list of linked entity names, each followed by its description when present |
 | `compact` | Inline comma-separated links |
 | `custom` | Uses each entity's CustomMRQLResult template for rendering |
@@ -734,6 +750,36 @@ Pick the row a scalar reads with `ORDER BY` on an aggregated query: `value=` rea
 **For aggregated queries (`GROUP BY` with aggregates, or a summary):** Always renders as an HTML table of aggregated rows (column headers from the GROUP BY fields and aggregate output keys), with an empty cell for NULL. To plot a result grouped by one field, use [`[chart]`](#chart----interactive-charts).
 
 **For bucketed GROUP BY queries:** Renders bucket groups, each with a header bar showing the key values and item count, followed by the items rendered using the specified format.
+
+### Table columns
+
+`columns` picks the columns of a `format="table"` result, in the order written, up to 12:
+
+```
+[mrql query='type = note' format="table" columns="name, startDate, meta.status, owner"]
+[mrql query='type = resource' format="table" columns="name, contentType, fileSize, tags" labels="File, Kind, Size, Tags"]
+```
+
+Every [MRQL field](./mrql-reference.md) of the entity is a column, spelled as in the query. These also work:
+
+| Column | Shows |
+|--------|-------|
+| `type` | `resource`, `note` or `group` |
+| `meta.<path>` | A Meta value. An enum value shows its title from the schema, `true` and `false` show Yes and No |
+| `<relation>.count` | How many entities a relation has, e.g. `tags.count`, `children.count` |
+
+`similarImages` and `shared` can only be tested in a query, so they are not columns.
+
+- `name` links to the entity. Dates show the day (`2026-08-22`), `fileSize` a readable size (`1.5 MB`).
+- `owner`, `parent`, `category` and `noteType` show names. A relation such as `tags`, `groups` or `children` shows up to 5 names and then `+3 more`. A missing value is an empty cell.
+- `owner`, `parent`, each relation and each count loads once for all rows, and takes one unit of the [per-page query budget](#per-page-query-budget). Only entities the viewer may see are named or counted. A column that could not be loaded shows an error in its cells.
+- A query without `type =` returns mixed types. A field that one type lacks is an empty cell there.
+- Headers: a Meta column uses the title from the schema when all rows have the same category. Otherwise the field name is written as words ("Start date"). `labels` replaces them.
+- With `GROUP BY` and aggregates, `columns` picks and orders the output columns, e.g. `columns="count, contentType"`. With `GROUP BY` alone, every bucket gets the same columns.
+- `[header]`, `[footer]` and `[else]` work. A template for each row does not.
+- A mistake renders an error marker, and the linter reports the same one: an unknown column, more labels than columns, `labels` without `columns`, or `columns` without `format="table"`, with a row template or with `value=`.
+
+In every result table the headers are marked as column headers and the linked name as the row's header. The table sits in a scroll area named "Results" that is in the tab order, so a wide table scrolls with the arrow keys.
 
 ### Scope
 
@@ -964,7 +1010,8 @@ Conditionally renders content based on a metadata value, entity field, or query 
 | Attribute | Required | Default | Description |
 |-----------|----------|---------|-------------|
 | `path` | No* | -- | Dot-notation path into the entity's Meta JSON |
-| `field` | No* | -- | Entity struct field name (e.g., `Name`, `CreatedAt`) |
+| `field` | No* | -- | Entity struct field name or dot path (e.g., `Name`, `Owner.Name`) |
+| `tag` | No* | -- | Name of a tag. True when the entity has it. Takes no operator, see [Testing a tag](#testing-a-tag) |
 | `mrql` | No* | -- | MRQL query expression; result is used as the condition value |
 | `scope` | No | `entity` | Scope for MRQL queries: `entity`, `parent`, `root`, `global`, or a numeric group ID |
 | `aggregate` | No* | -- | Column name for aggregated MRQL results. *Required when the `mrql` source returns aggregated rows; the block renders an error if it is unset |
@@ -984,7 +1031,7 @@ Conditionally renders content based on a metadata value, entity field, or query 
 | `not-empty` | No | -- | True when value is non-nil and non-empty. Write `not-empty="true"`; the value is ignored. An empty array counts as non-empty, so use `[each]`'s `[else]` for an empty list |
 | `combine` | No | `all` | How to fold multiple operators and numbered-suffix conditions: `all` (AND) or `any` (OR) |
 
-*One of `path`, `field`, or `mrql` is required as the condition source.
+*One of `path`, `field`, `tag`, or `mrql` is required as the condition source.
 
 ### Multiple Operators and Conditions
 
@@ -1010,9 +1057,35 @@ Nesting `[conditional]` blocks remains the readable way to AND several condition
 
 **Path** (default): reads from the entity's meta JSON using dot-notation.
 
-**Field**: reads a struct field from the entity object using reflection. Unlike `[property]`, this resolves a single top-level struct field only (`Name`, `ContentType`, `CreatedAt`, ...); it does not follow dot-paths or slice indices (`Owner.Name`, `Tags.0.Name`).
+**Field**: reads a struct field from the entity object using reflection. It follows the same [dot paths](#dot-path-traversal) as `[property]` (`Owner.Name`, `Tags.0.Name`), and loads the owner and tags of query results the same way. When they could not be loaded, no branch renders, not even `[else]`: the whole block becomes the error.
+
+**Tag**: tests one tag by name. See below.
 
 **MRQL**: runs a query and extracts a scalar value. For flat results, the value is the item count. For aggregated results, use the `aggregate` attribute to name the column. For bucketed results, the value is the number of groups.
+
+### Testing a tag
+
+`tag` is a complete test: the entity has a tag with exactly this name. Upper and lower case do not matter.
+
+```
+[conditional tag="urgent"]<strong>Urgent</strong>[/conditional]
+[conditional tag="archived"]Archived[elseif tag="draft"]Draft[else]Live[/conditional]
+```
+
+To say "not tagged", leave the first branch empty:
+
+```
+[conditional tag="paid"][else]Open[/conditional]
+```
+
+- One name per attribute. A comma is part of the name. Write a second name as `tag2="paid"`: both must match, or either one with `combine="any"`.
+- It mixes with other numbered conditions: `tag="urgent" path2="status" eq2="open"`.
+- `tag` takes no operator and no second source with the same number. That, and an empty name, render an error marker. The linter reports both, and warns about a tag that does not exist.
+- In query results and `[using]`, the tags load once for all results, for one unit of the [per-page query budget](#per-page-query-budget). When they could not be loaded, no branch renders, not even `[else]`: the whole block becomes the error.
+- On public share pages the block renders a comment and no branch, because tags are not shared.
+- MRQL on SQLite ignores case only for the letters A to Z. There, `tags = "über"` in a query does not match a tag named `Über`, and `tag="über"` does.
+
+Do not test `field="Tags"` with `contains` or `eq`. That value is the tags as JSON, so `contains="urgent"` also matches a tag named `non-urgent`.
 
 ### Else and Elseif Branches
 

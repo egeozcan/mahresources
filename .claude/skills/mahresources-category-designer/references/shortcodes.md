@@ -103,6 +103,7 @@ Notes:
 - Output is escaped unless `raw=true`.
 - Times render as RFC3339 unless `format`/`layout` is set.
 - Slices join with `, `.
+- `Owner.Name`, `Owner.Category.Name` and `Tags` (with `format="list"`) work on the entity's page, on cards, and in `[mrql]` and `[using]` bodies, where each relation loads once for all results. `Groups`, `Notes` and `Resources` are never loaded there: use `[relations]`. A relation that could not be loaded renders an error element, so keep these paths out of HTML attributes.
 
 Use `[property]` when the data is not in `Meta`.
 
@@ -204,6 +205,8 @@ Common attrs:
 
 - `query` or `saved`
 - `format=table|list|compact|custom`
+- `columns="name, startDate, meta.status, owner, tags.count"` with `format="table"` -- up to 12 MRQL fields, `type`, `meta.<path>` or `<relation>.count`; for an aggregated query, its output columns
+- `labels="Task, Due"` with `columns` -- headers by position; an empty one keeps the default
 - `limit`
 - `buckets`
 - `scope=entity|parent|root|global|<group-id>`
@@ -211,7 +214,7 @@ Common attrs:
 Format behavior:
 
 - empty or auto -- tries `CustomMRQLResult` where available, otherwise default cards
-- `table` -- unified result table
+- `table` -- unified result table: name, type, description, or the ones in `columns`. Prefer `columns` to building a `<table>` out of `[header]`, a row template and `[footer]`
 - `list` -- vertical linked list
 - `compact` -- inline links
 - `custom` -- prefer each item's `CustomMRQLResult`, fallback to default for items without one
@@ -569,6 +572,7 @@ Use this order of preference:
 2. `[property]` for built-in entity fields.
    - `[calc]` for numbers derived from either, instead of storing them.
    - `[excerpt]` for a bounded preview of a Description or other long text on cards, instead of `[property path="Description"]`.
+   - `[conditional tag="urgent"]…[/conditional]` to branch on a tag, `[conditional tag="paid"][else]…[/conditional]` for "not tagged". Never test `field="Tags"` with `contains`: it searches the tags' JSON.
 3. `data-views` for presentation widgets.
 4. `meta-editors` for frequent inline edits.
 5. `[relations]` to list the entities linked to this one (a resource's groups and notes, a note's groups and resources, a group's relations); `[using]` for fields of one related entity (owner, Meta-referenced ID); `[mrql]` for searches, owned entities and rollups.

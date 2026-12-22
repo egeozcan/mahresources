@@ -219,8 +219,13 @@
                             &middot; <b class="text-stone-500">limit</b>=20
                             &middot; <b class="text-stone-500">buckets</b>=5 (for GROUP BY)
                         </span>
+                        <br><span class="text-stone-600 ml-4">
+                            with format="table": <b class="text-stone-500">columns</b>="name, startDate, meta.status, owner, tags.count" (MRQL fields)
+                            &middot; <b class="text-stone-500">labels</b>="Task, Due" (headers by position)
+                        </span>
                         <pre class="mt-1 bg-stone-50 border border-stone-200 rounded p-2 text-[11px] leading-relaxed whitespace-pre-wrap break-words"><code>[mrql query='type = resource AND tags = "photos"']
 [mrql query='type = note AND created > -7d' format="table" limit="10"]
+[mrql query='type = note' format="table" columns="name, startDate, owner" labels="Task, Due, Client"]
 [mrql query='type = resource AND contentType ~ "image/*"' format="list" limit="5"]
 [mrql query='type = group AND category = 3 GROUP BY meta.status' buckets="10"]
 [mrql saved="recent-uploads" format="compact"]</code></pre>
@@ -233,7 +238,7 @@
                     </div>
                     <div>
                         <code class="bg-stone-100 px-1 rounded">[conditional path="..." eq="..."]…[/conditional]</code>
-                        &mdash; render the inner content only when a condition holds. Test a <b class="text-stone-500">path</b> (Meta), <b class="text-stone-500">field</b> (struct field), or <b class="text-stone-500">mrql</b> result count.
+                        &mdash; render the inner content only when a condition holds. Test a <b class="text-stone-500">path</b> (Meta), <b class="text-stone-500">field</b> (struct field), or <b class="text-stone-500">mrql</b> result count with an operator, or a <b class="text-stone-500">tag</b> by name without one.
                         <br><span class="text-stone-600 ml-4">
                             Operators: <span class="font-mono">eq neq gt lt gte lte in contains matches empty not-empty</span>
                             &middot; <b class="text-stone-500">combine</b>="all"|"any" (AND / OR)
@@ -243,7 +248,8 @@
                         <pre class="mt-1 bg-stone-50 border border-stone-200 rounded p-2 text-[11px] leading-relaxed whitespace-pre-wrap break-words"><code>[conditional path="rating" not-empty="true"]
   Rated: [meta path="rating"]
 [/conditional]
-[conditional path="tier" eq="gold"]Gold[elseif path="tier" eq="silver"]Silver[else]Basic[/conditional]</code></pre>
+[conditional path="tier" eq="gold"]Gold[elseif path="tier" eq="silver"]Silver[else]Basic[/conditional]
+[conditional tag="urgent"]Urgent[/conditional] [conditional tag="paid"][else]Open[/conditional]</code></pre>
                     </div>
                     <div>
                         <code class="bg-stone-100 px-1 rounded">[each path="arrayPath"]…[item]…[/each]</code>
