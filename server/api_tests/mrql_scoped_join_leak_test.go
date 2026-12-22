@@ -279,6 +279,26 @@ func runMRQLJoinsStayInsideTheSubtree(t *testing.T, tc *TestContext) {
 		{`type = group GROUP BY ownNotes COUNT()`,
 			"count=1 ownNotes=<nil>; count=1 ownNotes=inside-note",
 			"count=1 ownNotes=OUTSIDE-note; count=1 ownNotes=inside-note; count=3 ownNotes=<nil>"},
+		// Fields of linked items. inside-res links only an outside note, and
+		// inside-note only an outside resource and an outside group, so for a
+		// confined user they have no link at all: a negated condition and IS
+		// NULL hold, a positive one does not.
+		{`type = resource AND notes.name = "OUTSIDE-note"`, "", "inside-res"},
+		{`type = resource AND notes.name != "OUTSIDE-note"`, allRes, "OUTSIDE-res,inside-res2,inside-res3,inside-res4"},
+		{`type = resource AND NOT notes.name ~ "OUTSIDE*"`, allRes, "OUTSIDE-res,inside-res2,inside-res3,inside-res4"},
+		{`type = resource AND notes.name IN ("OUTSIDE-note", "inside-note")`, "", "OUTSIDE-res,inside-res"},
+		{`type = resource AND notes.name NOT IN ("OUTSIDE-note")`, allRes, "OUTSIDE-res,inside-res2,inside-res3,inside-res4"},
+		{`type = resource AND notes.name IS NULL`, allRes, "inside-res2,inside-res3,inside-res4"},
+		{`type = resource AND notes.name IS NOT NULL`, "", "OUTSIDE-res,inside-res"},
+		{`type = resource AND groups.meta.secret = "OUTSIDE-SECRET"`, "", "inside-res"},
+		{`type = resource AND groups.meta.secret != "OUTSIDE-SECRET"`, allRes, "OUTSIDE-res,inside-res2,inside-res3,inside-res4"},
+		{`type = note AND resources.tags = "outside-tag"`, "", "OUTSIDE-note,inside-note"},
+		{`type = note AND resources.fileSize > 1000`, "", "inside-note"},
+		{`type = note AND groups.name != "OUTSIDE-O" ORDER BY groups.count DESC`, "inside-note", "OUTSIDE-note"},
+		{`type = group AND ownResources.name = "OUTSIDE-res"`, "", "OUTSIDE-O"},
+		{`type = group AND ownResources.fileSize != 1000000`, "inside-child,inside-root", "OUTSIDE-O2,OUTSIDE-P,inside-child,inside-root"},
+		{`type = group AND ownNotes.name IS NULL`, "inside-child", "OUTSIDE-O2,OUTSIDE-P,inside-child"},
+		{`type = resource COUNT_IF(notes.name ~ "OUTSIDE*") AS n`, "n=0", "n=1"},
 		// A random order, compared as a set.
 		{`set:type = resource ORDER BY RANDOM()`, allRes, "OUTSIDE-res," + allRes},
 		{`set:type = resource AND groups = "OUTSIDE-O" ORDER BY RANDOM()`, "", "inside-res"},

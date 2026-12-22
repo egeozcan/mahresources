@@ -439,6 +439,9 @@ func isTypeField(f *FieldExpr) bool {
 // validateNode recursively validates all field references within a node.
 // It also validates `type = "..."` values for invalid entity type strings.
 func validateNode(node Node, entityType EntityType) error {
+	if handled, err := validateLinkedNode(node, entityType); handled {
+		return err
+	}
 	switch n := node.(type) {
 	case *BinaryExpr:
 		// For OR branches under an unspecified entity type, each branch may
@@ -958,6 +961,22 @@ func validateFieldExpr(f *FieldExpr, entityType EntityType) error {
 						Length:  len(f.Name()),
 					}
 				}
+			}
+		}
+
+		// A field of linked items has many values per row, so it is only a
+		// filter; validateNode checks it there.
+		if isLinkedField(f) {
+			if _, err := checkLinkedField(f, entityType); err != nil {
+				return err
+			}
+			return linkedFieldKeyError(f)
+		}
+		if prefix == "tags" {
+			return &ValidationError{
+				Message: "tags match by name; use tags = \"x\"",
+				Pos:     f.Pos(),
+				Length:  len(f.Name()),
 			}
 		}
 

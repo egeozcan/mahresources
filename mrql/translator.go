@@ -1124,6 +1124,10 @@ func (tc *translateContext) translateComparisonExpr(db *gorm.DB, expr *Compariso
 		}
 	}
 
+	if isLinkedField(expr.Field) {
+		return tc.translateLinkedComparison(db, expr)
+	}
+
 	// Handle recursive hierarchy traversal: ancestors.X / descendants.X.
 	// Checked before the FK-chain routing since these are distinct roots.
 	if len(expr.Field.Parts) >= 2 {
@@ -1559,6 +1563,10 @@ func (tc *translateContext) translateMetaComparison(db *gorm.DB, fd FieldDef, op
 
 // translateInExpr handles field IN (...) and field NOT IN (...).
 func (tc *translateContext) translateInExpr(db *gorm.DB, expr *InExpr) (*gorm.DB, error) {
+	if isLinkedField(expr.Field) {
+		return tc.translateLinkedIn(db, expr)
+	}
+
 	fieldName := expr.Field.Name()
 	fd, ok := LookupField(tc.entityType, fieldName)
 	if !ok {
@@ -1692,6 +1700,10 @@ func (tc *translateContext) translateRelationIn(db *gorm.DB, fd FieldDef, negate
 // translateIsExpr handles IS EMPTY, IS NOT EMPTY, IS NULL, IS NOT NULL.
 func (tc *translateContext) translateIsExpr(db *gorm.DB, expr *IsExpr) (*gorm.DB, error) {
 	fieldName := expr.Field.Name()
+
+	if expr.IsNull && isLinkedField(expr.Field) {
+		return tc.translateLinkedIsNull(db, expr)
+	}
 
 	// Handle traversal IS NULL / IS NOT NULL via traversal subquery
 	if len(expr.Field.Parts) == 2 && expr.IsNull {

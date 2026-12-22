@@ -44,6 +44,9 @@ var mrqlDifferentialQueries = map[string][]string{
 		`type = group AND children IS NOT EMPTY`, `type = group AND resources.count > 0`, `type = group AND notes IS EMPTY`,
 		`type = group AND ownResources = "x"`, `type = group AND ownResources IS EMPTY AND ownNotes IS EMPTY`, `type = group AND ownNotes !~ "x*"`,
 		`type = group AND ownResources IN ("x", 1)`, `type = group AND ownNotes.count >= 1`,
+		`type = resource AND notes.noteType = "x"`, `type = resource AND groups.category != "x"`, `type = resource AND notes.tags = "x"`,
+		`type = note AND resources.contentType ~ "image/*"`, `type = note AND groups.meta.n > 1`, `type = group AND notes.name NOT IN ("x")`,
+		`type = group AND ownResources.category = "x"`, `type = group AND ownNotes.noteType IS NULL`, `type = resource AND notes.name IS NOT NULL`,
 	},
 	"traversal and hierarchy": {
 		`type = group AND parent.name = "x"`, `type = group AND parent.meta.secret = "x"`, `type = group AND parent.tags = "x"`,
@@ -74,6 +77,8 @@ var mrqlDifferentialQueries = map[string][]string{
 		`type = resource AND`, `type = "book"`, `type = group AND parent = $self`, `type = resource AND width = "wide"`,
 		`contentType ~ "image/*"`, `type = note AND meta.due-date > "2026-01-01"`, `type = resource SCOPE 1.5`, `type = note AND HAS tags`,
 		`type = group AND category > "Photos"`, `type = group ORDER BY ownResources`, `type = resource AND ownNotes IS EMPTY`,
+		`type = resource AND groups.owner.name = "x"`, `type = resource AND tags.name = "x"`, `type = resource AND notes.shared = true`,
+		`type = resource ORDER BY notes.name`, `type = resource AND notes.name IS EMPTY`, `notes.name = "x"`,
 	},
 }
 

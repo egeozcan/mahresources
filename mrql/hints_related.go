@@ -6,8 +6,9 @@ import "fmt"
 var ownFieldFor = map[string]string{"resources": "ownResources", "notes": "ownNotes"}
 
 // relatedNotOwnHints reports the related `resources` and `notes` of a group
-// where the group's own items were probably meant: an IS EMPTY test and a
-// count. A query that already uses the own field knows the difference.
+// where the group's own items were probably meant: an IS EMPTY test, a count
+// and a field of the linked items. A query that already uses the own field
+// knows the difference.
 func relatedNotOwnHints(q *Query) []Hint {
 	type candidate struct {
 		own  string
@@ -31,6 +32,10 @@ func relatedNotOwnHints(q *Query) []Hint {
 			message = fmt.Sprintf("%s.count counts related %s only; for %s owned by the group use %s.count", root, root, root, own)
 		} else if _, isTest := node.(*IsExpr); isTest && len(f.Parts) == 1 {
 			message = fmt.Sprintf("%s looks at related %s only; for %s owned by the group use %s", root, root, root, own)
+		}
+		if isLinkedField(f) {
+			leaf := linkedLeaf(f).Name()
+			message = fmt.Sprintf("%s.%s looks at related %s; for %s in this group use %s.%s", root, leaf, root, root, own, leaf)
 		}
 		if message != "" && !seen[message] {
 			seen[message] = true

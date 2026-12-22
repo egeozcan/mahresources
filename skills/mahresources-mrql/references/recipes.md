@@ -214,6 +214,13 @@ mr mrql 'type = group AND parent.name = "Clients" ORDER BY name ASC'
 mr mrql 'type = resource AND ancestors.meta.region = "eu" LIMIT 100'
 ```
 
+**Files attached to meeting notes, and notes with a picture**
+
+```bash
+mr mrql 'type = resource AND notes.noteType = "Meeting" LIMIT 100'
+mr mrql 'type = note AND resources.contentType ~ "image/*" LIMIT 100'
+```
+
 **Groups containing work in progress somewhere below them**
 
 ```bash

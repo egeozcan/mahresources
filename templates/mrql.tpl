@@ -203,6 +203,12 @@
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = resource AND owner.parent.name = "Acme Corp"</code></pre>
             </div>
             <div>
+                <h3 class="font-semibold text-stone-700">Fields of Linked Items</h3>
+                <p class="text-xs"><code class="bg-stone-200 px-1 rounded">notes.</code>, <code class="bg-stone-200 px-1 rounded">groups.</code> and <code class="bg-stone-200 px-1 rounded">resources.</code> test a field of the items linked to a row; on groups, <code class="bg-stone-200 px-1 rounded">ownResources.</code> and <code class="bg-stone-200 px-1 rounded">ownNotes.</code> test the items in the group. One linked item that matches is enough. A negated condition means that none matches. Two conditions may be met by two different linked items. Only for filters; sort by <code class="bg-stone-200 px-1 rounded">notes.count</code>.</p>
+                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = resource AND notes.noteType = "Meeting"</code></pre>
+                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = note AND resources.contentType ~ "image/*"</code></pre>
+            </div>
+            <div>
                 <h3 class="font-semibold text-stone-700">Recursive Traversal</h3>
                 <p class="text-xs"><code class="bg-stone-200 px-1 rounded">ancestors.&lt;field&gt;</code> and <code class="bg-stone-200 px-1 rounded">descendants.&lt;field&gt;</code> match any group above or below in the hierarchy, at any depth. They take exactly one group leaf field and are <strong>strict</strong> &mdash; they exclude the item's own group, so combine with <code class="bg-stone-200 px-1 rounded">owner.</code> / <code class="bg-stone-200 px-1 rounded">parent.</code> to include it. Not supported with <code class="bg-stone-200 px-1 rounded">IN</code>, <code class="bg-stone-200 px-1 rounded">IS EMPTY</code>, <code class="bg-stone-200 px-1 rounded">ORDER BY</code>, or <code class="bg-stone-200 px-1 rounded">GROUP BY</code>.</p>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = resource AND ancestors.name = "Archive"</code></pre>

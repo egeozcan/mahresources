@@ -294,6 +294,20 @@ type = group AND children.parent.tags = "archived"
 
 All leaf fields support the same operators as direct access.
 
+## Fields of Linked Items
+
+`notes.`, `groups.` and `resources.` (on groups also `ownResources.` and `ownNotes.`) test one field of the linked items.
+
+```
+type = resource AND notes.noteType = "Meeting"      # files attached to a meeting note
+type = note AND resources.contentType ~ "image/*"
+type = group AND ownNotes.tags = "todo"
+```
+
+- True when at least one linked item matches; `!=`, `!~` and `NOT IN` mean none does.
+- Two conditions may be met by two different linked items.
+- One step only (`groups.owner.name` is invalid), filters only. Sort by `notes.count`.
+
 ## Recursive Hierarchy Traversal
 
 `parent.parent.name` requires knowing the depth. `ancestors.` / `descendants.`

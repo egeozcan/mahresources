@@ -343,6 +343,32 @@ type = note AND owner.children.name ~ "Sprint*"
 
 Valid leaf fields after traversal: group scalars (`name`, `description`, `category`, `url`, `id`, `guid`, `created`, `updated`), `tags`, and meta (`meta.<key>`). `parent`, `children` and `owner` are valid as a leaf only with `IS NULL` / `IS NOT NULL` (`owner.parent IS NULL`); comparing them is an error.
 
+### Fields of Linked Items -- `notes.`, `groups.`, `resources.`
+
+Filter by a field of the notes, groups or resources linked to a row: one link, then one field.
+
+| Query about | Links you can start with |
+|---|---|
+| resources | `notes`, `groups` (alias `group`) |
+| notes | `resources`, `groups` (alias `group`) |
+| groups | `resources`, `notes` (related items), `ownResources`, `ownNotes` (items in the group) |
+
+```
+type = resource AND notes.noteType = "Meeting"           # files attached to a meeting note
+type = note AND resources.contentType ~ "image/*"        # notes with a picture
+type = resource AND groups.category = "Projects"
+type = group AND ownNotes.tags = "todo"                  # groups holding a note tagged "todo"
+type = group AND ownResources.meta.rating >= 4
+```
+
+- The field is a plain field of the linked item, `tags`, `category`/`noteType` (by name or ID) or `meta.<key>`, with its usual operators, including `IN`. `shared` is not available through a link.
+- A condition is true when **at least one** linked item matches. A negated one (`!=`, `!~`, `NOT IN`) is true when **no** linked item matches, so a row without links matches it: `notes.noteType != "Meeting"` finds resources with no meeting note.
+- **Two conditions may be met by two different linked items.** `notes.noteType = "Meeting" AND notes.tags = "urgent"` finds a resource attached to an ordinary meeting note and to an urgent shopping list. It does not ask for one note that is both.
+- `notes.startDate IS NULL` is true when some linked note has no start date, or when there is no linked note. `IS NOT NULL` is true when some linked note has one. For "no linked items at all" use `notes IS EMPTY`.
+- Only one step: `groups.owner.name` is an error. Tags have only a name, so write `tags = "x"`, not `tags.name = "x"`.
+- Filter only. To sort or group, use the number of links: `ORDER BY notes.count DESC`.
+- A user confined to a group's subtree matches only linked items they can see.
+
 ### Recursive Traversal -- `ancestors.` / `descendants.`
 
 Walk the group hierarchy transitively at any depth (no need to know how many

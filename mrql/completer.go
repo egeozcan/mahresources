@@ -192,6 +192,29 @@ func traversalSubFieldSuggestions(entityType EntityType) []Suggestion {
 	return suggestions
 }
 
+// linkedSubFieldSuggestions returns the fields of the items behind a relation
+// (notes.noteType, resources.category), or nil for one without fields (tags).
+func linkedSubFieldSuggestions(entityType EntityType, relation string) []Suggestion {
+	link, ok := lookupLinkedRoot(entityType, relation)
+	if !ok {
+		return nil
+	}
+	what := "field of a linked " + link.entity.String()
+	var suggs []Suggestion
+	for _, name := range append(FieldNames(EntityUnspecified), FieldNames(link.entity)...) {
+		fd, ok := LookupField(link.entity, name)
+		if !ok || fd.Type == FieldMeta || fd.Column == shareTokenColumn || (fd.Type == FieldRelation && name != "tags") {
+			continue
+		}
+		label := fieldLabel(link.entity, name)
+		if label == "" {
+			label = what
+		}
+		suggs = append(suggs, Suggestion{Value: name, Type: "field", Label: label})
+	}
+	return append(suggs, Suggestion{Value: "meta.", Type: "field", Label: "meta " + what})
+}
+
 // recursiveSubFieldSuggestions returns leaf-field suggestions for
 // ancestors. / descendants. context. Recursive roots resolve to a single group
 // field (scalar, tags, or meta) and do not chain further.
@@ -805,9 +828,14 @@ func suggestionsForContext(prefix string, tokens []Token, entityType EntityType,
 		case "ancestors", "descendants":
 			return recursiveSubFieldSuggestions()
 		default:
-			// Countable relation dot → count pseudo-field.
+			// Countable relation dot → count pseudo-field, and in a filter the
+			// fields of the linked items.
 			if _, ok := countableRelation(entityType, prev.Value); ok {
-				return []Suggestion{{Value: "count", Type: "field", Label: "relation count"}}
+				suggs := []Suggestion{{Value: "count", Type: "field", Label: "relation count"}}
+				if inCondition || inFilterRegion(tokens) {
+					suggs = append(suggs, linkedSubFieldSuggestions(entityType, prev.Value)...)
+				}
+				return suggs
 			}
 			return metaSubFieldSuggestions
 		}

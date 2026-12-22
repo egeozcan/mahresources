@@ -202,6 +202,7 @@ func mrqlLanguageReferenceLines() []string {
 		"Use GROUP BY BIN(field, width) for a histogram of a numeric field (id, fileSize, width, height, meta.<key>, <relation>.count). The width is a positive number; size units such as 5mb are valid only for fileSize. The key is named bin_<field>. GROUP BY tags.count gives the exact distribution of relation counts. AVG(tags.count) is the average number of tags.",
 		"After GROUP BY aggregates, use HAVING with aggregate functions to filter buckets (e.g. GROUP BY hash COUNT() HAVING COUNT() > 1). A summary may use HAVING too. HAVING never uses plain fields.",
 		"GROUP BY supports date buckets created.day, created.week, created.month, created.year (same for updated). Date buckets are valid only in GROUP BY and its ORDER BY, never in the filter expression.",
+		"notes.<field>, groups.<field> and resources.<field> (on groups also ownNotes.<field>, ownResources.<field>) test one field of linked items: a scalar, tags or meta.<key>, e.g. notes.noteType = \"Meeting\". Exactly one step, filters only. True when any linked item matches; != and !~ mean none does. tags has no fields: use tags = \"x\", never tags.name.",
 		"Use ancestors.<group field> or descendants.<group field> for recursive hierarchy checks at any depth (e.g. ancestors.name = \"Archive\", descendants.tags = \"wip\", ancestors.meta.region = \"eu\"). ancestors/descendants are strict (they exclude the item's own group); combine with owner./parent. to include it. They take exactly one group leaf field, never IN, IS EMPTY, ORDER BY, or GROUP BY.",
 		"SIMILAR TO resource(<id>) matches resources perceptually similar to resource <id> (resource entity only, requires a numeric ID). Optional WITHIN <0-11> tightens the max distance (2 = near-duplicates). ORDER BY distance ASC sorts nearest first and requires exactly one SIMILAR TO.",
 		"Use field BETWEEN <lo> AND <hi> (or field NOT BETWEEN <lo> AND <hi>) for an inclusive range on dates, numbers (including size units like 1mb), or strings. Bounds may be dates, numbers, relative dates, or functions.",
@@ -233,6 +234,7 @@ func mrqlExampleLines() []string {
 	return []string{
 		"Example mappings use <placeholders>; replace them with user-provided values and never emit the placeholder tokens.",
 		"images with tag <tag> -> type = resource AND contentType ~ \"image/*\" AND tags = \"<tag>\" LIMIT 50",
+		"resources attached to a <note type> note -> type = resource AND notes.noteType = \"<note type>\" LIMIT 50",
 		"resources whose owner has tag <tag> -> type = resource AND owner.tags = \"<tag>\" LIMIT 50",
 		"notes about <text> -> type = note AND TEXT ~ \"<text>\" LIMIT 50",
 		"notes of type <note type> -> type = note AND noteType = \"<note type>\" LIMIT 50",

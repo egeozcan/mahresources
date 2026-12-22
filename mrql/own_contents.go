@@ -56,15 +56,3 @@ func (tc *translateContext) translateOwnedIn(db *gorm.DB, table string, negated 
 	}
 	return db.Where(exists+" (SELECT 1 "+tc.ownedRows(table)+" AND ("+match+"))", vals...)
 }
-
-// ReadsLinkedRows reports whether a field tests rows other than the queried
-// one through a link: what a group owns, or a field of an owned row. A
-// note-app grant refuses these, because the answer describes rows the grant
-// does not return.
-func ReadsLinkedRows(f *FieldExpr) bool {
-	if f == nil || len(f.Parts) == 0 {
-		return false
-	}
-	fd, ok := groupIndex[f.Parts[0].Value]
-	return ok && ownedTables[fd.Column] != ""
-}

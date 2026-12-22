@@ -429,6 +429,22 @@ func TestValidateAppGrants_QueryRules(t *testing.T) {
 			c["mrql"] = "type = group ORDER BY ownResources.count DESC"
 			c["params"] = []any{}
 		}, "grants[0].config.mrql", "ownResources.count is not allowed"},
+		{"linked field", func(c map[string]any) {
+			c["mrql"] = "type = resource AND (name = \"x\" OR NOT notes.name ~ \"a*\")"
+			c["params"] = []any{}
+		}, "grants[0].config.mrql", "notes.name is not allowed"},
+		{"linked metadata with param", func(c map[string]any) {
+			c["mrql"] = "type = note AND resources.meta.secret = $q"
+		}, "grants[0].config.mrql", "resources.meta.secret is not allowed"},
+		{"linked field in a list", func(c map[string]any) {
+			c["mrql"] = "type = note AND groups.category IN (\"a\")"
+			c["params"] = []any{}
+		}, "grants[0].config.mrql", "groups.category is not allowed"},
+		{"linked field IS NULL", func(c map[string]any) {
+			c["mrql"] = "type = group AND ownNotes.noteType IS NOT NULL"
+			c["params"] = []any{}
+		}, "grants[0].config.mrql", "ownNotes.noteType is not allowed"},
+		{"linked field through group", func(c map[string]any) { c["mrql"] = "type = note AND group.tags = \"a\""; c["params"] = []any{} }, "grants[0].config.mrql", "group.tags is not allowed"},
 		{"TEXT with param", func(c map[string]any) { c["mrql"] = "type = note AND TEXT ~ $q" }, "grants[0].config.mrql", "TEXT ~"},
 		{"regex with param", func(c map[string]any) { c["mrql"] = "type = note AND name ~* $q" }, "grants[0].config.mrql", "regular expression"},
 		{"negated regex with param", func(c map[string]any) { c["mrql"] = "type = note AND name !~* $q" }, "grants[0].config.mrql", "regular expression"},
