@@ -181,7 +181,7 @@ func TestTableColumnMistakes(t *testing.T) {
 	cases := map[string]struct{ template, problem string }{
 		"unknown":         {`[mrql query="type = note" format="table" columns="name, startdate"]`, `&#34;startdate&#34; is not a column; did you mean &#34;startDate&#34;?`},
 		"other type":      {`[mrql query="type = note" format="table" columns="fileSize"]`, `&#34;fileSize&#34; is not a column`},
-		"many labels":     {`[mrql query="type = note" format="table" columns="name" labels="a,b"]`, "labels= has 2 labels for 1 columns"},
+		"many labels":     {`[mrql query="type = note" format="table" columns="name" labels="a,b"]`, "labels= has 2 labels for 1 column"},
 		"labels alone":    {`[mrql query="type = note" format="table" labels="a"]`, "labels= names the columns of columns=, which is missing"},
 		"other format":    {`[mrql query="type = note" format="list" columns="name"]`, `columns= needs format=&#34;table&#34;`},
 		"no format":       {`[mrql query="type = note" columns="name"]`, `columns= needs format=&#34;table&#34;`},

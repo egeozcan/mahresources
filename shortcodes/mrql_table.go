@@ -60,7 +60,7 @@ func parseTableColumns(attrs map[string]string, itemTemplate string) (columns *t
 	if hasLabels {
 		columns.labels = strings.Split(labels, ",")
 		if len(columns.labels) > len(names) {
-			return nil, "labels", fmt.Sprintf("labels= has %d labels for %d columns", len(columns.labels), len(names))
+			return nil, "labels", fmt.Sprintf("labels= has %s for %s", plural(int64(len(columns.labels)), "label"), plural(int64(len(names)), "column"))
 		}
 	}
 	return columns, "", ""
