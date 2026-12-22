@@ -71,8 +71,6 @@ func runTextInCountIfCases(t *testing.T, db *gorm.DB) {
 	}
 }
 
-func TestTextInCountIf(t *testing.T) { runTextInCountIfCases(t, setupTextSearchSQLite(t)) }
-
 // A word start is joined once however often it is tested, and not at all when
 // its rows are read first.
 func TestTextJoinSQL(t *testing.T) {

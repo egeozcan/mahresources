@@ -344,3 +344,5 @@ func runTextSearchManyWords(t *testing.T, db *gorm.DB, query string) {
 		t.Errorf("a very long word: %d rows, %v", len(found), err)
 	}
 }
+
+func TestTextInCountIf(t *testing.T) { runTextInCountIfCases(t, setupTextSearchSQLite(t)) }
