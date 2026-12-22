@@ -435,7 +435,9 @@ func GetVersionThumbnailHandler(ctx contracts.VersionThumbnailLoader) func(http.
 			placeholder()
 			return
 		}
-		etag := fmt.Sprintf(`"%s-%d-%d"`, version.Hash, query.Width, query.Height)
+		// Tags without "v2" may belong to a picture lying on its side: its EXIF
+		// orientation was ignored.
+		etag := fmt.Sprintf(`"v2-%s-%d-%d"`, version.Hash, query.Width, query.Height)
 		w.Header().Set("ETag", etag)
 		w.Header().Set("Cache-Control", "max-age=31536000, immutable")
 		if strings.Contains(r.Header.Get("If-None-Match"), etag) {

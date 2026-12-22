@@ -429,6 +429,8 @@ curl http://localhost:8181/v1/resource/preview?ID=123 -o thumb.jpg
 curl "http://localhost:8181/v1/resource/preview?ID=123&Width=200&Height=200" -o thumb.jpg
 ```
 
+A JPEG or TIFF with an EXIF orientation gets an upright preview, and an omitted `Width` or `Height` is derived from the upright shape. See [EXIF orientation](../features/thumbnail-generation.md#exif-orientation).
+
 ## Get Converted Image for Display
 
 Get a resource's image, or one of its versions, converted to a JPEG or PNG that a browser can decode. The lightbox uses it for image types that some browsers cannot display.

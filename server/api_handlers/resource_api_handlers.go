@@ -684,10 +684,12 @@ func GetResourceEditHandler(ctx contracts.ResourceEditReader) func(writer http.R
 
 // previewETag is the entity tag of the preview row served for a resource
 // hash and requested size. The row ID changes on every custom upload, clear,
-// or regeneration. The "v2" token versions the format: a pre-fix ETag (issue
-// #152) may belong to a client's cached HTML/SVG body, so it must never match.
+// or regeneration. The "v3" token versions the format: an ETag without a token
+// (issue #152) may belong to a client's cached HTML/SVG body and a "v2" one to a
+// photo lying on its side (its EXIF orientation was ignored), so neither must
+// ever match.
 func previewETag(hash string, width, height, previewID uint) string {
-	return fmt.Sprintf(`"v2-%v-%d-%d-%d"`, hash, width, height, previewID)
+	return fmt.Sprintf(`"v3-%v-%d-%d-%d"`, hash, width, height, previewID)
 }
 
 // maxRevalidatedPreviewTags bounds the metadata lookups one request can cause.
@@ -805,9 +807,7 @@ func GetResourceThumbnailHandler(ctx contracts.ResourceThumbnailLoader) func(wri
 		// The ETag names the row this response actually serves (its preview
 		// ID changes on every custom upload, clear, or regeneration), so a
 		// replacement between lookup and load can never be revalidated as the
-		// old row. The "v2" token versions the format: a pre-fix ETag
-		// (issue #152) may belong to a client's cached HTML/SVG body, so it
-		// must never match.
+		// old row.
 		e := previewETag(resource.Hash, query.Width, query.Height, thumbnail.ID)
 		writer.Header().Set("Etag", e)
 		writer.Header().Set("Cache-Control", "max-age=2592000")

@@ -105,6 +105,9 @@ func (ctx *MahresourcesContext) SetCustomThumbnail(
 		}
 	}
 
+	// The stored JPEG has no EXIF, so the pixels themselves must be upright.
+	img = makeUpright(img, exifOrientation(raw))
+
 	var buf bytes.Buffer
 	if err := imaging.Encode(&buf, img, imaging.JPEG, imaging.JPEGQuality(customThumbnailJPEGQuality)); err != nil {
 		return fmt.Errorf("failed to encode custom thumbnail: %w", err)
