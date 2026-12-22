@@ -2,6 +2,7 @@ package mrql
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -1718,15 +1719,15 @@ func (tc *translateContext) translateInExpr(db *gorm.DB, expr *InExpr) (*gorm.DB
 }
 
 // translateRelationIn handles field IN (...) for relation fields (tags, groups).
+// As with =, a whole number is an ID and anything else a name.
 func (tc *translateContext) translateRelationIn(db *gorm.DB, fd FieldDef, negated bool, values []interface{}) (*gorm.DB, error) {
+	for i, v := range values {
+		if f, isFloat := v.(float64); !isNumericValue(v) || (isFloat && f != math.Trunc(f)) {
+			values[i] = fmt.Sprint(v)
+		}
+	}
 	if table, owned := ownedTables[fd.Column]; owned {
 		return tc.translateOwnedIn(db, table, negated, values), nil
-	}
-
-	// Lowercase all values for case-insensitive matching
-	lowerValues := make([]interface{}, len(values))
-	for i, v := range values {
-		lowerValues[i] = tc.lowerText(v)
 	}
 
 	inOrNotIn := "IN"
@@ -1742,12 +1743,12 @@ func (tc *translateContext) translateRelationIn(db *gorm.DB, fd FieldDef, negate
 	}
 
 	a := rel.relatedAlias
+	match, vals := relatedInList(a, values)
 	subquery := fmt.Sprintf(
-		"%s.id %s (SELECT jt.%s FROM %s jt JOIN %s %s ON %s.id = jt.%s WHERE LOWER(%s.name) IN (?))",
-		tc.tableName, inOrNotIn, rel.entityCol, rel.junctionTable, tc.visibleTable(rel.relatedTable), a, a, rel.relatedCol, a,
+		"%s.id %s (SELECT jt.%s FROM %s jt JOIN %s %s ON %s.id = jt.%s WHERE %s)",
+		tc.tableName, inOrNotIn, rel.entityCol, rel.junctionTable, tc.visibleTable(rel.relatedTable), a, a, rel.relatedCol, match,
 	)
-	db = db.Where(subquery, lowerValues)
-	return db, nil
+	return db.Where(subquery, vals...), nil
 }
 
 // translateIsExpr handles IS EMPTY, IS NOT EMPTY, IS NULL, IS NOT NULL.

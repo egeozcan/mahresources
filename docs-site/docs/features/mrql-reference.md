@@ -68,7 +68,7 @@ editable at runtime as `mrql_default_limit`.
 
 **Groups only:** `category`, `url`, `parent`, `children`, `ownResources`, `ownNotes`, `resources`, `notes`.
 
-Relation fields (`tags`, `groups`/`group`, `notes`, `resources`, `ownResources`, `ownNotes`, `children`) match related entities by name or numeric ID with `=` and `!=`, by name with `~` and `!~`, and support `IS [NOT] EMPTY`. All of them except `children` also support `IN` / `NOT IN`; `owner` and `parent` do not. In a list a number is an ID only for `ownResources` and `ownNotes`. The other relations compare the list with names: write `resources = 1`, not `resources IN (1)`.
+Relation fields (`tags`, `groups`/`group`, `notes`, `resources`, `ownResources`, `ownNotes`, `children`) match related entities by name or numeric ID with `=` and `!=`, by name with `~` and `!~`, and support `IS [NOT] EMPTY`. All of them except `children` also support `IN` / `NOT IN`; `owner` and `parent` do not. A list reads each value as `=` does, and can mix both: `tags IN ("urgent", 12)` finds the tag named "urgent" and the tag with ID 12.
 
 ### Items in a group and related items
 
@@ -138,7 +138,7 @@ In a `~` or `!~` pattern a backslash also makes the next character literal, so a
 
 ## Unknown Names
 
-An exact name (`=`, `!=`, `IN`) of a tag, group, category, or note type that does not exist is not an error. The query runs, and its `warnings` say `No tag named "vacaton". Did you mean "vacation"?`. `POST /v1/mrql/validate` returns the same text in `hints`, with its position. The CLI prints it on stderr as `Note: ...`.
+An exact name (`=`, `!=`, `IN`) of a tag, group, category, or note type that does not exist is not an error. The query runs, and its `warnings` say `No tag named "vacaton". Did you mean "vacation"?`. `POST /v1/mrql/validate` returns the same text in `hints`, with its position. `mr mrql` and `mr mrql run` print it on stderr as `Note: ...`; `mr mrql explain` and `mr mrql export` do not.
 
 ## Relation Counts
 
