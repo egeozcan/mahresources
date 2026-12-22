@@ -132,6 +132,15 @@ func (ctx *MahresourcesContext) GetResourceTimelineCounts(
 	query *query_models.ResourceSearchQuery,
 	boundaries []BucketBoundary,
 ) ([]models.TimelineBucket, error) {
+	return withMRQLFilterBound(ctx, mrql.EntityResource, query.MRQL, func(ctx *MahresourcesContext) ([]models.TimelineBucket, error) {
+		return ctx.getResourceTimelineCounts(query, boundaries)
+	})
+}
+
+func (ctx *MahresourcesContext) getResourceTimelineCounts(
+	query *query_models.ResourceSearchQuery,
+	boundaries []BucketBoundary,
+) ([]models.TimelineBucket, error) {
 	buckets := fillBuckets(boundaries)
 
 	// Parse MRQL and prepare any large ID filter once, then reuse both across
@@ -183,6 +192,15 @@ func (ctx *MahresourcesContext) GetNoteTimelineCounts(
 	query *query_models.NoteQuery,
 	boundaries []BucketBoundary,
 ) ([]models.TimelineBucket, error) {
+	return withMRQLFilterBound(ctx, mrql.EntityNote, query.MRQL, func(ctx *MahresourcesContext) ([]models.TimelineBucket, error) {
+		return ctx.getNoteTimelineCounts(query, boundaries)
+	})
+}
+
+func (ctx *MahresourcesContext) getNoteTimelineCounts(
+	query *query_models.NoteQuery,
+	boundaries []BucketBoundary,
+) ([]models.TimelineBucket, error) {
 	buckets := fillBuckets(boundaries)
 
 	mrqlFilter, err := ctx.prepareMRQLFilter(mrql.EntityNote, query.MRQL)
@@ -227,6 +245,15 @@ func (ctx *MahresourcesContext) GetNoteTimelineCounts(
 
 // GetGroupTimelineCounts returns timeline bucket counts for groups matching the given query.
 func (ctx *MahresourcesContext) GetGroupTimelineCounts(
+	query *query_models.GroupQuery,
+	boundaries []BucketBoundary,
+) ([]models.TimelineBucket, error) {
+	return withMRQLFilterBound(ctx, mrql.EntityGroup, query.MRQL, func(ctx *MahresourcesContext) ([]models.TimelineBucket, error) {
+		return ctx.getGroupTimelineCounts(query, boundaries)
+	})
+}
+
+func (ctx *MahresourcesContext) getGroupTimelineCounts(
 	query *query_models.GroupQuery,
 	boundaries []BucketBoundary,
 ) ([]models.TimelineBucket, error) {

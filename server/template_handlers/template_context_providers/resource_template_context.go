@@ -60,10 +60,11 @@ func ResourceListContextProvider(context ResourcePageContext) func(request *http
 		var popularTags []application_context.PopularTag
 		if mrqlError == "" {
 			resources, resourceCount, popularTags, err = loadResourceList(context, &query, int(offset), resultsPerPage, true)
-			if err != nil {
+			if mrqlError = mrqlFilterErrorText(err); err != nil && mrqlError == "" {
 				return addErrContext(err, baseContext)
 			}
-		} else {
+		}
+		if mrqlError != "" {
 			resources = []models.Resource{}
 			popularTags = []application_context.PopularTag{}
 		}
@@ -367,10 +368,11 @@ func ResourceTimelineContextProvider(context ResourcePageContext) func(request *
 		var popularTags []application_context.PopularTag
 		if mrqlError == "" {
 			_, resourceCount, popularTags, err = loadResourceList(context, &query, 0, 0, false)
-			if err != nil {
+			if mrqlError = mrqlFilterErrorText(err); err != nil && mrqlError == "" {
 				return addErrContext(err, baseContext)
 			}
-		} else {
+		}
+		if mrqlError != "" {
 			popularTags = []application_context.PopularTag{}
 		}
 

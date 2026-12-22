@@ -34,7 +34,7 @@ func GetGroupsHandler(ctx contracts.GroupReader) func(writer http.ResponseWriter
 
 		if err != nil {
 			if isMRQLFilterError(err) {
-				http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+				http_utils.HandleError(err, writer, request, mrqlFilterErrorStatus(err))
 				return
 			}
 			if http_utils.IsColumnError(err) {

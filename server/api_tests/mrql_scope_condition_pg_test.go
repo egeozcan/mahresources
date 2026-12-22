@@ -11,3 +11,11 @@ func TestMRQLScopeConditionOnEverySurfacePostgres(t *testing.T) {
 func TestMRQLScopeConditionWithinScopePostgres(t *testing.T) {
 	runMRQLScopeConditionWithinScope(t, SetupPostgresTestEnv(t))
 }
+
+func TestMRQLListFilterStopsInTimePostgres(t *testing.T) {
+	runMRQLListFilterStopsInTime(t, setupPostgresAuthEnv(t))
+}
+
+func TestMRQLListRequestLooksUpScopeOncePostgres(t *testing.T) {
+	runMRQLListRequestLooksUpScopeOnce(t, setupPostgresAuthEnv(t))
+}

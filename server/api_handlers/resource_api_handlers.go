@@ -59,7 +59,7 @@ func GetResourcesHandler(ctx contracts.ResourceReader) func(writer http.Response
 
 		if err != nil {
 			if isMRQLFilterError(err) {
-				http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+				http_utils.HandleError(err, writer, request, mrqlFilterErrorStatus(err))
 				return
 			}
 			if http_utils.IsColumnError(err) {
@@ -190,7 +190,7 @@ func GetResourceContentHandler(ctx contracts.ResourceReader) func(writer http.Re
 
 			if err != nil {
 				if isMRQLFilterError(err) {
-					http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+					http_utils.HandleError(err, writer, request, mrqlFilterErrorStatus(err))
 					return
 				}
 				if http_utils.IsColumnError(err) {

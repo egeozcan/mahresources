@@ -1,6 +1,7 @@
 package api_handlers
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -11,6 +12,18 @@ import (
 
 	"gorm.io/gorm"
 )
+
+// mrqlFilterErrorStatus is the status for an MRQLFilterError: the caller's
+// input, unless the filter was good and ran out of time.
+func mrqlFilterErrorStatus(err error) int {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return http.StatusGatewayTimeout
+	case errors.Is(err, context.Canceled):
+		return http.StatusRequestTimeout
+	}
+	return http.StatusBadRequest
+}
 
 // isMRQLFilterError reports whether err originates from a bad list-page MRQL
 // filter expression (the package 5 `mrql=` parameter). Such errors are caused by

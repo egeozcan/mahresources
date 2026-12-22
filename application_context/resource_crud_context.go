@@ -249,6 +249,12 @@ func (ctx *MahresourcesContext) similarityThresholds() (int, uint64) {
 }
 
 func (ctx *MahresourcesContext) GetResourceCount(query *query_models.ResourceSearchQuery) (int64, error) {
+	return withMRQLFilterBound(ctx, mrql.EntityResource, query.MRQL, func(ctx *MahresourcesContext) (int64, error) {
+		return ctx.getResourceCount(query)
+	})
+}
+
+func (ctx *MahresourcesContext) getResourceCount(query *query_models.ResourceSearchQuery) (int64, error) {
 	var resource models.Resource
 	var count int64
 
@@ -858,6 +864,12 @@ func (ctx *MahresourcesContext) buildResourceListQuery(offset, resLimit int, que
 }
 
 func (ctx *MahresourcesContext) GetResources(offset, maxResults int, query *query_models.ResourceSearchQuery) ([]models.Resource, error) {
+	return withMRQLFilterBound(ctx, mrql.EntityResource, query.MRQL, func(ctx *MahresourcesContext) ([]models.Resource, error) {
+		return ctx.getResources(offset, maxResults, query)
+	})
+}
+
+func (ctx *MahresourcesContext) getResources(offset, maxResults int, query *query_models.ResourceSearchQuery) ([]models.Resource, error) {
 	var resources []models.Resource
 	resLimit := maxResults
 
