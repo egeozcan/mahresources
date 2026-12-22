@@ -1,7 +1,7 @@
 import { selectorRegistry } from '../selector/selectorRegistry.ts';
 import { createLiveRegion } from '../utils/ariaLiveRegion.js';
 import { createMRQLHints } from '../utils/mrqlHints.js';
-import { followsFinishedPart, insertText } from '../utils/mrqlSuggestions.js';
+import { closedLiteral, followsFinishedPart, insertText, writtenOption } from '../utils/mrqlSuggestions.js';
 
 // The word currently being typed: a run of field-name characters ending at the
 // cursor. Used to filter suggestions and to compute the replacement range when
@@ -1249,7 +1249,7 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
                 this._suggestionsFor = querySnapshot;
                 this.suggestions = sugg.slice(0, 20);
                 this.open = this.suggestions.length > 0;
-                this.selectedIndex = this.open && !followsFinishedPart(sugg, word) ? 0 : -1;
+                this.selectedIndex = followsFinishedPart(sugg, word) ? -1 : this.firstChoice();
                 if (this.open) {
                     this._liveRegion?.announce(
                         `${this.suggestions.length} suggestion${this.suggestions.length === 1 ? '' : 's'} available.`);
@@ -1310,11 +1310,14 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
             const range = this.suggestions[0];
             if (!range) return;
             if (range.from === undefined) {
-                const word = this.currentWord(this.cursorPos()).toLowerCase();
-                const kept = word ? this.suggestions.filter((s) => s.value.toLowerCase().startsWith(word)) : [];
+                const cursor = this.cursorPos();
+                const word = this.currentWord(cursor).toLowerCase();
+                // Letters directly behind a number are its unit.
+                const unit = /\d/.test(this.query[cursor - word.length - 1] ?? '');
+                const kept = word && !unit ? this.suggestions.filter((s) => s.value.toLowerCase().startsWith(word)) : [];
                 if (kept.length === 0) this.closeSuggestions();
                 this.suggestions = kept;
-                this.selectedIndex = this.open ? 0 : -1;
+                this.selectedIndex = this.firstChoice();
                 return;
             }
             const { from } = range;
@@ -1322,8 +1325,10 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
             const cursor = this.cursorPos();
             const sameStart = this.query.slice(0, from) === previous.slice(0, from);
             const text = (literal) => literal.replace(/^"/, '').toLowerCase();
-            const typed = text(this.query.slice(from, cursor));
-            const kept = sameStart && cursor >= from && to >= cursor
+            const written = this.query.slice(from, cursor);
+            const typed = text(written);
+            // The closing quote finishes the value, whatever names go on.
+            const kept = sameStart && cursor >= from && to >= cursor && !closedLiteral(written)
                 ? this.suggestions.filter((s) => text(s.value).startsWith(typed))
                 : [];
             if (kept.length === 0) {
@@ -1331,7 +1336,21 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
                 return;
             }
             this.suggestions = kept.map((s) => ({ ...s, to }));
-            this.selectedIndex = this.open ? 0 : -1;
+            this.selectedIndex = this.firstChoice();
+        },
+
+        // firstChoice is the option highlighted in a new list: the one that
+        // stands in the query already, which Enter passes over, or the first.
+        firstChoice() {
+            if (!this.open) return -1;
+            const { start, end } = this.replacedBy(this.suggestions[0]);
+            return Math.max(0, writtenOption(this.suggestions, this.query.slice(start, end)));
+        },
+
+        // replacedBy is the part of the query that a suggestion replaces.
+        replacedBy(s) {
+            const cursor = this.cursorPos();
+            return { start: s.from ?? cursor - this.currentWord(cursor).length, end: s.to ?? cursor };
         },
 
         navigateDown() {
@@ -1360,11 +1379,7 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
         applySuggestion(i) {
             const s = this.suggestions[i];
             if (!s) return;
-            const cursor = this.cursorPos();
-            const before = this.query.slice(0, cursor);
-            const wordMatch = before.match(WORD_RE);
-            const start = s.from ?? cursor - (wordMatch ? wordMatch[0].length : 0);
-            const end = s.to ?? cursor;
+            const { start, end } = this.replacedBy(s);
             const text = insertText(s, this.query.slice(0, start));
             this.query = this.query.slice(0, start) + text + this.query.slice(end);
             this.dismissSuggestions();
@@ -1380,8 +1395,12 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
 
         onEnter(e) {
             // With the suggestion popup open and an option highlighted, Enter
-            // accepts it; otherwise it falls through to submit the GET form.
-            if (this.open && this.selectedIndex >= 0) {
+            // accepts it; otherwise, or when the option is what stands there
+            // already, it falls through to submit the GET form.
+            const s = this.open ? this.suggestions[this.selectedIndex] : undefined;
+            if (!s) return;
+            const { start, end } = this.replacedBy(s);
+            if (s.value !== this.query.slice(start, end)) {
                 e.preventDefault();
                 this.applySuggestion(this.selectedIndex);
             }

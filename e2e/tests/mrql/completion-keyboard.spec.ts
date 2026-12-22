@@ -66,6 +66,84 @@ test.describe('MRQL completion by keyboard', () => {
     await expect(page.getByRole('link', { name: otherName })).toHaveCount(0);
   });
 
+  test('Enter right after the closing quote filters, with the old list still there', async ({ page }) => {
+    await page.goto('/notes');
+    const input = barInput(page);
+    await input.click();
+    await input.pressSequentially(`tags = "${tagName}`);
+    await expect(barOptions(page)).toHaveCount(1);
+    await expect(barOptions(page)).toHaveAttribute('aria-selected', 'true');
+    // No answer comes between the quote and Enter.
+    await holdCompletion(page);
+    await input.press('"');
+    await input.press('Enter');
+    await page.waitForURL(/mrql=/);
+    await expect(input).toHaveValue(`tags = "${tagName}"`);
+    await expect(page.getByRole('link', { name: otherName })).toHaveCount(0);
+  });
+
+  test('Enter filters when the last word is written already', async ({ page }) => {
+    await page.goto('/notes');
+    const input = barInput(page);
+    await input.click();
+    await input.pressSequentially(`tags = "${tagName}" ORDER BY name`);
+    const answered = page.waitForResponse('**/v1/mrql/complete');
+    await answered;
+    await page.waitForTimeout(100);
+    await input.press('Enter');
+    await page.waitForURL(/mrql=/);
+    await expect(page.getByRole('link', { name: taggedName }).first()).toBeVisible();
+  });
+
+  test('two quick letters and Enter still accept the highlighted field', async ({ page }) => {
+    await page.goto('/notes');
+    const input = barInput(page);
+    await input.click();
+    await input.pressSequentially('d');
+    await expect(barOptions(page).first()).toContainText('description');
+    await holdCompletion(page);
+    await input.pressSequentially('es');
+    await input.press('Enter');
+    await expect(input).toHaveValue('description');
+  });
+
+  test('the unit of a number is not completed', async ({ page }) => {
+    await page.goto('/notes');
+    const input = barInput(page);
+    await input.click();
+    await input.pressSequentially('id > 5');
+    await expect(barOptions(page).first()).toBeVisible();
+    await input.press('m');
+    await expect(barOptions(page)).toHaveCount(0);
+    await input.fill('');
+    await input.pressSequentially('created > -1m');
+    await page.waitForTimeout(600);
+    await expect(barOptions(page)).toHaveCount(0);
+    await input.press('Enter');
+    await page.waitForURL(/mrql=/);
+    await expect(input).toHaveValue('created > -1m');
+
+    await page.goto('/mrql');
+    await page.locator('.cm-content').click();
+    await page.keyboard.type('type = resource AND fileSize > 5m', { delay: 15 });
+    await page.waitForTimeout(600);
+    await expect(editorOptions(page)).toHaveCount(0);
+    await page.keyboard.press('Enter');
+    expect((await editorText(page)).split('\n')[0]).toBe('type = resource AND fileSize > 5m');
+  });
+
+  for (const query of ['type = note ORDER BY name', 'type = note GROUP BY noteType', 'type = note GROUP BY created.month']) {
+    test(`Enter starts a line in the editor after ${query}`, async ({ page }) => {
+      await new MRQLPage(page).navigate();
+      await page.locator('.cm-content').click();
+      await page.keyboard.type(query, { delay: 15 });
+      await page.waitForTimeout(600);
+      await page.keyboard.press('Enter');
+      await expect(page.locator('.cm-content .cm-line')).toHaveCount(2);
+      await expect(page.locator('.cm-content .cm-line').first()).toHaveText(query);
+    });
+  }
+
   test('an arrow key chooses AND, with a space before it', async ({ page }) => {
     await page.goto('/notes');
     const input = barInput(page);

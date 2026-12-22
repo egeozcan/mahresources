@@ -114,6 +114,59 @@ describe('MRQL bar value suggestions', () => {
         expect(bar.query).toBe('tags = "vacation" AND');
     });
 
+    test('Enter right after the closing quote submits, whatever the old list holds', async () => {
+        vi.useFakeTimers();
+        for (const [names, last] of [[['vacation', 'vacation home'], '"vacation'], [['vac"ation'], '"vac\\"ation'], [['Vacation'], '"vacation']] as const) {
+            const { bar, type } = barWithInput(`tags = ${last}`, 7 + last.length);
+            serve(ranged(7, 7 + last.length, ...names));
+            await bar.fetchSuggestions();
+            expect(bar.selectedIndex).toBe(0);
+            type('"');
+            const preventDefault = vi.fn();
+            bar.onEnter({ preventDefault });
+            expect(preventDefault).not.toHaveBeenCalled();
+            expect(bar.query).toBe(`tags = ${last}"`);
+        }
+    });
+
+    test('a list opened after a number does not complete its unit', async () => {
+        vi.useFakeTimers();
+        const { bar, type } = barWithInput('fileSize > 5', 12);
+        serve([{ value: 'AND', type: 'keyword' }, { value: 'MIN(field)', type: 'function' }]);
+        await bar.fetchSuggestions();
+        type('m');
+        expect(bar.open).toBe(false);
+    });
+
+    test.each([
+        ['tags', undefined, ['tags', 'tags.count']],
+        ['group', undefined, ['groups', 'group']],
+        ['created.month', 0, ['created.month']],
+    ])('Enter submits when %s is written already', async (word, from, values) => {
+        const { bar } = barWithInput(word, word.length);
+        serve(values.map((value) => ({ value, type: 'field', ...(from !== undefined && { from, to: word.length }) })));
+        await bar.fetchSuggestions();
+        expect(bar.open).toBe(true);
+        expect(bar.selectedIndex).toBe(values.indexOf(word));
+        const preventDefault = vi.fn();
+        bar.onEnter({ preventDefault });
+        expect(preventDefault).not.toHaveBeenCalled();
+        expect(bar.query).toBe(word);
+    });
+
+    test('two letters and Enter accept the option of the list still open', async () => {
+        vi.useFakeTimers();
+        const { bar, type } = barWithInput('', 0);
+        serve([{ value: 'tags', type: 'field' }, { value: 'width', type: 'field' }]);
+        await bar.fetchSuggestions();
+        type('w');
+        type('i');
+        const preventDefault = vi.fn();
+        bar.onEnter({ preventDefault });
+        expect(preventDefault).toHaveBeenCalled();
+        expect(bar.query).toBe('width');
+    });
+
     test('ArrowUp from a finished condition chooses the last option', async () => {
         const { bar } = barWithInput('width > 5 ', 10);
         serve([{ value: 'AND', type: 'keyword' }, { value: 'OR', type: 'keyword' }]);

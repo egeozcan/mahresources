@@ -47,6 +47,17 @@ describe('mrqlEditor completion result', () => {
     expect(completionResult([{ value: 'tags', type: 'field' }], 0, '')!.options[0]).not.toHaveProperty('optional');
   });
 
+  it('marks a list as optional once the text is one of its options', () => {
+    const optional = (before: string, from: number, ...suggestions: object[]) =>
+      Boolean((completionResult(suggestions as never, from, before)!.options[0] as { optional?: boolean }).optional);
+    const field = (value: string) => ({ value, type: 'field' });
+    expect(optional('ORDER BY name', 9, field('name'))).toBe(true);
+    expect(optional('ORDER BY nam', 9, field('name'))).toBe(false);
+    expect(optional('x GROUP BY created.month', 11, { ...field('created.month'), from: 11, to: 24 })).toBe(true);
+    // The cursor stands before the closing quote: accepting still moves it.
+    expect(optional('tags = "vacation', 8, { value: '"vacation"', type: 'value', from: 7, to: 17 })).toBe(false);
+  });
+
   it('has no result without suggestions', () => {
     expect(completionResult([], 0)).toBeNull();
     expect(completionResult(undefined, 0)).toBeNull();
