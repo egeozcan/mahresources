@@ -29,6 +29,27 @@ test.describe('MRQL Page Accessibility', () => {
     await checkA11y();
   });
 
+  test('the open suggestion lists have no accessibility violations', async ({ page, checkA11y }) => {
+    const input = page.locator('.mrql-bar input[role="combobox"]');
+    const options = page.locator('.mrql-bar [role="listbox"] [role="option"]');
+    await page.goto('/resources');
+    await input.click();
+    // First without a highlighted option, then with one.
+    await input.pressSequentially('width > 5 ');
+    await expect(options.first()).toBeVisible();
+    await expect(input).not.toHaveAttribute('aria-activedescendant', /.+/);
+    await checkA11y();
+    await input.press('ArrowDown');
+    await expect(input).toHaveAttribute('aria-activedescendant', /.+/);
+    await checkA11y();
+
+    await page.goto('/mrql');
+    await page.locator('.cm-content').click();
+    await page.keyboard.type('type = note AND created = T');
+    await expect(page.locator('.cm-tooltip-autocomplete [role="option"]').first()).toBeVisible();
+    await checkA11y();
+  });
+
   test('MRQL page should have proper heading structure', async ({ page }) => {
     await page.goto('/mrql');
     await page.waitForLoadState('load');

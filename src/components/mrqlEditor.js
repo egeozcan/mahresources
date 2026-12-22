@@ -5,11 +5,13 @@ import { noteListRender } from '../utils/listContainer.js';
 import { askToConfirm } from './confirmDialog.js';
 import { createLiveRegion } from '../utils/ariaLiveRegion.js';
 import { createMRQLHints } from '../utils/mrqlHints.js';
+import { followsFinishedPart, insertText } from '../utils/mrqlSuggestions.js';
 
 // The CodeMirror completion result for the server's suggestions. wordFrom is
-// where the word at the cursor starts.
-export function completionResult(suggestions, wordFrom) {
+// where the word at the cursor starts, before the text up to the cursor.
+export function completionResult(suggestions, wordFrom, before = '') {
   if (!suggestions || suggestions.length === 0) return null;
+  const optional = followsFinishedPart(suggestions, before.slice(wordFrom));
   const result = {
     from: wordFrom,
     // Findings 22 and 160: this used to be `label: s.label || s.value`.
@@ -23,13 +25,14 @@ export function completionResult(suggestions, wordFrom) {
     // description is secondary detail.
     options: suggestions.map((s) => ({
       label: s.value,
-      apply: s.value,
+      apply: insertText(s, before.slice(0, s.from ?? wordFrom)),
       detail: s.label || undefined,
       type: s.type === 'keyword' ? 'keyword'
         : s.type === 'field' ? 'property'
         : s.type === 'operator' ? 'operator'
         : s.type === 'entity_type' ? 'type'
         : 'text',
+      ...(optional && { optional }), // not to be chosen by Enter alone
     })),
   };
   // Real names carry the range they replace, the same for all of them, and
@@ -37,6 +40,10 @@ export function completionResult(suggestions, wordFrom) {
   const { from, to } = suggestions[0];
   if (from !== undefined && to !== undefined) {
     Object.assign(result, { from, to, filter: false });
+  } else {
+    // Among equal matches CodeMirror sorts by label; the server's order means
+    // something (-7d before -30d). The boost only breaks ties.
+    result.options.forEach((option, i) => { option.boost = -i / 1000; });
   }
   return result;
 }
@@ -341,7 +348,7 @@ export function mrqlEditor() {
         { EditorState, Compartment },
         { defaultKeymap, history, historyKeymap, indentWithTab },
         { syntaxHighlighting, defaultHighlightStyle, bracketMatching, indentOnInput, StreamLanguage },
-        { autocompletion, closeBrackets, closeBracketsKeymap },
+        { autocompletion, closeBrackets, closeBracketsKeymap, currentCompletions, selectedCompletionIndex, setSelectedCompletion },
       ] = await Promise.all([
         import('@codemirror/view'),
         import('@codemirror/state'),
@@ -438,8 +445,9 @@ export function mrqlEditor() {
           });
           if (controller.signal.aborted || !resp.ok) return null;
           const data = await resp.json();
-          if (controller.signal.aborted) return null;
-          return completionResult(data.suggestions, word ? word.from : pos);
+          // A list must not open once the reader has gone elsewhere.
+          if (controller.signal.aborted || !self.view?.hasFocus) return null;
+          return completionResult(data.suggestions, word ? word.from : pos, doc.slice(0, pos));
         } catch (err) {
           if (err?.name !== 'AbortError') return null;
           return null;
@@ -491,6 +499,13 @@ export function mrqlEditor() {
               return true;
             },
           },
+          {
+            // The completion keymap comes first, but declines while a newer list
+            // loads or has only just opened. A line break is not what Enter on a
+            // highlighted option means.
+            key: 'Enter',
+            run: (view) => Boolean(view.dom.querySelector('.cm-tooltip-autocomplete [aria-selected]')),
+          },
           ...closeBracketsKeymap,
           ...defaultKeymap,
           ...historyKeymap,
@@ -498,6 +513,13 @@ export function mrqlEditor() {
         ]),
         this.langCompartment.of(mrqlLang),
         EditorView.updateListener.of((update) => {
+          const options = currentCompletions(update.state);
+          if (options[0]?.optional && options !== currentCompletions(update.startState)
+            && selectedCompletionIndex(update.state) === 0) {
+            // CodeMirror highlights the first option of every new list. Enter
+            // after a finished condition starts a line; the arrow keys choose.
+            queueMicrotask(() => self.view?.dispatch({ effects: setSelectedCompletion(-1) }));
+          }
           if (update.docChanged) {
             self.cancelStaleQueryRequests();
             self.scheduleValidation();
