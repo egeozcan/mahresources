@@ -68,7 +68,7 @@ editable at runtime as `mrql_default_limit`.
 
 **Groups only:** `category`, `url`, `parent`, `children`, `ownResources`, `ownNotes`, `resources`, `notes`.
 
-Relation fields (`tags`, `groups`/`group`, `notes`, `resources`, `ownResources`, `ownNotes`, `children`) match related entities by name or numeric ID with `=` and `!=`, by name with `~` and `!~`, and support `IS [NOT] EMPTY`. All of them except `children` also support `IN` / `NOT IN`; `owner` and `parent` do not.
+Relation fields (`tags`, `groups`/`group`, `notes`, `resources`, `ownResources`, `ownNotes`, `children`) match related entities by name or numeric ID with `=` and `!=`, by name with `~` and `!~`, and support `IS [NOT] EMPTY`. All of them except `children` also support `IN` / `NOT IN`; `owner` and `parent` do not. In a list a number is an ID only for `ownResources` and `ownNotes`. The other relations compare the list with names: write `resources = 1`, not `resources IN (1)`.
 
 ### Items in a group and related items
 

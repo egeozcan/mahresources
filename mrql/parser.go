@@ -795,9 +795,6 @@ func (p *parser) relDateUnitError(tok Token) error {
 	if rest := p.lexer.input[tok.Pos+tok.Length:]; rest != "" && (rest[0] == 'h' || rest[0] == 'H') {
 		return &ParseError{Message: "hours are not supported; the smallest unit is a day (d)", Pos: tok.Pos, Length: tok.Length + 1}
 	}
-	if tok.Value[0] == '-' {
-		return nil
-	}
 	v := tok.Value
 	return &ParseError{Message: fmt.Sprintf("%q needs a unit: %sd, %sw, %sm (months) or %sy", v, v, v, v, v), Pos: tok.Pos, Length: tok.Length}
 }

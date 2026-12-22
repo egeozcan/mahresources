@@ -268,10 +268,17 @@ func validateDateValue(f *FieldExpr, op Token, value Node, entityType EntityType
 }
 
 // comparedField is the definition of the field a comparison reads: the leaf of
-// a traversal (every traversal ends on a group), a meta key, or the entity's
-// own field.
+// a traversal (every traversal ends on a group), a field of a linked item, a
+// meta key, or the entity's own field.
 func comparedField(f *FieldExpr, entityType EntityType) (FieldDef, bool) {
 	root := f.Parts[0].Value
+	if isLinkedField(f) {
+		link, ok := lookupLinkedRoot(entityType, root)
+		if !ok {
+			return FieldDef{}, false
+		}
+		return comparedField(linkedLeaf(f), link.entity)
+	}
 	if _, fk := traversalRoots[root]; len(f.Parts) >= 2 && (fk || recursiveRoots[root]) {
 		for i, p := range f.Parts[1:] {
 			if p.Value == "meta" {
@@ -291,6 +298,10 @@ func valueToken(value Node) Token {
 	case *RelDateLiteral:
 		return v.Token
 	case *FuncCall:
+		return v.Token
+	case *NumberLiteral:
+		return v.Token
+	case *BooleanLiteral:
 		return v.Token
 	}
 	return Token{}

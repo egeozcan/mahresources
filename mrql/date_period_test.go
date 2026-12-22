@@ -528,13 +528,17 @@ func TestDateErrors(t *testing.T) {
 		{`created IN (today)`, `TODAY needs parentheses: TODAY()`, `today`},
 		{`created = TODAY(1)`, `TODAY takes nothing in its parentheses; write TODAY()`, `TODAY`},
 		{`created = LAST_QUARTER()`, `unknown function LAST_QUARTER(); the date functions are NOW(), LAST_MONTH(), LAST_WEEK(), LAST_YEAR(), NEXT_MONTH(), NEXT_WEEK(), NEXT_YEAR(), START_OF_DAY(), START_OF_MONTH(), START_OF_WEEK(), START_OF_YEAR(), THIS_MONTH(), THIS_WEEK(), THIS_YEAR(), TODAY(), TOMORROW(), YESTERDAY()`, `LAST_QUARTER`},
-		{`fileSize = TODAY()`, `cannot compare fileSize`, ``},
+		{`fileSize = TODAY()`, `field "fileSize" is numeric but got a non-numeric value`, `TODAY()`},
+		{`created = 2026`, `field "created" is a datetime`, `2026`},
+		{`category = TODAY()`, `category takes a name in quotes or a numeric ID`, `TODAY()`},
+		{`category > "Photos"`, `category has no order by name`, `"Photos"`},
 		{`name = TODAY()`, `TODAY() is a date, but "name" is a string field`, `TODAY()`},
 		{`tags = TODAY()`, `TODAY() is a date, but "tags" is a relation field`, `TODAY()`},
 		{`name IN (TODAY())`, `TODAY() is a date, but "name" is a string field`, `TODAY()`},
 		{`created ~ TODAY()`, `~ compares text and cannot take a date`, `TODAY()`},
 		{`meta.due !~ +7d`, `!~ compares text and cannot take a date`, `+7d`},
 		{`created > +7`, `"+7" needs a unit: +7d, +7w, +7m (months) or +7y`, `+7`},
+		{`created > -7`, `"-7" needs a unit: -7d, -7w, -7m (months) or -7y`, `-7`},
 		{`created > -6h`, `hours are not supported; the smallest unit is a day (d)`, `-6h`},
 		{`created > +6H`, `hours are not supported; the smallest unit is a day (d)`, `+6H`},
 		{`created.month = "2026-07"`, `in a filter use created = "2026-07"`, `created.month`},
@@ -546,9 +550,6 @@ func TestDateErrors(t *testing.T) {
 		}
 		if err == nil {
 			t.Errorf("%s: no error", c.query)
-			continue
-		}
-		if c.at == "" {
 			continue
 		}
 		if !strings.Contains(err.Error(), c.want) {
@@ -591,6 +592,10 @@ func TestAfterPeriodHints(t *testing.T) {
 		{`NOT (name = "a" OR owner.created > "2026-01-01")`, `> "2026-01-01" starts on 2 January; use >= to include 1 January`, `> "2026-01-01"`},
 		{`name = "a" COUNT_IF(updated > "2026-01-01") AS n`, `> "2026-01-01" starts on 2 January; use >= to include 1 January`, `> "2026-01-01"`},
 		{`name = "a" GROUP BY owner COUNT() HAVING MAX(created) > "2026-01-01"`, `> "2026-01-01" starts on 2 January; use >= to include 1 January`, `> "2026-01-01"`},
+		{`notes.created > "2026-01-01"`, `> "2026-01-01" starts on 2 January; use >= to include 1 January`, `> "2026-01-01"`},
+		{`notes.startDate > "2026"`, `> "2026" starts on 1 January 2027; use >= to include 2026`, `> "2026"`},
+		{`notes.meta.due > "2026-01-01"`, "", ""},
+		{`notes.name > "2026-01-01"`, "", ""},
 		{`created >= "2026-01-01"`, "", ""},
 		{`created > "2026-01-01T00:00"`, "", ""},
 		{`created > TODAY()`, "", ""},
@@ -614,6 +619,45 @@ func TestAfterPeriodHints(t *testing.T) {
 		if !slices.ContainsFunc(StaticHints(q), func(h Hint) bool { return h.Message == c.want }) {
 			t.Errorf("%s: StaticHints does not carry the hint", c.query)
 		}
+	}
+}
+
+func TestQuotedFunctionHints(t *testing.T) {
+	for _, c := range []struct{ query, want, at string }{
+		{`created = "TODAY()"`, `did you mean TODAY()? in quotes it is text`, `"TODAY()"`},
+		{`created >= "last_month"`, `did you mean LAST_MONTH()? in quotes it is text`, `"last_month"`},
+		{`created IN ("2026", "TODAY()")`, `did you mean TODAY()? in quotes it is text`, `"TODAY()"`},
+		{`meta.due = NOW`, `did you mean NOW()? NOW without parentheses is text`, `NOW`},
+		{`meta.due < "TODAY()"`, `did you mean TODAY()? in quotes it is text`, `"TODAY()"`},
+		{`owner.meta.due < "TODAY()"`, `did you mean TODAY()? in quotes it is text`, `"TODAY()"`},
+		{`notes.startDate = "TODAY()"`, `did you mean TODAY()? in quotes it is text`, `"TODAY()"`},
+		{`meta.when = "today"`, "", ""},
+		{`meta.when ~ "NOW()"`, "", ""},
+		{`meta.when = nowadays`, "", ""},
+		{`name = "TODAY()"`, "", ""},
+		{`created = TODAY()`, "", ""},
+	} {
+		source := "type = resource AND " + c.query
+		hints := StaticHints(shapesQuery(t, source))
+		if c.want == "" {
+			if len(hints) != 0 {
+				t.Errorf("%s: unexpected %v", c.query, hints)
+			}
+			continue
+		}
+		if len(hints) != 1 || hints[0].Message != c.want || source[hints[0].Pos:hints[0].Pos+hints[0].Length] != c.at {
+			t.Errorf("%s: got %+v, want %q at %q", c.query, hints, c.want, c.at)
+		}
+	}
+
+	// A branch of an OR is read on the type it names.
+	const guarded = `(type = note AND startDate > "2026-01-01") OR (type = resource AND notes.created = "TODAY()")`
+	q := mustParse(t, guarded)
+	if err := Validate(q); err != nil {
+		t.Fatal(err)
+	}
+	if hints := StaticHints(q); len(hints) != 2 {
+		t.Errorf("%s: got %+v, want two hints", guarded, hints)
 	}
 }
 
