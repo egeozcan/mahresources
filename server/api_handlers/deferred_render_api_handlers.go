@@ -90,6 +90,10 @@ func GetDeferredRenderHandler(ctx DeferredRenderContext) func(http.ResponseWrite
 		// A body sealed from user content renders with raw ignored, as it would
 		// have inline (#92).
 		metaCtx.UntrustedSource = renderContext.Untrusted
+		// A reader who cannot write gets no edit controls, as on the page.
+		if principal := auth.PrincipalFromContext(request.Context()); principal != nil {
+			metaCtx.ForceReadOnly = metaCtx.ForceReadOnly || !principal.CanWrite()
+		}
 
 		// Recover the original surface before building the signer so that
 		// nested deferred blocks keep it on subsequent round trips.
