@@ -561,6 +561,9 @@ type MahresourcesContext struct {
 	// audioCoverMisses remembers audio files with no extractable cover. Shared by
 	// every derived context, like icsCache.
 	audioCoverMisses *audioCoverMissCache
+	// mrqlCompletions caches what MRQL value completion samples, keyed by scope
+	// root. Shared by every derived context, like icsCache.
+	mrqlCompletions *mrqlCompletionCache
 	// pluginManager manages Lua plugin loading and hook execution
 	pluginManager *plugin_system.PluginManager
 	// pluginSources installs and updates plugins from git. A pointer, so the
@@ -1062,6 +1065,7 @@ func NewMahresourcesContext(filesystem afero.Fs, db *gorm.DB, readOnlyDB *sqlx.D
 		search:                    search.NewService(searchCache, config.DbType),
 		icsCache:                  icsCache,
 		audioCoverMisses:          newAudioCoverMissCache(audioCoverMissMax),
+		mrqlCompletions:           newMRQLCompletionCache(mrqlCompletionCacheMax),
 		DefaultResourceCategoryID: 1,
 		rootAdmin:                 newRootAdminCache(),
 		noteAppLimiter:            NewNoteAppLimiter(nil),

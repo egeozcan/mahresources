@@ -1681,9 +1681,9 @@ func mrqlErrorPayload(err error) []map[string]any {
 }
 
 // CompleteMRQL returns autocompletion suggestions for the given MRQL query
-// string at the specified cursor position.
+// string at the specified cursor position, in UTF-16 units.
 func (ctx *MahresourcesContext) CompleteMRQL(queryStr string, cursor int) []mrql.Suggestion {
-	return mrql.Complete(queryStr, cursor)
+	return ctx.completeMRQL(queryStr, cursor)
 }
 
 // filterSuppressedSuggestions are suggestion values the filter bar must never
@@ -1702,18 +1702,21 @@ var filterSuppressedSuggestions = map[string]bool{
 // CompleteMRQLFilter returns autocompletion suggestions for a bare filter
 // expression on the given entity type. It reuses the full-grammar completer by
 // prepending an internal `type = <entity> AND ` guard (so field lists narrow to
-// the page's entity) and shifting the cursor accordingly; suggestions carry no
-// positions (the client computes the replacement range itself), so no reverse
-// offset math is needed. Clause-keyword and `type` suggestions are dropped since
-// the filter bar rejects them.
+// the page's entity) and shifting the cursor accordingly, and the ranges of
+// value suggestions back. Clause-keyword and `type` suggestions are dropped
+// since the filter bar rejects them.
 func (ctx *MahresourcesContext) CompleteMRQLFilter(entity mrql.EntityType, queryStr string, cursor int) []mrql.Suggestion {
 	prefix := "type = " + entity.String() + " AND "
-	suggestions := mrql.Complete(prefix+queryStr, cursor+len(prefix))
+	suggestions := ctx.completeMRQL(prefix+queryStr, max(cursor, 0)+len(prefix))
 
 	filtered := make([]mrql.Suggestion, 0, len(suggestions))
 	for _, s := range suggestions {
 		if filterSuppressedSuggestions[s.Value] {
 			continue
+		}
+		if s.From != nil {
+			*s.From -= len(prefix)
+			*s.To -= len(prefix)
 		}
 		filtered = append(filtered, s)
 	}
