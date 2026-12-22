@@ -92,10 +92,13 @@ func GetDeferredRenderHandler(ctx DeferredRenderContext) func(http.ResponseWrite
 		metaCtx.UntrustedSource = renderContext.Untrusted
 
 		// Recover the original surface before building the signer so that
-		// nested deferred blocks keep tooltip mode on subsequent round trips.
+		// nested deferred blocks keep it on subsequent round trips.
 		parent := request.Context()
 		if renderContext.WithinTooltip {
 			parent = shortcodes.WithinTooltip(parent)
+		}
+		if renderContext.WithinLightbox {
+			parent = shortcodes.WithinLightbox(parent)
 		}
 		reqCtx, cancel := buildMRQLAPIRenderContext(parent, ctx, true)
 		defer cancel()

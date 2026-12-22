@@ -39,10 +39,11 @@ type payload struct {
 }
 
 // RenderContext carries the source and surface restrictions of the original
-// render. Both fields default to false for tokens minted before they existed.
+// render. Every field defaults to false for tokens minted before it existed.
 type RenderContext struct {
-	Untrusted     bool `json:"u,omitempty"` // user content under -auth (#92)
-	WithinTooltip bool `json:"h,omitempty"` // controls kept out of hover cards
+	Untrusted      bool `json:"u,omitempty"` // user content under -auth (#92)
+	WithinTooltip  bool `json:"h,omitempty"` // controls kept out of hover cards
+	WithinLightbox bool `json:"l,omitempty"` // the lightbox's own info panel
 }
 
 // b64 is URL-safe base64 without padding, so tokens are safe in HTML attributes

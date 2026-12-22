@@ -97,9 +97,10 @@ func renderMRQLListCards(ctx MRQLAPIContext, request *http.Request, result *appl
 		headingLevel = 4
 	}
 	// The render context started on the MRQL-only handle. Rebind just
-	// [relations] to the ORM-scoped hydration handle, keeping the page budget
-	// and other caches shared. render=1 never goes through card hydration.
-	renderCtx := shortcodes.WithRelationLister(request.Context(), template_filters.BuildRelationLister(app))
+	// [relations] and [gallery] to the ORM-scoped hydration handle, keeping the
+	// page budget and other caches shared. render=1 never goes through card
+	// hydration.
+	renderCtx := template_filters.WithEntityListers(request.Context(), app)
 	render := template_handlers.NewListCardRenderer(app, request.WithContext(renderCtx), headingLevel)
 	var err error
 	result.Resources, err = hydrateListCards(result.Resources, func(r models.Resource) uint { return r.ID },
