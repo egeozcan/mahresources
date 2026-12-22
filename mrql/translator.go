@@ -2,7 +2,6 @@ package mrql
 
 import (
 	"fmt"
-	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -503,7 +502,10 @@ func (tc *translateContext) buildScalarClause(qualifiedCol string, op Token, val
 		if op.Type == TokenNotLike {
 			likeOp = "NOT " + likeOp
 		}
-		return qualifiedCol + " " + likeOp + " ? ESCAPE '\\'", []interface{}{likePattern}
+		return tc.likeOperand(qualifiedCol, fd) + " " + likeOp + " ? ESCAPE '\\'", []interface{}{likePattern}
+	}
+	if fd.Type == FieldNumber {
+		return tc.integerClause(qualifiedCol, op, val)
 	}
 	sqlOp := tc.sqlOperator(op)
 	// Case-insensitive equality for string and non-numeric meta fields
@@ -1258,7 +1260,7 @@ func (tc *translateContext) translateComparisonExpr(db *gorm.DB, expr *Compariso
 	}
 
 	if expr.Operator.Type == TokenLike || expr.Operator.Type == TokenNotLike {
-		return tc.translateLikeComparison(db, column, expr.Operator, val)
+		return tc.translateLikeComparison(db, tc.likeOperand(column, fd), expr.Operator, val)
 	}
 
 	// Regex match: the ~* operator is itself case-insensitive, so no LOWER()
@@ -1272,6 +1274,10 @@ func (tc *translateContext) translateComparisonExpr(db *gorm.DB, expr *Compariso
 	if fd.Type == FieldString && (expr.Operator.Type == TokenEq || expr.Operator.Type == TokenNeq) {
 		db = db.Where("LOWER("+column+") "+op+" LOWER(?)", val)
 		return db, nil
+	}
+	if fd.Type == FieldNumber {
+		clause, vals := tc.integerClause(column, expr.Operator, val)
+		return db.Where(clause, vals...), nil
 	}
 
 	db = db.Where(column+" "+op+" ?", val)
@@ -1325,7 +1331,8 @@ func (tc *translateContext) translateRelationComparison(db *gorm.DB, fd FieldDef
 	switch fd.Column {
 	case "owner_id":
 		if isNumericValue(val) {
-			return db.Where(tc.groupFK(tc.qualifiedColumn("owner_id"))+" "+tc.sqlOperator(op)+" ?", val), nil
+			clause, vals := tc.integerClause(tc.groupFK(tc.qualifiedColumn("owner_id")), op, val)
+			return db.Where(clause, vals...), nil
 		}
 		// owner = "name" → find entities whose owner group has the given name
 		steps := tc.buildTraversalChain([]Token{{Value: "owner"}, {Value: "name"}})
@@ -1334,7 +1341,8 @@ func (tc *translateContext) translateRelationComparison(db *gorm.DB, fd FieldDef
 		if isNumericValue(val) {
 			// A parent the caller cannot see compares like a missing one: as
 			// NULL, under NOT too.
-			return db.Where(tc.groupFK(tc.qualifiedColumn("owner_id"))+" "+tc.sqlOperator(op)+" ?", val), nil
+			clause, vals := tc.integerClause(tc.groupFK(tc.qualifiedColumn("owner_id")), op, val)
+			return db.Where(clause, vals...), nil
 		}
 		// parent = "name" → find groups whose parent has the given name
 		steps := tc.buildTraversalChain([]Token{{Value: "parent"}, {Value: "name"}})
@@ -1361,7 +1369,7 @@ func (tc *translateContext) translateJunctionComparison(db *gorm.DB, rel junctio
 	isNegated := op.Type == TokenNeq || op.Type == TokenNotLike
 
 	a := rel.relatedAlias
-	matchClause, matchVal := tc.relatedMatch(a, op, val)
+	matchClause, matchVals := tc.relatedMatch(a, op, val)
 
 	inOrNotIn := "IN"
 	if isNegated {
@@ -1373,26 +1381,26 @@ func (tc *translateContext) translateJunctionComparison(db *gorm.DB, rel junctio
 		tc.tableName, inOrNotIn, rel.entityCol, rel.junctionTable, tc.visibleTable(rel.relatedTable), a, a, rel.relatedCol, matchClause,
 	)
 
-	db = db.Where(subquery, matchVal)
+	db = db.Where(subquery, matchVals...)
 	return db, nil
 }
 
 // relatedMatch is the positive test of a related row, under alias a, against a
 // name, a name pattern or an ID. The caller applies a negated operator outside
 // the subquery.
-func (tc *translateContext) relatedMatch(a string, op Token, val interface{}) (string, interface{}) {
+func (tc *translateContext) relatedMatch(a string, op Token, val interface{}) (string, []interface{}) {
 	if op.Type == TokenLike || op.Type == TokenNotLike {
 		if tc.isPostgres() {
 			// ILIKE is already case-insensitive; keep the indexed column bare so
 			// PostgreSQL's name trigram index remains eligible.
-			return a + ".name ILIKE ? ESCAPE '\\'", tc.likePattern(val)
+			return a + ".name ILIKE ? ESCAPE '\\'", []interface{}{tc.likePattern(val)}
 		}
-		return "LOWER(" + a + ".name) LIKE LOWER(?) ESCAPE '\\'", tc.likePattern(val)
+		return "LOWER(" + a + ".name) LIKE LOWER(?) ESCAPE '\\'", []interface{}{tc.likePattern(val)}
 	}
 	if isNumericValue(val) {
-		return a + ".id = ?", val
+		return tc.integerClause(a+".id", Token{Type: TokenEq}, val)
 	}
-	return "LOWER(" + a + ".name) = LOWER(?)", val
+	return "LOWER(" + a + ".name) = LOWER(?)", []interface{}{val}
 }
 
 // translateTraversalIsNull handles traversal.X IS [NOT] NULL (e.g. parent.name IS NULL,
@@ -1633,6 +1641,55 @@ func (tc *translateContext) translateMetaComparison(db *gorm.DB, fd FieldDef, op
 	return db.Where(clause, values...), nil
 }
 
+// metaInClause tests a meta key for membership in a list that holds a number.
+// A number is compared as = compares it, so 5 finds 5.0, and the other values as
+// text. The clause is one operand for NOT, NULL for a row without a value and
+// false for a value of another kind.
+func (tc *translateContext) metaInClause(segments []string, fd FieldDef, values []interface{}) (string, []interface{}) {
+	var numbers, booleans, others []interface{}
+	for _, v := range values {
+		switch {
+		case isNumericValue(v):
+			numbers = append(numbers, v)
+		case isBooleanValue(v) && !tc.isPostgres():
+			booleans = append(booleans, v)
+		default:
+			others = append(others, v)
+		}
+	}
+	text := tc.metaJsonExpr(segments)
+	number := tc.metaNumericExprOn(tc.tableName, segments)
+	binds := []interface{}{numbers}
+	var clause string
+	if tc.isPostgres() {
+		// The number is NULL for a value of another kind.
+		clause = "COALESCE(" + number + " IN (?), " + text + " <> " + text + ")"
+		if tc.hasReadyNumericIndex(tc.entityType, segments) {
+			clause = "(" + pgIndexedMetaNumericComparison(text, "IN") + " AND " + clause + ")"
+			binds = []interface{}{numbers, numbers, numbers}
+		}
+	} else {
+		// json_extract reads true as 1.
+		kind := fmt.Sprintf("json_type(%s, '%s')", metaColumn(tc.tableName), sqliteMetaPath(segments))
+		clause = "(" + number + " IN (?) AND " + kind + " NOT IN ('true', 'false'))"
+		if len(booleans) > 0 {
+			clause += " OR (" + number + " IN (?) AND " + kind + " NOT IN ('integer', 'real'))"
+			binds = append(binds, booleans)
+		}
+	}
+	if sql, vals, ok := tc.dateInClause(text, false, others, fd); ok {
+		clause += " OR " + sql
+		binds = append(binds, vals...)
+	} else if len(others) > 0 {
+		for i, v := range others {
+			others[i] = tc.lowerText(v)
+		}
+		clause += " OR LOWER(" + text + ") IN (?)"
+		binds = append(binds, others)
+	}
+	return "(" + clause + ")", binds
+}
+
 // translateInExpr handles field IN (...) and field NOT IN (...).
 func (tc *translateContext) translateInExpr(db *gorm.DB, expr *InExpr) (*gorm.DB, error) {
 	if isLinkedField(expr.Field) {
@@ -1678,6 +1735,13 @@ func (tc *translateContext) translateInExpr(db *gorm.DB, expr *InExpr) (*gorm.DB
 		if err := validateMetaSegments(segments); err != nil {
 			return nil, &TranslateError{Message: err.Error()}
 		}
+		if hasNumericValue(values) {
+			clause, vals := tc.metaInClause(segments, fd, values)
+			if expr.Negated {
+				clause = "NOT " + clause
+			}
+			return db.Where(clause, vals...), nil
+		}
 		jsonExpr := tc.metaJsonExpr(segments)
 		if clause, vals, ok := tc.dateInClause(jsonExpr, expr.Negated, values, fd); ok {
 			return db.Where(clause, vals...), nil
@@ -1720,6 +1784,10 @@ func (tc *translateContext) translateInExpr(db *gorm.DB, expr *InExpr) (*gorm.DB
 	if clause, vals, ok := tc.dateInClause(column, expr.Negated, values, fd); ok {
 		return db.Where(clause, vals...), nil
 	}
+	if fd.Type == FieldNumber {
+		clause, vals := tc.integerInClause(column, expr.Negated, values)
+		return db.Where(clause, vals...), nil
+	}
 
 	if fd.Type == FieldString {
 		// Case-insensitive IN for strings
@@ -1744,10 +1812,11 @@ func (tc *translateContext) translateInExpr(db *gorm.DB, expr *InExpr) (*gorm.DB
 }
 
 // translateRelationIn handles field IN (...) for relation fields (tags, groups).
-// As with =, a whole number is an ID and anything else a name.
+// As with =, a whole number is an ID; anything else is a name, as is a number
+// too large for an ID.
 func (tc *translateContext) translateRelationIn(db *gorm.DB, fd FieldDef, negated bool, values []interface{}) (*gorm.DB, error) {
 	for i, v := range values {
-		if f, isFloat := v.(float64); !isNumericValue(v) || (isFloat && f != math.Trunc(f)) {
+		if _, whole := integerPlace(v); !whole || !isNumericValue(v) {
 			values[i] = fmt.Sprint(v)
 		}
 	}
@@ -2975,7 +3044,12 @@ func (tc *translateContext) buildHavingClause(q *Query, node Node) (string, []in
 			clause, vals := tc.dateClause(expr, n.Operator, val)
 			return clause, vals, nil
 		}
-		return expr + " " + tc.sqlOperator(n.Operator) + " ?", append(vars, val), nil
+		operand := " ?"
+		if _, fraction := val.(float64); fraction && tc.isPostgres() {
+			// Beside a count or another integer, PostgreSQL would bind 2.5 as 2.
+			operand = " CAST(? AS double precision)"
+		}
+		return expr + " " + tc.sqlOperator(n.Operator) + operand, append(vars, val), nil
 
 	default:
 		return "", nil, &TranslateError{

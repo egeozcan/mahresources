@@ -25,6 +25,7 @@ func TestMetadataNumericTranslationRequiresReadyMatchingIndex(t *testing.T) {
 		{`meta.score = 10`, EntityResource, MetadataIndex{"resource", "score", "numeric"}, true},
 		{`meta.score >= 10`, EntityResource, MetadataIndex{"resource", "score", "numeric"}, true},
 		{`NOT (meta.score = 10)`, EntityResource, MetadataIndex{"resource", "score", "numeric"}, true},
+		{`meta.score IN (10, "x")`, EntityResource, MetadataIndex{"resource", "score", "numeric"}, true},
 		{`meta.score = 10`, EntityResource, MetadataIndex{"group", "score", "numeric"}, false},
 		{`meta.score = 10`, EntityResource, MetadataIndex{"resource", "other", "numeric"}, false},
 		{`meta.score = 10`, EntityResource, MetadataIndex{"resource", "score", "text"}, false},

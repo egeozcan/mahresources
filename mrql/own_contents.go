@@ -28,8 +28,8 @@ func (tc *translateContext) ownedRows(table string) string {
 // operator means that no owned row matches, so a group that owns nothing
 // satisfies it.
 func (tc *translateContext) translateOwnedComparison(db *gorm.DB, table string, op Token, val interface{}) *gorm.DB {
-	match, bound := tc.relatedMatch("o", op, val)
-	return db.Where(tc.ownsMatching(table, op.Type == TokenNeq || op.Type == TokenNotLike, match), bound)
+	match, vals := tc.relatedMatch("o", op, val)
+	return db.Where(tc.ownsMatching(table, op.Type == TokenNeq || op.Type == TokenNotLike, match), vals...)
 }
 
 // translateOwnedIn is translateOwnedComparison for a list of names and IDs.

@@ -3,7 +3,6 @@
 package mrql
 
 import (
-	"strings"
 	"testing"
 
 	"gorm.io/gorm"
@@ -28,9 +27,6 @@ func TestNumericTextFromAnEntityPG(t *testing.T) {
 // refused with an error of its own.
 func TestEveryBoundValueKindPG(t *testing.T) {
 	db := setupPostgresTestDB(t)
-	// PostgreSQL has no ~ for a number or a date, whatever the value.
-	noPattern := map[string]bool{"id": true, "created": true, "owner": true, "fileSize": true, "width": true, "parent": true,
-		"owner.id": true, "owner.created": true, "ancestors.id": true, "notes.id": true, "notes.created": true, "notes.startDate": true, "children.id": true}
 	run := func(query string, value any) {
 		t.Helper()
 		q := bindAll(t, query, map[string]any{"meta.v": value}, nil)
@@ -54,16 +50,13 @@ func TestEveryBoundValueKindPG(t *testing.T) {
 			t.Errorf("%s with %#v: %v", query, value, err)
 		}
 	}
-	for _, value := range []any{2026.0, 1.5, -3.0, true, "1", "soon", "2026-03-04T23:30:00-05:00"} {
+	for _, value := range []any{2026.0, 1.5, -3.0, 1e30, true, "1", "soon", "2026-03-04T23:30:00-05:00"} {
 		for _, field := range []string{
 			"id", "name", "description", "created", "meta.x", "tags", "tags.count", "owner", "contentType", "fileSize", "width", "hash", "originalName",
 			"owner.name", "owner.id", "owner.created", "owner.tags", "owner.meta.x", "owner.parent.name", "ancestors.name", "ancestors.id", "ancestors.tags", "ancestors.meta.x",
 			"notes", "notes.name", "notes.id", "notes.created", "notes.startDate", "notes.tags", "notes.meta.x", "notes.count", "group", "groups",
 		} {
 			for _, op := range []string{"=", "!=", ">", "~", "!~", "~*"} {
-				if strings.Contains(op, "~") && noPattern[field] {
-					continue
-				}
 				run("type = resource AND "+field+" "+op+" $this.meta.v", value)
 			}
 			run("type = resource AND "+field+" IN ($this.meta.v)", value)
@@ -72,9 +65,6 @@ func TestEveryBoundValueKindPG(t *testing.T) {
 		}
 		for _, field := range []string{"parent", "children.name", "children.id", "descendants.name", "url", "children.count", "parent.tags"} {
 			for _, op := range []string{"=", "!=", ">", "~"} {
-				if op == "~" && noPattern[field] {
-					continue
-				}
 				run("type = group AND "+field+" "+op+" $this.meta.v", value)
 			}
 		}

@@ -141,6 +141,9 @@ func validateLinkedNode(node Node, entityType EntityType) (handled bool, err err
 		}
 		inner := *n
 		inner.Field = linkedLeaf(n.Field)
+		if err := validateLinkedPattern(n.Field, n.Operator, linked); err != nil {
+			return true, err
+		}
 		return true, validateNode(&inner, linked)
 	case *InExpr:
 		if !isLinkedField(n.Field) {
@@ -152,7 +155,15 @@ func validateLinkedNode(node Node, entityType EntityType) (handled bool, err err
 		}
 		inner := *n
 		inner.Field = linkedLeaf(n.Field)
-		return true, validateNode(&inner, linked)
+		if err := validateNode(&inner, linked); err != nil {
+			return true, err
+		}
+		for _, v := range n.Values {
+			if err := validateLinkedItem(n.Field, v, linked); err != nil {
+				return true, err
+			}
+		}
+		return true, nil
 	case *IsExpr:
 		if !isLinkedField(n.Field) {
 			return false, nil
@@ -170,6 +181,39 @@ func validateLinkedNode(node Node, entityType EntityType) (handled bool, err err
 		return true, nil
 	}
 	return false, nil
+}
+
+// A field of the entity's own row also accepts what the next two functions
+// refuse, because it has results on SQLite. PostgreSQL has no such comparison.
+
+// validateLinkedPattern refuses ~ and !~ on a linked number or date.
+func validateLinkedPattern(f *FieldExpr, op Token, linked EntityType) error {
+	fd, ok := comparedField(linkedLeaf(f), linked)
+	if !ok || op.Type != TokenLike && op.Type != TokenNotLike || lookupNameTables[fd.Column] != "" ||
+		fd.Type != FieldNumber && fd.Type != FieldDateTime {
+		return nil
+	}
+	return &ValidationError{
+		Message: fmt.Sprintf("%s compares text, but %q is %s; use =, !=, <, <=, >, >=, BETWEEN or IN", op.Value, f.Name(), fieldTypeName(fd.Type)),
+		Pos:     op.Pos,
+		Length:  op.Length,
+	}
+}
+
+// validateLinkedItem refuses an item of a list that = would refuse, and text
+// that is no date.
+func validateLinkedItem(f *FieldExpr, value Node, linked EntityType) error {
+	fd, ok := comparedField(linkedLeaf(f), linked)
+	if !ok || lookupNameTables[fd.Column] != "" {
+		return nil // a category or note type takes a name too
+	}
+	if text, isText := value.(*StringLiteral); isText && fd.Type == FieldDateTime && text.Value != "" {
+		_, period, _ := parseTypedPeriod(text.Value)
+		if _, _, _, moment := parseTypedTime(text.Value); !period && !moment {
+			return &ValidationError{Message: notADateText(text.Value), Pos: value.Pos(), Length: text.Token.Length}
+		}
+	}
+	return validateValueType(linkedLeaf(f), value, linked)
 }
 
 func isTestName(n *IsExpr) string {
