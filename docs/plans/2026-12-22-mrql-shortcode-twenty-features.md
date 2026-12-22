@@ -75,19 +75,50 @@ Two rounds of proposals were scored by a reviewer who had not written them, on u
 
 - [x] Baselines on `master`: Go on SQLite, vitest
 - [x] Foundation: `/validate` and `/complete` on the scoped context, hint type and static rule list
-- [ ] Dates (2, 3, 4)
-- [ ] Names and links (1, 5, 6)
-- [ ] Scope condition and hints (7, 10)
-- [ ] Word search (8)
-- [ ] Value completion (9)
-- [ ] Relation loader, tag condition, table columns (12, 15, 17)
-- [ ] Item and date conditions (13, 14)
-- [ ] `$this`, totals, pager (11, 18, 19)
-- [ ] Thumbnail and gallery (16, 20)
-- [ ] Merge, regenerate CLI docs, skills and OpenAPI
-- [ ] Review rounds until no P0 or P1 is left
-- [ ] Go on SQLite and PostgreSQL, vitest, browser, accessibility and CLI E2E
+- [x] Dates (2, 3, 4)
+- [x] Names and links (1, 5, 6)
+- [x] Scope condition and hints (7, 10)
+- [x] Word search (8)
+- [x] Value completion (9)
+- [x] Relation loader, tag condition, table columns (12, 15, 17)
+- [x] Item and date conditions (13, 14)
+- [x] `$this`, totals, pager (11, 18, 19)
+- [x] Thumbnail and gallery (16, 20)
+- [x] Merge, regenerate CLI docs, skills and OpenAPI
+- [x] Two review rounds, every P0 and P1 fixed
+- [x] Go on SQLite and PostgreSQL, vitest, browser, accessibility and CLI E2E
 
 ## Review
 
-_Filled in at the end._
+Where the code differs from the text above, the code and the docs are the source of truth.
+
+### Review rounds
+
+| Round | Reviewers | P0 | P1 | Outcome |
+|---|---|---|---|---|
+| 1 | MRQL, shortcodes, `$this` and pager, interface and docs, access control, speed at 400,000 resources | 0 | 14 | all fixed |
+| 2 | shortcodes and interface, MRQL results and speed, access control and time limits | 0 | 2 | both fixed |
+
+The fixes of round 2 have tests but were not read by an independent reviewer: the work was asked to end after that round.
+
+- Two databases that differ only in hidden data gave a group-limited user the same answers, on SQLite and PostgreSQL, over about 20,000 queries in each round.
+- 94,000 random queries matched a separately written evaluator on both databases. 1,804 queries that are valid on `master` give the same results, except for the changes listed below.
+
+### Changed behaviour for existing queries
+
+- `<=`, `>` and `BETWEEN` with a day, month or year count the whole period. The filter bar's `...Before` fields write `<`.
+- `category` and `noteType` match names. `category != "x"` includes rows without a category.
+- `BETWEEN` on `children.`, `descendants.`, `ancestors.` and linked fields asks one row to meet both bounds.
+- `startDate` and `endDate` compare as typed clock time on both databases, whatever the server's zone.
+- A number in `IN` on a relation field is an ID, as after `=`.
+- `TEXT ~` on SQLite no longer reads `OR` and `NOT` as operators, and text without a letter or digit matches nothing.
+- A query over several types sorts in the database, so its order is that of a single type, and `[mrql]` keeps that order.
+- List filters stop at the MRQL query timeout (504) or when the client leaves (408). A timeline has that limit for each bucket.
+- `gallery` and `thumbnail` are now names of built-in shortcodes.
+
+### Known and left alone
+
+- `name ~ "über"` misses "Über" on SQLite, because `LOWER` folds ASCII only.
+- `tags !~ "*a*"` with very many matching links times out on PostgreSQL, as before.
+- For a user limited to 50,000 groups, a list filter with a thousand scope IDs reaches the time limit on PostgreSQL.
+- A NUL byte in a string returns PostgreSQL's own error text.
