@@ -255,9 +255,14 @@ type RelationLink struct {
 	RelatedTable, RelatedColumn string
 }
 
-// heldRelations maps the column of a relation to the rows that name the entity
-// as their owner to the table those rows are in.
-var heldRelations = map[string]string{"children": "groups"}
+// heldTable returns the table of the rows a relation holds by naming the entity
+// as their owner, or "" for a relation that is stored another way.
+func heldTable(column string) string {
+	if column == "children" {
+		return "groups"
+	}
+	return ownedTables[column]
+}
 
 // LookupRelationLink returns the link behind a relation field that lists
 // entities. A reference to one record (owner, parent) has none.
@@ -269,7 +274,7 @@ func LookupRelationLink(entityType EntityType, field string) (RelationLink, bool
 	if j, ok := lookupJunction(entityType, fd.Column); ok {
 		return RelationLink{j.junctionTable, j.entityCol, j.relatedTable, j.relatedCol}, true
 	}
-	if table, ok := heldRelations[fd.Column]; ok {
+	if table := heldTable(fd.Column); table != "" {
 		return RelationLink{table, "owner_id", table, "id"}, true
 	}
 	return RelationLink{}, false
