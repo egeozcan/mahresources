@@ -8,13 +8,15 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"syscall"
 )
 
 func testProcessHasLiveState(pid int) (bool, error) {
 	path := filepath.Join("/proc", strconv.Itoa(pid), "stat")
 	data, err := os.ReadFile(path)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		// ESRCH: reaped between the open and the read.
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
 			return false, nil
 		}
 		return false, err

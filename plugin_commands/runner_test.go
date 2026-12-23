@@ -622,12 +622,8 @@ func TestRunnerTimeoutKillsProcessGroupWithScrubbedDescendantBeforePublishingFin
 	if cause != RunCauseTimeout {
 		t.Fatalf("timeout cause = %q; want %q", cause, RunCauseTimeout)
 	}
-	pidBytes, err := os.ReadFile(filepath.Join(run.ExchangeDir, "descendant.pid"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	pid, _ := strconv.Atoi(string(pidBytes))
-	if processAlive(pid) {
+	pid := waitForHelperPID(t, filepath.Join(run.ExchangeDir, "descendant.pid"))
+	if processAlive(t, pid) {
 		t.Fatalf("descendant %d remains alive after terminal publication", pid)
 	}
 	time.Sleep(800 * time.Millisecond)
@@ -693,7 +689,7 @@ func TestRunnerKillsLocallyCreatedGroupWhenMemberEnvironmentIsUnverified(t *test
 		t.Fatalf("group kills = %d, want 1", killCalls)
 	}
 	pid := waitForHelperPID(t, filepath.Join(run.ExchangeDir, "descendant.pid"))
-	if processAlive(pid) {
+	if processAlive(t, pid) {
 		t.Fatalf("descendant %d remains alive after terminal publication", pid)
 	}
 }
@@ -1000,8 +996,8 @@ func TestRunnerTimeoutStartsWhenTheProcessSpawns(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("timeout waited for process-group persistence")
 	}
-	if err := syscall.Kill(descendantPID, 0); err == nil || !errors.Is(err, syscall.ESRCH) {
-		t.Fatalf("descendant %d survived terminal publication: %v", descendantPID, err)
+	if processAlive(t, descendantPID) {
+		t.Fatalf("descendant %d survived terminal publication", descendantPID)
 	}
 	record, output, err := store.Run(run.RunID)
 	if err != nil {
@@ -1151,9 +1147,16 @@ func waitForHelperPID(t *testing.T, path string) int {
 	return 0
 }
 
-func processAlive(pid int) bool {
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
+// processAlive reports whether pid can still run. Signal zero alone cannot: it
+// also finds a killed orphan that PID 1 has not reaped yet, which for some
+// container inits takes seconds.
+func processAlive(t *testing.T, pid int) bool {
+	t.Helper()
+	alive, err := testProcessHasLiveState(pid)
+	if err != nil {
+		t.Fatalf("inspect process %d: %v", pid, err)
+	}
+	return alive
 }
 
 func seedRunnerRun(t *testing.T, executor Executor, store *runnerTestStore, settings runnerTestSettings, suffix string, argv []string, timeout time.Duration) QueuedRun {
