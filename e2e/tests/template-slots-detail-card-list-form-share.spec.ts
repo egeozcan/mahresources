@@ -1,0 +1,152 @@
+/**
+ * The slots inside a detail page, at the bottom of cards, on an empty list,
+ * above the entity forms and on the public share page.
+ * See docs/plans/2026-12-23-more-template-slots.md.
+ */
+import type { Page } from '@playwright/test';
+import { test, expect } from '../fixtures/a11y.fixture';
+
+const suffix = () => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+async function pick(page: Page, combobox: string, name: string) {
+  const input = page.getByRole('combobox', { name: combobox });
+  await input.click();
+  await input.fill(name);
+  await page.getByRole('option', { name }).first().click();
+}
+
+test('a group page shows the body, replaces Related Entities and ends the sidebar with the footer', async ({ page, apiClient, checkA11y }) => {
+  const id = suffix();
+  const cat = await apiClient.createCategory(`Slots detail ${id}`, '', {
+    CustomDetailBody: '<h2>Spec sheet</h2><p x-text="\'Alpine \' + entity.Name"></p>',
+    CustomDetailBodyCSS: '.custom-detail-body h2 { font-style: italic; }',
+    CustomRelatedEntities: '<p>My own related list</p>',
+    CustomSidebarFooter: '<p>Sidebar end</p>',
+  });
+  const group = await apiClient.createGroup({ name: `Slots group ${id}`, categoryId: cat.ID });
+  await page.goto(`/group?id=${group.ID}`);
+  await expect(page.locator('.custom-detail-body')).toContainText(`Alpine Slots group ${id}`);
+  await expect(page.getByRole('heading', { name: 'Spec sheet' })).toHaveCSS('font-style', 'italic');
+  // A set slot is content, so the section is open without a click.
+  await expect(page.locator('.custom-related-entities')).toBeVisible();
+  await expect(page.locator('.custom-sidebar-footer')).toContainText('Sidebar end');
+  await checkA11y();
+});
+
+test('a card ends with its footer, and an empty list shows the author\'s text and Clear filters', async ({ page, apiClient, checkA11y }) => {
+  const id = suffix();
+  const cat = await apiClient.createCategory(`Slots list ${id}`, '', {
+    CustomCardFooter: '<p>Card end [property path="Name"]</p>',
+    CustomListEmpty: '<p>No books in [property path="Name"].</p>',
+    CustomListEmptyCSS: '.custom-list-empty { color: rgb(0, 0, 128); }',
+  });
+  await apiClient.createGroup({ name: `Slots card ${id}`, categoryId: cat.ID });
+  await page.goto(`/groups?categories=${cat.ID}`);
+  await expect(page.locator('.custom-card-footer')).toHaveText(`Card end Slots card ${id}`);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/groups?categories=${cat.ID}&name=nothing-has-this-name`);
+  const empty = page.locator('.custom-list-empty');
+  await expect(empty).toHaveText(`No books in Slots list ${id}.`);
+  await expect(empty).toHaveCSS('color', 'rgb(0, 0, 128)');
+  await expect(page.getByRole('link', { name: 'Clear filters', exact: true }).first()).toBeVisible();
+  await expect(page.getByText('No groups match')).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await checkA11y();
+});
+
+test('the resources table heads its extra column with the author\'s text', async ({ page, apiClient }) => {
+  const id = suffix();
+  const rc = await apiClient.createResourceCategory(`Slots table ${id}`, '', { CustomCell: 'x', CustomCellHeader: '<strong>Rating</strong>' });
+  await page.goto(`/resources/details?resourceCategoryId=${rc.ID}`);
+  await expect(page.getByRole('columnheader', { name: 'Rating', exact: true })).toBeVisible();
+  await expect(page.getByRole('columnheader', { name: 'Custom', exact: true })).toHaveCount(0);
+});
+
+test('the form guide follows the category picker and cannot submit the form', async ({ page, apiClient, checkA11y }) => {
+  const id = suffix();
+  await apiClient.createCategory(`Guide books ${id}`, '', {
+    CustomFormGuide: '<p>Use the cover title.</p><p x-data="{ n: 1 }"><button type="submit" @click="n++">More</button> <output x-text="n"></output></p>',
+    CustomFormGuideCSS: '.custom-form-guide p { color: rgb(0, 0, 128); }',
+  });
+  const films = await apiClient.createCategory(`Guide films ${id}`, '', { CustomFormGuide: '<p>Add the release year.</p>' });
+  await apiClient.createCategory(`Guide none ${id}`);
+
+  await page.goto('/group/new');
+  const mount = page.getByTestId('form-guide');
+  await expect(mount).toBeHidden();
+
+  await pick(page, 'Category', `Guide books ${id}`);
+  const guide = page.getByRole('region', { name: `Guide for Guide books ${id}` });
+  await expect(guide).toContainText('Use the cover title.');
+  await expect(guide.locator('p').first()).toHaveCSS('color', 'rgb(0, 0, 128)');
+  await expect(page.locator('[aria-live]').filter({ hasText: `Guide for Guide books ${id} shown above the form` })).toHaveCount(1);
+  // Alpine runs in the loaded guide, and its submit button has no form to submit.
+  await guide.getByRole('button', { name: 'More' }).click();
+  await expect(guide.locator('output')).toHaveText('2');
+  await expect(page).toHaveURL(/\/group\/new$/);
+  await checkA11y();
+
+  await page.getByRole('button', { name: `Remove Guide books ${id}` }).click();
+  await expect(mount).toBeHidden();
+  await pick(page, 'Category', `Guide none ${id}`);
+  await expect(mount).toBeHidden();
+
+  // The server fills it for a category the page opens with.
+  await page.goto(`/group/new?categoryId=${films.ID}`);
+  await expect(page.getByRole('region', { name: `Guide for Guide films ${id}` })).toContainText('Add the release year.');
+});
+
+test('note and resource forms have a guide too', async ({ page, apiClient }) => {
+  const id = suffix();
+  await apiClient.createNoteType(`Guide type ${id}`, '', { CustomFormGuide: '<p>Note rules.</p>' });
+  await apiClient.createResourceCategory(`Guide files ${id}`, '', { CustomFormGuide: '<p>File rules.</p>' });
+  await page.goto('/note/new');
+  await pick(page, 'Note Type', `Guide type ${id}`);
+  await expect(page.getByRole('region', { name: `Guide for Guide type ${id}` })).toContainText('Note rules.');
+  await page.goto('/resource/new');
+  await pick(page, 'Resource Category', `Guide files ${id}`);
+  await expect(page.getByRole('region', { name: `Guide for Guide files ${id}` })).toContainText('File rules.');
+});
+
+test('a share page uses the share header and footer', async ({ page, apiClient, workerServer, checkA11y }) => {
+  const id = suffix();
+  const type = await apiClient.createNoteType(`Share slots ${id}`, '', {
+    ApplyTemplatesToShares: true,
+    CustomHeader: '<p>Internal header</p>',
+    CustomShareHeader: '<p>Welcome to [property path="Name"]</p>',
+    CustomShareFooter: '<p>Printed on recycled pixels</p>',
+    CustomShareFooterCSS: '.custom-note-footer p { color: rgb(0, 0, 128); }',
+  });
+  const note = await apiClient.createNote({ name: `Shared ${id}`, noteTypeId: type.ID });
+  const shared = await (await page.request.post(`/v1/note/share?noteId=${note.ID}`)).json();
+  await page.goto(`http://127.0.0.1:${workerServer.sharePort}/s/${shared.shareToken}`);
+  await expect(page.getByText(`Welcome to Shared ${id}`)).toBeVisible();
+  await expect(page.getByText('Printed on recycled pixels')).toHaveCSS('color', 'rgb(0, 0, 128)');
+  await expect(page.getByText('Internal header')).toHaveCount(0);
+  await checkA11y();
+});
+
+test('every new slot can be typed, previewed and saved from the note type form', async ({ page, apiClient }) => {
+  const id = suffix();
+  const type = await apiClient.createNoteType(`Edit slots ${id}`);
+  await page.goto(`/noteType/edit?id=${type.ID}`);
+  const slots: Record<string, string> = {
+    CustomDetailBody: 'Custom Detail Body', CustomRelatedEntities: 'Custom Related Entities', CustomSidebarFooter: 'Custom Sidebar Footer',
+    CustomCardFooter: 'Custom Card Footer', CustomListEmpty: 'Custom List Empty', CustomFormGuide: 'Custom Form Guide',
+    CustomShareHeader: 'Custom Share Header', CustomShareFooter: 'Custom Share Footer',
+  };
+  for (const [slot, label] of Object.entries(slots)) {
+    await page.locator(`[data-template-cluster="${slot}"] > summary`).click();
+    await page.locator(`.cm-content[aria-label="${label}"]`).click();
+    await page.keyboard.type(`text of ${slot}`);
+  }
+  // A carrier slot previews without an entity.
+  const preview = page.locator('[data-slot-preview="CustomFormGuide"]');
+  await preview.scrollIntoViewIfNeeded();
+  await expect(preview.locator('iframe').contentFrame().locator('body')).toContainText('text of CustomFormGuide');
+  await page.getByRole('button', { name: 'Save', exact: true }).first().click();
+  await page.waitForURL(/\/noteType\?id=/);
+  const saved = (await (await page.request.get(`/v1/note/noteTypes?name=${encodeURIComponent(`Edit slots ${id}`)}`)).json())[0];
+  for (const slot of Object.keys(slots)) expect(saved[slot]).toBe(`text of ${slot}`);
+});

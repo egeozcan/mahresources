@@ -572,7 +572,7 @@ Everyone who can open the form sees the guide, including users who cannot edit t
 
 *Note Types only.* A note's public share page uses the note type's templates only when **Apply templates to public share pages** is on. Two slots exist for that page alone:
 
-- `CustomShareHeader` renders above the note **in place of** `CustomHeader`. Leave it empty to share `CustomHeader`. Set it when the header on the note page holds something visitors should not see. A template that is only a comment (`{# none #}`) renders nothing, which keeps `CustomHeader` off the share page without showing anything instead.
+- `CustomShareHeader` renders above the note **in place of** `CustomHeader`. Leave it empty to share `CustomHeader`. Set it when the header on the note page holds something visitors should not see. A template that is only a comment (`[comment]none[/comment]`) renders nothing, which keeps `CustomHeader` off the share page without showing anything instead.
 - `CustomShareFooter` renders below the note, for a credit line, a license or contact details.
 
 Both run in the share page's restricted mode, in previews and generation too: queries, plugin shortcodes, `[relations]` and `[action]` render nothing, and `[meta]` is read-only. The editor warns about them. A share page loads `CustomCSS`, the CSS of the header it shows and the CSS of the footer. See [Note Sharing](./note-sharing.md#note-type-templates-on-shared-pages).

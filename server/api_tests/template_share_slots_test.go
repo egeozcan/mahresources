@@ -68,9 +68,13 @@ func TestShareSlots_WithoutThemTheHeaderIsAsBefore(t *testing.T) {
 
 // A comment is a header that is set, so it keeps CustomHeader off the page.
 func TestShareSlots_ACommentHeaderHidesCustomHeader(t *testing.T) {
-	tc := SetupTestEnv(t)
-	note := shareSlotNote(t, tc, models.NoteType{ApplyTemplatesToShares: true, CustomHeader: "PLAIN-HEADER", CustomShareHeader: "<!-- none -->"})
-	assert.NotContains(t, renderShare(t, tc, note.ID), "PLAIN-HEADER")
+	for _, comment := range []string{"<!-- none -->", "[comment]none[/comment]"} {
+		tc := SetupTestEnv(t)
+		note := shareSlotNote(t, tc, models.NoteType{ApplyTemplatesToShares: true, CustomHeader: "PLAIN-HEADER", CustomShareHeader: comment})
+		body := renderShare(t, tc, note.ID)
+		assert.NotContains(t, body, "PLAIN-HEADER", comment)
+		assert.NotContains(t, body, "[comment]", comment)
+	}
 }
 
 func TestShareSlots_NeedTheOptIn(t *testing.T) {

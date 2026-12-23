@@ -138,7 +138,7 @@ When enabled, these slots apply to the `/s/<token>` page for notes of that type:
 - **Custom Share Footer** - rendered below the note content.
 - **Custom CSS** - injected as an inline `<style>` block, with the CSS of the header in use and of the footer.
 
-To keep an internal Custom Header off the share page, fill in Custom Share Header. If nothing should take its place, set it to a comment such as `{# none #}`, which renders nothing.
+To keep an internal Custom Header off the share page, fill in Custom Share Header. If nothing should take its place, set it to a comment such as `[comment]none[/comment]`, which renders nothing.
 
 The other slots do **not** apply: a share page has no sidebar and no card or list context. A share page of a note with an [app](./note-apps.md) shows no note type template at all.
 
