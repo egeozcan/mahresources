@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"mahresources/constants"
+	"mahresources/models"
 	"mahresources/server/http_utils"
 	"mahresources/server/template_handlers/template_filters"
 	"mahresources/shortcodes"
@@ -107,7 +108,14 @@ func GetPreviewTemplateHandler(ctx TemplatePreviewContext, entityType string) fu
 
 		entity = auth.EntityForRender(request.Context(), entity)
 
-		metaCtx := template_filters.BuildMetaContextForEntity(entity, ctx)
+		// A share slot is previewed as a visitor's page renders it: against the
+		// blocks that page publishes, without queries, plugins or actions.
+		shareSlot := shortcodes.IsShareSlot(req.Slot)
+		rendered := entity
+		if note, ok := entity.(*models.Note); ok && shareSlot {
+			rendered = template_filters.SharedTemplateNote(note)
+		}
+		metaCtx := template_filters.BuildMetaContextForEntity(rendered, ctx)
 		if metaCtx == nil {
 			http_utils.HandleError(errors.New("could not build preview context for entity"), writer, request, http.StatusInternalServerError)
 			return
@@ -151,10 +159,18 @@ func GetPreviewTemplateHandler(ctx TemplatePreviewContext, entityType string) fu
 				}
 			})
 		}
-		html := shortcodes.Process(observeDates(contentCtx), req.Content, *metaCtx, renderer, executor)
+		render := func(ctx context.Context, source string) string {
+			if shareSlot {
+				// The error is the deadline passing, which leaves the pane empty.
+				out, _ := template_filters.RenderShareSlot(ctx, source, *metaCtx)
+				return out
+			}
+			return shortcodes.Process(ctx, source, *metaCtx, renderer, executor)
+		}
+		html := render(observeDates(contentCtx), req.Content)
 		css := ""
 		if req.CSS != "" {
-			css = shortcodes.Process(observeDates(cssCtx), req.CSS, *metaCtx, renderer, executor)
+			css = render(observeDates(cssCtx), req.CSS)
 		}
 
 		// Piggyback lint issues so the preview pane can show them without a second
@@ -179,7 +195,7 @@ func GetPreviewTemplateHandler(ctx TemplatePreviewContext, entityType string) fu
 		// "becomes real elements on the page" warning, which is the XSS one.
 		// Markup is the safe reading and was the endpoint's only one.
 		lintOpts.CSSMode = contentIsCSS
-		lintOpts.Carrier, lintOpts.EntityType = req.Carrier, entityType
+		lintOpts.Carrier, lintOpts.PublicShare, lintOpts.EntityType = req.Carrier, shareSlot, entityType
 		issues := shortcodes.Lint(req.Content, lintOpts)
 		if strings.TrimSpace(req.Content) != "" {
 			live := html

@@ -92,6 +92,9 @@ type LintOptions struct {
 	// Carrier marks content that renders for a category or type rather than for
 	// a group, resource or note (IsCarrierSlot), so $this has nothing to read.
 	Carrier bool
+	// PublicShare marks content that renders on a note's public share page only
+	// (IsShareSlot), where queries, plugins and actions render nothing.
+	PublicShare bool
 	// EntityType is the type the content renders for ("group", "resource",
 	// "note"), "" when it is not known. With it, a shortcode that works only on
 	// another type is flagged.
@@ -420,6 +423,9 @@ func lintText(input string, opts LintOptions) []LintIssue {
 		}
 		if !w.charge(1 + len(tk.attrs)) {
 			return nil
+		}
+		if opts.PublicShare {
+			lintPublicShare(tk, add)
 		}
 		known, isKnown := opts.Known[tk.name]
 		if !isKnown || !known.Documented {

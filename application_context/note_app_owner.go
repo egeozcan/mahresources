@@ -448,7 +448,7 @@ type NoteAppHealthView struct {
 }
 
 // NoteAppExposureItem is one thing the share page leaves out while the note has
-// an app: Kind is "description", "header", "block" or "resource".
+// an app: Kind is "description", "header", "footer", "block" or "resource".
 type NoteAppExposureItem struct {
 	Kind  string `json:"kind"`
 	Label string `json:"label"`

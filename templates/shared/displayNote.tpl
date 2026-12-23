@@ -1,6 +1,6 @@
 {% extends "/shared/base.tpl" %}
 
-{# customCSS/customHeader are populated (already shortcode-processed, restricted mode) only when the note's type opted in via ApplyTemplatesToShares. #}
+{# customCSS/customHeader/customFooter are populated (already shortcode-processed, restricted mode) only when the note's type opted in via ApplyTemplatesToShares. #}
 {# What this page renders is decided by SharedNoteExposure (exposure, showHeader, showDescription); every item carries data-share-item so a test can compare the page with the decision. #}
 {% block head %}{% if customCSS %}<style>{{ customCSS|safe }}</style>{% endif %}{% if exposure.AppOnly %}{% include "/partials/blocks/sharedAppHead.tpl" %}{% endif %}{% endblock %}
 
@@ -30,6 +30,9 @@
     </div>
     {% endif %}
 </article>
+{% if showFooter %}
+<div class="custom-note-footer mt-4" data-share-item="footer">{{ customFooter|safe }}</div>
+{% endif %}
 </main>
 
 <footer class="mt-8 text-center text-sm text-stone-500">

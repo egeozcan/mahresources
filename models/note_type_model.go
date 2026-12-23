@@ -2,6 +2,7 @@ package models
 
 import (
 	"mahresources/models/types"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -163,4 +164,23 @@ func (a NoteType) GetName() string {
 
 func (a NoteType) GetDescription() string {
 	return a.Description
+}
+
+// ShareHeader is the header template of the public share page and its companion
+// CSS: CustomShareHeader when it is set, otherwise CustomHeader. Whether a share
+// renders templates at all is ApplyTemplatesToShares.
+func (n NoteType) ShareHeader() (template, css string) {
+	if strings.TrimSpace(n.CustomShareHeader) != "" {
+		return n.CustomShareHeader, n.CustomShareHeaderCSS
+	}
+	return n.CustomHeader, n.CustomHeaderCSS
+}
+
+// ShareFooter is the footer template of the public share page and its companion
+// CSS, both empty when the slot is not set.
+func (n NoteType) ShareFooter() (template, css string) {
+	if strings.TrimSpace(n.CustomShareFooter) == "" {
+		return "", ""
+	}
+	return n.CustomShareFooter, n.CustomShareFooterCSS
 }
