@@ -133,7 +133,7 @@ Deleting a shared note's last app block fails closed the same way. `SharedNoteEx
 
 ### 10. App notes share only their apps
 
-A note with at least one app block renders its name and app blocks and nothing else: no description, other block, attached file, Note Type template or plugin shortcode output. `SharedNoteExposure(note)` decides, the share renderer renders by it, and each rendered item carries `data-share-item`. Every pre-existing `/s/{token}/...` route calls `s.appOnly(note)` first and answers 404 for such a note.
+A note with at least one app block renders its name and app blocks and nothing else: no description, other block, attached file, Note Type template or plugin shortcode output. `SharedNoteExposure(note)` decides, the share renderer renders by it, and each rendered item carries `data-share-item`. The Note Type's header (`CustomShareHeader`, else `CustomHeader`) and `CustomShareFooter` are items of their own, chosen by `NoteType.ShareHeader` and `ShareFooter`. Every pre-existing `/s/{token}/...` route calls `s.appOnly(note)` first and answers 404 for such a note.
 
 - `TestShareApp_EveryLegacyTokenRoute404sForAnAppNote` walks the share router with `mux.Router.Walk`, so a new share route that forgets the guard fails it.
 - `TestShareApp_PageMarksEqualSharedNoteExposure`, `TestShareApp_EveryBlockTypeOnTheSharePageIsInTheExposure`, `TestShareApp_NoBlockTypeLeaksIntoAnAppNote`, `TestShareApp_ExposureCoversTypeTemplateHeader`.

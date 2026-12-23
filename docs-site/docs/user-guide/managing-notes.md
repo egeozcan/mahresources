@@ -103,9 +103,17 @@ Note types add custom templates and styling to notes.
 | `customDetailFooter` | HTML template rendered at the bottom of the note detail page, below every built-in section |
 | `customHoverCard` | HTML template for the hover card shown when a note link is hovered; falls back to `customSummary` when empty |
 | `customPanelSummary` | HTML template replacing `customSummary` on note cards inside another entity's detail page panels, such as a group's Own Entities; falls back to `customSummary` when empty |
+| `customDetailBody` | HTML template in the main column of the note detail page, before the built-in lists |
+| `customRelatedEntities` | HTML template replacing the Groups and Resources panels of the detail page |
+| `customSidebarFooter` | HTML template at the bottom of the detail page sidebar |
+| `customCardFooter` | HTML template at the bottom of note cards, below the tags |
 | `customListHeader` | HTML template rendered at the top of note list pages filtered to this one type |
 | `customListFooter` | HTML template rendered at the bottom of note list pages filtered to this one type, below the results |
-| `applyTemplatesToShares` | Render this type's `customHeader` and `customCSS` on public `/s/<token>` share pages |
+| `customListEmpty` | HTML template shown when a list filtered to this one type matches nothing |
+| `customFormGuide` | HTML template above the forms that create or edit a note of this type |
+| `customShareHeader` | HTML template replacing `customHeader` on the public share page |
+| `customShareFooter` | HTML template at the bottom of the public share page |
+| `applyTemplatesToShares` | Render this type's `customShareHeader` (or `customHeader` when it is empty), `customShareFooter` and `customCSS` on public `/s/<token>` share pages |
 | `customMRQLResult` | HTML template for rendering notes of this type in `[mrql]` query results |
 | `customCSS` | Page-level `<style>` block injected on pages that render this type's templates |
 | `metaSchema` | JSON Schema for the metadata of notes of this type |

@@ -13,13 +13,13 @@ Categories, Resource Categories and Note Types are called Template Carriers here
 
 A revision stores the whole tracked set of its carrier at that moment, not one slot.
 
-Every carrier tracks `CustomDetailTitle`, `CustomDetailDescription`, `CustomCardTitle`, `CustomCardDescription`, `CustomHeader`, `CustomDetailFooter`, `CustomSidebar`, `CustomSummary`, `CustomAvatar`, `CustomHoverCard`, `CustomPanelSummary`, `CustomListHeader`, `CustomListFooter`, `CustomMRQLResult` and `CustomEntityPickerResult`, each with its `*CSS` sibling, plus `CustomCSS`, `MetaSchema` and `SectionConfig`. Each carrier adds its own:
+Every carrier tracks `CustomDetailTitle`, `CustomDetailDescription`, `CustomCardTitle`, `CustomCardDescription`, `CustomHeader`, `CustomDetailFooter`, `CustomSidebar`, `CustomSummary`, `CustomAvatar`, `CustomHoverCard`, `CustomPanelSummary`, `CustomListHeader`, `CustomListFooter`, `CustomDetailBody`, `CustomRelatedEntities`, `CustomSidebarFooter`, `CustomCardFooter`, `CustomListEmpty`, `CustomFormGuide`, `CustomMRQLResult` and `CustomEntityPickerResult`, each with its `*CSS` sibling, plus `CustomCSS`, `MetaSchema` and `SectionConfig`. Each carrier adds its own:
 
 | Carrier | Also tracked |
 |---------|--------------|
 | Category | `CustomOwnEntities` with its CSS |
-| Resource Category | `CustomDetailPreview`, `CustomCardPreview`, `CustomPreview`, `CustomLightbox` and `CustomCell`, each with its CSS, and `AutoDetectRules` |
-| Note Type | `ApplyTemplatesToShares` |
+| Resource Category | `CustomDetailPreview`, `CustomCardPreview`, `CustomPreview`, `CustomLightbox`, `CustomCell` and `CustomCellHeader`, each with its CSS, and `AutoDetectRules` |
+| Note Type | `CustomShareHeader` and `CustomShareFooter`, each with its CSS, and `ApplyTemplatesToShares` |
 
 Not tracked: `Name`, `Description` and `MetadataIndexes`. Renaming a carrier or editing its description records nothing. Slot names are listed in [Custom Templates](./custom-templates.md#template-locations).
 

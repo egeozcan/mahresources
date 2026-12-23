@@ -313,6 +313,12 @@ POST /v1/category
 | `CustomHoverCard` | string | Hover-card template; falls back to `CustomSummary` when empty |
 | `CustomPanelSummary` | string | Replaces `CustomSummary` on cards inside another entity's detail page panels; falls back to `CustomSummary` when empty |
 | `CustomOwnEntities` | string | Replaces the body of the group detail page's Own Entities section |
+| `CustomDetailBody` | string | Template in the main column of the detail page, before the built-in lists |
+| `CustomRelatedEntities` | string | Replaces the body of the group detail page's Related Entities section |
+| `CustomSidebarFooter` | string | Template at the bottom of the detail page sidebar |
+| `CustomCardFooter` | string | Template at the bottom of cards, below the tags |
+| `CustomListEmpty` | string | Replaces the "no match" message of a filtered list (carrier-bound, like `CustomListHeader`) |
+| `CustomFormGuide` | string | Instructions above the create and edit forms (carrier-bound, like `CustomListHeader`) |
 | `CustomMRQLResult` | string | Custom MRQL result-card template |
 | `CustomCSS` | string | Custom CSS injected on category pages |
 | `SectionConfig` | string | JSON section layout configuration |
@@ -419,6 +425,13 @@ POST /v1/resourceCategory
 | `CustomPreview` | string | Template rendered above the linked detail preview |
 | `CustomLightbox` | string | Lightbox details-panel template; falls back to `CustomSidebar` when empty |
 | `CustomCell` | string | Extra table-cell template for the resources details table |
+| `CustomCellHeader` | string | Heading of that column, static inline content; "Custom" when empty |
+| `CustomDetailBody` | string | Template in the main column of the detail page, before the built-in lists |
+| `CustomRelatedEntities` | string | Replaces the Notes and Groups panels of the detail page |
+| `CustomSidebarFooter` | string | Template at the bottom of the detail page sidebar |
+| `CustomCardFooter` | string | Template at the bottom of cards, below the tags |
+| `CustomListEmpty` | string | Replaces the "no match" message of a filtered list (carrier-bound, like `CustomListHeader`) |
+| `CustomFormGuide` | string | Instructions above the create and edit forms (carrier-bound, like `CustomListHeader`) |
 | `CustomMRQLResult` | string | Custom MRQL result-card template |
 | `CustomCSS` | string | Custom CSS injected on resource category pages |
 | `SectionConfig` | string | JSON section layout configuration |

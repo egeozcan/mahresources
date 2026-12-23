@@ -59,11 +59,19 @@ Deleting a Note Type **sets `noteTypeId` to NULL** on all Notes of that type. Th
 | `customAvatar` | HTML template for Note avatars |
 | `customHoverCard` | HTML template for the hover card shown on a Note link; falls back to `customSummary` when empty |
 | `customPanelSummary` | HTML template replacing `customSummary` on Note cards inside another entity's detail page panels; falls back to `customSummary` when empty |
+| `customDetailBody` | HTML template in the main column of the note detail page, before the built-in lists |
+| `customRelatedEntities` | HTML template replacing the Groups and Resources panels of the detail page |
+| `customSidebarFooter` | HTML template at the bottom of the detail page sidebar |
+| `customCardFooter` | HTML template at the bottom of note cards, below the tags |
 | `customListHeader` | HTML template rendered at the top of a Note list filtered to this one type |
 | `customListFooter` | HTML template rendered at the bottom of a Note list filtered to this one type |
+| `customListEmpty` | HTML template shown when a list filtered to this one type matches nothing |
+| `customFormGuide` | HTML template above the forms that create or edit a note of this type |
+| `customShareHeader` | HTML template replacing `customHeader` on the public share page |
+| `customShareFooter` | HTML template at the bottom of the public share page |
 | `customCSS` | CSS injected as a page-level `<style>` block on pages that render this type's templates |
 | `customMRQLResult` | HTML template for rendering Notes of this type in MRQL query results |
-| `applyTemplatesToShares` | Opt this type's `customHeader` and `customCSS` into the public `/s/<token>` share page. Default `false`, so existing shares keep their appearance until an author enables it. See [Note Sharing](../features/note-sharing.md). |
+| `applyTemplatesToShares` | Opt this type's `customShareHeader` (or `customHeader` when it is empty), `customShareFooter` and `customCSS` into the public `/s/<token>` share page. Default `false`, so existing shares keep their appearance until an author enables it. See [Note Sharing](../features/note-sharing.md). |
 | `metaSchema` | JSON Schema for metadata validation on Notes of this type |
 | `sectionConfig` | JSON config controlling which sections are visible on Note detail pages |
 | `createdAt` | Creation timestamp |
