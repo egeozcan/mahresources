@@ -64,6 +64,7 @@ Known limits:
   focus ring.
 - After a second Preview the old text can show for as long as the new document's
   stylesheets take to load, if the browser does not have them cached.
+- Escape and Ctrl/Cmd+Enter do nothing while focus is inside the Markdown preview.
 - Recovery can miss a process whose remaining threads all end and are replaced while they
   are being read. It then stays quarantined until the next scan, five minutes later.
 - Checked in Chrome only, not in Firefox, Safari or with a screen reader.

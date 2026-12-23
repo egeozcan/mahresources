@@ -75,3 +75,26 @@ test('the Markdown preview of an inline description scrolls with the keyboard an
   await page.keyboard.press('Tab');
   await expect(region.getByRole('button', { name: 'Save' })).toBeFocused();
 });
+
+test('an inline edit opened again right after Tab stays open', async ({ page, apiClient }) => {
+  const note = await apiClient.createNote({ name: `Inline again ${Date.now()}`, description: 'Line' });
+  await page.goto(`/note?id=${note.ID}`);
+  const display = page.locator('[data-description-display]').first();
+  await display.dblclick();
+  const region = page.locator('[data-description-editor]');
+  await expect(region.locator('.cm-content')).toBeFocused();
+  await region.getByRole('button', { name: 'Preview' }).click();
+  await expect(region.locator('iframe').contentFrame().getByText('Line')).toBeVisible();
+  await page.keyboard.press('Tab');
+  await page.evaluate(() => {
+    const cancel = [...document.querySelectorAll<HTMLElement>('[data-description-editor] button')].find((b) => b.textContent?.trim() === 'Cancel');
+    cancel!.click();
+    return new Promise<void>((done) => requestAnimationFrame(() => {
+      document.querySelector('[data-description-display]')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      done();
+    }));
+  });
+  await expect(region).toBeVisible();
+  await page.waitForTimeout(400); // longer than the editor waits to learn where focus went
+  await expect(region).toBeVisible();
+});

@@ -194,7 +194,8 @@ export function descriptionEditor({ url = '' } = {}) {
             if (!editor) return;
             if (event.relatedTarget && editor.contains(event.relatedTarget)) return;
             const saveIfLeft = () => {
-                if (!this.editing || this.saving) return;
+                // Another editor element: closed and opened again meanwhile.
+                if (!this.editing || this.saving || this._editorEl() !== editor) return;
                 if (editor.contains(document.activeElement)) return;
                 this.save({ reload: false });
             };
