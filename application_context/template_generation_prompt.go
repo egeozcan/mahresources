@@ -389,7 +389,7 @@ func carrierRuntimeLines(entityType string) []string {
 	case "group":
 		alpineSlots = append(alpineSlots, "CustomOwnEntities")
 	}
-	serverOnlySlots = append(serverOnlySlots, "CustomListHeader", "CustomListFooter", "CustomListEmpty", "CustomFormGuide", "CustomDetailTitle", "CustomCardTitle")
+	serverOnlySlots = append(serverOnlySlots, "CustomListHeader", "CustomListFooter", "CustomListEmpty", "CustomDetailTitle", "CustomCardTitle")
 	switch entityType {
 	case "resource":
 		serverOnlySlots = append(serverOnlySlots, "CustomCellHeader", "CustomDetailPreview", "CustomCardPreview")
@@ -398,7 +398,7 @@ func carrierRuntimeLines(entityType string) []string {
 	}
 	lines := []string{
 		"This request is for a " + entityType + " template.",
-		"Alpine.js directives and the outer `entity` variable work in these slots: " + strings.Join(alpineSlots, ", ") + ". They do not run in these slots: " + strings.Join(serverOnlySlots, ", ") + "; use shortcodes there.",
+		"Alpine.js directives and the outer `entity` variable work in these slots: " + strings.Join(alpineSlots, ", ") + ". They do not run in these slots: " + strings.Join(serverOnlySlots, ", ") + "; use shortcodes there. In CustomFormGuide Alpine.js directives run, but there is no `entity`.",
 		entityPropertyLine(entityType),
 	}
 	if entityType == "resource" {
