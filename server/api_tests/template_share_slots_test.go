@@ -243,7 +243,7 @@ func TestShareSlots_LintSaysWhatRendersNothing(t *testing.T) {
 		require.Equal(t, http.StatusOK, res.Code, res.Body.String())
 		return res.Body.String()
 	}
-	for _, c := range []string{`[mrql query="type = note"]`, `[relations]`, `[plugin:demo:widget]`, `[conditional mrql="type = note" gt="0"]x[/conditional]`, `[conditional tag="a"]x[/conditional]`, `[thumbnail]`} {
+	for _, c := range []string{`[mrql query="type = note"]`, `[relations]`, `[plugin:demo:widget]`, `[conditional mrql="type = note" gt="0"]x[/conditional]`, `[conditional tag="a"]x[/conditional]`, `[conditional path="x" eq="1" tag2="a"]x[/conditional]`, `[thumbnail]`} {
 		assert.Contains(t, lint("CustomShareHeader", c), "renders nothing on a share page", c)
 		assert.NotContains(t, lint("CustomHeader", c), "renders nothing on a share page", c)
 	}

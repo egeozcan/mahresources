@@ -21,13 +21,13 @@ func lintPublicShare(tk token, add func(start, end int, severity, msg string)) {
 	switch {
 	case shareInert[tk.name] || strings.HasPrefix(tk.name, "plugin:"):
 		what = "[" + tk.name + "]"
-	case tk.name == "conditional" && tk.attrs["tag"] != "":
-		// The share server loads no tags.
-		what = "[conditional tag=…]"
 	case tk.name == "conditional":
-		for attr, value := range tk.attrs {
-			if stripTrailingDigits(attr) == "mrql" && strings.TrimSpace(value) != "" {
-				what = "[conditional mrql=…]"
+		// The share server runs no queries and loads no tags.
+		for _, test := range []string{"mrql", "tag"} {
+			for attr, value := range tk.attrs {
+				if stripTrailingDigits(attr) == test && strings.TrimSpace(value) != "" {
+					what = "[conditional " + test + "=…]"
+				}
 			}
 		}
 	}

@@ -149,10 +149,12 @@ Footer partials do (the tag emits each carrier once).
   `CustomFormGuide` is an empty string, stops there. Otherwise it fetches the
   fragment; a newer choice aborts an older fetch, and a failed fetch leaves the
   mount hidden. A category created inline arrives through the same event.
-- The picker can be far below the guide, so the swap keeps the scroll position
-  of the picker (the browser's scroll anchoring moves nothing under the pointer;
-  where it is missing the component corrects `scrollY` by the height change) and
-  announces "Guide for <category> shown above the form" through `mahAnnounce`.
+- The picker can be far below the guide. Once the reader has scrolled past the
+  top of the guide (or of the form, without one), the swap keeps the picker where
+  it is on the screen: the component corrects the scroll by the height change,
+  because the browser's scroll anchoring proved unreliable here. With that top in
+  view the guide opens in view and moves the form down, so that it is seen. Either
+  way "Guide for <category> shown above the form" goes through `mahAnnounce`.
 
 **CustomCellHeader.** The text of the `<th>` over `CustomCell`. Static inline
 markup under the existing title rule (`validReplacement`); anything else shows

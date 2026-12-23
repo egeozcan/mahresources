@@ -106,6 +106,23 @@ describe('formGuide', () => {
         scrollBy.mockRestore();
     });
 
+    test('a guide scrolled past in part takes the form along when it goes', () => {
+        root.getBoundingClientRect = () => ({ top: -80 }) as DOMRect;
+        form.getBoundingClientRect = () => ({ top: root.hidden ? -80 : 40 }) as DOMRect;
+        const scrollBy = vi.spyOn(window, 'scrollBy').mockImplementation(() => {});
+        choose();
+        expect(scrollBy.mock.calls).toEqual([[{ top: -120, behavior: 'instant' }]]);
+        scrollBy.mockRestore();
+    });
+
+    test('the login page of an expired session is no guide', async () => {
+        vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, redirected: true, text: async () => '<p>Sign in</p>' })));
+        choose({ ID: 7, Name: 'Books', CustomFormGuide: 'x' });
+        await settle();
+        expect(root.innerHTML).toBe('');
+        expect((window as any).mahAnnounce).not.toHaveBeenCalled();
+    });
+
     test('stops following the selector once it is gone', () => {
         component.destroy();
         choose({ ID: 7, Name: 'Books', CustomFormGuide: 'x' });

@@ -206,7 +206,7 @@ export function renderErrorsFrom(html) {
 // display pages provide, so Alpine expressions like x-text="entity.Name" behave
 // as they will on the real page; the picker result gets its own wrapper class
 // and no Alpine, as the picker renders it, and a share slot or a carrier slot
-// gets no scope, as its page has no entity there. sandbox="allow-scripts" (no
+// gets no entity, as its page has none there (a form guide still runs Alpine). sandbox="allow-scripts" (no
 // allow-same-origin) keeps the frame origin-isolated.
 //
 // Finding 95: the bundle's user-settings module used to GET
@@ -219,7 +219,7 @@ export function frameDocument(html, css, entity, slot, { static: isStatic = fals
   // break out of the inline script block.
   const entityJson = JSON.stringify(entity ?? null).replace(/</g, '\\u003c');
   const settingsJson = JSON.stringify(userSettings.snapshot()).replace(/</g, '\\u003c');
-  const wrapper = isPickerSlot(slot) ? 'class="entity-picker-result" x-ignore' : isShareSlot(slot) || isCarrierSlot(slot) ? '' : 'x-data="{ entity: window.__previewEntity }"';
+  const wrapper = isPickerSlot(slot) ? 'class="entity-picker-result" x-ignore' : slot === 'CustomFormGuide' ? 'x-data' : isShareSlot(slot) || isCarrierSlot(slot) ? '' : 'x-data="{ entity: window.__previewEntity }"';
   return `<!doctype html><html><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">

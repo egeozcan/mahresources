@@ -134,6 +134,22 @@ test('a guide leaves with its styles, and does not move the picker the reader is
   }
 });
 
+test('removing a guide the reader has partly scrolled past keeps the picker on the screen', async ({ page, apiClient }) => {
+  const id = suffix();
+  const category = await apiClient.createCategory(`Tall ${id}`, '', { CustomFormGuide: '<p style="height: 900px" x-data="{ open: true }"><span x-show="open">Tall guide.</span></p>' });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`/group/new?categoryId=${category.ID}`);
+  const remove = page.getByRole('button', { name: `Remove Tall ${id}` });
+  await page.evaluate(() => window.scrollTo(0, 500));
+  // The top of the form is in view, the top of the guide is not.
+  expect(await page.locator('#entity-form').evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThan(0);
+  await remove.click();
+  await expect(page.getByTestId('form-guide')).toBeHidden();
+  await expect(page.getByRole('combobox', { name: 'Category' })).toBeInViewport();
+  await pick(page, 'Category', `Tall ${id}`);
+  await expect(page.getByText('Tall guide.')).toBeInViewport();
+});
+
 test('note and resource forms have a guide too', async ({ page, apiClient }) => {
   const id = suffix();
   await apiClient.createNoteType(`Guide type ${id}`, '', { CustomFormGuide: '<p>Note rules.</p>' });
