@@ -24,7 +24,8 @@ Quarantine keeps rows nonterminal, withholds command mutations, reports to
 The positive PGID and host-unique boot-session UUID are persisted together; that
 identity is host-internal and never enters Lua or administrator views. On Linux
 and Darwin an all-zombie group is dead, and signal zero is only conservative
-existence evidence. Recovery gets one verified signal attempt per process; a
+existence evidence. On Linux a process in state Z whose other threads still run
+is live, not a zombie: only its main thread has exited. Recovery gets one verified signal attempt per process; a
 live creator gets at most two signals and then slow polling. A surviving group
 keeps its row nonterminal and its command slot occupied. Sweeps page to a fixed
 finish/id boundary in bounded unswept terminal batches so sustained expiry cannot

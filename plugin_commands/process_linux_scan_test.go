@@ -16,6 +16,7 @@ type linuxProc struct {
 	PID             int
 	PGID            int
 	State           string
+	Threads         int // 0 means 1
 	RunID           string
 	MalformedStat   bool
 	MalformedStatus bool
@@ -29,14 +30,15 @@ func fakeProcTree(t *testing.T, processes ...linuxProc) string {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		stat := fmt.Sprintf("%d (fake process) %s 1 %d %d 0 0 0\n", process.PID, process.State, process.PGID, process.PGID)
+		threads := max(process.Threads, 1)
+		stat := fmt.Sprintf("%d (fake process) %s 1 %d %d 0 -1 0 0 0 0 0 0 0 0 0 20 0 %d 0\n", process.PID, process.State, process.PGID, process.PGID, threads)
 		if process.MalformedStat {
 			stat = "malformed stat\n"
 		}
 		if err := os.WriteFile(filepath.Join(dir, "stat"), []byte(stat), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		status := fmt.Sprintf("Name:\tfake\nState:\t%s (synthetic)\nNSpgid:\t%d\n", process.State, process.PGID)
+		status := fmt.Sprintf("Name:\tfake\nState:\t%s (synthetic)\nNSpgid:\t%d\nThreads:\t%d\n", process.State, process.PGID, threads)
 		if process.MalformedStatus {
 			status = "Name:\tfake\n"
 		}
@@ -62,6 +64,19 @@ func TestLinuxInspectorDoesNotReviveZombieOnlyGroupWithSignalZero(t *testing.T) 
 	})
 	if err != nil || got.State != GroupDead || probes != 0 {
 		t.Fatalf("identity=%+v probes=%d err=%v", got, probes, err)
+	}
+}
+
+func TestLinuxInspectorKeepsGroupAliveWhenOnlyTheMainThreadExited(t *testing.T) {
+	for _, malformedStat := range []bool{false, true} {
+		root := fakeProcTree(t, linuxProc{PID: 210, PGID: 210, State: "Z", Threads: 2, MalformedStat: malformedStat})
+		got, err := inspectLinuxGroup(root, 210, "run-a", func(int) error {
+			t.Fatal("live target group must not use the fallback probe")
+			return nil
+		})
+		if err != nil || got.State != GroupAliveUnverified || len(got.PIDs) != 1 || got.PIDs[0] != 210 {
+			t.Fatalf("malformedStat=%t identity=%+v err=%v", malformedStat, got, err)
+		}
 	}
 }
 

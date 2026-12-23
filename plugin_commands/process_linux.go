@@ -117,6 +117,9 @@ func inspectLinuxProcess(procRoot string, pid int) (pgid int, zombie bool, obser
 	return pgid, zombie, true
 }
 
+// linuxStatProcess reports a process as a zombie only when no thread is left.
+// The kernel shows state Z as soon as the main thread exits, while the other
+// threads run on and can still write; only num_threads tells the two apart.
 func linuxStatProcess(data []byte) (pgid int, zombie bool, err error) {
 	// comm is parenthesized and may contain spaces or ')' characters. The last
 	// ')' is the only stable delimiter before state, ppid and pgrp.
@@ -125,19 +128,24 @@ func linuxStatProcess(data []byte) (pgid int, zombie bool, err error) {
 		return 0, false, errors.New("missing comm delimiter")
 	}
 	fields := strings.Fields(string(data[end+1:]))
-	if len(fields) < 3 {
-		return 0, false, errors.New("missing state or pgrp field")
+	if len(fields) < 18 {
+		return 0, false, errors.New("missing state, pgrp or num_threads field")
 	}
 	pgid, err = strconv.Atoi(fields[2])
 	if err != nil {
 		return 0, false, fmt.Errorf("parse pgrp: %w", err)
 	}
-	return pgid, fields[0] == "Z", nil
+	threads, err := strconv.Atoi(fields[17])
+	if err != nil {
+		return 0, false, fmt.Errorf("parse num_threads: %w", err)
+	}
+	return pgid, fields[0] == "Z" && threads <= 1, nil
 }
 
 func linuxStatusProcess(data []byte) (pgid int, zombie bool, err error) {
 	var state string
 	var namespacePGIDs []string
+	threads := -1
 	for _, line := range strings.Split(string(data), "\n") {
 		name, value, ok := strings.Cut(line, ":")
 		if !ok {
@@ -151,10 +159,15 @@ func linuxStatusProcess(data []byte) (pgid int, zombie bool, err error) {
 			}
 		case "NSpgid":
 			namespacePGIDs = strings.Fields(value)
+		case "Threads":
+			threads, err = strconv.Atoi(strings.TrimSpace(value))
+			if err != nil {
+				return 0, false, fmt.Errorf("parse Threads: %w", err)
+			}
 		}
 	}
-	if state == "" || len(namespacePGIDs) == 0 {
-		return 0, false, errors.New("missing state or NSpgid field")
+	if state == "" || len(namespacePGIDs) == 0 || threads < 0 {
+		return 0, false, errors.New("missing state, NSpgid or Threads field")
 	}
 	// NSpgid is ordered from the procfs mount's PID namespace through nested
 	// namespaces. The first value is visible alongside the process IDs enumerated
@@ -166,7 +179,7 @@ func linuxStatusProcess(data []byte) (pgid int, zombie bool, err error) {
 		}
 		return 0, false, fmt.Errorf("parse NSpgid: %w", err)
 	}
-	return pgid, state == "Z", nil
+	return pgid, state == "Z" && threads <= 1, nil
 }
 
 func (nativeProcessInspector) KillGroup(pgid int) error {
