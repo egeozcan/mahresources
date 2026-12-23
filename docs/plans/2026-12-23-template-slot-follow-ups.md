@@ -45,16 +45,25 @@ other threads share the environment: read it from `/proc/PID/task/*/environ`.
 Two independent reviewers looked at the first version, one at the recovery and one
 at the browser side. A third looked at the result. None of them found a P0.
 
-One P1, older than this work: the Markdown preview stayed blank now and then in desktop
+Two P1s, both older than this work and both fixed.
+
+The Markdown preview stayed blank now and then in desktop
 Chrome, because pressing Preview blanked the frame's document and set the new one a few
 milliseconds later (6 of 40 previews; none of 80 after the fix). The frame is now hidden
 while it loads and its document is set once.
+
+In the inline description editor, Tab from Preview towards the preview saved the text and
+closed the editor. Focus takes some tens of milliseconds to reach a frame in another
+process, and the editor took the gap for leaving. It now waits 250 ms when the browser does
+not say where focus went.
 
 Known limits:
 
 - A guide whose shortcodes render nothing still gets its region and its link.
 - On short live and draft previews, the fade at the bottom washes out that edge of the
   focus ring.
+- After a second Preview the old text can show for as long as the new document's
+  stylesheets take to load, if the browser does not have them cached.
 - Recovery can miss a process whose remaining threads all end and are replaced while they
   are being read. It then stays quarantined until the next scan, five minutes later.
 - Checked in Chrome only, not in Firefox, Safari or with a screen reader.
