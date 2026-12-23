@@ -429,6 +429,8 @@ curl http://localhost:8181/v1/resource/preview?ID=123 -o thumb.jpg
 curl "http://localhost:8181/v1/resource/preview?ID=123&Width=200&Height=200" -o thumb.jpg
 ```
 
+A JPEG or TIFF with an EXIF orientation gets an upright preview, and an omitted `Width` or `Height` is derived from the upright shape. See [EXIF orientation](../features/thumbnail-generation.md#exif-orientation).
+
 ## Get Converted Image for Display
 
 Get a resource's image, or one of its versions, converted to a JPEG or PNG that a browser can decode. The lightbox uses it for image types that some browsers cannot display.
@@ -704,7 +706,7 @@ curl -X POST http://localhost:8181/v1/resources/merge \
 
 ### Rotate Image
 
-Rotate an image resource.
+Rotate an image resource. A JPEG or TIFF with an EXIF orientation is rotated from its upright picture, as a browser shows it. The new version has no EXIF data.
 
 ```
 POST /v1/resources/rotate
@@ -770,6 +772,8 @@ Crop an image resource to a rectangle, saving the result either as a new version
 ```
 POST /v1/resources/crop
 ```
+
+The rectangle is measured on the upright picture, as a browser shows it. For a JPEG or TIFF with an EXIF orientation of 5 to 8, that is the resource's `Width` and `Height` swapped.
 
 #### Parameters
 

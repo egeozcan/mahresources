@@ -67,6 +67,7 @@ describe('hoverCard cache invalidation on inline-edit:saved', () => {
 
     // Dismiss popover and hover again -> served from cache without refetch.
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    link.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }));
     link.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
     vi.advanceTimersByTime(500);
     await flushMicrotasks();
@@ -167,6 +168,7 @@ describe('hoverCard cache invalidation on inline-edit:saved', () => {
       },
     }));
 
+    link.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }));
     link.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
     vi.advanceTimersByTime(500);
     await flushMicrotasks();

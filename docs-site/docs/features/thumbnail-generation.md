@@ -32,6 +32,12 @@ The image is decoded, resized, and encoded as JPEG with adaptive quality:
 | 400px | 80 |
 | > 400px | 85 |
 
+### EXIF orientation
+
+A camera or phone often stores a photo as the sensor saw it, plus an EXIF orientation tag that says how to turn it. The preview of a JPEG or TIFF is made upright, as a browser shows the original, and its size is computed from the upright shape. The resource's `Width` and `Height` stay the stored pixel size, so a portrait photo can be listed as 4000 × 3000. The orientation of HEIC and AVIF is left to ImageMagick. An orientation tag in a PNG or WebP is not read.
+
+Each stored preview records the orientation it was made with. A preview without that record (made by an older version, or imported) is checked against the file the first time it is requested: it is kept if the file needs no turn, and made again if it does. A custom thumbnail is never replaced. A browser that cached a preview from an older version may show that copy for up to 30 days (a version preview for up to a year) unless the page is reloaded without the cache.
+
 When the native Go decoders cannot handle an `image/*` file (HEIC, AVIF, and other formats), the system falls back to ImageMagick, re-encoding the decoded frame as PNG before resizing. ImageMagick is auto-detected on `PATH` (`magick` or `convert`); there is no configuration flag for its location. If it is not installed, these formats cannot be thumbnailed.
 
 ## SVG Thumbnails
@@ -133,7 +139,7 @@ From the resource detail page, the **Custom Thumbnail** button in the sidebar op
 
 ### How a custom thumbnail is stored
 
-The uploaded image is decoded, resized so its longest edge is at most 1920px, and re-encoded as JPEG at quality 85. It is stored as a canonical null thumbnail (width=0, height=0), replacing any existing previews for that resource.
+The uploaded image is decoded, resized so its longest edge is at most 1920px, and turned upright by its EXIF orientation, and re-encoded as JPEG at quality 85. It is stored as a canonical null thumbnail (width=0, height=0), replacing any existing previews for that resource.
 
 Because the custom image is stored as the null thumbnail, every later request at any size is derived from it -- the automatic pipeline (FFmpeg, LibreOffice, or decoding the original image) is bypassed entirely. This is how a custom thumbnail takes precedence for images, videos, and office documents alike.
 
@@ -150,7 +156,7 @@ The upload body is bounded by the per-upload size limit:
 | `DELETE` | `/v1/resource/preview?id={resourceId}` | Clear stored thumbnails so the next request regenerates from source |
 | `POST` | `/v1/resource/preview/clear?id={resourceId}` | Alias of the DELETE above, for form clients that cannot issue DELETE |
 
-`GET /v1/resource/preview` serves a stored preview only when its content type is a raster image type (`image/jpeg`, `image/png`, `image/gif`, `image/webp`, `image/bmp`, `image/tiff`, `image/heic`, `image/heif`, or `image/avif`). It sends the `Content-Type` header as that base media type, with any parameters removed, and an `ETag` of the form `"v2-<hash>-<width>-<height>-<previewVersion>"`. When the stored preview is not a raster image, or no thumbnail can be produced, the endpoint answers `307` with a redirect to `/public/placeholders/file.jpg`, sends no `ETag`, and sets `Cache-Control: no-cache`, so a client does not cache the placeholder as the preview. Previews the application generates are always JPEG; a non-raster preview can only come from an older import.
+`GET /v1/resource/preview` serves a stored preview only when its content type is a raster image type (`image/jpeg`, `image/png`, `image/gif`, `image/webp`, `image/bmp`, `image/tiff`, `image/heic`, `image/heif`, or `image/avif`). It sends the `Content-Type` header as that base media type, with any parameters removed, and an `ETag` of the form `"v3-<hash>-<width>-<height>-<previewVersion>"`. When the stored preview is not a raster image, or no thumbnail can be produced, the endpoint answers `307` with a redirect to `/public/placeholders/file.jpg`, sends no `ETag`, and sets `Cache-Control: no-cache`, so a client does not cache the placeholder as the preview. Previews the application generates are always JPEG; a non-raster preview can only come from an older import.
 
 Uploading a custom thumbnail does not create a new resource version -- it only changes the stored preview.
 

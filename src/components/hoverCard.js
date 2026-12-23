@@ -10,6 +10,8 @@
 // The trigger gets role/aria wiring (aria-describedby → the tooltip) while open.
 // A finger cannot hover: after a touch, mouseover and focus open nothing until a
 // mouse or pen really moves or a key is pressed.
+// Nor does a mouse that lies still: after a click or a key, a link that the page moves
+// under it opens nothing until the mouse moves.
 // The appear transition is suppressed under prefers-reduced-motion.
 
 import { abortableFetch } from '../index.js';
@@ -313,6 +315,9 @@ export function setupHoverCard() {
   // the next link of a list. The preview then covered what the next tap was for.
   // Only pointermove says that a mouse is back: pointerover comes with those as well.
   let touched = false;
+  // The mouse has not moved since the last press or key, so what comes under it now was
+  // moved there by the page, as when a form is saved and a list redraws.
+  let still = false;
 
   function onPointer(e) {
     if (e.pointerType === 'touch') {
@@ -320,6 +325,7 @@ export function setupHoverCard() {
       cancelOpen();
     } else {
       touched = false;
+      still = e.type === 'pointerdown';
     }
   }
 
@@ -331,7 +337,7 @@ export function setupHoverCard() {
   }
 
   function onMouseOver(e) {
-    if (touched) return;
+    if (touched || still) return;
     const t = triggerFrom(e.target);
     if (t) scheduleOpen(t, HOVER_DELAY);
   }
@@ -361,6 +367,7 @@ export function setupHoverCard() {
 
   function onKeyDown(e) {
     touched = false;
+    still = true;
     if (e.key === 'Escape' && (currentKey || displayedKey)) close();
   }
 

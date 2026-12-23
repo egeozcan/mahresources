@@ -3,6 +3,7 @@ package application_context
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
@@ -16,7 +17,6 @@ import (
 	"time"
 
 	"github.com/disintegration/imaging"
-	"github.com/rwcarlsen/goexif/exif"
 	"golang.org/x/image/bmp"
 	"golang.org/x/image/tiff"
 	"gorm.io/gorm"
@@ -332,24 +332,92 @@ func displayBytesPerPixel(m color.Model) int64 {
 	return 8
 }
 
-// exifOrientation reads the orientation tag (1 to 8) of a TIFF, or 1.
+// jpegExifMaxBytes is how much of a JPEG is searched for its EXIF block, a
+// segment of at most 64 KiB near the start.
+const jpegExifMaxBytes = 128 << 10
+
+// readExifOrientation is exifOrientation for a file. It reads only the start of
+// it, except for a TIFF, whose tags may be anywhere.
+func readExifOrientation(r io.Reader) (int, error) {
+	data, err := io.ReadAll(io.LimitReader(r, jpegExifMaxBytes))
+	if err == nil && isTIFF(data) {
+		data, err = io.ReadAll(io.MultiReader(bytes.NewReader(data), io.LimitReader(r, displayMaxFileBytes)))
+	}
+	if err != nil {
+		return 0, err
+	}
+	return exifOrientation(data), nil
+}
+
+func isTIFF(data []byte) bool {
+	return bytes.HasPrefix(data, []byte("II*\x00")) || bytes.HasPrefix(data, []byte("MM\x00*"))
+}
+
+// exifOrientation reads the orientation tag (1 to 8) of a JPEG or TIFF, or 1. It
+// answers 1 for every other format: Go and ImageMagick return the pixels of those
+// two as stored, but a HEIC may come out of its decoder already turned.
+//
+// It walks the first tag directory itself. goexif decodes every directory and
+// value, so a file whose directories point at each other keeps it busy for ever,
+// and this runs in a preview request.
 func exifOrientation(data []byte) int {
-	x, err := exif.Decode(bytes.NewReader(data))
-	if err != nil {
+	if bytes.HasPrefix(data, []byte{0xFF, 0xD8}) {
+		data = data[:min(len(data), jpegExifMaxBytes)]
+		// An APP1 marker and a 2-byte length come before the Exif header.
+		i := bytes.Index(data, []byte("Exif\x00\x00"))
+		if i < 4 || data[i-4] != 0xFF || data[i-3] != 0xE1 {
+			return 1
+		}
+		data = data[i+6:]
+	}
+	if !isTIFF(data) || len(data) < 8 {
 		return 1
 	}
-	tag, err := x.Get(exif.Orientation)
-	if err != nil {
+	var order binary.ByteOrder = binary.LittleEndian
+	if data[0] == 'M' {
+		order = binary.BigEndian
+	}
+	const orientationTag, shortType, entrySize = 0x0112, 3, 12
+	directory := int64(order.Uint32(data[4:]))
+	if directory+2 > int64(len(data)) {
 		return 1
 	}
-	o, err := tag.Int(0)
-	if err != nil || o < 1 || o > 8 {
-		return 1
+	entries := data[directory+2:]
+	for n := order.Uint16(data[directory:]); n > 0 && len(entries) >= entrySize; n-- {
+		if order.Uint16(entries) == orientationTag {
+			o := int(order.Uint16(entries[8:]))
+			if order.Uint16(entries[2:]) != shortType || o < 1 || o > 8 {
+				return 1
+			}
+			return o
+		}
+		entries = entries[entrySize:]
 	}
-	return o
+	return 1
 }
 
 func orientationSwapsAxes(o int) bool { return o >= 5 && o <= 8 }
+
+// makeUpright turns the pixels of an image as its EXIF orientation says.
+func makeUpright(img image.Image, orientation int) image.Image {
+	switch orientation {
+	case 2:
+		return imaging.FlipH(img)
+	case 3:
+		return imaging.Rotate180(img)
+	case 4:
+		return imaging.FlipV(img)
+	case 5:
+		return imaging.Transpose(img)
+	case 6:
+		return imaging.Rotate270(img)
+	case 7:
+		return imaging.Transverse(img)
+	case 8:
+		return imaging.Rotate90(img)
+	}
+	return img
+}
 
 // encodeDisplayImage scales img to the display size (never up), makes it upright,
 // flattens it to 8-bit sRGB (a CMYK or 16-bit source takes Go's color model
@@ -362,31 +430,16 @@ func encodeDisplayImage(img image.Image, orientation, origW, origH int) (*contra
 	} else {
 		flat = imaging.Clone(img)
 	}
-	switch orientation {
-	case 2:
-		flat = imaging.FlipH(flat)
-	case 3:
-		flat = imaging.Rotate180(flat)
-	case 4:
-		flat = imaging.FlipV(flat)
-	case 5:
-		flat = imaging.Transpose(flat)
-	case 6:
-		flat = imaging.Rotate270(flat)
-	case 7:
-		flat = imaging.Transverse(flat)
-	case 8:
-		flat = imaging.Rotate90(flat)
-	}
+	upright := makeUpright(flat, orientation)
 
 	var buf bytes.Buffer
 	contentType := "image/jpeg"
 	var encErr error
 	if flat.Opaque() {
-		encErr = imaging.Encode(&buf, flat, imaging.JPEG, imaging.JPEGQuality(displayJPEGQuality))
+		encErr = imaging.Encode(&buf, upright, imaging.JPEG, imaging.JPEGQuality(displayJPEGQuality))
 	} else {
 		contentType = "image/png"
-		encErr = imaging.Encode(&buf, flat, imaging.PNG)
+		encErr = imaging.Encode(&buf, upright, imaging.PNG)
 	}
 	if encErr != nil {
 		return nil, fmt.Errorf("encode converted image: %w", encErr)
