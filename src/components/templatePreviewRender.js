@@ -4,6 +4,7 @@
 // request body, the frame document, and the render-error scan.
 
 import * as userSettings from '../userSettings.js';
+import { PREVIEW_BODY_ATTRS, PREVIEW_FOCUS_CSS } from '../utils/previewFrame.js';
 import { stripTemplateComments } from './templateCommentRanges.js';
 
 // `only` restricts a slot to one carrier: the surface it renders on exists for
@@ -226,11 +227,12 @@ export function frameDocument(html, css, entity, slot, { static: isStatic = fals
 <link rel="stylesheet" href="/public/index.css">
 <link rel="stylesheet" href="/public/tailwind.css">
 <link rel="stylesheet" href="/public/jsonTable.css">
-<style>body{margin:0;padding:1rem;background:#fff;color:#1c1917;}</style>
+<style>body{margin:0;padding:1rem;background:#fff;color:#1c1917;}
+${PREVIEW_FOCUS_CSS}</style>
 <style>${css}</style>
 <script>window.__previewEntity = ${entityJson};
 window.__mahUserSettings = ${settingsJson};</script>
-</head><body>
+</head><body ${PREVIEW_BODY_ATTRS}>
 <div ${wrapper}>
 ${html}
 </div>
@@ -247,11 +249,6 @@ ${html}
 // cleanDraftHtml, which removed every way the frame could navigate itself.
 // The CSS is the draft's own text, so a "</style" in it is escaped to keep it
 // inside its element.
-// The body is focusable because nothing else in the document need be: Chrome runs a
-// sandboxed frame in its own process and Tab passes over one with no focusable
-// element, which left a render longer than its frame out of keyboard reach. The
-// focus ring is drawn here, fixed to the frame's edge, as Chrome does not match
-// :focus-within on the wrapper while focus is inside the frame.
 export function staticFrameDocument(html, css, origin = '', slot = '') {
   const base = origin || (typeof location !== 'undefined' ? location.origin : '');
   const policy = [
@@ -272,10 +269,9 @@ export function staticFrameDocument(html, css, origin = '', slot = '') {
 <link rel="stylesheet" href="${base}/public/tailwind.css">
 <link rel="stylesheet" href="${base}/public/jsonTable.css">
 <style>body{margin:0;padding:1rem;background:#fff;color:#1c1917;}a{color:#92400e;text-decoration:underline;cursor:default;}
-body:focus-visible{outline:2px solid transparent;}
-body:focus-visible::after{content:"";position:fixed;inset:0;z-index:2147483647;outline:2px solid #d97706;outline-offset:-2px;pointer-events:none;}</style>
+${PREVIEW_FOCUS_CSS}</style>
 <style>${safeCss}</style>
-</head><body tabindex="0">
+</head><body ${PREVIEW_BODY_ATTRS}>
 <div${isPickerSlot(slot) ? ' class="entity-picker-result"' : ''}>
 ${html}
 </div>

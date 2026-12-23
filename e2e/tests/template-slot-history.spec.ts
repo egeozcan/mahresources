@@ -183,9 +183,11 @@ test.describe('Slot history popup', () => {
     await page.keyboard.press('Enter');
     await expect(dialog(page)).toBeVisible();
     await dialog(page).getByTestId('slot-history-rev-2').check();
+    await expect(page.frameLocator('iframe[title="Preview of revision #2"]').getByText('two')).toBeVisible();
     for (let i = 0; i < 15; i++) {
       await page.keyboard.press('Tab');
       expect(await dialog(page).evaluate((el) => el.contains(document.activeElement))).toBe(true);
+      expect(await page.evaluate(() => document.activeElement?.tagName), 'the picture of the old version takes no focus').not.toBe('IFRAME');
     }
     await page.keyboard.press('Escape');
     await expect(dialog(page)).toHaveCount(0);

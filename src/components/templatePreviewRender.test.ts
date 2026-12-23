@@ -31,6 +31,12 @@ describe('cssCascade of a share slot', () => {
 });
 
 describe('frameDocument', () => {
+  it('makes the body of a live preview a Tab stop, so Chrome does not pass over the frame', () => {
+    const doc = frameDocument('<b>x</b>', '', null, 'CustomHeader');
+    expect(doc).toContain('<body tabindex="0">');
+    expect(doc).toContain('body:focus-visible::after');
+  });
+
   it('gives a carrier slot no entity scope, since its page has none', () => {
     for (const slot of ['CustomListHeader', 'CustomFormGuide', 'CustomCellHeader']) {
       expect(frameDocument('<b>x</b>', '', { Name: 'n' }, slot)).not.toContain('x-data="{ entity');
