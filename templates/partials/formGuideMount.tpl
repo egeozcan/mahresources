@@ -1,0 +1,3 @@
+{# Where a form's guide renders. Directly before the form and never inside it, so a control in a guide cannot submit the entity. The element is always there, hidden while there is no guide, because the reader may choose a category that has one. #}
+{# Parameters: guideType (group, resource or note), guideField (the category selector's name), guideCarrier (the carrier the page opens with, or nil). #}
+<div x-data="formGuide({ type: '{{ guideType }}', field: '{{ guideField }}' })" data-testid="form-guide"{% if not (guideCarrier && guideCarrier.CustomFormGuide|wordcount) %} hidden{% endif %}>{% include "/partials/formGuide.tpl" %}</div>

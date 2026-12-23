@@ -40,6 +40,7 @@ var (
 	_ DashboardPageContext            = (*application_context.MahresourcesContext)(nil)
 	_ GroupComparePageContext         = (*application_context.MahresourcesContext)(nil)
 	_ GroupPageContext                = (*application_context.MahresourcesContext)(nil)
+	_ FormGuidePageContext            = (*application_context.MahresourcesContext)(nil)
 	_ HoverCardPageContext            = (*application_context.MahresourcesContext)(nil)
 	_ MRQLPageContext                 = (*application_context.MahresourcesContext)(nil)
 	_ NotePageContext                 = (*application_context.MahresourcesContext)(nil)
@@ -122,6 +123,13 @@ type GroupPageContext interface {
 	GetPopularGroupTags(query *query_models.GroupQuery) ([]application_context.PopularTag, error)
 	CheckMRQLFilter(entity mrql.EntityType, expr string) *application_context.MRQLFilterError
 	selectionHydrator
+}
+
+// FormGuidePageContext serves the guide above a create or edit form.
+type FormGuidePageContext interface {
+	GetCategory(id uint) (*models.Category, error)
+	GetResourceCategory(id uint) (*models.ResourceCategory, error)
+	GetNoteType(id uint) (*models.NoteType, error)
 }
 
 // HoverCardPageContext serves the entity hover cards.

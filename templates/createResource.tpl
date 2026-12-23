@@ -14,6 +14,7 @@
   {% endif %}
 </div>
 {% endif %}
+{% include "/partials/formGuideMount.tpl" with guideType="resource" guideField="ResourceCategoryId" guideCarrier=resourceCategories.0 %}
 {# The initial URL travels as a data attribute rather than being interpolated  #}
 {# into the x-data expression. queryValues is the raw query string, Pongo2      #}
 {# escapes a quote to &#39;, and the HTML parser decodes that back to a quote   #}
@@ -21,6 +22,7 @@
 {# let /resource/new?URL=... inject script. A dataset value is only read as a   #}
 {# string.                                                                      #}
 <form
+    id="entity-form"
     class="space-y-8"
     method="post"
     x-data="resourceUpload()"

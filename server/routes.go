@@ -707,6 +707,15 @@ func registerRoutes(router *mux.Router, appContext *application_context.Mahresou
 			hoverCard(w, request.WithContext(shortcodes.WithinTooltip(request.Context())))
 		})
 
+	// The CustomFormGuide of the category just chosen in a create or edit form.
+	// Principal-scoped like the hover card, since the guide may hold queries.
+	router.Methods(http.MethodGet).
+		Path("/formGuide").
+		HandlerFunc(template_handlers.RenderTemplate("partials/formGuide.tpl", func(request *http.Request) pongo2.Context {
+			sc := scopedCtx(appContext, request)
+			return wrapContextWithPlugins(sc, template_context_providers.FormGuideContextProvider(sc))(request)
+		}))
+
 	router.Methods(http.MethodGet).Path("/").HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		http.Redirect(writer, request, "/dashboard", http.StatusMovedPermanently)
 	})

@@ -6,7 +6,8 @@
   <p class="text-sm font-medium text-red-800"><strong>Could not save:</strong> {{ queryValues.error.0 }}</p>
 </div>
 {% endif %}
-<form class="space-y-8" method="post" action="/v1/group">
+{% include "/partials/formGuideMount.tpl" with guideType="group" guideField="categoryId" guideCarrier=category.0 %}
+<form id="entity-form" class="space-y-8" method="post" action="/v1/group">
     {% if group.ID %}
     <input type="hidden" value="{{ group.ID }}" name="ID">
     {% endif %}
