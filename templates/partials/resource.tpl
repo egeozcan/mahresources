@@ -86,6 +86,7 @@
             {% include "partials/pluginActionsCard.tpl" with entityType="resource" %}
         </div>
         {% endif %}
+        {% if entity.ResourceCategory.CustomCardFooter|wordcount %}<div class="custom-card-footer wrap-anywhere">{% process_shortcodes entity.ResourceCategory.CustomCardFooter entity %}</div>{% endif %}
     </div>
 </article>
 {% endcard_entity %}

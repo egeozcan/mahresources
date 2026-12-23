@@ -41,11 +41,20 @@
     {% endif %}
     {% endif %}
 
+    {% include "/partials/entitySlot.tpl" with slot=note.NoteType.CustomDetailBody slotEntity=note slotClass="custom-detail-body mb-6" %}
+
+    {# CustomRelatedEntities stands in for the two panels below, once, while either of them would show. #}
+    {% if note.NoteType.CustomRelatedEntities|wordcount %}
+    {% if sc.Groups || sc.Resources %}
+    {% include "/partials/entitySlot.tpl" with slot=note.NoteType.CustomRelatedEntities slotEntity=note slotClass="custom-related-entities mb-6" %}
+    {% endif %}
+    {% else %}
     {% if sc.Groups %}
     {% include "/partials/seeAll.tpl" with entities=note.Groups subtitle="Groups" formAction="/groups" formID=note.ID formParamName="notes" templateName="group" %}
     {% endif %}
     {% if sc.Resources %}
     {% include "/partials/seeAll.tpl" with entities=note.Resources subtitle="Resources" formAction="/resources" addAction="/resource/new" addFormSecondParamName="ownerId" addFormSecondParamValue=note.OwnerId formID=note.ID formParamName="notes" templateName="resource" %}
+    {% endif %}
     {% endif %}
     {# CustomDetailFooter: the per-note counterpart of the note_detail_after plugin slot below it. Entity-bound, so [meta]/[property] resolve against this note. #}
     <div x-data="{ entity: {{ note|json }} }">
@@ -119,4 +128,5 @@
         </button>
     </div>
     {% endif %}
+    {% include "/partials/entitySlot.tpl" with slot=note.NoteType.CustomSidebarFooter slotEntity=note slotClass="sidebar-group custom-sidebar-footer" %}
 {% endblock %}

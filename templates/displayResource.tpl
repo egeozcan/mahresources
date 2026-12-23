@@ -24,6 +24,8 @@
     {% endif %}
     {% endif %}
 
+    {% include "/partials/entitySlot.tpl" with slot=resource.ResourceCategory.CustomDetailBody slotEntity=resource slotClass="custom-detail-body mb-6" %}
+
     {% if sc.MetadataGrid || sc.TechnicalDetails.State != "off" %}
     <div class="detail-panel" aria-label="Resource metadata">
         <div class="detail-panel-header">
@@ -192,11 +194,18 @@
     </div>
     {% endif %}
 
+    {# CustomRelatedEntities stands in for the two panels below, once, while either of them would show. #}
+    {% if resource.ResourceCategory.CustomRelatedEntities|wordcount %}
+    {% if sc.Notes || sc.Groups %}
+    {% include "/partials/entitySlot.tpl" with slot=resource.ResourceCategory.CustomRelatedEntities slotEntity=resource slotClass="custom-related-entities mb-6" %}
+    {% endif %}
+    {% else %}
     {% if sc.Notes %}
     {% include "/partials/seeAll.tpl" with entities=resource.Notes subtitle="Notes" formAction="/notes" formID=resource.ID formParamName="resources" templateName="note" %}
     {% endif %}
     {% if sc.Groups %}
     {% include "/partials/seeAll.tpl" with entities=resource.Groups subtitle="Groups" formAction="/groups" formID=resource.ID formParamName="resources" templateName="group" %}
+    {% endif %}
     {% endif %}
 
     {% if sc.Series %}
@@ -646,4 +655,5 @@
         </button>
     </div>
     {% endif %}
+    {% include "/partials/entitySlot.tpl" with slot=resource.ResourceCategory.CustomSidebarFooter slotEntity=resource slotClass="sidebar-group custom-sidebar-footer" %}
 {% endblock %}

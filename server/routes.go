@@ -414,6 +414,10 @@ func renderLightboxSlots(rc *models.ResourceCategory, metaCtx shortcodes.MetaSho
 	rc.CustomDetailFooter = ""
 	rc.CustomHoverCard = ""
 	rc.CustomPanelSummary = ""
+	rc.CustomDetailBody = ""
+	rc.CustomRelatedEntities = ""
+	rc.CustomSidebarFooter = ""
+	rc.CustomCardFooter = ""
 	rc.CustomPreview = ""
 	rc.CustomDetailTitle = ""
 	rc.CustomDetailDescription = ""
@@ -549,6 +553,10 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 			r.ResourceCategory.CustomDetailFooter = processSlot(r.ResourceCategory.CustomDetailFooter, metaCtx)
 			r.ResourceCategory.CustomHoverCard = processSlot(r.ResourceCategory.CustomHoverCard, metaCtx)
 			r.ResourceCategory.CustomPanelSummary = processSlot(r.ResourceCategory.CustomPanelSummary, metaCtx)
+			r.ResourceCategory.CustomDetailBody = processSlot(r.ResourceCategory.CustomDetailBody, metaCtx)
+			r.ResourceCategory.CustomRelatedEntities = processSlot(r.ResourceCategory.CustomRelatedEntities, metaCtx)
+			r.ResourceCategory.CustomSidebarFooter = processSlot(r.ResourceCategory.CustomSidebarFooter, metaCtx)
+			r.ResourceCategory.CustomCardFooter = processSlot(r.ResourceCategory.CustomCardFooter, metaCtx)
 			r.ResourceCategory.CustomPreview = processSlot(r.ResourceCategory.CustomPreview, metaCtx)
 			r.ResourceCategory.CustomLightbox = processSlot(r.ResourceCategory.CustomLightbox, metaCtx)
 			r.ResourceCategory.CustomDetailTitle = processReplacement("CustomDetailTitle", r.ResourceCategory.CustomDetailTitle, metaCtx)
@@ -584,6 +592,10 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 			g.Category.CustomDetailFooter = processSlot(g.Category.CustomDetailFooter, metaCtx)
 			g.Category.CustomHoverCard = processSlot(g.Category.CustomHoverCard, metaCtx)
 			g.Category.CustomPanelSummary = processSlot(g.Category.CustomPanelSummary, metaCtx)
+			g.Category.CustomDetailBody = processSlot(g.Category.CustomDetailBody, metaCtx)
+			g.Category.CustomRelatedEntities = processSlot(g.Category.CustomRelatedEntities, metaCtx)
+			g.Category.CustomSidebarFooter = processSlot(g.Category.CustomSidebarFooter, metaCtx)
+			g.Category.CustomCardFooter = processSlot(g.Category.CustomCardFooter, metaCtx)
 			g.Category.CustomOwnEntities = processSlot(g.Category.CustomOwnEntities, metaCtx)
 			g.Category.CustomDetailTitle = processReplacement("CustomDetailTitle", g.Category.CustomDetailTitle, metaCtx)
 			g.Category.CustomDetailDescription = processReplacement("CustomDetailDescription", g.Category.CustomDetailDescription, metaCtx)
@@ -614,6 +626,10 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 			n.NoteType.CustomDetailFooter = processSlot(n.NoteType.CustomDetailFooter, metaCtx)
 			n.NoteType.CustomHoverCard = processSlot(n.NoteType.CustomHoverCard, metaCtx)
 			n.NoteType.CustomPanelSummary = processSlot(n.NoteType.CustomPanelSummary, metaCtx)
+			n.NoteType.CustomDetailBody = processSlot(n.NoteType.CustomDetailBody, metaCtx)
+			n.NoteType.CustomRelatedEntities = processSlot(n.NoteType.CustomRelatedEntities, metaCtx)
+			n.NoteType.CustomSidebarFooter = processSlot(n.NoteType.CustomSidebarFooter, metaCtx)
+			n.NoteType.CustomCardFooter = processSlot(n.NoteType.CustomCardFooter, metaCtx)
 			metaCtx.MetaSchema = n.NoteType.MetaSchema
 			n.NoteType.CustomDetailTitle = processReplacement("CustomDetailTitle", n.NoteType.CustomDetailTitle, metaCtx)
 			n.NoteType.CustomDetailDescription = processReplacement("CustomDetailDescription", n.NoteType.CustomDetailDescription, metaCtx)
