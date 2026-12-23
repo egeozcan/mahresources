@@ -26,6 +26,12 @@ describe('staticFrameDocument', () => {
     expect(doc).toContain('<p>hi</p>');
   });
 
+  it('makes the body its one Tab stop, so Chrome does not pass over the frame', () => {
+    const parsed = new DOMParser().parseFromString(doc, 'text/html');
+    expect(parsed.body.getAttribute('tabindex')).toBe('0');
+    expect(parsed.querySelectorAll('[tabindex]')).toHaveLength(1);
+  });
+
   it('keeps a stylesheet that says </style inside its element', () => {
     const out = staticFrameDocument('', 'p{}</StYlE><img src=//attacker.example>', 'http://app.test');
     expect(out).not.toMatch(/<\/style><img/i);

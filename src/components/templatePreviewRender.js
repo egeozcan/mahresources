@@ -207,6 +207,11 @@ ${html}
 // cleanDraftHtml, which removed every way the frame could navigate itself.
 // The CSS is the draft's own text, so a "</style" in it is escaped to keep it
 // inside its element.
+// The body is focusable because nothing else in the document need be: Chrome runs a
+// sandboxed frame in its own process and Tab passes over one with no focusable
+// element, which left a render longer than its frame out of keyboard reach. The
+// focus ring is drawn here, fixed to the frame's edge, as Chrome does not match
+// :focus-within on the wrapper while focus is inside the frame.
 export function staticFrameDocument(html, css, origin = '', slot = '') {
   const base = origin || (typeof location !== 'undefined' ? location.origin : '');
   const policy = [
@@ -226,9 +231,11 @@ export function staticFrameDocument(html, css, origin = '', slot = '') {
 <link rel="stylesheet" href="${base}/public/index.css">
 <link rel="stylesheet" href="${base}/public/tailwind.css">
 <link rel="stylesheet" href="${base}/public/jsonTable.css">
-<style>body{margin:0;padding:1rem;background:#fff;color:#1c1917;}a{color:#92400e;text-decoration:underline;cursor:default;}</style>
+<style>body{margin:0;padding:1rem;background:#fff;color:#1c1917;}a{color:#92400e;text-decoration:underline;cursor:default;}
+body:focus-visible{outline:2px solid transparent;}
+body:focus-visible::after{content:"";position:fixed;inset:0;z-index:2147483647;outline:2px solid #d97706;outline-offset:-2px;pointer-events:none;}</style>
 <style>${safeCss}</style>
-</head><body>
+</head><body tabindex="0">
 <div${isPickerSlot(slot) ? ' class="entity-picker-result"' : ''}>
 ${html}
 </div>
