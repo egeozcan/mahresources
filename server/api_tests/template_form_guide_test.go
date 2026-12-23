@@ -3,6 +3,7 @@ package api_tests
 import (
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -48,8 +49,11 @@ func TestFormGuide_RendersAboveEachForm(t *testing.T) {
 			text := strings.Index(body, "GUIDE-FOR-"+c.name)
 			form := strings.Index(body, `id="entity-form"`)
 			require.True(t, mount > 0 && text > mount && form > text, "mount %d, guide %d, form %d", mount, text, form)
-			assert.NotContains(t, body[mount:text], "hidden")
-			assert.Contains(t, body[mount:text], `role="region" aria-label="Guide for `+c.name)
+			assert.NotContains(t, body[mount:text], " hidden>")
+			assert.Regexp(t, `<div [^>]*id="form-guide" tabindex="-1" [^>]*role="region" aria-label="Guide for `+c.name, body[mount:text])
+			// The group form has its selector right under the guide and no link to it.
+			link := regexp.MustCompile(`<p data-form-guide-link class="[^"]*"><a href="#form-guide" [^>]*>Guide for <span>`+c.name+`</span>`).FindAllString(body, -1)
+			assert.Len(t, link, map[bool]int{true: 0, false: 1}[c.name == "Books"])
 			assert.Contains(t, body[mount:text], ".guide-css{}")
 			assert.Equal(t, 1, strings.Count(body, `id="entity-form"`))
 		})
@@ -67,6 +71,7 @@ func TestFormGuide_MountIsHiddenWithoutAGuide(t *testing.T) {
 		i := strings.Index(body, `data-testid="form-guide"`)
 		require.Positive(t, i, path)
 		assert.Regexp(t, `^data-testid="form-guide" hidden>\s*</div>`, body[i:], path)
+		assert.Equal(t, strings.Count(body, "data-form-guide-link"), strings.Count(body, " hidden><a href=\"#form-guide\""), path)
 	}
 }
 

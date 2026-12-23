@@ -150,6 +150,48 @@ test('removing a guide the reader has partly scrolled past keeps the picker on t
   await expect(page.getByText('Tall guide.')).toBeInViewport();
 });
 
+test('a link beside the picker says a guide is above, and leads to it', async ({ page, apiClient, checkA11y }) => {
+  const id = suffix();
+  const guide = '<p style="height: 400px">Read me first.</p><button type="button">In the guide</button>';
+  await apiClient.createNoteType(`Cue <b> & ${id}`, '', { CustomFormGuide: guide });
+  await apiClient.createNoteType(`Plain ${id}`);
+  const resourceCategory = await apiClient.createResourceCategory(`Cue res ${id}`, '', { CustomFormGuide: guide });
+  const link = page.locator('[data-form-guide-link]').getByRole('link');
+
+  await page.goto('/note/new');
+  await expect(link).toBeHidden();
+  await pick(page, 'Note Type', `Plain ${id}`);
+  await expect(link).toBeHidden();
+  await page.getByRole('button', { name: `Remove Plain ${id}` }).click();
+  // Scrolled down to the picker, where the guide opens out of sight.
+  await page.getByRole('combobox', { name: 'Note Type' }).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await pick(page, 'Note Type', `Cue <b> & ${id}`);
+  await expect(page.getByText('Read me first.')).not.toBeInViewport();
+  await expect(link).toHaveText(`Guide for Cue <b> & ${id}, above the form`);
+  await expect(link).toBeInViewport();
+  await checkA11y();
+
+  await link.focus();
+  await page.keyboard.press('Enter');
+  const region = page.getByRole('region', { name: `Guide for Cue <b> & ${id}` });
+  await expect(region).toBeFocused();
+  await expect(region.getByText('Read me first.')).toBeInViewport();
+  await expect.poll(() => region.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThanOrEqual(36);
+  await page.keyboard.press('Tab');
+  await expect(region.getByRole('button', { name: 'In the guide' })).toBeFocused();
+  await expect(page).toHaveURL(/\/note\/new#form-guide$/);
+
+  await page.getByRole('button', { name: `Remove Cue <b> & ${id}` }).click();
+  await expect(link).toBeHidden();
+
+  // The server renders it for a category the page opens with.
+  await page.goto(`/resource/new?ResourceCategoryId=${resourceCategory.ID}`);
+  await expect(link).toHaveText(`Guide for Cue res ${id}, above the form`);
+  // The group form has its picker right under the guide.
+  await page.goto('/group/new');
+  await expect(page.locator('[data-form-guide-link]')).toHaveCount(0);
+});
+
 test('note and resource forms have a guide too', async ({ page, apiClient }) => {
   const id = suffix();
   await apiClient.createNoteType(`Guide type ${id}`, '', { CustomFormGuide: '<p>Note rules.</p>' });

@@ -1,0 +1,3 @@
+{# Under the category selector of a form that has it far below the guide: says that a guide is up there, and leads to it. formGuide.js keeps it in step with the selector. #}
+{# Parameter: guideCarrier, as in formGuideMount.tpl. #}
+<p data-form-guide-link class="mt-2 text-sm wrap-anywhere"{% if not (guideCarrier && guideCarrier.CustomFormGuide|wordcount) %} hidden{% endif %}><a href="#form-guide" class="text-amber-700 underline hover:text-amber-900 rounded focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Guide for <span>{{ guideCarrier.Name }}</span>, above the form</a></p>

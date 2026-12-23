@@ -566,7 +566,7 @@ The built-in sentence returns when the slot renders nothing a reader can see: no
 <p>Use the title on the cover as the name. The ISBN goes into the metadata, without dashes.</p>
 ```
 
-The guide follows the form's category picker: choosing another category shows that category's guide, or none. The app announces the change to screen readers and wraps the guide in a region named "Guide for" and the category's name. It sits outside the form, so a field placed in it is not submitted. Use Alpine for behavior in a guide: a `<script>` runs only when the page opens with the category already chosen.
+The guide follows the form's category picker: choosing another category shows that category's guide, or none. The app announces the change to screen readers and wraps the guide in a region named "Guide for" and the category's name. On the note and resource forms, where the picker is far below the guide, a link under the picker leads to it. It sits outside the form, so a field placed in it is not submitted. Use Alpine for behavior in a guide: a `<script>` runs only when the page opens with the category already chosen.
 
 Everyone who can open the form sees the guide, including users who cannot edit the category.
 

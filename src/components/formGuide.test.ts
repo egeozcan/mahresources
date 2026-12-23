@@ -123,6 +123,19 @@ describe('formGuide', () => {
         expect((window as any).mahAnnounce).not.toHaveBeenCalled();
     });
 
+    test('a link beside the selector names the guide while there is one', async () => {
+        form.innerHTML = '<p data-form-guide-link hidden><a href="#form-guide">Guide for <span></span>, above the form</a></p>';
+        const cue = form.querySelector('p')!;
+        choose({ ID: 7, Name: 'Books <b>', CustomFormGuide: 'x' });
+        expect(cue.hidden).toBe(true);
+        requests[0].respond('<p>Books</p>');
+        await settle();
+        expect(cue.hidden).toBe(false);
+        expect(cue.textContent).toBe('Guide for Books <b>, above the form');
+        choose();
+        expect(cue.hidden).toBe(true);
+    });
+
     test('stops following the selector once it is gone', () => {
         component.destroy();
         choose({ ID: 7, Name: 'Books', CustomFormGuide: 'x' });
