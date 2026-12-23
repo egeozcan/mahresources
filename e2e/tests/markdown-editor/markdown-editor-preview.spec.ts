@@ -78,7 +78,25 @@ test.describe('Markdown editor preview', () => {
       route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'render broke' }) }));
     await field(page).getByRole('button', { name: 'Preview' }).click();
     await expect(field(page).getByRole('alert')).toContainText('render broke');
-    await expect(frame(page).locator('body')).not.toContainText('first version');
+    await expect(field(page).locator('iframe[data-markdown-preview]')).toBeHidden();
+  });
+
+  // Desktop Chrome loses the second of two documents given to a frame within a few milliseconds, now and then.
+  test('each preview gives the frame one document', async ({ page }) => {
+    await page.goto('/tag/new');
+    const iframe = field(page).locator('iframe[data-markdown-preview]');
+    await iframe.evaluate((el) => {
+      new MutationObserver((records) => { el.dataset.documents = String(Number(el.dataset.documents || 0) + records.length); })
+        .observe(el, { attributeFilter: ['srcdoc'] });
+    });
+    for (const text of ['first', 'second']) {
+      await editor(page).fill(text);
+      await field(page).getByRole('button', { name: 'Preview' }).click();
+      await expect(iframe).toBeVisible();
+      await expect(frame(page).locator('body')).toHaveText(text);
+      await field(page).getByRole('button', { name: 'Write' }).click();
+    }
+    await expect(iframe).toHaveAttribute('data-documents', '2');
   });
 
   test('a failed preview says so', async ({ page }) => {
