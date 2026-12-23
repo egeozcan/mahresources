@@ -61,3 +61,17 @@ test('the Markdown preview scrolls with the keyboard', async ({ page, apiClient 
   await toggle.click();
   await scrollsWithTheKeyboard(page, toggle, field.locator('iframe[data-markdown-preview]'));
 });
+
+test('the Markdown preview of an inline description scrolls with the keyboard and keeps the edit open', async ({ page, apiClient }) => {
+  const note = await apiClient.createNote({ name: `Inline keys ${Date.now()}`, description: 'Line\n\n'.repeat(60) });
+  await page.goto(`/note?id=${note.ID}`);
+  await page.locator('[data-description-display]').first().dblclick();
+  const region = page.locator('[data-description-editor]');
+  await expect(region.locator('.cm-content')).toBeFocused();
+  const toggle = region.getByRole('button', { name: 'Preview' });
+  await toggle.click();
+  await scrollsWithTheKeyboard(page, toggle, region.locator('iframe[data-markdown-preview]'));
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(region.getByRole('button', { name: 'Save' })).toBeFocused();
+});
