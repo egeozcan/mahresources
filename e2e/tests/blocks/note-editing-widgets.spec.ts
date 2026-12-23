@@ -130,7 +130,6 @@ test.describe('Widget blocks show their view until worked on (milestone 1c)', ()
   });
 
   test('a table whose save is failing stays open when another block becomes current', async ({ page, apiClient }) => {
-    // A 500 is retried after 2s and 10s before it shows; the clock runs those out.
     await page.clock.install();
     await open(page, apiClient);
     await enterEdit(page);
@@ -138,8 +137,12 @@ test.describe('Widget blocks show their view until worked on (milestone 1c)', ()
     await editBlock(page, table, table.locator('input[placeholder="Column label"]').first());
     await page.route('**/v1/note/block?id=*', (route) => (route.request().method() === 'PUT' ? route.fulfill({ status: 500, body: '{"error":"disk full"}', contentType: 'application/json' }) : route.continue()));
     await table.locator('input[placeholder="Column label"]').first().fill('Renamed');
-    await page.clock.runFor(13000);
-    await expect(page.locator('.block-editor [data-block-save-error]').first()).toContainText('disk full');
+    // A 500 is retried after 2s and 10s before it shows. Each wait starts only once the failed
+    // PUT has been answered, so the clock keeps moving until both have run out.
+    await expect(async () => {
+      await page.clock.runFor(5000);
+      await expect(page.locator('.block-editor [data-block-save-error]').first()).toContainText('disk full', { timeout: 250 });
+    }).toPass();
     await byType(page, 'text').locator('.cm-content').first().click();
     await settle(page);
     await expect(table.locator('input[placeholder="Column label"]').first()).toHaveValue('Renamed');

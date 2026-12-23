@@ -1,4 +1,4 @@
-import { test as base, request as playwrightRequest, type APIRequestContext } from '@playwright/test';
+import { test as base, request as playwrightRequest, type APIRequestContext, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -83,6 +83,21 @@ export const test = base.extend<{}, { appServer: NoteAppServer }>({
 });
 
 export { expect } from '@playwright/test';
+
+/**
+ * Wait until the note page's app previews have their final height and that layout is drawn.
+ * Desktop Chrome runs a sandboxed frame in its own process and routes a click by the last
+ * picture it drew. A click sent in the same moment as a layout shift or a scroll therefore
+ * goes to what was there before it, which is often the preview above the panel. A person
+ * clicks what is drawn, so only a script can be that fast.
+ */
+export async function appFramesDrawn(page: Page) {
+  await page.waitForFunction(() => {
+    const shown = [...document.querySelectorAll<HTMLElement>('[data-testid="note-app-block"] iframe')].filter((f) => f.getClientRects().length > 0);
+    return shown.length > 0 && shown.every((f) => f.style.height !== '');
+  });
+  await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+}
 
 /** Create a note holding one app block, share it, publish the code and store the grants. */
 export async function createSharedApp(server: NoteAppServer, spec: AppSpec): Promise<AppHandle> {

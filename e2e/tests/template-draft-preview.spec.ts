@@ -112,11 +112,14 @@ test('a draft section renders statically, against the entity chosen at Generate,
   await expect(wrapper.getByTestId('template-bundle-draft-note')).toContainText('does not run Alpine (1 attribute)');
 
   const draftFrame = (await (await iframe.elementHandle())!.contentFrame())!;
-  expect(draftFrame.url()).toBe('about:srcdoc');
+  // The document's own address: Playwright's frame.url() stays about:blank for a
+  // srcdoc frame that Chrome runs in its own process.
+  const draftURL = () => draftFrame.evaluate(() => document.URL);
+  expect(await draftURL()).toBe('about:srcdoc');
   await frame.locator('a.draft-link').click();
   await page.waitForTimeout(500);
   expect(draftFrame.isDetached()).toBe(false);
-  expect(draftFrame.url(), 'the draft frame did not navigate away').toBe('about:srcdoc');
+  expect(await draftURL(), 'the draft frame did not navigate away').toBe('about:srcdoc');
 
   // Picking another entity during review does not move the draft off the one it was generated for.
   const later: number[] = [];
@@ -126,8 +129,9 @@ test('a draft section renders statically, against the entity chosen at Generate,
     store.entityId = 999999;
     store.entityGen++;
   });
-  await wrapper.scrollIntoViewIfNeeded();
+  // Pressing the button scrolls the draft off screen, and a preview off screen renders when it is next seen.
   await page.getByRole('button', { name: 'Refresh all previews' }).click();
+  await wrapper.scrollIntoViewIfNeeded();
   await expect.poll(() => later.length).toBeGreaterThan(0);
   expect(later.every((id) => id === group.ID)).toBe(true);
   // Refresh shows only after a failed render.

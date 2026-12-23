@@ -95,7 +95,10 @@ test.describe('Lightbox suggested tags', () => {
   async function openPanel(page: Page, resourceId: number) {
     await page.goto(`/resources?OwnerId=${ownerGroupId}`);
     await page.waitForLoadState('load');
-    await page.locator(`[data-lightbox-item][data-resource-id="${resourceId}"]`).first().click();
+    const item = page.locator(`[data-lightbox-item][data-resource-id="${resourceId}"]`).first();
+    // Scroll first, as a reader does: the thumbnail is lazy, and its link has no size until it loads.
+    await item.scrollIntoViewIfNeeded();
+    await item.click();
     const lightbox = page.locator(LIGHTBOX);
     await expect(lightbox).toBeVisible();
     await page.keyboard.press('t');

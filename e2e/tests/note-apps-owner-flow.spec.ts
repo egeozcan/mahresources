@@ -1,10 +1,13 @@
 import type { Page } from '@playwright/test';
-import { test, expect, createEntriesGroup, RSVP_HTML, type NoteAppServer } from '../fixtures/note-app.fixture';
+import { test, expect, appFramesDrawn, createEntriesGroup, RSVP_HTML, type NoteAppServer } from '../fixtures/note-app.fixture';
 
 // The criterion-4 sign (docs/plans/2026-12-14-note-apps.md, "Verification per criterion"):
 // the owner reviews a grant, narrows it, revokes it, and still finds what visitors
 // submitted through global search and MRQL, and does not find a non-searchable
 // field's value by search. Also the /admin/shares badges.
+
+// The whole note is on screen, so no click has to scroll first: see appFramesDrawn.
+test.use({ viewport: { width: 1280, height: 3600 } });
 
 const SEARCHABLE_WORD = 'zinfandel';
 const SECRET_WORD = 'quokkaburrow';
@@ -69,6 +72,7 @@ test('the owner reviews, narrows and revokes a grant, then still finds what visi
   // Review: the panel states what visitors can do and see.
   await page.goto(`/note?id=${app.noteId}`);
   await expect(panel(page)).toBeVisible();
+  await appFramesDrawn(page);
   await expect(panel(page).getByTestId('app-status')).toContainText('Shared publicly at');
   await expect(row(page).getByTestId('app-grant-state')).toHaveText('Enabled');
 
