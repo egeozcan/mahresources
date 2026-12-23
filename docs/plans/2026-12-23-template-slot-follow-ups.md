@@ -34,8 +34,27 @@ other threads share the environment: read it from `/proc/PID/task/*/environ`.
 
 ## Steps
 
-- [ ] 1. Failing tests for all three.
-- [ ] 2. Recovery.
-- [ ] 3. Previews.
-- [ ] 4. Guide link, docs.
-- [ ] 5. Review and fix until no P0 or P1 is left; full suites.
+- [x] 1. Failing tests for all three.
+- [x] 2. Recovery.
+- [x] 3. Previews.
+- [x] 4. Guide link, docs.
+- [x] 5. Review and fix until no P0 or P1 is left; full suites.
+
+## Review
+
+Two independent reviewers looked at the first version, one at the recovery and one
+at the browser side. A third looked at the result. None of them found a P0.
+
+One P1, older than this work: the Markdown preview stayed blank now and then in desktop
+Chrome, because pressing Preview blanked the frame's document and set the new one a few
+milliseconds later (6 of 40 previews; none of 80 after the fix). The frame is now hidden
+while it loads and its document is set once.
+
+Known limits:
+
+- A guide whose shortcodes render nothing still gets its region and its link.
+- On short live and draft previews, the fade at the bottom washes out that edge of the
+  focus ring.
+- Recovery can miss a process whose remaining threads all end and are replaced while they
+  are being read. It then stays quarantined until the next scan, five minutes later.
+- Checked in Chrome only, not in Firefox, Safari or with a screen reader.
