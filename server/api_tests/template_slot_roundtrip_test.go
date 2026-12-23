@@ -17,7 +17,11 @@ import (
 // save that does not mention it fails here for every carrier. The field list
 // comes from models.TemplateFields, so a new slot is covered without an edit.
 func TestEveryTemplateSlotRoundTrips(t *testing.T) {
-	tc := SetupTestEnv(t)
+	everyTemplateSlotRoundTrips(t, SetupTestEnv(t))
+}
+
+func everyTemplateSlotRoundTrips(t *testing.T, tc *TestContext) {
+	t.Helper()
 	for _, c := range []struct {
 		kind, path, revisions string
 		row                   func() any
