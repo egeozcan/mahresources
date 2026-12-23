@@ -35,14 +35,17 @@
                 @keydown.arrow-down.prevent="navigateDown()"
                 @keydown.arrow-up.prevent="navigateUp()"
                 @keydown.enter="onEnter($event)"
-                @keydown.escape.prevent="closeSuggestions()"
+                @keydown.escape.prevent="dismissSuggestions()"
                 @blur="onBlur()"
+                @focus="refreshHints()"
+                @keyup="refreshHints()"
+                @click="refreshHints()"
                 role="combobox"
                 aria-autocomplete="list"
                 :aria-expanded="open ? 'true' : 'false'"
                 :aria-controls="$id('mrql-bar') + '-listbox'"
                 :aria-activedescendant="activeDescendant()"
-                :aria-describedby="error ? ($id('mrql-bar') + '-error') : null"
+                :aria-describedby="descriptionIds($id('mrql-bar'))"
                 :aria-invalid="error ? 'true' : 'false'"
                 placeholder="Filter, e.g. tags = &quot;vacation&quot; AND created &gt; -30d"
                 autocomplete="off"
@@ -104,4 +107,16 @@
         role="alert"
         x-text="error"
     ></p>
+    {# Hints are advice, not errors: the expression is valid and the list answers it. The live region says a new one once, so this list is silent. #}
+    <ul
+        x-show="hints.length > 0"
+        x-cloak
+        :id="$id('mrql-bar') + '-hints'"
+        data-testid="mrql-bar-hints"
+        class="mt-1 space-y-0.5 text-sm text-stone-700"
+    >
+        <template x-for="hint in hints" :key="hint">
+            <li><span class="font-semibold">Note:</span> <span x-text="hint"></span></li>
+        </template>
+    </ul>
 </div>

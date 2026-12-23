@@ -3,10 +3,9 @@ import { test, expect } from '../../fixtures/base.fixture';
 import path from 'path';
 
 // Enter accepts the highlighted suggestion while the bar's suggestion list is open,
-// and the list opens on its own once a completion request answers: after a whole
-// expression it offers AND and OR with the first highlighted. A test that submits
-// with Enter therefore answers completion with nothing, or its Enter would accept
-// AND instead of submitting whenever the answer arrived first.
+// and the list opens on its own once a completion request answers. Nothing is
+// highlighted after a finished condition, but these tests are about submitting, so
+// completion answers with nothing.
 async function withoutSuggestions(page: Page) {
   await page.route('**/v1/mrql/complete', route => route.fulfill({
     status: 200, contentType: 'application/json', body: JSON.stringify({ suggestions: [] }),
@@ -162,11 +161,11 @@ test.describe('MRQL list-page filter bar', () => {
     await form.locator('input[name="EndDateBefore"]').fill('2026-08-31');
     await form.locator('input[name="Shared"]').check();
     await expect(bar).toHaveValue(
-      'startDate >= "2026-07-01" AND endDate <= "2026-08-31" AND shared = true',
+      'startDate >= "2026-07-01" AND endDate < "2026-08-31" AND shared = true',
     );
 
     await bar.fill(
-      'startDate <= "2026-07-31" AND endDate >= "2026-08-01" AND shared = true ' +
+      'startDate < "2026-07-31" AND endDate >= "2026-08-01" AND shared = true ' +
       'ORDER BY meta.rating DESC, name ASC',
     );
     await expect(form.locator('input[name="StartDateBefore"]')).toHaveValue('2026-07-31');

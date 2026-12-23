@@ -186,7 +186,7 @@ Views are client-rendered from `/v1/notes`, so they carry tag chips and stay
 off the plugin's VM lock; `stats` aggregates with one MRQL `GROUP BY` query per
 dimension. Overdue counts come from `endDate < NOW()` (server clock) unless the
 page supplies its own `now` parameter; the *due this week* number needs the
-page-supplied week bounds, because MRQL has no date arithmetic.
+page-supplied week bounds, so that the week is the viewer's and not the server's.
 
 The container is chosen from the URL: `/plugins/project-management/board?project=N`
 for a project subtree, `?epic=N` for a single epic (used for epics orphaned by

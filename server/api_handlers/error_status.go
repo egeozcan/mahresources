@@ -1,6 +1,7 @@
 package api_handlers
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -11,6 +12,18 @@ import (
 
 	"gorm.io/gorm"
 )
+
+// mrqlFilterErrorStatus is the status for an MRQLFilterError: the caller's
+// input, unless the filter was good and ran out of time.
+func mrqlFilterErrorStatus(err error) int {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return http.StatusGatewayTimeout
+	case errors.Is(err, context.Canceled):
+		return http.StatusRequestTimeout
+	}
+	return http.StatusBadRequest
+}
 
 // isMRQLFilterError reports whether err originates from a bad list-page MRQL
 // filter expression (the package 5 `mrql=` parameter). Such errors are caused by
@@ -24,6 +37,7 @@ func isMRQLFilterError(err error) bool {
 // status code. This centralises the mapping so that handlers return consistent
 // codes for well-known error categories.
 //
+//   - an MRQL list filter      -> 400, 504 or 408 (mrqlFilterErrorStatus)
 //   - "record not found"      -> 404 (GORM's ErrRecordNotFound)
 //   - "not found"             -> 404 (download queue / generic)
 //   - undecodable media       -> 415
@@ -34,6 +48,10 @@ func isMRQLFilterError(err error) bool {
 func statusCodeForError(err error, fallback int) int {
 	if err == nil {
 		return fallback
+	}
+
+	if isMRQLFilterError(err) {
+		return mrqlFilterErrorStatus(err)
 	}
 
 	// Typed refusals are matched first, and deliberately: these are

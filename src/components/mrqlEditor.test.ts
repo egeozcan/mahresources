@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mrqlEditor } from './mrqlEditor.js';
+import { MRQL_NUMBER, mrqlEditor } from './mrqlEditor.js';
 import { listRendering } from '../utils/listContainer.js';
 
 afterEach(() => {
@@ -294,4 +294,11 @@ describe('background action completion', () => {
       vi.useRealTimers();
     }
   });
+});
+
+it('reads signed relative dates as one number token', () => {
+  for (const token of ['+7d', '-7d', '+2w', '12', '1.5MB', '-3']) {
+    expect(token.match(MRQL_NUMBER)?.[0]).toBe(token);
+  }
+  expect('+ 7d'.match(MRQL_NUMBER)).toBeNull();
 });

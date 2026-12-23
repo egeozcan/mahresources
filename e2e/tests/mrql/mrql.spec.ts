@@ -186,6 +186,7 @@ test.describe('MRQL Page', () => {
 test.describe('MRQL Docs Panel', () => {
   const expectedHeadings = [
     'Syntax Overview',
+    'Autocompletion',
     'Entity Types',
     'Common Fields',
     'Resource Fields',
@@ -199,11 +200,13 @@ test.describe('MRQL Docs Panel', () => {
     'Set Membership',
     'Ranges (BETWEEN)',
     'Boolean Logic',
+    'Days, Months and Years',
     'Relative Dates',
     'Date Functions',
     'File Size Units',
     'String Escaping',
     'Traversal',
+    'Fields of Linked Items',
     'Recursive Traversal',
     'Relation Counts',
     'Perceptual Similarity',

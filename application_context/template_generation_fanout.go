@@ -653,7 +653,7 @@ func appendSharedCSS(in TemplateGenerationInput, additions string) (string, []sh
 	if len(combined) > MaxTemplateGeneratedContentLength {
 		issues = append(issues, templateOversizeIssue(templateFanOutCustomCSS, len(combined)))
 	}
-	for _, issue := range validateTemplateContent(TemplateTargetSlot, in, additions, true) {
+	for _, issue := range validateTemplateContent(TemplateTargetSlot, in, templateFanOutCustomCSS, additions, true) {
 		if issue.End > issue.Start {
 			issue.Start += offset
 			issue.End += offset

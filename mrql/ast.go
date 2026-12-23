@@ -11,6 +11,10 @@ type BinaryExpr struct {
 	Left     Node
 	Operator Token // AND, OR
 	Right    Node
+	// Between is set when the node is a BETWEEN: Left is `field >= lo` and Right
+	// is `field <= hi`. Both hold for one row where the field reads several, so
+	// there it is not the same as two conditions joined by AND.
+	Between bool
 }
 
 func (b *BinaryExpr) nodeType() string { return "BinaryExpr" }
@@ -130,6 +134,7 @@ type NumberLiteral struct {
 	Value float64
 	Unit  string // "", "kb", "mb", "gb"
 	Raw   int64  // value converted to base unit (bytes for file sizes)
+	Text  string // the text of a string parameter that was read as a number, "" otherwise
 }
 
 func (n *NumberLiteral) nodeType() string { return "NumberLiteral" }
@@ -145,20 +150,25 @@ type BooleanLiteral struct {
 func (b *BooleanLiteral) nodeType() string { return "BooleanLiteral" }
 func (b *BooleanLiteral) Pos() int         { return b.Token.Pos }
 
-// RelDateLiteral is a relative date like -7d, -3m, -1y.
+// RelDateLiteral is a relative date like -7d, -3m, +1y.
 type RelDateLiteral struct {
 	Token  Token
 	Amount int
 	Unit   string // "d", "w", "m", "y"
+	Future bool   // written with +
+	// Text is the string parameter the date was read from, and empty for one
+	// written in the query. A text field takes it as it is.
+	Text string
 }
 
 func (r *RelDateLiteral) nodeType() string { return "RelDateLiteral" }
 func (r *RelDateLiteral) Pos() int         { return r.Token.Pos }
 
-// FuncCall represents a date function like NOW(), START_OF_DAY(), etc.
+// FuncCall represents a date function like NOW(), START_OF_DAY(), TODAY(), etc.
 type FuncCall struct {
 	Token Token
 	Name  string
+	Text  string // as RelDateLiteral.Text
 }
 
 func (f *FuncCall) nodeType() string { return "FuncCall" }
@@ -239,7 +249,8 @@ type OrderByClause struct {
 	Random    bool // true = ORDER BY RANDOM()
 }
 
-// ScopeClause restricts query results to a group's ownership subtree.
+// ScopeClause restricts query results to a group's ownership subtree. The same
+// test inside the filter is a ScopeCondition.
 // Value is either a NumberLiteral (group ID) or StringLiteral (group name).
 type ScopeClause struct {
 	Token Token // the SCOPE keyword token

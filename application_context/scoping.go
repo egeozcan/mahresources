@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"reflect"
 	"strings"
 	"sync"
@@ -170,6 +171,14 @@ func (ctx *MahresourcesContext) WithPrincipal(p *auth.Principal) *MahresourcesCo
 	cp.principal = p
 	_ = applyPrincipalScope(&cp, ctx, p, context.Background())
 	return &cp
+}
+
+// WithRequestPrincipal is WithPrincipal for one HTTP request. A list filtered by
+// an MRQL expression then stops when the request ends; other work does not.
+func (ctx *MahresourcesContext) WithRequestPrincipal(r *http.Request) *MahresourcesContext {
+	cp := ctx.WithPrincipal(auth.PrincipalFromContext(r.Context()))
+	cp.listRequest = newMRQLListRequest(r.Context())
+	return cp
 }
 
 // withPrincipalWithin is WithPrincipal for a caller that bounds its reads by

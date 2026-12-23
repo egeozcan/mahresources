@@ -57,7 +57,8 @@ type publicSharePageKey struct{}
 // WithPublicSharePage marks a render for the public share server, which serves
 // only /s/<token> pages and none of the entity detail pages. [excerpt] leaves
 // out its more= link there, since the link would point at a page that does not
-// exist on that server.
+// exist on that server, and [conditional tag=] renders no branch, since a shared
+// note is loaded without its tags.
 func WithPublicSharePage(ctx context.Context) context.Context {
 	return context.WithValue(ctx, publicSharePageKey{}, true)
 }

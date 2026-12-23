@@ -144,6 +144,7 @@ func TestReferenceGuardrailNumbersMatchLimits(t *testing.T) {
 		{"Lexer tokens", MaxQueryTokens},
 		{"Nested `NOT` / boolean parentheses", MaxExpressionDepth},
 		{"Values in one `IN` / `NOT IN` list", MaxINListValues},
+		{"Different words in one `TEXT ~` search", MaxTextSearchWords},
 	} {
 		row := guardrailRow(t, page, want.label)
 		if got := digitsOnly(row); got != fmt.Sprint(want.value) {

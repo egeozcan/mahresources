@@ -16,12 +16,14 @@ import (
 // of those trailing clauses, since SCOPE may not follow them. This lexes the
 // query so keywords inside string literals are never mistaken for clauses.
 //
-// If the query already carries an explicit SCOPE, or cannot be lexed cleanly, it
+// If the query already carries an explicit SCOPE clause (a scope condition in the
+// filter is not one), or cannot be lexed cleanly, it
 // is returned unchanged — the caller only scopes queries that lack one.
 func InsertScopeClause(query string, groupID uint) string {
 	clause := "SCOPE " + strconv.FormatUint(uint64(groupID), 10)
 	lex := NewLexer(query)
 	for {
+		condition := scopeConditionNext(lex)
 		tok := lex.Next()
 		if isAggregateToken(tok.Type) {
 			// A summary's aggregates follow the filter and the SCOPE clause, so
@@ -31,6 +33,9 @@ func InsertScopeClause(query string, groupID uint) string {
 		}
 		switch tok.Type {
 		case TokenScope:
+			if condition {
+				continue
+			}
 			// Already scoped — do not add a second SCOPE clause.
 			return query
 		case TokenGroupBy, TokenOrderBy, TokenLimit, TokenOffset, TokenHaving:

@@ -3,6 +3,7 @@ package application_context
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -19,6 +20,40 @@ func (ctx *MahresourcesContext) BrowseEntities(q *query_models.EntityPickerQuery
 	if q == nil || q.Page < 0 || q.Page > math.MaxInt/query_models.EntityPickerPageSize {
 		return nil, fmt.Errorf("%w: invalid page", query_models.ErrEntityPickerInput)
 	}
+	return withMRQLFilterBound(ctx, mrql.EntityUnspecified, pickerExpression(q.Entity, q.Filter, q.Constraints), func(ctx *MahresourcesContext) (*contracts.EntityPickerPage, error) {
+		return ctx.browseEntities(q)
+	})
+}
+
+// pickerExpression is the MRQL text among a picker's filters. A filter that
+// cannot be decoded has none here, and fails where it is used.
+func pickerExpression(entity string, filters ...string) string {
+	var expressions []string
+	for _, filter := range filters {
+		if filter == "" {
+			continue
+		}
+		decoded, err := query_models.DecodeEntityPickerFilter(entity, filter)
+		if err != nil {
+			continue
+		}
+		expression := ""
+		switch q := decoded.(type) {
+		case *query_models.ResourceSearchQuery:
+			expression = q.MRQL
+		case *query_models.GroupQuery:
+			expression = q.MRQL
+		case *query_models.NoteQuery:
+			expression = q.MRQL
+		}
+		if expression != "" {
+			expressions = append(expressions, expression)
+		}
+	}
+	return strings.Join(expressions, " AND ")
+}
+
+func (ctx *MahresourcesContext) browseEntities(q *query_models.EntityPickerQuery) (*contracts.EntityPickerPage, error) {
 	page := max(q.Page, 1)
 	db, table, err := ctx.pickerQuery(q.Entity, q.Filter, q.Constraints)
 	if err != nil {
@@ -63,11 +98,13 @@ func (ctx *MahresourcesContext) ResolvePickerEntities(q *query_models.EntityPick
 		}
 		seen[id] = true
 	}
-	db, table, err := ctx.pickerQuery(q.Entity, "", q.Constraints)
-	if err != nil {
-		return nil, err
-	}
-	return hydratePickerEntities(db, table, q.Entity, q.IDs)
+	return withMRQLFilterBound(ctx, mrql.EntityUnspecified, pickerExpression(q.Entity, q.Constraints), func(ctx *MahresourcesContext) ([]contracts.EntityPickerEntity, error) {
+		db, table, err := ctx.pickerQuery(q.Entity, "", q.Constraints)
+		if err != nil {
+			return nil, err
+		}
+		return hydratePickerEntities(db, table, q.Entity, q.IDs)
+	})
 }
 
 func (ctx *MahresourcesContext) pickerQuery(entity, filter, constraints string) (*gorm.DB, string, error) {

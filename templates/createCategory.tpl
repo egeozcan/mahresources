@@ -219,11 +219,28 @@
                             &middot; <b class="text-stone-500">limit</b>=20
                             &middot; <b class="text-stone-500">buckets</b>=5 (for GROUP BY)
                         </span>
+                        <br><span class="text-stone-600 ml-4">
+                            with format="table": <b class="text-stone-500">columns</b>="name, startDate, meta.status, owner, tags.count" (MRQL fields)
+                            &middot; <b class="text-stone-500">labels</b>="Task, Due" (headers by position)
+                        </span>
                         <pre class="mt-1 bg-stone-50 border border-stone-200 rounded p-2 text-[11px] leading-relaxed whitespace-pre-wrap break-words"><code>[mrql query='type = resource AND tags = "photos"']
 [mrql query='type = note AND created > -7d' format="table" limit="10"]
+[mrql query='type = note' format="table" columns="name, startDate, owner" labels="Task, Due, Client"]
 [mrql query='type = resource AND contentType ~ "image/*"' format="list" limit="5"]
 [mrql query='type = group AND category = 3 GROUP BY meta.status' buckets="10"]
-[mrql saved="recent-uploads" format="compact"]</code></pre>
+[mrql saved="recent-uploads" format="compact"]
+[mrql query='type = resource' value="total"]
+[mrql query='type = note AND owner = $this.id' format="list"]</code></pre>
+                        <p class="mt-1 text-stone-600">
+                            <code class="bg-stone-100 px-1 rounded">$this.id</code>, <code class="bg-stone-100 px-1 rounded">$this.name</code>, <code class="bg-stone-100 px-1 rounded">$this.owner</code>, <code class="bg-stone-100 px-1 rounded">$this.category</code> (both IDs) and <code class="bg-stone-100 px-1 rounded">$this.meta.path</code>
+                            in a query are values of the group this renders for. With no value the result is empty.
+                            They also work in [conditional mrql=] and [using query=].
+                        </p>
+                        <p class="mt-1 text-stone-600">
+                            <b class="text-stone-500">value</b>="total" prints the number of matches; "count" stops at <b class="text-stone-500">limit</b>.
+                            <b class="text-stone-500">limit</b> replaces a LIMIT in the query.
+                            <b class="text-stone-500">pager</b>="true" adds Previous and Next buttons, with <b class="text-stone-500">limit</b> results per page.
+                        </p>
                         <p class="mt-1 text-stone-600">
                             <b class="text-stone-500">scope</b>=entity|parent|root|global
                             &mdash; filter to a group subtree. Default: <code class="bg-stone-100 px-1 rounded">entity</code> (current group).
@@ -233,23 +250,26 @@
                     </div>
                     <div>
                         <code class="bg-stone-100 px-1 rounded">[conditional path="..." eq="..."]…[/conditional]</code>
-                        &mdash; render the inner content only when a condition holds. Test a <b class="text-stone-500">path</b> (Meta), <b class="text-stone-500">field</b> (struct field), or <b class="text-stone-500">mrql</b> result count.
+                        &mdash; render the inner content only when a condition holds. Test a <b class="text-stone-500">path</b> (Meta), <b class="text-stone-500">field</b> (struct field), <b class="text-stone-500">mrql</b> result count or, inside [each] and [relations], the current element (<b class="text-stone-500">item</b>), with an operator, or a <b class="text-stone-500">tag</b> by name without one.
                         <br><span class="text-stone-600 ml-4">
-                            Operators: <span class="font-mono">eq neq gt lt gte lte in contains matches empty not-empty</span>
+                            Operators: <span class="font-mono">eq neq gt lt gte lte in contains matches before after on empty not-empty</span>
                             &middot; <b class="text-stone-500">combine</b>="all"|"any" (AND / OR)
                             &middot; add <b class="text-stone-500">[elseif …]</b> / <b class="text-stone-500">[else]</b> branches
                             &middot; numbered suffixes (<span class="font-mono">path2, eq2…</span>) add conditions
+                            <br><b class="text-stone-500">before</b>, <b class="text-stone-500">after</b> and <b class="text-stone-500">on</b> compare dates: <span class="font-mono">today yesterday tomorrow -7d +2w -6m +1y 2026-05-01</span>; before and after also take <span class="font-mono">now</span> and <span class="font-mono">2026-05-01T14:00</span>
                         </span>
                         <pre class="mt-1 bg-stone-50 border border-stone-200 rounded p-2 text-[11px] leading-relaxed whitespace-pre-wrap break-words"><code>[conditional path="rating" not-empty="true"]
   Rated: [meta path="rating"]
 [/conditional]
-[conditional path="tier" eq="gold"]Gold[elseif path="tier" eq="silver"]Silver[else]Basic[/conditional]</code></pre>
+[conditional path="tier" eq="gold"]Gold[elseif path="tier" eq="silver"]Silver[else]Basic[/conditional]
+[conditional tag="urgent"]Urgent[/conditional] [conditional tag="paid"][else]Open[/conditional]
+[conditional path="due" before="today"]Overdue[elseif path="due" on="today"]Due today[/conditional]</code></pre>
                     </div>
                     <div>
                         <code class="bg-stone-100 px-1 rounded">[each path="arrayPath"]…[item]…[/each]</code>
                         &mdash; iterate an array in Meta, rendering the block once per element. Reference the element with <code class="bg-stone-100 px-1 rounded">[item]</code> (<code class="bg-stone-100 px-1 rounded">[item path="field"]</code> for objects, <code class="bg-stone-100 px-1 rounded">[item index="true"]</code> for its 1-based position). An optional <code class="bg-stone-100 px-1 rounded">[else]</code> branch renders when the array is empty.
                         <pre class="mt-1 bg-stone-50 border border-stone-200 rounded p-2 text-[11px] leading-relaxed whitespace-pre-wrap break-words"><code>[each path="ingredients"]
-  &lt;li&gt;[item path="name"] &mdash; [item path="qty" default="?"]&lt;/li&gt;
+  &lt;li&gt;[item path="name"] &mdash; [item path="qty" default="?"][conditional item="optional" eq="true"] (optional)[/conditional]&lt;/li&gt;
 [else]
   &lt;li&gt;No items&lt;/li&gt;
 [/each]</code></pre>
@@ -336,6 +356,30 @@
                             &middot; <b class="text-stone-500">label</b>="caption and accessible name"
                         </span>
                         <pre class="mt-1 bg-stone-50 border border-stone-200 rounded p-2 text-[11px] leading-relaxed whitespace-pre-wrap break-words"><code>[using type="resource" id-path="cover"][similar label="Lookalikes of the cover"][/using]</code></pre>
+                    </div>
+                    <div>
+                        <code class="bg-stone-100 px-1 rounded">[thumbnail]</code>
+                        &mdash; the preview picture of the current resource, with its name as alt text. The size is a height and the width follows the picture. No link of its own: wrap it in [link]. It works only on a resource, so here use it in an [mrql] body over resources or in [using type="resource" …].
+                        <br><span class="text-stone-600 ml-4">
+                            <b class="text-stone-500">size</b>="sm|md|lg" (48, 96 or 200 px high)
+                            &middot; <b class="text-stone-500">height</b>="16–1024"
+                            &middot; <b class="text-stone-500">alt</b>="alt text; empty for decoration"
+                        </span>
+                        <pre class="mt-1 bg-stone-50 border border-stone-200 rounded p-2 text-[11px] leading-relaxed whitespace-pre-wrap break-words"><code>[mrql query='type = resource AND contentType ~ "image/*"' limit="12"][link][thumbnail size="sm"][/link][/mrql]</code></pre>
+                    </div>
+                    <div>
+                        <code class="bg-stone-100 px-1 rounded">[gallery]</code>
+                        &mdash; the images this group owns and the ones linked to it, newest first, in square tiles that open in the lightbox, which steps through this gallery only. One page-query budget unit. With query, the images a query finds in the group and everything below it.
+                        <br><span class="text-stone-600 ml-4">
+                            <b class="text-stone-500">query</b>="MRQL finding resources"
+                            &middot; <b class="text-stone-500">scope</b>="entity|parent|root|global|id" (with query)
+                            &middot; <b class="text-stone-500">limit</b>="1–60" (12)
+                            &middot; <b class="text-stone-500">size</b>="sm|md|lg"
+                            &middot; <b class="text-stone-500">label</b>="accessible name"
+                            &middot; <b class="text-stone-500">default</b>="text when empty"
+                        </span>
+                        <pre class="mt-1 bg-stone-50 border border-stone-200 rounded p-2 text-[11px] leading-relaxed whitespace-pre-wrap break-words"><code>[gallery]
+[gallery limit="24" size="lg" default="No photos yet"]</code></pre>
                     </div>
                     <div>
                         <code class="bg-stone-100 px-1 rounded">[calendar]</code>

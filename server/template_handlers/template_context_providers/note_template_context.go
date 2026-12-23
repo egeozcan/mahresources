@@ -16,6 +16,23 @@ import (
 	"strings"
 )
 
+// loadNoteList reads the rows of a list page, their count and their tags. An
+// error in one of them returns none.
+func loadNoteList(context NotePageContext, query *query_models.NoteQuery, offset, limit int, withNotes bool) (notes []models.Note, count int64, tags []application_context.PopularTag, err error) {
+	if withNotes {
+		if notes, err = context.GetNotes(offset, limit, query); err != nil {
+			return nil, 0, nil, err
+		}
+	}
+	if count, err = context.GetNoteCount(query); err != nil {
+		return nil, 0, nil, err
+	}
+	if tags, err = context.GetPopularNoteTags(query); err != nil {
+		return nil, 0, nil, err
+	}
+	return notes, count, tags, nil
+}
+
 func NoteListContextProvider(context NotePageContext) func(request *http.Request) pongo2.Context {
 	return func(request *http.Request) pongo2.Context {
 		page := http_utils.GetPageParameter(request)
@@ -40,8 +57,9 @@ func NoteListContextProvider(context NotePageContext) func(request *http.Request
 		var noteCount int64
 		var popularTags []application_context.PopularTag
 		if mrqlError == "" {
-			notes, err := context.GetNotes(int(offset), resultsPerPage, &query)
-			if err != nil {
+			var notes []models.Note
+			notes, noteCount, popularTags, err = loadNoteList(context, &query, int(offset), resultsPerPage, true)
+			if mrqlError = mrqlFilterErrorText(err); err != nil && mrqlError == "" {
 				return addErrContext(err, baseContext)
 			}
 
@@ -59,17 +77,8 @@ func NoteListContextProvider(context NotePageContext) func(request *http.Request
 				copy.HasShare = hasShare
 				cards = append(cards, copy)
 			}
-
-			noteCount, err = context.GetNoteCount(&query)
-			if err != nil {
-				return addErrContext(err, baseContext)
-			}
-
-			popularTags, err = context.GetPopularNoteTags(&query)
-			if err != nil {
-				return addErrContext(err, baseContext)
-			}
-		} else {
+		}
+		if mrqlError != "" {
 			popularTags = []application_context.PopularTag{}
 		}
 
@@ -197,16 +206,12 @@ func NoteTimelineContextProvider(context NotePageContext) func(request *http.Req
 		var noteCount int64
 		var popularTags []application_context.PopularTag
 		if mrqlError == "" {
-			noteCount, err = context.GetNoteCount(&query)
-			if err != nil {
+			_, noteCount, popularTags, err = loadNoteList(context, &query, 0, 0, false)
+			if mrqlError = mrqlFilterErrorText(err); err != nil && mrqlError == "" {
 				return addErrContext(err, baseContext)
 			}
-
-			popularTags, err = context.GetPopularNoteTags(&query)
-			if err != nil {
-				return addErrContext(err, baseContext)
-			}
-		} else {
+		}
+		if mrqlError != "" {
 			popularTags = []application_context.PopularTag{}
 		}
 

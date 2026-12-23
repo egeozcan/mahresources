@@ -34,7 +34,7 @@ func TestUsingIdItemInEach(t *testing.T) {
 func TestUsingIdItemUnboundRendersElse(t *testing.T) {
 	cases := map[string]string{
 		"outside any loop":      `[using type="group" id-item="id"]x[else]none[/using]`,
-		"inside a nested block": `[each path="refs" limit="1"][conditional field="Name" eq="Meeting"][using type="group" id-item="id"]x[else]none[/using][/conditional][/each]`,
+		"inside a nested block": `[each path="refs" limit="1"][link to="category"][using type="group" id-item="id"]x[else]none[/using][/link][/each]`,
 		"in the else branch":    `[each path="absent"]y[else][using type="group" id-item="id"]x[else]none[/using][/each]`,
 		"type-item unbound":     `[using type-item="t" id-item="id"]x[else]none[/using]`,
 	}

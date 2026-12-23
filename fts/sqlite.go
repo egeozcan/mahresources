@@ -163,13 +163,18 @@ func (s *SQLiteFTS) BuildSearchScope(tableName string, query ParsedQuery, restri
 func ftsMatchExpr(term string, prefix bool) string {
 	words := strings.Fields(term)
 	for i, w := range words {
-		w = `"` + strings.ReplaceAll(w, `"`, `""`) + `"`
-		if prefix {
-			w += "*"
-		}
-		words[i] = w
+		words[i] = fts5String(w, prefix)
 	}
 	return strings.Join(words, " ")
+}
+
+// fts5String quotes a word as an FTS5 string literal, a prefix one if asked.
+func fts5String(word string, prefix bool) string {
+	quoted := `"` + strings.ReplaceAll(word, `"`, `""`) + `"`
+	if prefix {
+		quoted += "*"
+	}
+	return quoted
 }
 
 // escapeLikeWildcards escapes SQL LIKE wildcard characters (% and _) so they

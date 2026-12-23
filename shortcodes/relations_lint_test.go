@@ -55,7 +55,9 @@ func TestLintItemBindingMatchesTheTopLevelElementBranch(t *testing.T) {
 		src string
 		tag string
 	}{
-		{`[relations][conditional path="show" not-empty="true"][item path="GroupName"][/conditional][/relations]`, "item"},
+		{`[relations][details][item path="GroupName"][/details][/relations]`, "item"},
+		{`[relations][conditional path="show" not-empty="true"][lazy][item path="GroupName"][/lazy][/conditional][/relations]`, "item"},
+		{`[relations]x[else][conditional path="show" not-empty="true"][item path="GroupName"][/conditional][/relations]`, "item"},
 		{`[relations][else][calc expr="coalesce(item.GroupID, 0)"][/relations]`, "calc"},
 		{`[relations][tabs][tab label="Related group"][item path="GroupName"][/tab][/tabs][/relations]`, "item"},
 		{`[each path="tags"][tabs][tab label="Tags" lazy="true"][item][/tab][/tabs][/each]`, "item"},
@@ -68,6 +70,7 @@ func TestLintItemBindingMatchesTheTopLevelElementBranch(t *testing.T) {
 		}
 	}
 	for _, src := range []string{
+		`[relations][conditional path="show" not-empty="true"][item path="GroupName"][else][item path="EntityName"][/conditional][/relations]`,
 		`[relations][conditional path="show" not-empty="true"]y[else]n[/conditional][item path="GroupName"][else]None[/relations]`,
 		`[relations][else][each path="tags"][item][/each][/relations]`,
 		`[each path="tags"][tabs][tab label="Groups"][relations][item path="GroupName"][/relations][/tab][/tabs][/each]`,
@@ -86,7 +89,7 @@ func TestLintRelationsKindsAndUsingIdItem(t *testing.T) {
 		{`[relations kind="related"]`, `[relations] kind must be "typed", "links", "groups", "resources" or "notes"`, SeverityError},
 		{`[relations kind="notes" type="Blocks"]`, `[relations] type applies only to kind="typed"`, SeverityError},
 		{`[using type="group" id-item="EntityID"]x[/using]`, "[using] id-item has no element here", SeverityWarning},
-		{`[relations][conditional path="a"][using type="group" id-item="EntityID"]x[/using][/conditional][/relations]`, "[using] id-item has no element here", SeverityWarning},
+		{`[relations][details][using type="group" id-item="EntityID"]x[/using][/details][/relations]`, "[using] id-item has no element here", SeverityWarning},
 		{`[relations]y[else][using type="group" id-item="EntityID"]x[/using][/relations]`, "[using] id-item has no element here", SeverityWarning},
 		{`[relations][using id-item="EntityID"]x[/using][/relations]`, `or type-item naming the element's type`, SeverityError},
 		{`[relations][using type="group" type-item="EntityType" id-item="EntityID"]x[/using][/relations]`, "[using] takes type or type-item, not both", SeverityError},
@@ -113,6 +116,7 @@ func TestLintRelationsKindsAndUsingIdItem(t *testing.T) {
 		`[relations kind="notes"]<a href="/note?id=[item path='EntityID']">[item path="EntityName"]</a> [item path="EntityMeta.status"][else]none[/relations]`,
 		`[relations kind="notes"][using type-item="EntityType" id-item="EntityID"][property path="Name"][relations kind="resources"][/relations][/using][/relations]`,
 		`[each path="ids"][using type="group" id-item="."][property path="Name"][/using][/each]`,
+		`[relations][conditional item="EntityType" eq="group"][using type="group" id-item="EntityID"][property path="Name"][/using][/conditional][/relations]`,
 	} {
 		if issues := Lint(ok, LintOptions{Known: known}); len(issues) != 0 {
 			t.Errorf("%s: expected no issues, got %+v", ok, issues)

@@ -1,6 +1,7 @@
 package template_context_providers
 
 import (
+	"errors"
 	"math"
 	"net/http"
 	"net/url"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/flosch/pongo2/v8"
+	"mahresources/application_context"
 	"mahresources/models/database_scopes"
 	"mahresources/server/http_utils"
 )
@@ -80,6 +82,17 @@ func clearFiltersURL(request *http.Request) string {
 	out := &url.URL{Path: request.URL.Path}
 	out.RawQuery = cleared.Encode()
 	return out.String()
+}
+
+// mrqlFilterErrorText is the message for the filter bar when err means that the
+// list's MRQL filter failed or ran out of time, and "" otherwise. The page then
+// shows no rows, as for a filter it cannot read.
+func mrqlFilterErrorText(err error) string {
+	var filterErr *application_context.MRQLFilterError
+	if errors.As(err, &filterErr) {
+		return filterErr.Error()
+	}
+	return ""
 }
 
 // WS6, findings 68 and 146 — an out-of-range ?page=.

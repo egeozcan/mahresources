@@ -126,7 +126,7 @@ func RenderTemplate(templateName string, templateContextGenerator func(request *
 			context["_customCSSSeen"] = seen
 		}
 		if rc, ok := context["_requestContext"].(stdcontext.Context); ok && rc != nil {
-			context["_requestContext"] = shortcodes.WithCSSSeen(rc, seen)
+			context["_requestContext"] = template_filters.WithPageCards(shortcodes.WithCSSSeen(rc, seen), context)
 		}
 		if err := template.ExecuteWriter(context, writer); err != nil {
 			http.Error(writer, err.Error(), http.StatusInternalServerError)

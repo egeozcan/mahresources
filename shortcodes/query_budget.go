@@ -159,13 +159,8 @@ func BudgetedExecutor(base QueryExecutor, onExceeded func(limit int)) QueryExecu
 		if cached, ok := budget.lookupKey(key); ok {
 			return cached, nil
 		}
-		if !budget.Allow() {
-			if budget.MarkExceeded() && onExceeded != nil {
-				onExceeded(budget.Limit())
-			}
-			return nil, fmt.Errorf(
-				"inline query budget exceeded (%d per page); refine templates or raise -mrql-page-query-budget",
-				budget.Limit())
+		if err := ChargeQueryBudget(reqCtx, onExceeded); err != nil {
+			return nil, err
 		}
 		result, err := base(reqCtx, query, opts)
 		if err != nil {
@@ -174,6 +169,22 @@ func BudgetedExecutor(base QueryExecutor, onExceeded func(limit int)) QueryExecu
 		budget.storeKey(key, result)
 		return result, nil
 	}
+}
+
+// ChargeQueryBudget takes one unit of the page's query budget, or returns the
+// budget error when it is spent. onExceeded (may be nil) fires once per page.
+// A context without a budget is never refused.
+func ChargeQueryBudget(reqCtx context.Context, onExceeded func(limit int)) error {
+	budget := QueryBudgetFrom(reqCtx)
+	if budget == nil || budget.Allow() {
+		return nil
+	}
+	if budget.MarkExceeded() && onExceeded != nil {
+		onExceeded(budget.Limit())
+	}
+	return fmt.Errorf(
+		"inline query budget exceeded (%d per page); refine templates or raise -mrql-page-query-budget",
+		budget.Limit())
 }
 
 // budgetCacheKey builds a deterministic key from the executor inputs. Two calls
@@ -203,11 +214,15 @@ func budgetCacheKeyMetered(m *renderMeter, query string, opts QueryOptions) (str
 	if m != nil {
 		// %q writes up to four bytes per byte (\x00), so reserve the quoted
 		// worst case, not the raw length.
-		// The fixed part is five numbers of at most 20 digits, seven
-		// separators, two booleans and four pairs of quotes: well under 160.
+		// The fixed part is six numbers of at most 20 digits, eight
+		// separators, two booleans, four quotes and "page@": under 160.
 		size := 4*int64(len(query)+len(opts.SavedName)) + 160
 		for k, v := range opts.Params {
 			size += 4*int64(len(k)+len(v)) + 16
+		}
+		for k, v := range opts.This {
+			text, _ := v.(string)
+			size += 4*int64(len(k)+len(text)) + 64
 		}
 		if !m.chargeKey(size) {
 			return "", false
@@ -216,6 +231,9 @@ func budgetCacheKeyMetered(m *renderMeter, query string, opts QueryOptions) (str
 	var b strings.Builder
 	fmt.Fprintf(&b, "%q|%q|%d|%d|%d|%d|%t|%t",
 		query, opts.SavedName, opts.ScopeGroupID, opts.Limit, opts.Buckets, len(opts.Params), opts.WantTotal, opts.WantSimilarityDistance)
+	if opts.Paged {
+		fmt.Fprintf(&b, "|page@%d", opts.Offset)
+	}
 	if len(opts.Params) > 0 {
 		keys := make([]string, 0, len(opts.Params))
 		for k := range opts.Params {
@@ -228,6 +246,15 @@ func budgetCacheKeyMetered(m *renderMeter, query string, opts QueryOptions) (str
 			}
 			fmt.Fprintf(&b, "|%q=%q", k, opts.Params[k])
 		}
+	}
+	names := make([]string, 0, len(opts.This))
+	for k := range opts.This {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	for _, k := range names {
+		// %#v keeps the kind: the number 5 and the text "5" are two queries.
+		fmt.Fprintf(&b, "|this.%q=%#v", k, opts.This[k])
 	}
 	return b.String(), true
 }

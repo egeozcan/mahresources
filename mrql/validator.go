@@ -38,7 +38,8 @@ var traversalIntermediates = map[string]bool{
 
 // countableRelation returns the FieldDef for fieldName if it is a relation on
 // entityType that supports the .count pseudo-field: junction-backed relations
-// (tags, groups/group, notes, resources) plus children on group.
+// (tags, groups/group, notes, resources) plus children, ownResources and
+// ownNotes on group.
 func countableRelation(entityType EntityType, fieldName string) (FieldDef, bool) {
 	fd, ok := LookupField(entityType, fieldName)
 	if !ok || fd.Type != FieldRelation {
@@ -47,7 +48,7 @@ func countableRelation(entityType EntityType, fieldName string) (FieldDef, bool)
 	if _, isJunction := lookupJunction(entityType, fd.Column); isJunction {
 		return fd, true
 	}
-	if fd.Column == "children" {
+	if fd.Column == "children" || ownedTables[fd.Column] != "" {
 		return fd, true
 	}
 	return FieldDef{}, false
@@ -79,10 +80,11 @@ func isDateBucketField(f *FieldExpr, entityType EntityType) bool {
 }
 
 // dateBucketWhereError is the error for date bucket pseudo-fields used outside
-// GROUP BY.
+// GROUP BY. A comparison with the period itself does what was meant.
 func dateBucketWhereError(f *FieldExpr) *ValidationError {
+	period := map[string]string{"day": `"2026-07-14"`, "week": "THIS_WEEK()", "month": `"2026-07"`, "year": `"2026"`}[f.Parts[1].Value]
 	return &ValidationError{
-		Message: `date bucket fields are only valid in GROUP BY; use a date range in WHERE (created >= "2026-07-01" AND created < "2026-08-01")`,
+		Message: fmt.Sprintf("date bucket fields are only valid in GROUP BY; in a filter use %s = %s", f.Parts[0].Value, period),
 		Pos:     f.Pos(),
 		Length:  len(f.Name()),
 	}
@@ -144,6 +146,12 @@ func rejectFilterConstructs(node Node) error {
 		if isTypeField(n.Field) {
 			return filterTypeFieldError(n.Field)
 		}
+	case *ScopeCondition:
+		for _, v := range n.Values {
+			if err := rejectParamValue(v); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -161,6 +169,9 @@ func filterTypeFieldError(f *FieldExpr) *ValidationError {
 // rejectParamValue rejects a $name parameter placeholder appearing as a value.
 func rejectParamValue(value Node) error {
 	if pr, ok := value.(*ParamRef); ok {
+		if isThisRef(pr.Name) {
+			return thisOutsideShortcodeError(pr)
+		}
 		return &ValidationError{
 			Message: fmt.Sprintf("parameter placeholder $%s is not allowed in a filter expression", pr.Name),
 			Pos:     pr.Pos(),
@@ -180,6 +191,12 @@ func rejectParamValue(value Node) error {
 //
 // Returns *ValidationError on the first invalid field found, or nil if valid.
 func Validate(q *Query) error {
+	// A shortcode binds $this.<name> before it validates; anywhere else there
+	// is no current entity to read.
+	if pr := firstThisRef(q); pr != nil {
+		return thisOutsideShortcodeError(pr)
+	}
+
 	// Determine the effective entity type.
 	entityType := q.EntityType
 	if entityType == EntityUnspecified && q.Where != nil {
@@ -438,6 +455,9 @@ func isTypeField(f *FieldExpr) bool {
 // validateNode recursively validates all field references within a node.
 // It also validates `type = "..."` values for invalid entity type strings.
 func validateNode(node Node, entityType EntityType) error {
+	if handled, err := validateLinkedNode(node, entityType); handled {
+		return err
+	}
 	switch n := node.(type) {
 	case *BinaryExpr:
 		// For OR branches under an unspecified entity type, each branch may
@@ -554,7 +574,7 @@ func validateNode(node Node, entityType EntityType) error {
 		// String fields, meta keys (any subpath), and traversal string leaves
 		// are allowed.
 		if isRegexOperator(n.Operator) {
-			switch n.Value.(type) {
+			switch withParamText(n.Value, n.Operator, FieldDef{Type: FieldString}).(type) {
 			case *StringLiteral, *ParamRef:
 				// ok — ParamRef re-checked after BindParams substitutes a literal.
 			default:
@@ -579,9 +599,15 @@ func validateNode(node Node, entityType EntityType) error {
 				return err
 			}
 		}
+		if _, named := namedIDField(n.Field, entityType); named && n.Value != nil {
+			return validateLookupValue(n.Field, n.Operator, n.Value)
+		}
 		// Validate value type compatibility with field type
 		if !isTypeField(n.Field) && n.Value != nil {
 			if err := validateValueType(n.Field, n.Value, entityType); err != nil {
+				return err
+			}
+			if err := validateDateValue(n.Field, n.Operator, n.Value, entityType); err != nil {
 				return err
 			}
 		}
@@ -645,7 +671,21 @@ func validateNode(node Node, entityType EntityType) error {
 				}
 			}
 		}
-		return validateFieldExpr(n.Field, entityType)
+		if err := validateFieldExpr(n.Field, entityType); err != nil {
+			return err
+		}
+		_, named := namedIDField(n.Field, entityType)
+		for _, v := range n.Values {
+			if named {
+				if err := validateLookupValue(n.Field, Token{Type: TokenIn}, v); err != nil {
+					return err
+				}
+			}
+			if err := validateDateValue(n.Field, Token{Type: TokenEq}, v, entityType); err != nil {
+				return err
+			}
+		}
+		return nil
 
 	case *IsExpr:
 		// Count pseudo-fields do not support IS EMPTY / IS NULL.
@@ -724,6 +764,9 @@ func validateNode(node Node, entityType EntityType) error {
 			}
 		}
 		return validateFieldExpr(n.Field, entityType)
+
+	case *ScopeCondition:
+		return validateScopeCondition(n)
 
 	case *TextSearchExpr:
 		// TEXT ~ "..." has no field reference to validate
@@ -812,8 +855,12 @@ func validateSortable(f *FieldExpr, entityType EntityType) error {
 		return nil // unknown field already caught by validateFieldExpr
 	}
 	if fd.Type == FieldRelation {
+		msg := fmt.Sprintf("cannot ORDER BY %s: relation fields are not sortable", name)
+		if _, countable := countableRelation(entityType, name); countable {
+			msg += fmt.Sprintf("; sort by %s.count", name)
+		}
 		return &ValidationError{
-			Message: fmt.Sprintf("cannot ORDER BY %s: relation fields are not sortable", name),
+			Message: msg,
 			Pos:     f.Pos(),
 			Length:  len(name),
 		}
@@ -858,38 +905,53 @@ func validateValueType(field *FieldExpr, value Node, entityType EntityType) erro
 
 	switch fd.Type {
 	case FieldNumber:
-		// Number fields only accept numeric values.
-		// FK fields (category, noteType) are typed as FieldNumber but users
-		// may pass string values (which just won't match — no crash). Only
-		// enforce for non-FK numeric fields.
-		isFKField := strings.HasSuffix(fd.Column, "_id")
-		if !isFKField {
-			switch value.(type) {
-			case *NumberLiteral:
-				// ok
-			default:
-				return &ValidationError{
-					Message: fmt.Sprintf("field %q is numeric but got a non-numeric value", fieldName),
-					Pos:     value.Pos(),
-					Length:  0,
-				}
-			}
+		// Number fields only accept numeric values. category and noteType also
+		// take a name and are checked by validateLookupValue instead.
+		switch value.(type) {
+		case *NumberLiteral:
+			// ok
+		default:
+			return nonNumericValueError(fieldName, value)
 		}
 	case FieldDateTime:
 		// DateTime fields accept strings (date literals), relative dates, and functions
-		switch value.(type) {
+		switch withYearText(value).(type) {
 		case *StringLiteral, *RelDateLiteral, *FuncCall:
 			// ok
 		default:
 			return &ValidationError{
-				Message: fmt.Sprintf("field %q is a datetime; use a date string, relative date (-7d), or function (NOW())", fieldName),
+				Message: notADateProblem(fieldName),
 				Pos:     value.Pos(),
-				Length:  0,
+				Length:  valueToken(value).Length,
 			}
 		}
 	}
 	// FieldString, FieldRelation, FieldMeta — accept any value type
 	return nil
+}
+
+// isBoundNonNumber reports whether value is text or a boolean that a $param or
+// $this reference stood for, and fd holds nothing but numbers. SQLite would
+// compare the two and PostgreSQL would fail in words that are not the query's.
+func isBoundNonNumber(value Node, fd FieldDef) bool {
+	if fd.Type != FieldNumber || valueToken(value).Type != TokenParam {
+		return false
+	}
+	switch value.(type) {
+	case *StringLiteral:
+		return lookupNameTables[fd.Column] == ""
+	case *BooleanLiteral:
+		return true
+	}
+	return false
+}
+
+func nonNumericValueError(name string, value Node) error {
+	return &ValidationError{
+		Message: fmt.Sprintf("field %q is numeric but got a non-numeric value", name),
+		Pos:     value.Pos(),
+		Length:  valueToken(value).Length,
+	}
 }
 
 // validateFieldExpr checks that the referenced field (or traversal) is valid for
@@ -945,6 +1007,22 @@ func validateFieldExpr(f *FieldExpr, entityType EntityType) error {
 						Length:  len(f.Name()),
 					}
 				}
+			}
+		}
+
+		// A field of linked items has many values per row, so it is only a
+		// filter; validateNode checks it there.
+		if isLinkedField(f) {
+			if _, err := checkLinkedField(f, entityType); err != nil {
+				return err
+			}
+			return linkedFieldKeyError(f)
+		}
+		if prefix == "tags" {
+			return &ValidationError{
+				Message: "tags match by name; use tags = \"x\"",
+				Pos:     f.Pos(),
+				Length:  len(f.Name()),
 			}
 		}
 
@@ -1689,10 +1767,13 @@ func validateHavingValue(hc *HavingComparison, entityType EntityType) error {
 
 	switch hc.Value.(type) {
 	case *NumberLiteral:
+		if allowDateValue {
+			return validateDateValue(hc.Agg.Field, hc.Operator, hc.Value, entityType)
+		}
 		return nil
 	case *StringLiteral, *RelDateLiteral, *FuncCall:
 		if allowDateValue {
-			return nil
+			return validateDateValue(hc.Agg.Field, hc.Operator, hc.Value, entityType)
 		}
 	}
 

@@ -42,7 +42,8 @@ var pivotIDFields = map[string]bool{"id": true, "category": true, "noteType": tr
 
 // pivotMultiValuedColumns are the relations an entity can have several of, so
 // one entity lands in several buckets and adding those buckets up overcounts.
-var pivotMultiValuedColumns = map[string]bool{"tags": true, "groups": true, "notes": true, "resources": true, "children": true}
+var pivotMultiValuedColumns = map[string]bool{"tags": true, "groups": true, "notes": true, "resources": true, "children": true,
+	"own_resources": true, "own_notes": true}
 
 const pivotUnsupportedHint = "use a scalar field, owner, groups, tags, a meta.* path, or a date bucket like created.year"
 
@@ -108,6 +109,9 @@ func pivotQuery(attrs map[string]string) (string, pivotPlan, error) {
 	}
 	if parsed.Scope != nil || parsed.GroupBy != nil || len(parsed.OrderBy) > 0 || parsed.Limit >= 0 || parsed.Offset >= 0 {
 		return "", pivotPlan{}, errors.New("[pivot] query must be a filter expression; use the scope attribute and leave GROUP BY/ORDER BY/LIMIT/OFFSET/SCOPE out")
+	}
+	if problem := refuseThis("pivot", parsed); problem != "" {
+		return "", pivotPlan{}, errors.New(problem)
 	}
 	if len(mrql.ListParams(parsed)) > 0 {
 		return "", pivotPlan{}, errors.New("[pivot] query cannot use $parameters")

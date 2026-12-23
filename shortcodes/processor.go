@@ -23,8 +23,16 @@ type QueryOptions struct {
 	SavedName string
 	// Params binds $name placeholders (nil/empty when none).
 	Params map[string]string
+	// This binds the query's $this references, keyed like mrql.ThisRefs (see
+	// mrql.BindThis). Unlike Params, text here is always text.
+	This map[string]any
 	// Limit caps the number of returned items.
 	Limit int
+	// Paged asks for one page of [mrql pager="true"]: Offset replaces any
+	// OFFSET in the query, as Limit does LIMIT, and a query CheckPagedQuery
+	// refuses is an error.
+	Paged  bool
+	Offset int
 	// Buckets controls the grouping bucket count.
 	Buckets int
 	// ScopeGroupID restricts results to a group subtree (0 means global/no filter).
@@ -94,6 +102,9 @@ type QueryResultItem struct {
 	// not asked for, or when the pair is gone. Shared read-only between cached
 	// copies.
 	SimilarityDistance *int
+	// Relations loads this row's owner, tags and series together with those of
+	// the result's other rows (AttachRelations). Nil when nothing can load them.
+	Relations *ResultRelations
 }
 
 // QueryResultGroup is a bucket of QueryResultItems sharing a common key.
@@ -354,6 +365,12 @@ func processWithDepth(reqCtx context.Context, input string, ctx MetaShortcodeCon
 				// Share pages run no queries: comment, not the raw text.
 				replacement = shortcodeComment("similar unavailable in this context")
 			}
+		case sc.Name == "thumbnail":
+			replacement = RenderThumbnailShortcode(renderCtx, sc, ctx)
+		case sc.Name == "gallery":
+			// Renders the "unavailable" comment without a lister
+			// (WithGalleryLister) or, with query=, without an executor.
+			replacement = RenderGalleryShortcode(renderCtx, sc, ctx, executor)
 		case sc.Name == "calendar":
 			if executor != nil {
 				replacement = RenderCalendarShortcode(renderCtx, sc, ctx, executor)

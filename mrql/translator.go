@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"mahresources/fts"
+
 	"gorm.io/gorm"
 )
 
@@ -24,13 +26,25 @@ func (e *TranslateError) Error() string {
 type TranslateOptions struct {
 	ScopeGroupID uint // resolved scope group ID; 0 = no scope
 
-	// ResolveSubtree, when set, returns the IDs of the group subtree rooted at
-	// ScopeGroupID (root included) so the scope filter can name them inline
+	// ResolveSubtree, when set, returns the IDs of the groups in the subtrees of
+	// some roots (roots included) so a scope filter can name them inline
 	// beside the recursive CTE, whose row count the planner cannot see. The
 	// CTE still decides membership. ok=false adds no list (an error, or a
 	// subtree too large to inline). The translator never runs a query itself,
 	// so the executor supplies this; EXPLAIN-only callers may leave it nil.
 	ResolveSubtree SubtreeResolver
+
+	// FindIDs, when set, reads the rows that a condition names before the
+	// query runs, so the query can name their IDs. The planner knows how many
+	// rows carry an ID, but guesses for a subquery and for the start of a
+	// word, and a wrong guess makes it walk a whole table in sort order.
+	// Without it, or when it declines, the condition stays in the query.
+	FindIDs IDFinder
+
+	// ResolveScopeCondition returns the groups a scope condition in the filter
+	// names. Without it such a condition is an error, so a caller that forgets
+	// it cannot run the query with the condition left out.
+	ResolveScopeCondition ScopeConditionResolver
 
 	// VisibleRootID is the root of the subtree a confined principal may see;
 	// 0 means the caller is not confined. ScopeGroupID limits the rows a
@@ -61,6 +75,11 @@ type TranslateOptions struct {
 	// index set has been verified by the caller. Nil keeps the ordinary numeric
 	// expression, avoiding index-specific predicate overhead before indexes exist.
 	ReadyMetadataIndexes []MetadataIndex
+
+	// Now is the clock that relative dates and date functions read. The zero
+	// value reads it once, when the translation starts, so the two ends of a
+	// range and a COUNT_IF condition agree. Its location is the server's zone.
+	Now time.Time
 }
 
 // defaultSimilarityThreshold mirrors similarityThresholds()'s fallback in
@@ -198,6 +217,13 @@ type translateContext struct {
 	// or a COUNT_IF subquery builds a fresh context and applies the same scope
 	// with them.
 	opts TranslateOptions
+	// inAggregate is set while translating a COUNT_IF / PERCENT_IF condition.
+	inAggregate bool
+	// textJoins are the joins the aggregates need. A condition's context shares
+	// those of the query it belongs to.
+	textJoins *[]textJoin
+	// hintedScopeGroups counts the group IDs scopeConditionGroups has listed.
+	hintedScopeGroups int
 	// query is the query being translated. A PERCENT denominator rebuilds its
 	// FROM, WHERE and joins from it.
 	query *Query
@@ -223,11 +249,15 @@ type translateContext struct {
 // carrying the option-derived SIMILAR TO state. Shared by the flat and
 // GROUP BY translation entry points.
 func newTranslateContext(db *gorm.DB, entityType EntityType, q *Query, opts TranslateOptions) *translateContext {
+	if opts.Now.IsZero() {
+		opts.Now = time.Now()
+	}
 	tc := &translateContext{
 		db:                  db,
 		entityType:          entityType,
 		tableName:           entityTableName(entityType),
 		visibleRoot:         opts.VisibleRootID,
+		textJoins:           new([]textJoin),
 		opts:                opts,
 		query:               q,
 		similarityThreshold: resolveSimilarityThreshold(opts),
@@ -304,6 +334,18 @@ func nodeContainsRegex(node Node) bool {
 		return nodeContainsRegex(n.Expr)
 	case *ComparisonExpr:
 		return isRegexOperator(n.Operator)
+	}
+	return false
+}
+
+// requiresTextMatch reports whether every row the expression selects matches its
+// one TEXT ~ predicate: the predicate is joined to the rest only by AND.
+func requiresTextMatch(node Node) bool {
+	switch n := node.(type) {
+	case *BinaryExpr:
+		return n.Operator.Type == TokenAnd && (requiresTextMatch(n.Left) || requiresTextMatch(n.Right))
+	case *TextSearchExpr:
+		return true
 	}
 	return false
 }
@@ -450,24 +492,30 @@ func (tc *translateContext) wrapChainSubqueries(steps []fkStep, innerWhere strin
 
 // buildScalarClause builds a single-column comparison clause with appropriate
 // case-insensitivity and LIKE handling.
-func (tc *translateContext) buildScalarClause(qualifiedCol string, op Token, val interface{}, fd FieldDef) (string, interface{}) {
+func (tc *translateContext) buildScalarClause(qualifiedCol string, op Token, val interface{}, fd FieldDef) (string, []interface{}) {
+	if isDateOperand(val) {
+		return tc.dateClause(qualifiedCol, op, val)
+	}
 	if op.Type == TokenLike || op.Type == TokenNotLike {
 		likePattern := tc.likePattern(val)
 		likeOp := tc.likeOperator()
 		if op.Type == TokenNotLike {
 			likeOp = "NOT " + likeOp
 		}
-		return qualifiedCol + " " + likeOp + " ? ESCAPE '\\'", likePattern
+		return tc.likeOperand(qualifiedCol, fd) + " " + likeOp + " ? ESCAPE '\\'", []interface{}{likePattern}
+	}
+	if fd.Type == FieldNumber {
+		return tc.integerClause(qualifiedCol, op, val)
 	}
 	sqlOp := tc.sqlOperator(op)
 	// Case-insensitive equality for string and non-numeric meta fields
 	if (fd.Type == FieldString || fd.Type == FieldMeta) && (op.Type == TokenEq || op.Type == TokenNeq) {
 		if fd.Type == FieldMeta && isNumericValue(val) {
-			return qualifiedCol + " " + sqlOp + " ?", val
+			return qualifiedCol + " " + sqlOp + " ?", []interface{}{val}
 		}
-		return "LOWER(" + qualifiedCol + ") " + sqlOp + " LOWER(?)", val
+		return "LOWER(" + qualifiedCol + ") " + sqlOp + " LOWER(?)", []interface{}{val}
 	}
-	return qualifiedCol + " " + sqlOp + " ?", val
+	return qualifiedCol + " " + sqlOp + " ?", []interface{}{val}
 }
 
 // translateFKChainScalar translates a chained traversal ending in a scalar field
@@ -480,8 +528,8 @@ func (tc *translateContext) translateFKChainScalar(db *gorm.DB, steps []fkStep, 
 		// Children negation uses NOT EXISTS semantics: flip to positive match with NOT IN wrapper.
 		positiveOp := tc.flipOperator(op)
 		innerAlias := steps[len(steps)-1].alias
-		innerWhere, innerVal := tc.buildScalarClause(innerAlias+"."+leafCol, positiveOp, val, leafFd)
-		sql, vals := tc.wrapChainSubqueries(steps, innerWhere, []interface{}{innerVal})
+		innerWhere, innerVals := tc.scalarLeafClause(innerAlias+"."+leafCol, positiveOp, val, leafFd)
+		sql, vals := tc.wrapChainSubqueries(steps, innerWhere, innerVals)
 		// Replace the outermost IN with NOT IN
 		sql = strings.Replace(sql, steps[0].fkExpr+" IN ", steps[0].fkExpr+" NOT IN ", 1)
 		sql = "(" + sql + " OR " + tc.negatedNullClause(steps[0]) + ")"
@@ -490,8 +538,8 @@ func (tc *translateContext) translateFKChainScalar(db *gorm.DB, steps []fkStep, 
 	}
 
 	innerAlias := steps[len(steps)-1].alias
-	innerWhere, innerVal := tc.buildScalarClause(innerAlias+"."+leafCol, op, val, leafFd)
-	sql, vals := tc.wrapChainSubqueries(steps, innerWhere, []interface{}{innerVal})
+	innerWhere, innerVals := tc.scalarLeafClause(innerAlias+"."+leafCol, op, val, leafFd)
+	sql, vals := tc.wrapChainSubqueries(steps, innerWhere, innerVals)
 	if isNegated {
 		sql = "(" + sql + " OR " + tc.negatedNullClause(steps[0]) + ")"
 	}
@@ -606,7 +654,11 @@ func (tc *translateContext) translateChainedComparison(db *gorm.DB, expr *Compar
 		subFd, _ = LookupField(EntityGroup, leaf)
 	}
 
-	val, err := tc.resolveValue(expr.Value, subFd)
+	isTags := subFd.Type == FieldRelation && subFd.Column == "tags"
+	if isTags {
+		subFd.Type = FieldString // compared by name only
+	}
+	val, err := tc.resolveDateValue(expr.Value, expr.Operator, subFd)
 	if err != nil {
 		return nil, err
 	}
@@ -614,7 +666,7 @@ func (tc *translateContext) translateChainedComparison(db *gorm.DB, expr *Compar
 	steps := tc.buildTraversalChain(parts)
 
 	// Handle relation sub-fields: tags
-	if subFd.Type == FieldRelation && subFd.Column == "tags" {
+	if isTags {
 		return tc.translateFKChainTag(db, steps, expr.Operator, val)
 	}
 
@@ -656,7 +708,7 @@ func (tc *translateContext) translateChainedMetaComparison(db *gorm.DB, expr *Co
 
 	// Resolve the comparison value
 	metaFd := FieldDef{Name: "meta." + strings.Join(segments, "."), Type: FieldMeta, Column: "meta." + strings.Join(segments, ".")}
-	val, err := tc.resolveValue(expr.Value, metaFd)
+	val, err := tc.resolveDateValue(expr.Value, expr.Operator, metaFd)
 	if err != nil {
 		return nil, err
 	}
@@ -730,27 +782,7 @@ func (tc *translateContext) translateRecursiveComparison(db *gorm.DB, expr *Comp
 		return nil, err
 	}
 
-	var setSub string
-	if root == "ancestors" {
-		// strict descendants of M
-		setSub = fmt.Sprintf(
-			"WITH RECURSIVE _mrql_anc(id, depth) AS ("+
-				"SELECT g.id, 0 FROM groups g WHERE g.owner_id IN (%s) "+
-				"UNION ALL "+
-				"SELECT c.id, a.depth + 1 FROM groups c JOIN _mrql_anc a ON c.owner_id = a.id WHERE a.depth < %d"+
-				") SELECT id FROM _mrql_anc",
-			mSub, recursiveDepthGuard)
-	} else {
-		// descendants: strict ancestors of M
-		setSub = fmt.Sprintf(
-			"WITH RECURSIVE _mrql_desc(id, depth) AS ("+
-				"SELECT g.owner_id, 0 FROM groups g WHERE g.id IN (%s) AND g.owner_id IS NOT NULL "+
-				"UNION ALL "+
-				"SELECT p.owner_id, d.depth + 1 FROM groups p JOIN _mrql_desc d ON p.id = d.id WHERE p.owner_id IS NOT NULL AND d.depth < %d"+
-				") SELECT id FROM _mrql_desc",
-			mSub, recursiveDepthGuard)
-	}
-
+	setSub := recursiveSet(root, mSub)
 	outerCol := tc.groupFK(tc.tableName + ".owner_id")
 	if tc.entityType == EntityGroup {
 		outerCol = tc.tableName + ".id"
@@ -768,6 +800,32 @@ func (tc *translateContext) translateRecursiveComparison(db *gorm.DB, expr *Comp
 	}
 	db = db.Where(sql, mVal...)
 	return db, nil
+}
+
+// recursiveSet selects the IDs of the groups below the groups of mSub, for the
+// root "ancestors", or above them, for "descendants". DISTINCT also tells
+// PostgreSQL that the list is short: it expects a recursion to give many times
+// the rows of its table, and reads a NOT IN list it thinks too long for a hash
+// table again for every row.
+func recursiveSet(root, mSub string) string {
+	if root == "ancestors" {
+		// strict descendants of M
+		return fmt.Sprintf(
+			"WITH RECURSIVE _mrql_anc(id, depth) AS ("+
+				"SELECT g.id, 0 FROM groups g WHERE g.owner_id IN (%s) "+
+				"UNION ALL "+
+				"SELECT c.id, a.depth + 1 FROM groups c JOIN _mrql_anc a ON c.owner_id = a.id WHERE a.depth < %d"+
+				") SELECT DISTINCT id FROM _mrql_anc",
+			mSub, recursiveDepthGuard)
+	}
+	// strict ancestors of M
+	return fmt.Sprintf(
+		"WITH RECURSIVE _mrql_desc(id, depth) AS ("+
+			"SELECT g.owner_id, 0 FROM groups g WHERE g.id IN (%s) AND g.owner_id IS NOT NULL "+
+			"UNION ALL "+
+			"SELECT p.owner_id, d.depth + 1 FROM groups p JOIN _mrql_desc d ON p.id = d.id WHERE p.owner_id IS NOT NULL AND d.depth < %d"+
+			") SELECT DISTINCT id FROM _mrql_desc",
+		mSub, recursiveDepthGuard)
 }
 
 // buildRecursiveMatchSubquery builds the "matching groups" subquery M for a
@@ -789,7 +847,7 @@ func (tc *translateContext) buildRecursiveMatchSubquery(expr *ComparisonExpr) (s
 			return "", nil, &TranslateError{Message: err.Error(), Pos: parts[2].Pos}
 		}
 		metaFd := FieldDef{Name: "meta." + strings.Join(segments, "."), Type: FieldMeta, Column: "meta." + strings.Join(segments, ".")}
-		val, err := tc.resolveValue(expr.Value, metaFd)
+		val, err := tc.resolveDateValue(expr.Value, expr.Operator, metaFd)
 		if err != nil {
 			return "", nil, err
 		}
@@ -810,13 +868,17 @@ func (tc *translateContext) buildRecursiveMatchSubquery(expr *ComparisonExpr) (s
 		return "", nil, &TranslateError{Message: fmt.Sprintf("unknown field %q for %s", leaf, parts[0].Value), Pos: parts[len(parts)-1].Pos}
 	}
 
-	val, err := tc.resolveValue(expr.Value, subFd)
+	isTags := subFd.Type == FieldRelation && subFd.Column == "tags"
+	if isTags {
+		subFd.Type = FieldString // compared by name only
+	}
+	val, err := tc.resolveDateValue(expr.Value, expr.Operator, subFd)
 	if err != nil {
 		return "", nil, err
 	}
 
 	// Tags leaf: M = groups that carry the (positively) matching tag.
-	if subFd.Type == FieldRelation && subFd.Column == "tags" {
+	if isTags {
 		var tagClause string
 		var tagVal interface{}
 		if posOp.Type == TokenLike {
@@ -830,14 +892,17 @@ func (tc *translateContext) buildRecursiveMatchSubquery(expr *ComparisonExpr) (s
 	}
 
 	// Scalar leaf.
-	clause, clauseVal := tc.buildScalarClause("gm."+subFd.Column, posOp, val, subFd)
-	return "SELECT gm.id FROM " + tc.visibleTable("groups") + " gm WHERE " + clause, []interface{}{clauseVal}, nil
+	clause, clauseVals := tc.scalarLeafClause("gm."+subFd.Column, posOp, val, subFd)
+	return "SELECT gm.id FROM " + tc.visibleTable("groups") + " gm WHERE " + clause, clauseVals, nil
 }
 
 // buildMetaClause builds a WHERE clause for a meta JSON comparison.
 // It receives pre-built JSON and text expressions so it works with both
 // single keys and subpaths.
 func (tc *translateContext) buildMetaClause(comparisonExpr string, textExpr string, op Token, val interface{}, isNumericVal, indexedNumeric bool) (string, []interface{}) {
+	if isDateOperand(val) {
+		return tc.dateClause(textExpr, op, val)
+	}
 	if op.Type == TokenLike || op.Type == TokenNotLike {
 		likePattern := tc.likePattern(val)
 		likeOp := tc.likeOperator()
@@ -958,6 +1023,8 @@ func (tc *translateContext) translateNode(db *gorm.DB, node Node) (*gorm.DB, err
 		return tc.translateTextSearch(db, n)
 	case *SimilarToExpr:
 		return tc.translateSimilarTo(db, n)
+	case *ScopeCondition:
+		return tc.translateScopeCondition(db, n)
 	default:
 		return nil, &TranslateError{
 			Message: fmt.Sprintf("unsupported AST node type %T", node),
@@ -1005,6 +1072,9 @@ func (tc *translateContext) translateSimilarTo(db *gorm.DB, expr *SimilarToExpr)
 
 // translateBinaryExpr handles AND and OR expressions.
 func (tc *translateContext) translateBinaryExpr(db *gorm.DB, expr *BinaryExpr) (*gorm.DB, error) {
+	if f := severalRowsBetween(expr); f != nil {
+		return tc.translateSeveralRowsBetween(db, f, expr)
+	}
 	if expr.Operator.Type == TokenAnd {
 		var err error
 		db, err = tc.translateNode(db, expr.Left)
@@ -1124,6 +1194,10 @@ func (tc *translateContext) translateComparisonExpr(db *gorm.DB, expr *Compariso
 		}
 	}
 
+	if isLinkedField(expr.Field) {
+		return tc.translateLinkedComparison(db, expr)
+	}
+
 	// Handle recursive hierarchy traversal: ancestors.X / descendants.X.
 	// Checked before the FK-chain routing since these are distinct roots.
 	if len(expr.Field.Parts) >= 2 {
@@ -1157,7 +1231,7 @@ func (tc *translateContext) translateComparisonExpr(db *gorm.DB, expr *Compariso
 	}
 
 	// Resolve the comparison value to a Go value
-	val, err := tc.resolveValue(expr.Value, fd)
+	val, err := tc.resolveDateValue(expr.Value, expr.Operator, fd)
 	if err != nil {
 		return nil, err
 	}
@@ -1176,8 +1250,17 @@ func (tc *translateContext) translateComparisonExpr(db *gorm.DB, expr *Compariso
 	column := tc.qualifiedColumn(fd.Column)
 	op := tc.sqlOperator(expr.Operator)
 
+	if matchesLookupName(fd, expr.Operator, val) {
+		sql, vals := tc.lookupNameClause(column, fd, expr.Operator, val)
+		return db.Where(sql, vals...), nil
+	}
+	if isDateOperand(val) {
+		clause, vals := tc.dateClause(column, expr.Operator, val)
+		return db.Where(clause, vals...), nil
+	}
+
 	if expr.Operator.Type == TokenLike || expr.Operator.Type == TokenNotLike {
-		return tc.translateLikeComparison(db, column, expr.Operator, val)
+		return tc.translateLikeComparison(db, tc.likeOperand(column, fd), expr.Operator, val)
 	}
 
 	// Regex match: the ~* operator is itself case-insensitive, so no LOWER()
@@ -1191,6 +1274,10 @@ func (tc *translateContext) translateComparisonExpr(db *gorm.DB, expr *Compariso
 	if fd.Type == FieldString && (expr.Operator.Type == TokenEq || expr.Operator.Type == TokenNeq) {
 		db = db.Where("LOWER("+column+") "+op+" LOWER(?)", val)
 		return db, nil
+	}
+	if fd.Type == FieldNumber {
+		clause, vals := tc.integerClause(column, expr.Operator, val)
+		return db.Where(clause, vals...), nil
 	}
 
 	db = db.Where(column+" "+op+" ?", val)
@@ -1238,10 +1325,14 @@ func (tc *translateContext) translateRelationComparison(db *gorm.DB, fd FieldDef
 	}
 	nameFd := FieldDef{Name: "name", Type: FieldString, Column: "name"}
 	idFd := FieldDef{Name: "id", Type: FieldNumber, Column: "id"}
+	if table, owned := ownedTables[fd.Column]; owned {
+		return tc.translateOwnedComparison(db, table, op, val), nil
+	}
 	switch fd.Column {
 	case "owner_id":
 		if isNumericValue(val) {
-			return db.Where(tc.groupFK(tc.qualifiedColumn("owner_id"))+" "+tc.sqlOperator(op)+" ?", val), nil
+			clause, vals := tc.integerClause(tc.groupFK(tc.qualifiedColumn("owner_id")), op, val)
+			return db.Where(clause, vals...), nil
 		}
 		// owner = "name" → find entities whose owner group has the given name
 		steps := tc.buildTraversalChain([]Token{{Value: "owner"}, {Value: "name"}})
@@ -1250,7 +1341,8 @@ func (tc *translateContext) translateRelationComparison(db *gorm.DB, fd FieldDef
 		if isNumericValue(val) {
 			// A parent the caller cannot see compares like a missing one: as
 			// NULL, under NOT too.
-			return db.Where(tc.groupFK(tc.qualifiedColumn("owner_id"))+" "+tc.sqlOperator(op)+" ?", val), nil
+			clause, vals := tc.integerClause(tc.groupFK(tc.qualifiedColumn("owner_id")), op, val)
+			return db.Where(clause, vals...), nil
 		}
 		// parent = "name" → find groups whose parent has the given name
 		steps := tc.buildTraversalChain([]Token{{Value: "parent"}, {Value: "name"}})
@@ -1274,31 +1366,10 @@ func (tc *translateContext) translateRelationComparison(db *gorm.DB, fd FieldDef
 // translateJunctionComparison generates a subquery on a junction table, matching
 // related entities by name (case-insensitive). Covers tags, groups, notes, resources.
 func (tc *translateContext) translateJunctionComparison(db *gorm.DB, rel junctionRelation, op Token, val interface{}) (*gorm.DB, error) {
-	isLike := op.Type == TokenLike || op.Type == TokenNotLike
 	isNegated := op.Type == TokenNeq || op.Type == TokenNotLike
 
 	a := rel.relatedAlias
-
-	var matchClause string
-	var matchVal interface{}
-
-	if isNumericValue(val) && !isLike {
-		matchClause = a + ".id = ?"
-		matchVal = val
-	} else if isLike {
-		likePattern := tc.likePattern(val)
-		if tc.isPostgres() {
-			// ILIKE is already case-insensitive; keep the indexed column bare so
-			// PostgreSQL's name trigram index remains eligible.
-			matchClause = a + ".name ILIKE ? ESCAPE '\\'"
-		} else {
-			matchClause = "LOWER(" + a + ".name) LIKE LOWER(?) ESCAPE '\\'"
-		}
-		matchVal = likePattern
-	} else {
-		matchClause = "LOWER(" + a + ".name) = LOWER(?)"
-		matchVal = val
-	}
+	matchClause, matchVals := tc.relatedMatch(a, op, val)
 
 	inOrNotIn := "IN"
 	if isNegated {
@@ -1310,8 +1381,26 @@ func (tc *translateContext) translateJunctionComparison(db *gorm.DB, rel junctio
 		tc.tableName, inOrNotIn, rel.entityCol, rel.junctionTable, tc.visibleTable(rel.relatedTable), a, a, rel.relatedCol, matchClause,
 	)
 
-	db = db.Where(subquery, matchVal)
+	db = db.Where(subquery, matchVals...)
 	return db, nil
+}
+
+// relatedMatch is the positive test of a related row, under alias a, against a
+// name, a name pattern or an ID. The caller applies a negated operator outside
+// the subquery.
+func (tc *translateContext) relatedMatch(a string, op Token, val interface{}) (string, []interface{}) {
+	if op.Type == TokenLike || op.Type == TokenNotLike {
+		if tc.isPostgres() {
+			// ILIKE is already case-insensitive; keep the indexed column bare so
+			// PostgreSQL's name trigram index remains eligible.
+			return a + ".name ILIKE ? ESCAPE '\\'", []interface{}{tc.likePattern(val)}
+		}
+		return "LOWER(" + a + ".name) LIKE LOWER(?) ESCAPE '\\'", []interface{}{tc.likePattern(val)}
+	}
+	if isNumericValue(val) {
+		return tc.integerClause(a+".id", Token{Type: TokenEq}, val)
+	}
+	return "LOWER(" + a + ".name) = LOWER(?)", []interface{}{val}
 }
 
 // translateTraversalIsNull handles traversal.X IS [NOT] NULL (e.g. parent.name IS NULL,
@@ -1552,8 +1641,61 @@ func (tc *translateContext) translateMetaComparison(db *gorm.DB, fd FieldDef, op
 	return db.Where(clause, values...), nil
 }
 
+// metaInClause tests a meta key for membership in a list that holds a number.
+// A number is compared as = compares it, so 5 finds 5.0, and the other values as
+// text. The clause is one operand for NOT, NULL for a row without a value and
+// false for a value of another kind.
+func (tc *translateContext) metaInClause(segments []string, fd FieldDef, values []interface{}) (string, []interface{}) {
+	var numbers, booleans, others []interface{}
+	for _, v := range values {
+		switch {
+		case isNumericValue(v):
+			numbers = append(numbers, v)
+		case isBooleanValue(v) && !tc.isPostgres():
+			booleans = append(booleans, v)
+		default:
+			others = append(others, v)
+		}
+	}
+	text := tc.metaJsonExpr(segments)
+	number := tc.metaNumericExprOn(tc.tableName, segments)
+	binds := []interface{}{numbers}
+	var clause string
+	if tc.isPostgres() {
+		// The number is NULL for a value of another kind.
+		clause = "COALESCE(" + number + " IN (?), " + text + " <> " + text + ")"
+		if tc.hasReadyNumericIndex(tc.entityType, segments) {
+			clause = "(" + pgIndexedMetaNumericComparison(text, "IN") + " AND " + clause + ")"
+			binds = []interface{}{numbers, numbers, numbers}
+		}
+	} else {
+		// json_extract reads true as 1.
+		kind := fmt.Sprintf("json_type(%s, '%s')", metaColumn(tc.tableName), sqliteMetaPath(segments))
+		clause = "(" + number + " IN (?) AND " + kind + " NOT IN ('true', 'false'))"
+		if len(booleans) > 0 {
+			clause += " OR (" + number + " IN (?) AND " + kind + " NOT IN ('integer', 'real'))"
+			binds = append(binds, booleans)
+		}
+	}
+	if sql, vals, ok := tc.dateInClause(text, false, others, fd); ok {
+		clause += " OR " + sql
+		binds = append(binds, vals...)
+	} else if len(others) > 0 {
+		for i, v := range others {
+			others[i] = tc.lowerText(v)
+		}
+		clause += " OR LOWER(" + text + ") IN (?)"
+		binds = append(binds, others)
+	}
+	return "(" + clause + ")", binds
+}
+
 // translateInExpr handles field IN (...) and field NOT IN (...).
 func (tc *translateContext) translateInExpr(db *gorm.DB, expr *InExpr) (*gorm.DB, error) {
+	if isLinkedField(expr.Field) {
+		return tc.translateLinkedIn(db, expr)
+	}
+
 	fieldName := expr.Field.Name()
 	fd, ok := LookupField(tc.entityType, fieldName)
 	if !ok {
@@ -1574,7 +1716,7 @@ func (tc *translateContext) translateInExpr(db *gorm.DB, expr *InExpr) (*gorm.DB
 
 	values := make([]interface{}, len(expr.Values))
 	for i, v := range expr.Values {
-		resolved, err := tc.resolveValue(v, fd)
+		resolved, err := tc.resolveDateValue(v, Token{Type: TokenEq}, fd)
 		if err != nil {
 			return nil, err
 		}
@@ -1593,9 +1735,20 @@ func (tc *translateContext) translateInExpr(db *gorm.DB, expr *InExpr) (*gorm.DB
 		if err := validateMetaSegments(segments); err != nil {
 			return nil, &TranslateError{Message: err.Error()}
 		}
+		if hasNumericValue(values) {
+			clause, vals := tc.metaInClause(segments, fd, values)
+			if expr.Negated {
+				clause = "NOT " + clause
+			}
+			return db.Where(clause, vals...), nil
+		}
 		jsonExpr := tc.metaJsonExpr(segments)
-		// Case-insensitive IN for string meta values
-		hasStrings := false
+		if clause, vals, ok := tc.dateInClause(jsonExpr, expr.Negated, values, fd); ok {
+			return db.Where(clause, vals...), nil
+		}
+		// Case-insensitive IN for string meta values. PostgreSQL reads every
+		// meta value as text.
+		hasStrings := tc.isPostgres()
 		for _, v := range values {
 			if _, ok := v.(string); ok {
 				hasStrings = true
@@ -1624,6 +1777,18 @@ func (tc *translateContext) translateInExpr(db *gorm.DB, expr *InExpr) (*gorm.DB
 
 	column := tc.qualifiedColumn(fd.Column)
 
+	if lookupNameTables[fd.Column] != "" && hasStringValue(values) {
+		sql, vals := tc.lookupNamesClause(column, fd, expr.Negated, values)
+		return db.Where(sql, vals...), nil
+	}
+	if clause, vals, ok := tc.dateInClause(column, expr.Negated, values, fd); ok {
+		return db.Where(clause, vals...), nil
+	}
+	if fd.Type == FieldNumber {
+		clause, vals := tc.integerInClause(column, expr.Negated, values)
+		return db.Where(clause, vals...), nil
+	}
+
 	if fd.Type == FieldString {
 		// Case-insensitive IN for strings
 		lowerValues := make([]interface{}, len(values))
@@ -1647,11 +1812,16 @@ func (tc *translateContext) translateInExpr(db *gorm.DB, expr *InExpr) (*gorm.DB
 }
 
 // translateRelationIn handles field IN (...) for relation fields (tags, groups).
+// As with =, a whole number is an ID; anything else is a name, as is a number
+// too large for an ID.
 func (tc *translateContext) translateRelationIn(db *gorm.DB, fd FieldDef, negated bool, values []interface{}) (*gorm.DB, error) {
-	// Lowercase all values for case-insensitive matching
-	lowerValues := make([]interface{}, len(values))
 	for i, v := range values {
-		lowerValues[i] = tc.lowerText(v)
+		if _, whole := integerPlace(v); !whole || !isNumericValue(v) {
+			values[i] = fmt.Sprint(v)
+		}
+	}
+	if table, owned := ownedTables[fd.Column]; owned {
+		return tc.translateOwnedIn(db, table, negated, values), nil
 	}
 
 	inOrNotIn := "IN"
@@ -1667,17 +1837,21 @@ func (tc *translateContext) translateRelationIn(db *gorm.DB, fd FieldDef, negate
 	}
 
 	a := rel.relatedAlias
+	match, vals := relatedInList(a, values)
 	subquery := fmt.Sprintf(
-		"%s.id %s (SELECT jt.%s FROM %s jt JOIN %s %s ON %s.id = jt.%s WHERE LOWER(%s.name) IN (?))",
-		tc.tableName, inOrNotIn, rel.entityCol, rel.junctionTable, tc.visibleTable(rel.relatedTable), a, a, rel.relatedCol, a,
+		"%s.id %s (SELECT jt.%s FROM %s jt JOIN %s %s ON %s.id = jt.%s WHERE %s)",
+		tc.tableName, inOrNotIn, rel.entityCol, rel.junctionTable, tc.visibleTable(rel.relatedTable), a, a, rel.relatedCol, match,
 	)
-	db = db.Where(subquery, lowerValues)
-	return db, nil
+	return db.Where(subquery, vals...), nil
 }
 
 // translateIsExpr handles IS EMPTY, IS NOT EMPTY, IS NULL, IS NOT NULL.
 func (tc *translateContext) translateIsExpr(db *gorm.DB, expr *IsExpr) (*gorm.DB, error) {
 	fieldName := expr.Field.Name()
+
+	if expr.IsNull && isLinkedField(expr.Field) {
+		return tc.translateLinkedIsNull(db, expr)
+	}
 
 	// Handle traversal IS NULL / IS NOT NULL via traversal subquery
 	if len(expr.Field.Parts) == 2 && expr.IsNull {
@@ -1739,6 +1913,14 @@ func (tc *translateContext) translateIsExpr(db *gorm.DB, expr *IsExpr) (*gorm.DB
 		column = tc.metaJsonExpr(segments)
 	} else {
 		column = tc.qualifiedColumn(fd.Column)
+		if fd.Type != FieldString {
+			// A number or a date has no empty text to compare with; PostgreSQL
+			// refuses the comparison.
+			if expr.Negated {
+				return db.Where(column + " IS NOT NULL"), nil
+			}
+			return db.Where(column + " IS NULL"), nil
+		}
 	}
 	if expr.Negated {
 		db = db.Where(column + " IS NOT NULL AND " + column + " != ''")
@@ -1763,6 +1945,10 @@ func (tc *translateContext) translateRelationIsEmpty(db *gorm.DB, fd FieldDef, n
 		)
 		db = db.Where(subquery)
 		return db, nil
+	}
+
+	if table, owned := ownedTables[fd.Column]; owned {
+		return db.Where(existsOp + " (SELECT 1 " + tc.ownedRows(table) + ")"), nil
 	}
 
 	switch fd.Column {
@@ -1799,59 +1985,60 @@ func (tc *translateContext) translateRelationIsEmpty(db *gorm.DB, fd FieldDef, n
 	return db, nil
 }
 
-// translateTextSearch handles TEXT ~ "query" for full-text search.
+// translateTextSearch handles TEXT ~ "query" for full-text search. An empty
+// text is no condition; a text without a letter or digit matches nothing.
 func (tc *translateContext) translateTextSearch(db *gorm.DB, expr *TextSearchExpr) (*gorm.DB, error) {
-	searchTerm := strings.TrimSpace(expr.Value.Value)
-	if searchTerm == "" {
+	if strings.TrimSpace(expr.Value.Value) == "" {
 		return db, nil
+	}
+	search := fts.ParseTextSearch(expr.Value.Value)
+	if len(search) == 0 {
+		return db.Where("1 = 0"), nil
+	}
+
+	if !tc.hasFTS() {
+		op := "LIKE"
+		if tc.isPostgres() {
+			op = "ILIKE"
+		}
+		filter, args := search.LikeFilter(op, []string{tc.tableName + ".name", tc.tableName + ".description"})
+		return db.Where(filter, args...), nil
 	}
 
 	if tc.isPostgres() {
-		if tc.hasFTS() {
-			subquery := fmt.Sprintf(
-				"%s.search_vector @@ plainto_tsquery('english', ?)",
-				tc.tableName,
-			)
-			db = db.Where(subquery, searchTerm)
-		} else {
-			// Fallback: ILIKE search on name and description
-			likePattern := "%" + searchTerm + "%"
-			db = db.Where(
-				fmt.Sprintf("(%s.name ILIKE ? OR %s.description ILIKE ?)",
-					tc.tableName, tc.tableName),
-				likePattern, likePattern,
-			)
+		filter, args := search.PostgresFilter(tc.tableName)
+		if search.HasPrefix() {
+			// PostgreSQL takes at least 1 row in 200 for each word start it has
+			// not seen, however rare it is.
+			// The IDs stand in the SQL an explain shows, so they are only those
+			// the caller can see.
+			from := tc.tableName
+			if visible := tc.visibleTable(from); visible != from {
+				from = visible + " " + tc.tableName
+			}
+			ids, ok := tc.findIDs(fmt.Sprintf("SELECT %s.id FROM %s WHERE %s", tc.tableName, from, filter), args...)
+			if ok {
+				return db.Where(inIDs(tc.tableName+".id", ids)), nil
+			}
+			if tc.inAggregate {
+				return db.Where(tc.joinTextMatches(filter, args)), nil
+			}
 		}
-	} else {
-		// SQLite: use FTS5 MATCH when initialized, otherwise fall back to LIKE.
-		sanitized := sanitizeFTS5(searchTerm)
-		if sanitized == "" {
-			return db, nil
-		}
-		ftsTable := tc.tableName + "_fts"
-
-		if tc.hasFTS() {
-			subquery := fmt.Sprintf(
-				"%s.id IN (SELECT rowid FROM %s WHERE %s MATCH ?)",
-				tc.tableName, ftsTable, ftsTable,
-			)
-			db = db.Where(subquery, sanitized)
-		} else {
-			// Fallback: LIKE search on name and description
-			likePattern := "%" + searchTerm + "%"
-			db = db.Where(
-				fmt.Sprintf("(%s.name LIKE ? ESCAPE '\\' OR %s.description LIKE ? ESCAPE '\\')",
-					tc.tableName, tc.tableName),
-				likePattern, likePattern,
-			)
-		}
+		return db.Where(filter, args...), nil
 	}
 
-	return db, nil
+	ftsTable := tc.tableName + "_fts"
+	return db.Where(fmt.Sprintf(
+		"%s.id IN (SELECT rowid FROM %s WHERE %s MATCH ?)",
+		tc.tableName, ftsTable, ftsTable,
+	), search.SQLiteMatch()), nil
 }
 
 // resolveValue converts an AST value node to a Go value suitable for SQL parameters.
 func (tc *translateContext) resolveValue(node Node, fd FieldDef) (interface{}, error) {
+	if text, ok := literalText(node, fd); ok {
+		return text, nil
+	}
 	switch v := node.(type) {
 	case *StringLiteral:
 		return v.Value, nil
@@ -1868,9 +2055,9 @@ func (tc *translateContext) resolveValue(node Node, fd FieldDef) (interface{}, e
 	case *BooleanLiteral:
 		return v.Value, nil
 	case *RelDateLiteral:
-		return resolveRelativeDate(v), nil
+		return resolveRelativeDate(v, tc.clock(fd)), nil
 	case *FuncCall:
-		return resolveFunction(v)
+		return resolveFunction(v, tc.clock(fd))
 	default:
 		return nil, &TranslateError{
 			Message: fmt.Sprintf("unsupported value type %T", node),
@@ -1879,49 +2066,39 @@ func (tc *translateContext) resolveValue(node Node, fd FieldDef) (interface{}, e
 	}
 }
 
-// resolveRelativeDate converts a relative date literal to a time.Time.
-func resolveRelativeDate(rd *RelDateLiteral) time.Time {
-	now := time.Now()
-	switch rd.Unit {
-	case "d":
-		return now.AddDate(0, 0, -rd.Amount)
-	case "w":
-		return now.AddDate(0, 0, -rd.Amount*7)
-	case "m":
-		return now.AddDate(0, -rd.Amount, 0)
-	case "y":
-		return now.AddDate(-rd.Amount, 0, 0)
-	default:
-		return now
+// literalText is a number or boolean compared with a text column, as the text
+// it was written as: PostgreSQL refuses to bind anything else beside such a
+// column. A relation keeps a number, which is an ID there.
+func literalText(node Node, fd FieldDef) (string, bool) {
+	switch v := node.(type) {
+	case *NumberLiteral:
+		if fd.Type != FieldString {
+			return "", false
+		}
+		if v.Text != "" {
+			return v.Text, true
+		}
+		if v.Token.Type == TokenNumber {
+			return v.Token.Value, true
+		}
+		return strconv.FormatFloat(v.Value, 'f', -1, 64), true
+	case *BooleanLiteral:
+		return strconv.FormatBool(v.Value), fd.Type == FieldString || fd.Type == FieldRelation
 	}
+	return "", false
 }
 
-// resolveFunction resolves a function call (NOW, START_OF_DAY, etc.) to a time.Time.
-func resolveFunction(fc *FuncCall) (time.Time, error) {
-	now := time.Now()
-	// The name from the lexer includes "()" (e.g. "NOW()"), strip it
-	name := strings.ToUpper(strings.TrimSuffix(fc.Name, "()"))
-
-	switch name {
-	case "NOW":
+// resolveFunction resolves NOW() and START_OF_*() to an instant. The functions
+// that name a period are resolved by resolveDateValue.
+func resolveFunction(fc *FuncCall, now time.Time) (time.Time, error) {
+	if funcName(fc) == "NOW" {
 		return now, nil
-	case "START_OF_DAY":
-		return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()), nil
-	case "START_OF_WEEK":
-		weekday := int(now.Weekday())
-		if weekday == 0 {
-			weekday = 7
-		}
-		monday := now.AddDate(0, 0, -(weekday - 1))
-		return time.Date(monday.Year(), monday.Month(), monday.Day(), 0, 0, 0, 0, now.Location()), nil
-	case "START_OF_MONTH":
-		return time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location()), nil
-	case "START_OF_YEAR":
-		return time.Date(now.Year(), 1, 1, 0, 0, 0, 0, now.Location()), nil
-	default:
-		return time.Time{}, &TranslateError{
-			Message: fmt.Sprintf("unknown function %q", fc.Name),
-		}
+	}
+	if p, ok := namedPeriod(startFunctions[funcName(fc)], now); ok {
+		return dayStart(p.start, now.Location()), nil
+	}
+	return time.Time{}, &TranslateError{
+		Message: fmt.Sprintf("unknown function %q", fc.Name),
 	}
 }
 
@@ -1999,7 +2176,7 @@ func (tc *translateContext) shareTokenPresence(shared bool) string {
 }
 
 // relationCountExpr returns the correlated COUNT(*) subquery for a countable
-// relation field (junction-backed relations, or children on group).
+// relation field (junction-backed relations, children or own contents on group).
 func (tc *translateContext) relationCountExpr(fieldName string) (string, bool) {
 	fd, ok := LookupField(tc.entityType, fieldName)
 	if !ok || fd.Type != FieldRelation {
@@ -2007,6 +2184,9 @@ func (tc *translateContext) relationCountExpr(fieldName string) (string, bool) {
 	}
 	if rel, isJunction := lookupJunction(tc.entityType, fd.Column); isJunction {
 		return fmt.Sprintf("(SELECT COUNT(*) FROM %s jt WHERE jt.%s = %s.id%s)", rel.junctionTable, rel.entityCol, tc.tableName, tc.visibleRelated("jt."+rel.relatedCol, rel.relatedTable)), true
+	}
+	if table, owned := ownedTables[fd.Column]; owned {
+		return "(SELECT COUNT(*) " + tc.ownedRows(table) + ")", true
 	}
 	if fd.Column == "children" {
 		return fmt.Sprintf("(SELECT COUNT(*) FROM groups c WHERE c.owner_id = %s.id)", tc.tableName), true
@@ -2082,54 +2262,41 @@ func (tc *translateContext) resolveOrderByColumn(f *FieldExpr) (string, error) {
 }
 
 // rankOrderExpr builds the inline ORDER BY relevance expression for the single
-// TEXT ~ predicate. It returns "" (nil error) when the term is empty or drops
-// (the predicate drops too), and a TranslateError when the FTS index is
-// unavailable (a rank over a LIKE fallback would silently lie). GORM's Order()
-// takes no bind values, so the term is inlined — safely, per dialect (see below).
+// TEXT ~ predicate, from the same search the predicate matches with. It returns
+// "" (nil error) for a text without words: every row or none matches it, so
+// there is no order. It is a TranslateError when the FTS index is unavailable (a
+// rank over a LIKE fallback would silently lie). GORM's Order() takes no bind
+// values, so the words are inlined as SQL string literals, quoted per dialect.
 func (tc *translateContext) rankOrderExpr() (string, error) {
-	term := strings.TrimSpace(tc.textSearchTarget.Value.Value)
-	if term == "" {
+	search := fts.ParseTextSearch(tc.textSearchTarget.Value.Value)
+	if len(search) == 0 {
 		return "", nil
 	}
-
-	if tc.isPostgres() {
-		if !tc.hasFTS() {
-			return "", &TranslateError{
-				Message: "ORDER BY RANK requires the full-text index (server started with FTS disabled)",
-				Pos:     0,
-			}
-		}
-		// ts_rank of a non-match is 0; negation orders matches (>0) first.
-		// COALESCE covers NULL search_vector rows. The raw term is inlined as a
-		// standard SQL string literal (single quotes doubled);
-		// standard_conforming_strings is on by default, and plainto_tsquery
-		// treats the string as plain text (no tsquery-operator injection).
-		lit := "'" + strings.ReplaceAll(term, "'", "''") + "'"
-		return fmt.Sprintf(
-			"COALESCE(-ts_rank(%s.search_vector, plainto_tsquery('english', %s)), 0)",
-			tc.tableName, lit), nil
-	}
-
-	// SQLite: sanitize the term to the same alphabet the TEXT predicate binds
-	// (translator.go sanitizeFTS5). An empty result drops the ordering, just as
-	// translateTextSearch drops the predicate.
-	sanitized := sanitizeFTS5(term)
-	if sanitized == "" {
-		return "", nil
-	}
-	ftsTable := tc.tableName + "_fts"
 	if !tc.hasFTS() {
 		return "", &TranslateError{
 			Message: "ORDER BY RANK requires the full-text index (server started with FTS disabled)",
 			Pos:     0,
 		}
 	}
-	// bm25 of a match is negative (smaller = better); the 1e9 sentinel pins
-	// non-matching rows (possible when the TEXT predicate sits under OR/NOT) to
-	// the end in ASC order. The sanitized term's alphabet is [a-zA-Z0-9 .,], so
-	// it cannot contain a quote — inlining inside '...' is injection-safe by
-	// construction (same string the TEXT predicate binds).
-	lit := "'" + sanitized + "'"
+
+	if tc.isPostgres() {
+		// Negation orders the best match first; a row that does not match
+		// scores 0. ts_rank alone is above 0 for a row that holds some of the
+		// words, so the match is tested again where the filter lets such a row
+		// through (the predicate sits under OR or NOT). COALESCE covers NULL
+		// search_vector rows.
+		rank := "-" + search.PostgresRank(tc.tableName)
+		if !requiresTextMatch(tc.query.Where) {
+			rank = "CASE WHEN " + search.PostgresInlineFilter(tc.tableName) + " THEN " + rank + " ELSE 0 END"
+		}
+		return "COALESCE(" + rank + ", 0)", nil
+	}
+
+	// The matches are read once, into a list the rest of the query looks rows up
+	// in. A lookup of one row in an FTS5 table reads the matches of every word
+	// again, and a common word can match a large part of the table.
+	ftsTable := tc.tableName + "_fts"
+	lit := fts.SQLiteLiteral(search.SQLiteMatch())
 	if tc.visibleRoot != 0 {
 		// bm25 weighs a match by document frequency and average length over the
 		// whole FTS table, so rows a confined principal cannot see would change
@@ -2137,12 +2304,17 @@ func (tc *translateContext) rankOrderExpr() (string, error) {
 		// principal gets matches first, newest ID first: an order that depends
 		// on each row alone.
 		return fmt.Sprintf(
-			"COALESCE((SELECT -%s.id FROM %s WHERE rowid = %s.id AND %s MATCH %s), 1e18)",
-			tc.tableName, ftsTable, tc.tableName, ftsTable, lit), nil
+			"CASE WHEN %s.id IN (SELECT rowid FROM %s WHERE %s MATCH %s) THEN -%s.id ELSE 1e18 END",
+			tc.tableName, ftsTable, ftsTable, lit, tc.tableName), nil
 	}
+	// bm25 of a match is negative (smaller = better); the 1e9 sentinel pins
+	// non-matching rows (possible when the TEXT predicate sits under OR/NOT) to
+	// the end in ASC order. Without MATERIALIZED, SQLite would look each row up
+	// in the FTS5 table after all.
 	return fmt.Sprintf(
-		"COALESCE((SELECT bm25(%s) FROM %s WHERE rowid = %s.id AND %s MATCH %s), 1e9)",
-		ftsTable, ftsTable, tc.tableName, ftsTable, lit), nil
+		"COALESCE((WITH _mrql_rank AS MATERIALIZED (SELECT rowid AS id, bm25(%s) AS score FROM %s WHERE %s MATCH %s) "+
+			"SELECT _mrql_rank.score FROM _mrql_rank WHERE _mrql_rank.id = %s.id), 1e9)",
+		ftsTable, ftsTable, ftsTable, lit, tc.tableName), nil
 }
 
 // translateLikeComparison handles ~ and !~ operators with MRQL wildcard conversion.
@@ -2248,26 +2420,6 @@ func convertMRQLWildcards(s string) string {
 		return "%" + sb.String() + "%"
 	}
 	return sb.String()
-}
-
-// sanitizeFTS5 strips FTS5 operators and special characters from a search string,
-// leaving only safe tokens.
-func sanitizeFTS5(input string) string {
-	// Remove FTS5 special operators: AND, OR, NOT, NEAR, +, -, *, ^, :, (, ), "
-	// Keep only alphanumeric characters, spaces, and basic punctuation
-	var sb strings.Builder
-	for _, r := range input {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-			sb.WriteRune(r)
-		case r == ' ' || r == '\t':
-			sb.WriteRune(' ')
-		case r == '.' || r == ',':
-			sb.WriteRune(r)
-			// Skip: *, +, ^, :, (, ), ", !, ~, etc.
-		}
-	}
-	return strings.TrimSpace(sb.String())
 }
 
 // GroupByResult holds the result of a GROUP BY query.
@@ -2457,6 +2609,7 @@ func (tc *translateContext) buildAggregatedGroupByDB(db *gorm.DB, q *Query) (*go
 		}
 		db = db.Having(havingSQL, havingVals...)
 	}
+	db = tc.addTextJoins(db)
 
 	// Build alias resolution map: any original field name → surviving SELECT alias.
 	// After deduplication, "group" and "groups" both resolve to whichever survived
@@ -2767,6 +2920,12 @@ func (tc *translateContext) groupByRelationJoins(db *gorm.DB, fields []*FieldExp
 			// children on groups — reverse FK: child.owner_id = parent.id
 			db = db.Joins(fmt.Sprintf("LEFT JOIN %s _gb_child ON _gb_child.owner_id = %s.id", tc.visibleTable("groups"), tc.tableName))
 			exprMap[fieldName] = groupByRelExpr{selectExpr: "_gb_child.name", groupExpr: "_gb_child.id"}
+
+		case "own_resources", "own_notes":
+			// reverse FK, like children: the row's owner_id names the group
+			alias := "_gb_" + fd.Column
+			db = db.Joins(fmt.Sprintf("LEFT JOIN %s %s ON %s.owner_id = %s.id", tc.visibleTable(ownedTables[fd.Column]), alias, alias, tc.tableName))
+			exprMap[fieldName] = groupByRelExpr{selectExpr: alias + ".name", groupExpr: alias + ".id"}
 		}
 	}
 	return db, exprMap
@@ -2880,7 +3039,23 @@ func (tc *translateContext) buildHavingClause(q *Query, node Node) (string, []in
 		if err != nil {
 			return "", nil, err
 		}
-		return expr + " " + tc.sqlOperator(n.Operator) + " ?", append(vars, val), nil
+		if isNumericValue(val) && isMetaExtreme(n.Agg) {
+			// MIN and MAX of a meta key are text on PostgreSQL, and text sorts
+			// after every number on SQLite. A number is compared with the
+			// smallest or largest number.
+			expr = fmt.Sprintf("%s(%s)", n.Agg.Name, tc.numericMetaExpr(metaSubpathSegments(n.Agg.Field.Name())))
+		}
+		if isDateOperand(val) {
+			// Only MIN and MAX take a date, and they bind nothing themselves.
+			clause, vals := tc.dateClause(expr, n.Operator, val)
+			return clause, vals, nil
+		}
+		operand := " ?"
+		if _, fraction := val.(float64); fraction && tc.isPostgres() {
+			// Beside a count or another integer, PostgreSQL would bind 2.5 as 2.
+			operand = " CAST(? AS double precision)"
+		}
+		return expr + " " + tc.sqlOperator(n.Operator) + operand, append(vars, val), nil
 
 	default:
 		return "", nil, &TranslateError{
@@ -2890,17 +3065,22 @@ func (tc *translateContext) buildHavingClause(q *Query, node Node) (string, []in
 	}
 }
 
+func isMetaExtreme(agg AggregateFunc) bool {
+	return (agg.Name == "MIN" || agg.Name == "MAX") && agg.Field != nil && strings.HasPrefix(agg.Field.Name(), "meta.")
+}
+
 // resolveHavingValue resolves a HAVING comparison value using the aggregate
 // field's definition, so size units convert to bytes for fileSize and date
 // values resolve through the relative-date/function resolvers.
 func (tc *translateContext) resolveHavingValue(hc *HavingComparison) (interface{}, error) {
 	fd := FieldDef{Type: FieldNumber}
-	if hc.Agg.Field != nil {
+	// A count is a number whatever it counts.
+	if hc.Agg.Field != nil && hc.Agg.Name != "COUNT" && hc.Agg.Name != "PERCENT" {
 		if f, ok := LookupField(tc.entityType, hc.Agg.Field.Name()); ok {
 			fd = f
 		}
 	}
-	return tc.resolveValue(hc.Value, fd)
+	return tc.resolveDateValue(hc.Value, hc.Operator, fd)
 }
 
 // resolveAggregateColumn converts a field name to its SQL column expression.

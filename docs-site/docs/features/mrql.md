@@ -22,12 +22,49 @@ MRQL (Mahresources Query Language) is a structured query language for searching 
 
 Navigate to `/mrql` in the web UI. The page provides:
 
-- A syntax-highlighted editor with autocompletion (`Ctrl+Space`)
+- A syntax-highlighted editor with [autocompletion](#autocompletion) (`Ctrl+Space`)
 - Real-time validation with inline error markers
 - **Run** button or `Ctrl+Enter` to execute
 - **Save** to persist a query for later reuse
 - **Saved Queries** panel listing all stored queries
 - **Recent Queries** history (the last 20, saved to your account and shared across browsers)
+
+## Autocompletion
+
+The `/mrql` editor and the filter bar on the list pages complete fields, operators and keywords, and also the names in your library. Type `tags = "va` and the list offers `"vacation"`. Choose with the arrow keys and Enter. The quotes are added for you. After a finished condition the list offers `AND` and `OR`, but nothing is chosen until you press an arrow key: Enter in the filter bar filters the list, and in the editor it starts a new line.
+
+| Where you type | What is offered |
+|---|---|
+| `tags` | Tags |
+| `category`, `noteType` | Categories, resource categories or note types, depending on the entity type. The query needs `type =` first. |
+| `owner`, `parent`, `children`, `groups`, `SCOPE`, and `name` on groups | Groups, with the parent group beside the name |
+| `contentType` | Content types in use |
+| A date field | `TODAY()`, `LAST_WEEK()` and the other periods, relative dates and `NOW()` |
+| `meta.` | Meta keys: first those in the MetaSchemas of the entity's categories, then those found in recent items |
+| A value of a `meta.` field | Values the schema lists, `true` and `false`, then short texts found in recent items |
+
+This also works behind a relation, as in `owner.tags` or `owner.meta.status`, after `!=`, and inside `IN (...)`. A dot after a relation lists the fields behind it, such as `owner.name` or `notes.noteType`. After `~` and `!~`, names that contain `*`, `?` or `\` are left out, because these are wildcards or escapes there.
+
+Limits:
+
+- At most 20 names are shown. Keep typing to narrow the list. Upper and lower case do not matter, except that SQLite treats `Ü` and `ü` as different letters in tag and group names.
+- Meta keys and values from recent items are a sample. A rare key can be missing from the list and still work in a query.
+- Content types and Meta suggestions can be up to one minute old.
+- A lookup that takes longer than 150 ms is dropped. The list then shows only fields, operators and keywords.
+- Names of resources and notes are not offered.
+- A user limited to a group is offered only what they can see. Tags, categories and note types are the same for everyone.
+
+### Unknown Names
+
+A query that names a tag, group, category, or note type that does not exist is valid, and usually matches nothing. MRQL tells you about the name and offers the closest one:
+
+```
+No tag named "vacaton". Did you mean "vacation"?
+```
+
+The note shows under the editor and under the filter bar of a list page as you type, once the cursor has left the name. After **Run** it is in the warnings above the results. `mr mrql` and `mr mrql run` print it on stderr as `Note: ...`; `mr mrql explain` and `mr mrql export` do not. The API returns it in `warnings` when a query runs and in `hints` from `POST /v1/mrql/validate`. It never changes the rows or whether the query is valid.
+
+Names after `=` and `!=`, and in `IN (...)` lists, are checked on `tags`, `owner`, `parent`, `children`, `groups`, `category`, and `noteType`, and on the `name`, `tags`, and `category` of a traversal such as `owner.` or `ancestors.`. Patterns (`~`) and the names of resources and notes are not. A query gets at most five of these notes. If you can see only one part of the archive, a group outside it counts as missing.
 
 ## Natural-Language Generation
 
@@ -37,7 +74,7 @@ Generated MRQL is parsed, validated, and linted locally, then shown with an expl
 
 ## Filtering List Pages
 
-The `/resources`, `/notes`, and `/groups` list pages carry a single-line MRQL filter bar above the list. Type a bare filter expression. The entity type is implied by the page, so you write only the conditions:
+The `/resources`, `/notes`, and `/groups` list pages carry a single-line MRQL filter bar above the list. Type a bare filter expression. The entity type is implied by the page, so you write only the conditions. It has the same [autocompletion](#autocompletion) as the editor:
 
 ```
 tags = "vacation" AND created > -30d
@@ -45,17 +82,17 @@ notes IS EMPTY AND fileSize > 10mb
 descendants.category = "Archive"
 ```
 
-Submitting sets `?mrql=<expr>` on the same list URL and ANDs the filter with every sidebar filter, the current sort, and pagination. The bar accepts the filter (WHERE-clause) grammar only. `LIMIT`, `OFFSET`, `GROUP BY`, aggregates (so no summaries), `SCOPE`, and `$name` parameters are rejected, and you do not write `type` (the page sets it). The `SIMILAR TO resource(N)` predicate is allowed.
+Submitting sets `?mrql=<expr>` on the same list URL and ANDs the filter with every sidebar filter, the current sort, and pagination. The bar accepts the filter (WHERE-clause) grammar only. `LIMIT`, `OFFSET`, `GROUP BY`, aggregates (so no summaries), the `SCOPE` clause, and `$name` parameters are rejected, and you do not write `type` (the page sets it). The `SIMILAR TO resource(N)` predicate and the [`scope` condition](#scope-as-a-condition) are allowed.
 
 The bar additionally accepts a trailing `ORDER BY`, which it applies as the list's own sort rather than passing to the filter; a sort key the list cannot express is dropped. `ORDER BY` is rejected on the `mrql=` API parameter and on `--mrql`.
 
-An invalid expression fails closed: the page renders an error banner and zero results, never the unfiltered list, so a broken filter cannot widen a following bulk action.
+An invalid expression fails closed: the page renders an error banner and zero results, never the unfiltered list, so a broken filter cannot widen a following bulk action. A filter that takes longer than the [MRQL query timeout](../configuration/advanced.md#mrql-query-timeout) is stopped and fails the same way.
 
 Each bar has an **Edit in MRQL editor** link that opens `/mrql?q=type = <entity> AND (<expr>)`, graduating the current filter to the full editor where ordering, limits, grouping, and saving become available.
 
 ### JSON API
 
-The list endpoints accept the same filter grammar as an `mrql` query parameter: `GET /v1/resources`, `GET /v1/notes`, and `GET /v1/groups` take `mrql=<expr>`. An invalid expression returns HTTP 400 with a positioned error.
+The list endpoints accept the same filter grammar as an `mrql` query parameter: `GET /v1/resources`, `GET /v1/notes`, and `GET /v1/groups` take `mrql=<expr>`. An invalid expression returns HTTP 400 with a positioned error. A filter that takes longer than the MRQL query timeout returns HTTP 504.
 
 ### CLI
 
@@ -107,7 +144,7 @@ Omit the `type` selector entirely to search all entity types at once (cross-enti
 | `description` | string | Description or body text |
 | `created` | datetime | Creation timestamp |
 | `updated` | datetime | Last-updated timestamp |
-| `tags` | relation | Associated tags (match by name) |
+| `tags` | relation | Associated tags (match by name or ID) |
 | `guid` | string | Stable UUIDv7 identifier |
 | `meta.<key>` | string/number | Dynamic metadata value |
 
@@ -115,9 +152,9 @@ Omit the `type` selector entirely to search all entity types at once (cross-enti
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `groups` / `group` | relation | Associated groups (match by name) |
+| `groups` / `group` | relation | Associated groups (match by name or ID) |
 | `owner` | relation | Owner group (match by ID or by name, supports traversal) |
-| `category` | number | Resource category ID. A name here matches nothing rather than erroring |
+| `category` | number | Resource category, by ID or by name (`category = 3`, `category = "Photos"`) |
 | `contentType` | string | MIME type (e.g. `image/png`) |
 | `fileSize` | number | File size in bytes (supports `kb`, `mb`, `gb` units) |
 | `width` | number | Image/video width in pixels |
@@ -125,33 +162,35 @@ Omit the `type` selector entirely to search all entity types at once (cross-enti
 | `originalName` | string | Original filename at upload |
 | `originalLocation` | string | Original path or source location at upload |
 | `hash` | string | Content hash |
-| `notes` | relation | Linked notes (match by name) |
+| `notes` | relation | Linked notes (match by name or ID) |
 | `similarImages` | relation | Resources sharing an exact DHash. Query as `similarImages IS [NOT] EMPTY` |
 
 **Note-only fields:**
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `groups` / `group` | relation | Associated groups (match by name) |
+| `groups` / `group` | relation | Associated groups (match by name or ID) |
 | `owner` | relation | Owner group (match by ID or by name, supports traversal) |
-| `noteType` | number | Note type ID. A name here matches nothing rather than erroring |
+| `noteType` | number | Note type, by ID or by name (`noteType IN ("Meeting", 7)`) |
 | `startDate` | datetime | Event start date |
 | `endDate` | datetime | Event end date |
 | `shared` | boolean | Whether the note has a share token. Only `= true` / `!= false` and their inverses |
-| `resources` | relation | Linked resources (match by name) |
+| `resources` | relation | Linked resources (match by name or ID) |
 
 **Group-only fields:**
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `category` | number | Group category ID. A name here matches nothing rather than erroring |
+| `category` | number | Group category, by ID or by name (`category = "Person"`) |
 | `url` | string | Associated URL |
 | `parent` | relation | Parent group (match by ID or by name) |
-| `children` | relation | Child groups (match by name) |
-| `resources` | relation | Related resources (match by name) |
-| `notes` | relation | Related notes (match by name) |
+| `children` | relation | Child groups (match by name or ID) |
+| `ownResources` | relation | Resources in this group: the group is their owner (match by name or ID) |
+| `ownNotes` | relation | Notes in this group: the group is their owner (match by name or ID) |
+| `resources` | relation | Related resources (match by name or ID) |
+| `notes` | relation | Related notes (match by name or ID) |
 
-Relation fields also support `.count` comparisons against a non-negative integer -- `tags.count = 0`, `resources.count >= 100` -- with `=`, `!=`, `>`, `>=`, `<`, `<=`, in filters and `ORDER BY`. `owner` and `parent` are single references and cannot be counted (use `IS NULL`).
+Relation fields also support `.count` comparisons against a non-negative integer -- `tags.count = 0`, `ownResources.count >= 100` -- with `=`, `!=`, `>`, `>=`, `<`, `<=`, in filters and `ORDER BY`. `owner` and `parent` are single references and cannot be counted (use `IS NULL`).
 
 ### Comparison Operators
 
@@ -218,7 +257,7 @@ fileSize NOT BETWEEN 1mb AND 10mb
 created BETWEEN -30d AND NOW()
 ```
 
-`f BETWEEN a AND b` is exactly `(f >= a AND f <= b)`.
+`f BETWEEN a AND b` is the same as `(f >= a AND f <= b)`. On a field that reads several rows (`notes.startDate`, `children.created`, `ancestors.` and `descendants.`), both bounds must hold for one of those rows, and `NOT BETWEEN` means that no row is in the range. When the upper bound is a day, month or year, all of it is included: the first example contains everything from 30 June 2024.
 
 ### Existence Checks
 
@@ -240,14 +279,20 @@ contentType NOT IN ("video/mp4", "video/webm")
 
 ### Full-Text Search
 
-Search indexed text across the entity's name, description, and content fields:
+Search the words of the name and description, and for resources also the original file name:
 
 ```
 TEXT ~ "quarterly earnings"
 type = note AND TEXT ~ "retrospective action items"
+type = resource AND TEXT ~ "report.pdf"
+type = resource AND TEXT ~ "photogr*"
 ```
 
-On SQLite the search uses the FTS5 index; on PostgreSQL it matches a `tsvector` column via `plainto_tsquery`. Both backends AND the search terms together, so every word must match, rather than matching the value as an exact phrase. When the full-text index is unavailable (for example the server was started with `-skip-fts`), `TEXT ~` falls back to a case-insensitive substring match on name and description.
+Every word must occur, in any order, not the value as an exact phrase. A word matches a whole word. A `*` at the end of a word matches every word that starts with it, so `"photogr*"` finds "photograph" and "photography". It needs at least two letters or digits before it.
+
+A text without a letter or digit, such as `"!!!"` or `"*"`, matches nothing. An empty text (`""`) is no condition: a query built around an empty search box then lists everything instead of nothing.
+
+On SQLite the search uses the FTS5 index, which ignores accents: `"uber"` finds "über". On PostgreSQL it uses a `tsvector` column, which also matches English word forms: `"invoices"` finds "invoice". PostgreSQL reads a file name with its extension as one word, so use `"IMG_001*"` to find "IMG_001.jpg" there. When the full-text index is unavailable (for example the server was started with `-skip-fts`), `TEXT ~` looks for each word anywhere in the name or description, also inside a longer word. The [reference](./mrql-reference.md#text-search) has the full rules.
 
 ### Boolean Logic
 
@@ -291,9 +336,49 @@ name ~ "what\\?*"                 # starts with "what?"
 originalName ~ "C:\\\\Users\\\\*"    # starts with C:\Users\
 ```
 
-## Relative Dates
+## Dates
 
-Use relative date literals in datetime comparisons to express time offsets from the current moment:
+### Days, Months and Years
+
+A date without a time is a whole day, month or year. This works on `created` and `updated`, and on `startDate` and `endDate` of notes.
+
+```
+created = "2026-07-14"         # on 14 July
+created = "2026-07"            # in July
+created = "2026"               # in 2026
+created <= "2026-07-14"        # through the end of 14 July
+created > "2026-07"            # from 1 August
+created != "2026"              # in any other year
+```
+
+Functions name the periods around today, in the server's time zone:
+
+| Function | Period |
+|----------|--------|
+| `TODAY()` `YESTERDAY()` `TOMORROW()` | A day |
+| `THIS_WEEK()` `LAST_WEEK()` `NEXT_WEEK()` | A week, Monday to Sunday |
+| `THIS_MONTH()` `LAST_MONTH()` `NEXT_MONTH()` | A calendar month |
+| `THIS_YEAR()` `LAST_YEAR()` `NEXT_YEAR()` | A calendar year |
+
+```
+created = LAST_WEEK()                       # Monday to Sunday of last week
+created >= LAST_WEEK()                      # since Monday of last week, this week included
+updated = YESTERDAY()
+endDate BETWEEN TODAY() AND NEXT_WEEK()
+created IN (THIS_MONTH(), "2025-12")
+```
+
+With `>` the period itself is left out: `created > "2026-01-01"` starts on 2 January. Use `>=` to include it. A date that does not exist, such as `"2026-13"`, is an error.
+
+A date with a time is one moment, not a period: `created < "2026-07-14T09:30"`. On `created` and `updated` a time zone counts, so `"2026-07-14T09:30:00+02:00"` and `"2026-07-14T07:30:00Z"` are the same moment. `startDate` and `endDate` store no zone, and one written after the time is ignored there.
+
+:::note Changed behavior
+Queries with `<=`, `>`, `=`, `!=`, `IN` or a `BETWEEN` upper bound and a date without a time used to compare with midnight at the start of that day. `created <= "2026-07-14"` left out everything written during the 14th, and `created = "2026-07-14"` matched next to nothing. `>=` and `<` are unchanged. Saved queries follow the new rule, and so do saved searches and links to a list page with such a filter. That includes links made by the sidebar's date filters, which used to write `created <= "2026-07-14"` and now write `<`. To keep the old upper bound, write `<` instead of `<=`.
+:::
+
+### Relative Dates and Moments
+
+A relative date is an offset from the current moment. `-` goes back and `+` goes forward:
 
 | Literal | Meaning |
 |---------|---------|
@@ -301,17 +386,8 @@ Use relative date literals in datetime comparisons to express time offsets from 
 | `-2w` | 2 weeks ago |
 | `-3m` | 3 months ago |
 | `-1y` | 1 year ago |
-| `-30d` | 30 days ago |
-
-```
-created > -7d                  # created in the last 7 days
-updated < -1y                  # not updated in over a year
-created >= -3m AND created <= -1m   # created 1-3 months ago
-```
-
-## Date Functions
-
-Use built-in functions for date boundaries:
+| `+7d` | 7 days from now |
+| `+3m` | 3 months from now |
 
 | Function | Returns |
 |----------|---------|
@@ -322,10 +398,30 @@ Use built-in functions for date boundaries:
 | `START_OF_YEAR()` | Midnight of January 1 of the current year |
 
 ```
-created >= START_OF_WEEK()     # created this week
+created > -7d                  # created in the last 7 days, to the minute
+updated < -1y                  # not updated in over a year
+created >= -3m AND created <= -1m   # created 1-3 months ago
+endDate >= NOW() AND endDate <= +7d # ends within 7 days
 updated < START_OF_MONTH()     # not updated this month
-created >= START_OF_YEAR()     # created this year
 ```
+
+The units are days, weeks, months and years. There are no hours.
+
+### Dates in Metadata
+
+A date in `meta.<key>` is text such as `2026-12-22` or `2026-12-22T15:00`. Date functions and relative dates compare it as a date:
+
+```
+meta.due < NOW()               # overdue
+meta.due = TODAY()             # due today, with or without a time
+meta.due BETWEEN TODAY() AND +7d
+```
+
+- On metadata, `+7d`, `-7d` and `START_OF_*()` are whole days.
+- `NOW()` is the current time. A value without a time stands for its whole day, so a task due today is not overdue until tomorrow.
+- A missing key, a number and any other text never match, also with `!=`.
+- A typed date is compared as plain text: `meta.due <= "2026-12-22"` leaves out `2026-12-22T15:00`, and `meta.due <= TODAY()` includes it.
+- A stored time is compared as written. A zone suffix such as `Z` is not converted.
 
 ## File Size Units
 
@@ -435,6 +531,8 @@ type = resource SCOPE "Vacation Photos"
 
 If multiple groups share the same name, MRQL returns an error listing all matches with their IDs so you can switch to `SCOPE <id>`.
 
+If no group has the name, the query stops with an error that offers the closest name: `scope group not found: "Vacaton Photos". Did you mean "Vacation Photos"?`
+
 ### Scope with GROUP BY
 
 Scope is applied before grouping:
@@ -447,6 +545,28 @@ type = resource SCOPE 42 COUNT() MEDIAN(fileSize)
 ### No Scope
 
 Omitting `SCOPE` or using `SCOPE 0` returns all matching entities regardless of ownership.
+
+### Scope as a Condition
+
+`scope` also works inside the filter, like a field. Use it to leave a group out, to name several groups, or to combine a group with other conditions:
+
+```
+type = resource AND scope != "Trash"
+type = note AND scope IN ("Work", "Home")
+type = resource AND (scope = "Inbox" OR tags = "unsorted")
+type = resource COUNT_IF(scope = "Work") COUNT()
+type = resource AND scope != "Trash" SCOPE "Work"
+```
+
+`scope = "Work"` matches exactly what `SCOPE "Work"` returns: the group, every group below it, and the resources and notes any of them owns. `scope !=` matches everything else, including resources and notes that no group owns.
+
+- The operators are `=`, `!=`, `IN` and `NOT IN`.
+- The value is a group's ID or name, found the same way as for `SCOPE`. A group that does not exist is an error, for `!=` too.
+- `scope = 0` is refused. Leave the condition out to search everywhere.
+- It works without `type`, in the filter bar of a list page, and wherever else a filter is accepted, except in the queries of note app grants.
+- `scope = "root"` looks for a group with the name "root". For the root group of the current page, use the `scope="root"` attribute of the shortcode.
+
+A user who can see only one part of the archive always searches that part, so the `SCOPE` clause is ignored for them. A condition cannot be ignored. If it names a group outside their part, the query stops with the same message as for a group that does not exist: `scope group not found, or outside your part of the archive: "Trash"`. Keep this in mind when you share a query such as `scope != "Trash"`.
 
 ### Entity Types
 
@@ -618,6 +738,18 @@ At the end of a traversal chain, you can access these group fields:
 
 Traversal fields follow the same operators as regular fields. Traversal deeper than 8 parts is not supported.
 
+### Fields of Linked Items
+
+`notes.`, `groups.` and `resources.` reach a field of the items linked to a row. On groups, `ownResources.` and `ownNotes.` do the same for the items in the group.
+
+```
+type = resource AND notes.noteType = "Meeting"      # files attached to a meeting note
+type = note AND resources.contentType ~ "image/*"   # notes with a picture
+type = group AND ownNotes.tags = "todo"             # groups holding a note tagged "todo"
+```
+
+A condition is true when at least one linked item matches, and a negated one when none does. Two conditions may be met by two different linked items: `notes.noteType = "Meeting" AND notes.tags = "urgent"` also finds a resource with one meeting note and another urgent note. Linked fields take one step and one field, and work only in filters. See the [reference](./mrql-reference.md) for the details.
+
 ### Recursive Traversal: `ancestors.` / `descendants.`
 
 Multi-level traversal (`parent.parent.name`) requires you to know the depth. When you want to match at *any* depth, use the `ancestors.` and `descendants.` roots, which walk the group hierarchy transitively. They are valid on every entity type.
@@ -660,7 +792,7 @@ tags = "urgent" LIMIT 30                      # across all types
 TEXT ~ "quarterly review" LIMIT 30            # full-text across all types
 ```
 
-Results are returned grouped by entity type (resources, then notes, then groups). `ORDER BY`, `LIMIT`, and `OFFSET` apply globally across the merged result set. Cross-entity sorting supports `name`, `created`, `updated`, and `RANDOM()`, which draws a sample proportional to how many of each type matched. Any other `ORDER BY` field is accepted but has no effect on the merged order.
+Results are returned grouped by entity type (resources, then notes, then groups). `ORDER BY`, `LIMIT`, and `OFFSET` apply globally across the merged result set. Cross-entity sorting supports every common field that can be sorted (`id`, `name`, `description`, `created`, `updated`, `guid`, `meta.<key>`). Equal values are ordered by type and then by ID, so pages neither repeat nor miss a row. `ORDER BY RANDOM()` draws a sample proportional to how many of each type matched.
 
 ## Saved Queries
 
@@ -751,7 +883,7 @@ type = note AND TEXT ~ "budget forecast" AND created >= -90d ORDER BY created DE
 ### Groups in a specific category added this year
 
 ```
-type = group AND category = 5 AND created >= START_OF_YEAR()
+type = group AND category = "Person" AND created >= START_OF_YEAR()
 ```
 
 ### Resources with metadata rating above threshold
@@ -895,6 +1027,11 @@ type = resource GROUP BY contentType COUNT() HAVING COUNT() > $min
 tags IN ($a, $b)
 ```
 
+`$this.id`, `$this.name`, `$this.owner`, `$this.category` and `$this.meta.<path>`
+are not parameters. They read the entity a [shortcode](./shortcodes.md#the-current-entity-this)
+is rendered for, so they work only in a shortcode's query. On the `/mrql` page, in the
+CLI and in a saved query they are an error.
+
 Parameters make a saved query reusable as a **report**: save it once with
 placeholders, then supply values at run time.
 
@@ -904,8 +1041,10 @@ placeholders, then supply values at run time.
   unusual tag string that matches nothing.
 - **Value coercion mirrors the lexer.** A supplied string behaves as if typed at
   that position: a bare number (`42`, `10mb`), a relative date (`-7d`), or a date
-  function (`NOW()`) is parsed as that literal; anything else becomes a plain
-  string. Force a string by wrapping in quotes (CLI: `--param n='"42"'`).
+  function (`TODAY()`) is parsed as that literal; anything else becomes a plain
+  string. Next to a field that holds text, such as `name` or `tags`, and after `~`
+  on metadata, a relative date or a date function stays the text you supplied.
+  Force a string by wrapping in quotes (CLI: `--param n='"42"'`).
 - **Every placeholder must be supplied.** A missing value is a 400 error listing
   the missing name; an unknown/extra parameter is also rejected (typo protection).
   Names are case-sensitive.
@@ -932,7 +1071,7 @@ plugin `mah.db.mrql_query`, supply `param-<name>` attributes / a `params` table.
 query would run **without executing it**. The reported SQL reflects what would
 actually run: the default `LIMIT` is applied, `SCOPE` is resolved, and RBAC forced
 scoping is included. A flat single-entity query yields one statement; a
-cross-entity query yields one per entity table; aggregated `GROUP BY` or a summary yields one;
+cross-entity query yields one per entity table, and with `ORDER BY` runs one more to merge their order; aggregated `GROUP BY` or a summary yields one;
 bucketed `GROUP BY` shows the key-discovery query and notes the per-bucket fan-out.
 
 ```bash

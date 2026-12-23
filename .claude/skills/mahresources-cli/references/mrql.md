@@ -2,7 +2,7 @@
 
 MRQL is the structured query DSL for mahresources. It runs server-side and returns matching entities (or aggregates). Reach for it instead of `resources list` / `notes list` when you need boolean logic, cross-entity search, relative dates, metadata predicates, group-subtree scoping, traversal across the group hierarchy, or `GROUP BY` aggregation.
 
-> Field types verified against `mrql/fields.go`. Note that `category`, `noteType`, and `owner` are **numeric IDs**, not names — query them as `category = 3`, `owner = 12`. (Some older prose docs mislabel these as strings.) To match a category/owner by *name*, use `SCOPE "Name"` or traversal (`owner.name = "…"`).
+> Field types verified against `mrql/fields.go`. `category`, `noteType` and `owner` match by ID or by name: `category = 3`, `category = "Photos"`, `owner = "Project Alpha"`. Sorting, grouping and `>`/`<` use the ID.
 
 
 ## Query Shape
@@ -48,7 +48,7 @@ Entity type (`type = "..."`) is optional; omitting it triggers **cross-entity mo
 |-------|------|-----------|
 | `groups` / `group` | relation | `=`, `!=`, `~`, `!~`, `IS EMPTY`, `IS NOT EMPTY`, `IN`, `NOT IN` |
 | `owner` | relation | `=`, `!=`, traversal supported |
-| `category` | number | `=`, `!=`, `>`, `>=`, `<`, `<=` |
+| `category` | number | `=`, `!=`, `~`, `!~`, `IN`, `NOT IN` (ID or name), `>`, `>=`, `<`, `<=` (ID) |
 | `contentType` | string | `=`, `!=`, `~`, `!~` |
 | `fileSize` | number | `=`, `!=`, `>`, `>=`, `<`, `<=` (supports `kb`, `mb`, `gb` units) |
 | `width` | number | `=`, `!=`, `>`, `>=`, `<`, `<=` |
@@ -62,15 +62,17 @@ Entity type (`type = "..."`) is optional; omitting it triggers **cross-entity mo
 |-------|------|-----------|
 | `groups` / `group` | relation | `=`, `!=`, `~`, `!~`, `IS EMPTY`, `IS NOT EMPTY`, `IN`, `NOT IN` |
 | `owner` | relation | `=`, `!=`, traversal supported |
-| `noteType` | number | `=`, `!=`, `>`, `>=`, `<`, `<=` |
+| `noteType` | number | `=`, `!=`, `~`, `!~`, `IN`, `NOT IN` (ID or name), `>`, `>=`, `<`, `<=` (ID) |
 
 ### Group-only Fields
 
 | Field | Type | Operators |
 |-------|------|-----------|
-| `category` | number | `=`, `!=`, `>`, `>=`, `<`, `<=` |
+| `category` | number | `=`, `!=`, `~`, `!~`, `IN`, `NOT IN` (ID or name), `>`, `>=`, `<`, `<=` (ID) |
 | `parent` | relation | `=`, `!=`, traversal supported, `IS EMPTY`, `IS NOT EMPTY` |
-| `children` | relation | `=`, `!=`, `~`, `!~`, `IS EMPTY`, `IS NOT EMPTY`, `IN`, `NOT IN` |
+| `children` | relation | `=`, `!=`, `~`, `!~`, `IS EMPTY`, `IS NOT EMPTY` |
+| `ownResources`, `ownNotes` | relation (items the group owns) | `=`, `!=`, `~`, `!~`, `IN`, `NOT IN`, `IS EMPTY`, `IS NOT EMPTY`, `.count` |
+| `resources`, `notes` | relation (related items only) | `=`, `!=`, `~`, `!~`, `IN`, `NOT IN`, `IS EMPTY`, `IS NOT EMPTY`, `.count` |
 
 ## Operators
 
@@ -109,7 +111,7 @@ When value has no `*` or `?`, it's automatically treated as substring (`*pattern
 | `BETWEEN ... AND ...` | Inclusive range (both ends) | `created BETWEEN "2024-01-01" AND "2024-06-30"` |
 | `NOT BETWEEN ... AND ...` | Outside the range | `fileSize NOT BETWEEN 1mb AND 10mb` |
 
-`f BETWEEN a AND b` is exactly `(f >= a AND f <= b)`. Works on dates, numbers (with size units), strings, and `meta.<key>`; bounds may be relative dates, `NOW()`, or `$params`.
+`f BETWEEN a AND b` is the same as `(f >= a AND f <= b)`. On a field that reads several rows (`notes.startDate`, `children.created`, `ancestors.` and `descendants.`), both bounds must hold for one of those rows, and `NOT BETWEEN` means that no row is in the range. A day, month or year as `b` is included to its end. Works on dates, numbers (with size units), strings, and `meta.<key>`; bounds may be relative dates, `NOW()`, or `$params`.
 
 ### Set Operations
 
@@ -137,24 +139,38 @@ When value has no `*` or `?`, it's automatically treated as substring (`*pattern
 
 Use parentheses for explicit grouping: `(type = resource OR type = note) AND created > -7d`.
 
-## Relative Dates
+## Dates
+
+### Whole Periods
+
+On `created`, `updated`, `startDate` and `endDate`, a date without a time is the whole period it names: `"2026-07-14"`, `"2026-07"`, `"2026"`, or a function.
+
+| Function | Period |
+|----------|--------|
+| `TODAY()` `YESTERDAY()` `TOMORROW()` | A day |
+| `THIS_WEEK()` `LAST_WEEK()` `NEXT_WEEK()` | Monday to Sunday |
+| `THIS_MONTH()` `LAST_MONTH()` `NEXT_MONTH()` | A calendar month |
+| `THIS_YEAR()` `LAST_YEAR()` `NEXT_YEAR()` | A calendar year |
+
+`=` is during it, `!=` outside it, `>=` since its start, `<` before it, `<=` through its end, `>` after its end. So `created = "2026-07"` is July, `created <= "2026-07-14"` includes the 14th and `created > "2026-01-01"` starts on 2 January.
+
+### Moments
 
 | Literal | Meaning |
 |---------|---------|
-| `-7d` | 7 days ago |
-| `-2w` | 2 weeks ago |
-| `-3m` | 3 months ago |
-| `-1y` | 1 year ago |
-
-### Date Functions
-
-| Function | Returns |
-|----------|---------|
+| `-7d` `-2w` `-3m` `-1y` | That long ago |
+| `+7d` `+2w` `+3m` `+1y` | That long from now |
 | `NOW()` | Current timestamp |
 | `START_OF_DAY()` | Midnight of today |
 | `START_OF_WEEK()` | Midnight of this week's Monday |
 | `START_OF_MONTH()` | Midnight of the 1st of this month |
 | `START_OF_YEAR()` | Midnight of January 1 of this year |
+
+There are no hour units.
+
+### Metadata Dates
+
+`meta.<key>` compares ISO dates with these functions and offsets: `meta.due < NOW()` is overdue, `meta.due BETWEEN TODAY() AND +7d` is due soon. There `+7d`, `-7d` and `START_OF_*()` are whole days. A value that is not an ISO date never matches. A typed string stays plain text: use `meta.due <= TODAY()`, not `meta.due <= "2026-12-22"`, when values may hold a time.
 
 ## File Size Units
 
@@ -292,6 +308,20 @@ type = group AND children.parent.tags = "archived"
 
 All leaf fields support the same operators as direct access.
 
+## Fields of Linked Items
+
+`notes.`, `groups.` and `resources.` (on groups also `ownResources.` and `ownNotes.`) test one field of the linked items.
+
+```
+type = resource AND notes.noteType = "Meeting"      # files attached to a meeting note
+type = note AND resources.contentType ~ "image/*"
+type = group AND ownNotes.tags = "todo"
+```
+
+- True when at least one linked item matches; `!=`, `!~` and `NOT IN` mean none does.
+- Two conditions may be met by two different linked items.
+- One step only (`groups.owner.name` is invalid), filters only. Sort by `notes.count`.
+
 ## Recursive Hierarchy Traversal
 
 `parent.parent.name` requires knowing the depth. `ancestors.` / `descendants.`
@@ -356,7 +386,7 @@ TEXT ~ "quarterly review"
 
 **Constraints:**
 - Only common fields allowed: `id`, `name`, `description`, `created`, `updated`, `tags`, `meta.<key>`, `TEXT`.
-- `ORDER BY` supports: `name`, `created`, `updated`.
+- `ORDER BY` supports the same fields except `tags` and `TEXT`.
 - `GROUP BY` not supported in cross-entity mode.
 - Results grouped by entity type in response (resources, then notes, then groups).
 

@@ -2468,6 +2468,9 @@ Query parameter:
     pass both continuation offsets back to reach every item. An inline query
     budget warning asks readers to reduce displaySize if card content is omitted.
 
+"warnings" lists what the reader should know about a result: rows that a limit
+or a timeout cut off, or a name in the query that does not exist.
+
 An aggregated GROUP BY response carries "columns": the result's column names in
 the order the query wrote them (group-by fields first, then aggregates), matching
 the header /v1/mrql/export?format=csv emits. "rows" is unchanged — each row is
@@ -2509,8 +2512,14 @@ row; a summary never sets it.`,
 
 Request body fields:
   - query (string, required)
+  - filter (boolean) and entityType (string): check a list page's filter
+    expression for that entity instead of a full query
 
-Response: {"valid": bool, "errors": [...]}`,
+Response: {"valid": bool, "errors": [...], "params": [...], "hints": [...]}
+
+"hints" is advice about a valid query, such as a tag name that does not exist:
+{"message", "pos", "length"}. A hint never makes a query invalid. "pos" and
+"length" of an error or a hint are bytes in the query as it was sent.`,
 		Tags:                 mrqlTag,
 		RequestContentTypes:  []openapi.ContentType{openapi.ContentTypeJSON, openapi.ContentTypeForm},
 		ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeJSON},
@@ -2600,8 +2609,15 @@ reported via the X-MRQL-Default-Limit-Applied response header.`,
 		Description: `Returns completion suggestions for the MRQL token at the given cursor offset.
 
 Request body fields:
-  - query  (string, required)
-  - cursor (integer)          — byte offset in the query`,
+  - query      (string, required)
+  - cursor     (integer) — cursor position in the query, in UTF-16 units (a JavaScript string index)
+  - entityType (string)  — resource, note or group, with filter
+  - filter     (boolean) — the query is a bare filter for entityType, as in the list pages
+
+Where a tag, group, category, note type, content type, Meta key or Meta value can stand,
+the suggestions are the real names the caller may see, at most 20. Each of these carries
+from and to, the UTF-16 range in the query that its value replaces. A suggestion without
+them replaces the word before the cursor.`,
 		Tags:                 mrqlTag,
 		RequestContentTypes:  []openapi.ContentType{openapi.ContentTypeJSON, openapi.ContentTypeForm},
 		ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeJSON},
@@ -2735,6 +2751,11 @@ syntax-check query attributes).
 
 Request body fields:
   - content (string) — the template text to lint
+  - mode (string) — the language of the text: html or css
+  - slot (string) — the template field it is for, e.g. CustomListHeader, which
+    has no current entity for $this
+  - entityType (string) — what the template renders for: group, resource or
+    note; reports shortcodes that work only on another type
 
 Response: {"issues": [{"start", "end", "severity" ("error"|"warning"|"info"),
 "message"}]}. Offsets are byte positions into content.`,

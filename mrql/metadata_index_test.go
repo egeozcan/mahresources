@@ -94,6 +94,7 @@ func checkMetadataIndexQueries(t *testing.T, db *gorm.DB) {
 	}{
 		{MetadataIndex{"resource", "score", "numeric"}, `meta.score = 10`},
 		{MetadataIndex{"note", "camera.iso", "numeric"}, `meta.camera.iso >= 95`},
+		{MetadataIndex{"note", "score", "numeric"}, `meta.score IN (10, 20)`},
 		{MetadataIndex{"group", "label", "text"}, `meta.label = "MIXED"`},
 		{MetadataIndex{"resource", "flags.active", "boolean"}, `meta.flags.active = true`},
 	} {

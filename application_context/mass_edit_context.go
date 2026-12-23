@@ -634,13 +634,15 @@ func (ctx *MahresourcesContext) countMassEditTargets(spec massEditSpec, filter s
 		return 0, err
 	}
 
-	var count int64
-	db := ctx.db.Scopes(scope).Model(spec.model())
-	db, err = ctx.applyMRQLFilter(db, spec.mrqlEntity(), mrqlExpr)
-	if err != nil {
-		return 0, err
-	}
-	return count, db.Count(&count).Error
+	return withMRQLFilterBound(ctx, spec.mrqlEntity(), mrqlExpr, func(ctx *MahresourcesContext) (int64, error) {
+		var count int64
+		db, err := ctx.applyMRQLFilter(ctx.db.Scopes(scope).Model(spec.model()), spec.mrqlEntity(), mrqlExpr)
+		if err != nil {
+			return 0, err
+		}
+		err = db.Count(&count).Error
+		return count, err
+	})
 }
 
 // pluckMassEditTargets pages the matched ids out by keyset on the primary key,
@@ -667,16 +669,20 @@ func (ctx *MahresourcesContext) pluckMassEditTargetsWithinCap(spec massEditSpec,
 	var ids []uint
 	var cursor uint
 	for {
-		db := ctx.db.Scopes(scope).Model(spec.model()).
-			Where(spec.table+".id > ?", cursor).
-			Order(spec.table + ".id").
-			Limit(massEditPluckPage)
-		db, err := ctx.applyMRQLFilter(db, spec.mrqlEntity(), mrqlExpr)
+		page, err := withMRQLFilterBound(ctx, spec.mrqlEntity(), mrqlExpr, func(ctx *MahresourcesContext) ([]uint, error) {
+			db := ctx.db.Scopes(scope).Model(spec.model()).
+				Where(spec.table+".id > ?", cursor).
+				Order(spec.table + ".id").
+				Limit(massEditPluckPage)
+			db, err := ctx.applyMRQLFilter(db, spec.mrqlEntity(), mrqlExpr)
+			if err != nil {
+				return nil, err
+			}
+			var page []uint
+			err = db.Pluck(spec.table+".id", &page).Error
+			return page, err
+		})
 		if err != nil {
-			return nil, err
-		}
-		var page []uint
-		if err := db.Pluck(spec.table+".id", &page).Error; err != nil {
 			return nil, err
 		}
 		if len(page) == 0 {

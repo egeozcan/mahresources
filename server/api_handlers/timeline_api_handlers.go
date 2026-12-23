@@ -98,10 +98,10 @@ func computeHasMore(boundaries []application_context.BucketBoundary) models.Time
 
 // timelineErrorStatus maps a timeline-count error to an HTTP status: a bad
 // list-page MRQL filter (the `mrql=` parameter) is caller error (400, matching
-// the list endpoints); everything else is a server error.
+// the list endpoints), or a filter that ran out of time (504); everything else is a server error.
 func timelineErrorStatus(err error) int {
 	if isMRQLFilterError(err) {
-		return http.StatusBadRequest
+		return mrqlFilterErrorStatus(err)
 	}
 	return http.StatusInternalServerError
 }

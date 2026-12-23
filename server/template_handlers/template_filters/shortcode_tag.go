@@ -24,7 +24,9 @@ type processShortcodesNode struct {
 	// untrustedExpr is the optional untrusted=<expr> argument, given where the
 	// content is a Description or a note text block. It is true under -auth
 	// (the page's authEnabled), and only an explicit false leaves the render
-	// trusted, as with sanitize_under_auth (#92).
+	// trusted, as with sanitize_under_auth (#92). Such content is rendered
+	// Markdown, so its paragraphs are fitted to the shortcodes in them
+	// (shortcodes.FreeBlockShortcodes).
 	untrustedExpr pongo2.IEvaluator
 	capture       string
 }
@@ -126,6 +128,7 @@ func (node *processShortcodesNode) render(ctx *pongo2.ExecutionContext, writer p
 	var executor shortcodes.QueryExecutor
 	if appCtx != nil {
 		executor = BuildQueryExecutor(appCtx)
+		attachCardRelations(reqCtx, appCtx, metaCtx)
 	}
 
 	if principal := auth.PrincipalFromContext(reqCtx); principal != nil {
@@ -138,6 +141,7 @@ func (node *processShortcodesNode) render(ctx *pongo2.ExecutionContext, writer p
 		}
 		untrusted, isBool := untrustedVal.Interface().(bool)
 		metaCtx.UntrustedSource = untrusted || !isBool
+		content = shortcodes.FreeBlockShortcodes(content)
 	}
 	// [action] buttons follow the run endpoint's rule (auth.PluginActionAccessFor):
 	// a writer, and a plugin this caller may reach. The resolver goes on a copy
@@ -195,10 +199,10 @@ func WrapReloadableRegion(reqCtx context.Context, rendered, raw string, metaCtx 
 // BuildDeferredSigner binds a render's surface restriction to its sealed
 // bodies. Source trust is supplied per body, since slots can differ in trust.
 func BuildDeferredSigner(reqCtx context.Context, key []byte) shortcodes.DeferredSigner {
-	tooltip := shortcodes.IsWithinTooltip(reqCtx)
+	tooltip, lightbox := shortcodes.IsWithinTooltip(reqCtx), shortcodes.IsWithinLightbox(reqCtx)
 	return func(entityType string, entityID uint, body string, untrusted bool) string {
 		return deferredtoken.SealWithContext(key, entityType, entityID, body, deferredtoken.RenderContext{
-			Untrusted: untrusted, WithinTooltip: tooltip,
+			Untrusted: untrusted, WithinTooltip: tooltip, WithinLightbox: lightbox,
 		})
 	}
 }
@@ -237,7 +241,7 @@ func buildPageRenderContext(reqCtx context.Context, appCtx PageRenderContext) co
 		// Page contexts are bound with WithPrincipal, so [adjacent]'s reads
 		// carry the viewer's subtree scope.
 		reqCtx = WithAdjacentResolverFor(reqCtx, appCtx)
-		reqCtx = shortcodes.WithRelationLister(reqCtx, BuildRelationLister(appCtx))
+		reqCtx = WithEntityListers(reqCtx, appCtx)
 	}
 	return reqCtx
 }

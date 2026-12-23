@@ -197,7 +197,7 @@ func TestBudgetCacheKeyFixedPartFitsReservation(t *testing.T) {
 	maxInt := int(^uint(0) >> 1)
 	k := budgetCacheKey("", QueryOptions{
 		ScopeGroupID: maxUint, Limit: -maxInt - 1, Buckets: -maxInt - 1,
-		WantTotal: true, WantSimilarityDistance: true,
+		WantTotal: true, WantSimilarityDistance: true, Paged: true, Offset: -maxInt - 1,
 	})
 	// len(opts.Params) is 0 here; at its widest it adds 19 more digits.
 	assert.Less(t, len(k)+19, 160, "key %q", k)

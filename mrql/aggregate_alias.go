@@ -89,6 +89,8 @@ func firstConditionField(node Node) string {
 		return n.Field.Name()
 	case *IsExpr:
 		return n.Field.Name()
+	case *ScopeCondition:
+		return scopeFieldName
 	}
 	return ""
 }

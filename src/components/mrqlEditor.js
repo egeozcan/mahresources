@@ -3,6 +3,56 @@ import * as userSettings from '../userSettings.js';
 import { focusOn, parkFocus } from '../utils/focus.js';
 import { noteListRender } from '../utils/listContainer.js';
 import { askToConfirm } from './confirmDialog.js';
+import { createLiveRegion } from '../utils/ariaLiveRegion.js';
+import { createMRQLHints } from '../utils/mrqlHints.js';
+import { followsFinishedPart, insertText, stillTyping, writtenOption } from '../utils/mrqlSuggestions.js';
+
+// The CodeMirror completion result for the server's suggestions. wordFrom is
+// where the word at the cursor starts, before the text up to the cursor.
+export function completionResult(suggestions, wordFrom, before = '') {
+  if (!suggestions || suggestions.length === 0) return null;
+  // Inside the closing quote a finished name is still a choice: accepting it
+  // takes the cursor behind the quote.
+  const optional = followsFinishedPart(suggestions, before.slice(wordFrom))
+    || writtenOption(suggestions, before.slice(suggestions[0].from ?? wordFrom)) >= 0;
+  const result = {
+    from: wordFrom,
+    // Findings 22 and 160: this used to be `label: s.label || s.value`.
+    // The server's `label` is a human *description* ("relation count",
+    // "full-text search"), so the list showed four indistinguishable
+    // "relation count" rows, activating one inserted a token that had
+    // never been displayed, and, because CodeMirror filters options by
+    // their label, typing `tags.c` matched nothing at all and the
+    // popup refused to open (finding 160 is the same defect, not a
+    // separate one). The label is the token that will be inserted; the
+    // description is secondary detail.
+    options: suggestions.map((s) => ({
+      label: s.value,
+      apply: insertText(s, before.slice(0, s.from ?? wordFrom)),
+      detail: s.label || undefined,
+      type: s.type === 'keyword' ? 'keyword'
+        : s.type === 'field' ? 'property'
+        : s.type === 'operator' ? 'operator'
+        : s.type === 'entity_type' ? 'type'
+        : 'text',
+      ...(optional && { optional }), // not to be chosen by Enter alone
+    })),
+  };
+  // Real names carry the range they replace, the same for all of them, and
+  // come matched and ranked: CodeMirror must not filter them again.
+  const { from, to } = suggestions[0];
+  if (from !== undefined && to !== undefined) {
+    Object.assign(result, { from, to, filter: false });
+  } else {
+    // Among equal matches CodeMirror sorts by label; the server's order means
+    // something (-7d before -30d). The boost only breaks ties.
+    result.options.forEach((option, i) => { option.boost = -i / 1000; });
+  }
+  return result;
+}
+
+// A number with an optional unit suffix (MB, KB, GB), or a relative date: -7d, +2w.
+export const MRQL_NUMBER = /^[-+]?\d+(\.\d+)?\s*(MB|KB|GB|TB|ms|[smhdwy])?/i;
 
 export function mrqlEditor() {
   return {
@@ -14,6 +64,10 @@ export function mrqlEditor() {
     showSaveDialog: false,
     executing: false,
     validationError: '',
+    // Advice about a valid query, from the same validation response.
+    hints: [],
+    _hintState: null,
+    _hintRegion: null,
     error: '',
     generationPrompt: '',
     generating: false,
@@ -297,7 +351,7 @@ export function mrqlEditor() {
         { EditorState, Compartment },
         { defaultKeymap, history, historyKeymap, indentWithTab },
         { syntaxHighlighting, defaultHighlightStyle, bracketMatching, indentOnInput, StreamLanguage },
-        { autocompletion, closeBrackets, closeBracketsKeymap },
+        { autocompletion, closeBrackets, closeBracketsKeymap, currentCompletions, selectedCompletionIndex, setSelectedCompletion },
       ] = await Promise.all([
         import('@codemirror/view'),
         import('@codemirror/state'),
@@ -337,8 +391,7 @@ export function mrqlEditor() {
             return 'string';
           }
 
-          // Numbers (with optional unit suffix like MB, KB, GB, d, h, m)
-          if (stream.match(/^-?\d+(\.\d+)?\s*(MB|KB|GB|TB|ms|[smhdwy])?/i)) {
+          if (stream.match(MRQL_NUMBER)) {
             return 'number';
           }
 
@@ -395,31 +448,9 @@ export function mrqlEditor() {
           });
           if (controller.signal.aborted || !resp.ok) return null;
           const data = await resp.json();
-          if (controller.signal.aborted) return null;
-          if (!data.suggestions || data.suggestions.length === 0) return null;
-
-          return {
-            from: word ? word.from : pos,
-            // Findings 22 and 160: this used to be `label: s.label || s.value`.
-            // The server's `label` is a human *description* ("relation count",
-            // "full-text search"), so the list showed four indistinguishable
-            // "relation count" rows, activating one inserted a token that had
-            // never been displayed, and — because CodeMirror filters options by
-            // their label — typing `tags.c` matched nothing at all and the
-            // popup refused to open (finding 160 is the same defect, not a
-            // separate one). The label is the token that will be inserted; the
-            // description is secondary detail.
-            options: data.suggestions.map((s) => ({
-              label: s.value,
-              apply: s.value,
-              detail: s.label || undefined,
-              type: s.type === 'keyword' ? 'keyword'
-                : s.type === 'field' ? 'property'
-                : s.type === 'operator' ? 'operator'
-                : s.type === 'entity_type' ? 'type'
-                : 'text',
-            })),
-          };
+          // A list must not open once the reader has gone elsewhere.
+          if (controller.signal.aborted || !self.view?.hasFocus) return null;
+          return completionResult(data.suggestions, word ? word.from : pos, doc.slice(0, pos));
         } catch (err) {
           if (err?.name !== 'AbortError') return null;
           return null;
@@ -471,6 +502,19 @@ export function mrqlEditor() {
               return true;
             },
           },
+          {
+            // The completion keymap comes first, but declines while a newer list
+            // loads or has only just opened. A line break is not what Enter on a
+            // highlighted option means, unless the text has moved on from it.
+            key: 'Enter',
+            run(view) {
+              const option = view.dom.querySelector('.cm-tooltip-autocomplete [aria-selected]');
+              if (!option) return false;
+              if (!option.closest('.cm-tooltip-autocomplete-disabled')) return true;
+              return stillTyping(view.state.sliceDoc(0, view.state.selection.main.head),
+                option.querySelector('.cm-completionLabel').textContent);
+            },
+          },
           ...closeBracketsKeymap,
           ...defaultKeymap,
           ...historyKeymap,
@@ -478,13 +522,24 @@ export function mrqlEditor() {
         ]),
         this.langCompartment.of(mrqlLang),
         EditorView.updateListener.of((update) => {
+          const options = currentCompletions(update.state);
+          if (options[0]?.optional && options !== currentCompletions(update.startState)
+            && selectedCompletionIndex(update.state) === 0) {
+            // CodeMirror highlights the first option of every new list. Enter
+            // after a finished condition or word starts a line; the arrow keys
+            // choose.
+            queueMicrotask(() => self.view?.dispatch({ effects: setSelectedCompletion(-1) }));
+          }
           if (update.docChanged) {
             self.cancelStaleQueryRequests();
             self.scheduleValidation();
+          } else if (update.selectionSet || update.focusChanged) {
+            self.hints = self._hintState.refresh();
           }
         }),
         EditorView.contentAttributes.of({
           'aria-label': 'MRQL query',
+          'aria-describedby': 'mrql-query-hints',
           'data-language': 'mrql',
         }),
         EditorView.theme({
@@ -493,6 +548,17 @@ export function mrqlEditor() {
           '.cm-content': { minHeight: '120px' },
         }),
       ];
+
+      this._hintRegion = createLiveRegion();
+      this._hintState = createMRQLHints({
+        currentText: () => this.getQuery().trim(),
+        cursor: () => {
+          if (!this.view?.hasFocus) return null;
+          const text = this.getQuery();
+          return this.view.state.selection.main.head - (text.length - text.trimStart().length);
+        },
+        announce: (message) => this._hintRegion.announce(message),
+      });
 
       this.view = new EditorView({
         state: EditorState.create({ doc: '', extensions }),
@@ -578,6 +644,7 @@ export function mrqlEditor() {
       if (!query) {
         this._validateController?.abort();
         this.validationError = '';
+        this.hints = this._hintState?.clear() ?? [];
         return;
       }
 
@@ -600,6 +667,7 @@ export function mrqlEditor() {
         const data = await resp.json();
         if (requestId !== this._validateRequestId || controller.signal.aborted) return;
         this.syncParams(data.params || []);
+        this.hints = (data.valid ? this._hintState?.receive(data.hints, query) : this._hintState?.clear()) ?? [];
         if (data.valid) {
           this.validationError = '';
         } else if (data.errors && data.errors.length > 0) {
@@ -1229,6 +1297,7 @@ export function mrqlEditor() {
       if (this._popstateHandler) {
         window.removeEventListener('popstate', this._popstateHandler);
       }
+      this._hintRegion?.destroy();
       if (this.view) {
         this.view.destroy();
         this.view = null;

@@ -594,6 +594,7 @@ func (e *templateToolExecutor) validation(mc *application_context.MahresourcesCo
 			return err == nil && p != nil, err
 		},
 		MetaSchema: e.cfg.Input.MetaSchema,
+		EntityType: e.cfg.EntityType,
 	}
 }
 
@@ -640,7 +641,7 @@ func (e *templateToolExecutor) lint(ctx context.Context, mc *application_context
 
 func (e *templateToolExecutor) checkMRQL(mc *application_context.MahresourcesContext, a application_context.CheckMRQLArgs) (string, error) {
 	// The same checker lint reaches through LintOptions.ValidateMRQL.
-	err := templateMRQLValidator(mc.MRQLStaticEnv())(a.Query, shortcodes.MRQLCheckOptions{Params: a.Params, Limit: a.Limit, Buckets: a.Buckets})
+	err := templateMRQLValidator(mc.MRQLStaticEnv())(a.Query, shortcodes.MRQLCheckOptions{This: true, Params: a.Params, Limit: a.Limit, Buckets: a.Buckets})
 	if err != nil {
 		// The checker's text describes the model's own query.
 		e.cfg.Privacy.Keep(err.Error())
@@ -718,7 +719,7 @@ func (e *templateToolExecutor) preview(ctx context.Context, mc *application_cont
 	e.cfg.Privacy.Keep(content)
 	e.cfg.Privacy.Keep(css)
 
-	carrierMode := strings.HasPrefix(a.Field, "CustomListHeader") || strings.HasPrefix(a.Field, "CustomListFooter")
+	carrierMode := shortcodes.IsCarrierSlot(a.Field)
 	var entity any
 	switch {
 	case carrierMode:
@@ -742,7 +743,8 @@ func (e *templateToolExecutor) preview(ctx context.Context, mc *application_cont
 	// Under Privacy mode the preview renders against a masked copy of the entity
 	// and everything loaded with it. The meta context is built from the copy, so
 	// the presentation names it reads (parent and root group names) are masked
-	// too; only IDs are resolved from the database (P14).
+	// too; only IDs are resolved from the database (P14). What the copy does not
+	// carry, as the owner's owner, is loaded by ID and masked in its turn.
 	privacy := e.cfg.Privacy
 	if privacy != nil {
 		masked, merr := privacy.Entity(ctx, entity)
@@ -758,6 +760,7 @@ func (e *templateToolExecutor) preview(ctx context.Context, mc *application_cont
 	if metaCtx == nil {
 		return "", errors.New("could not build the preview context")
 	}
+	metaCtx.Relations = privacy.Relations(template_filters.ModelPreviewRelations(mc, metaCtx))
 	// The scope, parent and root IDs are resolved from the database, beyond the
 	// owners the entity loaded, and [link to="root"] prints them: preserved scalars.
 	privacy.KeepScalar(int64(metaCtx.EntityID))
@@ -768,8 +771,8 @@ func (e *templateToolExecutor) preview(ctx context.Context, mc *application_cont
 	renderCtx, cancel := buildMRQLAPIRenderContext(ctx, mc, false)
 	defer cancel()
 	// The preview is a model-facing corpus with its own masking of user data;
-	// relation names and far-group fields would bypass it.
-	renderCtx = shortcodes.WithRelationLister(renderCtx, nil)
+	// relation names, far-group fields and image names would bypass it.
+	renderCtx = template_filters.WithoutEntityListers(renderCtx)
 	if e.cfg.Principal != nil {
 		renderCtx = auth.WithPrincipal(renderCtx, e.cfg.Principal)
 		renderCtx = shortcodes.WithCredentialFieldsVisible(renderCtx, e.cfg.Principal.MayRenderCredentialFields())

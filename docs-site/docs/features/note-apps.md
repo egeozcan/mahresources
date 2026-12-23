@@ -76,10 +76,13 @@ Visitors run one fixed [MRQL](./mrql.md) query and read only the declared fields
 
 A query grant is refused when its query:
 
-- contains `SCOPE`, `GROUP BY`, aggregates such as `COUNT()` (with or without `GROUP BY`), `LIMIT`, `OFFSET`, `SIMILAR TO` or `ORDER BY RANDOM()`;
+- contains `SCOPE`, a `scope` condition, `GROUP BY`, aggregates such as `COUNT()` (with or without `GROUP BY`), `LIMIT`, `OFFSET`, `SIMILAR TO` or `ORDER BY RANDOM()`;
+- uses `ownResources` or `ownNotes` (also `.count` and in `ORDER BY`), or a field of linked items such as `notes.name` or `groups.meta.x`, because they describe rows the grant does not return;
 - uses `TEXT ~ $param` (a full-text match searches name and description whether or not they are listed; `TEXT ~ "fixed words"` is fine);
 - compares a `$param` against a field that is not also in `fields`, so a visitor can only probe values they are shown;
 - projects, filters on or sorts by `meta.<key>` where `<key>` is a `private` field of a collection grant the query could reach (same note, or a group inside the query's scope). A filter counts with any operator and a fixed value too (`meta.secret = "x"`, `IN`, `IS EMPTY`, under `NOT` or `OR`): the rows that match would show the value even though the key is dropped from every row.
+
+A date in a `string` param works as in any query: with `created <= $until`, `"2026-07-14"` includes that whole day, and `"2026-07"` and `"2026"` are a whole month and year. A date that does not exist is refused with a message on the param. Functions and relative dates such as `TODAY()` and `+7d` can be written in the query, but not given by a visitor.
 
 Visitor-supplied values are bound as values, never spliced into the query text. `%` and `_` in a `~` match are literal.
 

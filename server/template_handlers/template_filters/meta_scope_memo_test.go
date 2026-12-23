@@ -39,6 +39,10 @@ func (c *countingPageContext) ListGroupRelationsForTemplate(context.Context, sho
 	return nil, nil
 }
 
+func (c *countingPageContext) ListGalleryImagesForTemplate(context.Context, shortcodes.GalleryRequest) ([]shortcodes.GalleryImage, int64, error) {
+	return nil, 0, nil
+}
+
 func (c *countingPageContext) LoadRelatedGroupDetails(context.Context, []uint) ([]models.Group, error) {
 	return nil, nil
 }

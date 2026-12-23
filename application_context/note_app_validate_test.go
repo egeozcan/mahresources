@@ -403,6 +403,9 @@ func TestValidateAppGrants_QueryRules(t *testing.T) {
 		{"mrql fails validation", func(c map[string]any) { c["mrql"] = "type = note AND nosuchfield = 1"; c["params"] = []any{} }, "grants[0].config.mrql", "nosuchfield"},
 		{"SCOPE id", func(c map[string]any) { c["mrql"] = "type = note SCOPE 1" }, "grants[0].config.mrql", "use scopeGroupId instead"},
 		{"SCOPE name", func(c map[string]any) { c["mrql"] = "type = note SCOPE \"Root\"" }, "grants[0].config.mrql", "use scopeGroupId instead"},
+		{"scope condition", func(c map[string]any) {
+			c["mrql"] = "type = note AND (name ~ $q OR NOT scope != \"Root\")"
+		}, "grants[0].config.mrql", "a scope condition is not allowed"},
 		{"cross entity", func(c map[string]any) { c["mrql"] = "name ~ \"x\""; c["params"] = []any{} }, "grants[0].config.mrql", "type"},
 		{"type under OR", func(c map[string]any) {
 			c["mrql"] = "type = note OR type = group"
@@ -415,6 +418,36 @@ func TestValidateAppGrants_QueryRules(t *testing.T) {
 			c["mrql"] = "type = resource AND SIMILAR TO resource(5)"
 			c["params"] = []any{}
 		}, "grants[0].config.mrql", "SIMILAR TO"},
+		{"own contents", func(c map[string]any) {
+			c["mrql"] = "type = group AND NOT (tags = \"x\" OR ownResources ~ \"a*\")"
+			c["params"] = []any{}
+		}, "grants[0].config.mrql", "ownResources is not allowed"},
+		{"own contents in a list", func(c map[string]any) { c["mrql"] = "type = group AND ownNotes IN (\"a\")"; c["params"] = []any{} }, "grants[0].config.mrql", "ownNotes is not allowed"},
+		{"own contents presence", func(c map[string]any) { c["mrql"] = "type = group AND ownNotes IS EMPTY"; c["params"] = []any{} }, "grants[0].config.mrql", "ownNotes is not allowed"},
+		{"own contents count with param", func(c map[string]any) {
+			c["mrql"] = "type = group AND ownResources.count > $n"
+			c["params"] = []any{map[string]any{"name": "n", "type": "number"}}
+		}, "grants[0].config.mrql", "ownResources.count is not allowed"},
+		{"own contents order", func(c map[string]any) {
+			c["mrql"] = "type = group ORDER BY ownResources.count DESC"
+			c["params"] = []any{}
+		}, "grants[0].config.mrql", "ownResources.count is not allowed"},
+		{"linked field", func(c map[string]any) {
+			c["mrql"] = "type = resource AND (name = \"x\" OR NOT notes.name ~ \"a*\")"
+			c["params"] = []any{}
+		}, "grants[0].config.mrql", "notes.name is not allowed"},
+		{"linked metadata with param", func(c map[string]any) {
+			c["mrql"] = "type = note AND resources.meta.secret = $q"
+		}, "grants[0].config.mrql", "resources.meta.secret is not allowed"},
+		{"linked field in a list", func(c map[string]any) {
+			c["mrql"] = "type = note AND groups.category IN (\"a\")"
+			c["params"] = []any{}
+		}, "grants[0].config.mrql", "groups.category is not allowed"},
+		{"linked field IS NULL", func(c map[string]any) {
+			c["mrql"] = "type = group AND ownNotes.noteType IS NOT NULL"
+			c["params"] = []any{}
+		}, "grants[0].config.mrql", "ownNotes.noteType is not allowed"},
+		{"linked field through group", func(c map[string]any) { c["mrql"] = "type = note AND group.tags = \"a\""; c["params"] = []any{} }, "grants[0].config.mrql", "group.tags is not allowed"},
 		{"TEXT with param", func(c map[string]any) { c["mrql"] = "type = note AND TEXT ~ $q" }, "grants[0].config.mrql", "TEXT ~"},
 		{"regex with param", func(c map[string]any) { c["mrql"] = "type = note AND name ~* $q" }, "grants[0].config.mrql", "regular expression"},
 		{"negated regex with param", func(c map[string]any) { c["mrql"] = "type = note AND name !~* $q" }, "grants[0].config.mrql", "regular expression"},
@@ -435,6 +468,11 @@ func TestValidateAppGrants_QueryRules(t *testing.T) {
 			c["mrql"] = "type = note AND owner.name = $q"
 			c["fields"] = []any{"id", "name"}
 		}, "grants[0].config.mrql", "owner.name"},
+		{"impossible date", func(c map[string]any) {
+			c["mrql"] = "type = note AND created >= $since"
+			c["fields"] = []any{"id", "created"}
+			c["params"] = []any{map[string]any{"name": "since", "type": "string", "default": "2026-13"}}
+		}, "grants[0].config.mrql", "is not a date"},
 		{"field outside allow-list", func(c map[string]any) { c["fields"] = []any{"id", "name", "owner.name"} }, "grants[0].config.fields[2]", "allowed"},
 		{"field guid", func(c map[string]any) { c["fields"] = []any{"id", "name", "guid"} }, "grants[0].config.fields[2]", "allowed"},
 		{"meta key invalid", func(c map[string]any) { c["fields"] = []any{"id", "name", "meta.a-b"} }, "grants[0].config.fields[2]", "allowed"},
@@ -498,7 +536,21 @@ func TestValidateAppGrants_QueryAllowedShapes(t *testing.T) {
 				map[string]any{"name": "b", "type": "string", "default": "2030-01-01"},
 			}
 		},
+		"dates and periods": func(c map[string]any) {
+			c["mrql"] = "type = note AND created >= $since AND updated IN (TODAY(), YESTERDAY()) AND meta.due <= +7d"
+			c["fields"] = []any{"id", "created", "meta.due"}
+			c["params"] = []any{map[string]any{"name": "since", "type": "string", "default": "2026-07"}}
+		},
+		"date param with an empty default": func(c map[string]any) {
+			c["mrql"] = "type = note AND created >= $since"
+			c["fields"] = []any{"id", "created"}
+			c["params"] = []any{map[string]any{"name": "since", "type": "string"}}
+		},
 		"total": func(c map[string]any) { c["total"] = true },
+		"category by name": func(c map[string]any) {
+			c["mrql"] = "type = note AND noteType IN (\"Meeting\", 7) AND owner.category != \"Archive\""
+			c["params"] = []any{}
+		},
 		"no params": func(c map[string]any) {
 			c["mrql"] = "type = group AND tags = \"x\""
 			c["params"] = []any{}
