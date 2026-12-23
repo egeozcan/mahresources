@@ -46,7 +46,7 @@
         <h2 id="editor-templates-h" tabindex="-1" class="text-lg font-semibold font-mono text-stone-900 border-b border-stone-300 pb-1 mt-10 mb-4 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Templates</h2>
 
         <div class="text-sm text-stone-600">
-            <p>Each slot renders one part of a page against one <b>group</b>, so <code class="bg-stone-100 px-1 rounded">[meta]</code> and <code class="bg-stone-100 px-1 rounded">[property]</code> read that group (the two list slots read the category). Clear a replacement and save to restore the default. Its CSS still applies across the page until you clear it too.</p>
+            <p>Each slot renders one part of a page against one <b>group</b>, so <code class="bg-stone-100 px-1 rounded">[meta]</code> and <code class="bg-stone-100 px-1 rounded">[property]</code> read that group (the list and form slots read the category). Clear a replacement and save to restore the default. Its CSS still applies across the page until you clear it too.</p>
             <button type="button"
                     @click="showTemplateDocs = !showTemplateDocs"
                     class="mt-1 text-sm text-amber-700 hover:text-amber-900 font-mono flex items-center gap-1 cursor-pointer"

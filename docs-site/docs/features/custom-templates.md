@@ -454,8 +454,10 @@ Resource and note pages have no shared heading for these panels, so start the te
 
 ```html
 <h2>People in this photo</h2>
-[mrql query='type = group AND resources = $this.id' format="table" limit="50"]
+[mrql query='type = group AND resources = $this.id' scope="global" format="table" limit="50"]
 ```
+
+Add `scope="global"`, as here: linked entities can be anywhere, and without it an `[mrql]` query stays inside the entity's own group and misses the rest.
 
 The rules are those of [CustomOwnEntities](#customownentities). Section Config still decides: with Related Entities off on a category, or both panels off on a resource category or note type, the slot renders nothing. On a group, a set slot opens the section unless Section Config says otherwise.
 
@@ -564,7 +566,7 @@ The built-in sentence returns when the slot renders nothing a reader can see: no
 <p>Use the title on the cover as the name. The ISBN goes into the metadata, without dashes.</p>
 ```
 
-The guide follows the form's category picker: choosing another category shows that category's guide, or none. The app announces the change to screen readers and wraps the guide in a region named "Guide for" and the category's name. It sits outside the form, so a field placed in it is not submitted.
+The guide follows the form's category picker: choosing another category shows that category's guide, or none. The app announces the change to screen readers and wraps the guide in a region named "Guide for" and the category's name. It sits outside the form, so a field placed in it is not submitted. Use Alpine for behavior in a guide: a `<script>` runs only when the page opens with the category already chosen.
 
 Everyone who can open the form sees the guide, including users who cannot edit the category.
 
@@ -575,7 +577,7 @@ Everyone who can open the form sees the guide, including users who cannot edit t
 - `CustomShareHeader` renders above the note **in place of** `CustomHeader`. Leave it empty to share `CustomHeader`. Set it when the header on the note page holds something visitors should not see. A template that is only a comment (`[comment]none[/comment]`) renders nothing, which keeps `CustomHeader` off the share page without showing anything instead.
 - `CustomShareFooter` renders below the note, for a credit line, a license or contact details.
 
-Both run in the share page's restricted mode, in previews and generation too: queries, plugin shortcodes, `[relations]` and `[action]` render nothing, and `[meta]` is read-only. The editor warns about them. A share page loads `CustomCSS`, the CSS of the header it shows and the CSS of the footer. See [Note Sharing](./note-sharing.md#note-type-templates-on-shared-pages).
+Both run in the share page's restricted mode, in previews and generation too: queries, plugin shortcodes, `[relations]`, `[action]` and `[conditional tag=...]` render nothing, the owner, groups and tags are not loaded, so `[property path="Owner.Name"]` is empty, and `[meta]` is read-only. The editor warns about those shortcodes. A share page loads `CustomCSS`, the CSS of the header it shows and the CSS of the footer. See [Note Sharing](./note-sharing.md#note-type-templates-on-shared-pages).
 
 ## CustomCSS
 

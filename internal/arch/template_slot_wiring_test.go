@@ -218,3 +218,29 @@ func TestCarrierSlotListsAgree(t *testing.T) {
 		}
 	}
 }
+
+// TestPreviewCSSCascadeMatchesTheServer compares the order in which the editor
+// preview joins the companion stylesheets with TemplateCSSParts. With another
+// order, two slots that style the same selector preview differently than they
+// render. The picker and share companions are outside both cascades.
+func TestPreviewCSSCascadeMatchesTheServer(t *testing.T) {
+	preview := readRepoFile(t, "src/components/templatePreviewRender.js")
+	entry := regexp.MustCompile(`\{ name: '(Custom\w+CSS)'[^}]*\}`)
+	for _, c := range slotCarriers {
+		carrier := reflect.New(reflect.TypeOf(c.model))
+		for _, field := range customSlotFields(c.model) {
+			carrier.Elem().FieldByName(field).SetString(field)
+		}
+		want := carrier.Interface().(interface{ TemplateCSSParts() []string }).TemplateCSSParts()
+		got := []string{"CustomCSS"}
+		for _, m := range entry.FindAllStringSubmatch(preview, -1) {
+			if name := m[1]; name != "CustomCSS" && name != "CustomEntityPickerResultCSS" && !shortcodes.IsShareSlot(name) &&
+				(!strings.Contains(m[0], "only: '") || strings.Contains(m[0], "only: '"+c.entityType+"'")) {
+				got = append(got, name)
+			}
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: preview order\n%v\nserver order\n%v", c.entityType, got, want)
+		}
+	}
+}

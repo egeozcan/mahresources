@@ -97,6 +97,43 @@ test('the form guide follows the category picker and cannot submit the form', as
   await expect(page.getByRole('region', { name: `Guide for Guide films ${id}` })).toContainText('Add the release year.');
 });
 
+test('a guide leaves with its styles, and does not move the picker the reader is using', async ({ page, apiClient }) => {
+  const id = suffix();
+  const red = 'rgb(200, 0, 0)';
+  const blue = 'rgb(0, 0, 200)';
+  await apiClient.createNoteType(`Style red ${id}`, '', { CustomFormGuide: '<p style="height: 400px">Red guide.</p>', CustomFormGuideCSS: `.custom-form-guide p { color: ${red}; } label { letter-spacing: 3px; }` });
+  await apiClient.createNoteType(`Style blue ${id}`, '', { CustomFormGuide: '<p>Blue guide.</p>', CustomFormGuideCSS: `.custom-form-guide p { color: ${blue}; }` });
+  await page.setViewportSize({ width: 1000, height: 600 });
+  await page.goto('/note/new');
+  const picker = page.getByRole('combobox', { name: 'Note Type' });
+  const guide = page.getByTestId('form-guide').locator('p');
+  const label = page.locator('#entity-form label').first();
+  const spacing = await label.evaluate((el) => getComputedStyle(el).letterSpacing);
+  await picker.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  expect(await page.locator('#entity-form').evaluate((el) => el.getBoundingClientRect().top)).toBeLessThan(0);
+  const offsetOf = () => page.locator('#entity-form').evaluate((el) => Math.round(el.getBoundingClientRect().top));
+
+  const before = await offsetOf();
+  await pick(page, 'Note Type', `Style red ${id}`);
+  await expect(guide).toHaveCSS('color', red);
+  await expect(label).toHaveCSS('letter-spacing', '3px');
+  expect(Math.abs((await offsetOf()) - before)).toBeLessThanOrEqual(2);
+
+  for (const [from, to, color] of [['red', 'blue', blue], ['blue', 'red', red]]) {
+    const remove = page.getByRole('button', { name: `Remove Style ${from} ${id}` });
+    // Hovering does the scrolling that Playwright does before a click, so it is not measured.
+    await remove.hover();
+    const held = await offsetOf();
+    await remove.click();
+    await expect(page.getByTestId('form-guide')).toBeHidden();
+    expect(Math.abs((await offsetOf()) - held)).toBeLessThanOrEqual(2);
+    await expect(label).toHaveCSS('letter-spacing', spacing);
+    await pick(page, 'Note Type', `Style ${to} ${id}`);
+    await expect(guide).toHaveCSS('color', color);
+    expect(Math.abs((await offsetOf()) - held)).toBeLessThanOrEqual(2);
+  }
+});
+
 test('note and resource forms have a guide too', async ({ page, apiClient }) => {
   const id = suffix();
   await apiClient.createNoteType(`Guide type ${id}`, '', { CustomFormGuide: '<p>Note rules.</p>' });

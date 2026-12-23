@@ -113,3 +113,15 @@ func TestFormGuide_QueriesStayInTheReadersScope(t *testing.T) {
 	res := doReq(tc, http.MethodGet, fmt.Sprintf("/formGuide?type=group&id=%d", cat.ID), map[string]string{"Accept": "text/html"}, nil, nil)
 	assert.NotContains(t, res.Body.String(), "LIST ", "an anonymous reader gets no guide")
 }
+
+// Choosing a type must not read its members: a type can have a million notes.
+func TestFormGuide_LoadsNoMembers(t *testing.T) {
+	tc := SetupTestEnv(t)
+	nt := &models.NoteType{Name: "Many", CustomFormGuide: "x"}
+	require.NoError(t, tc.DB.Create(nt).Error)
+	require.NoError(t, tc.DB.Create(&models.Note{Name: "MEMBER-NOTE", NoteTypeId: &nt.ID}).Error)
+	res := doReq(tc, http.MethodGet, fmt.Sprintf("/formGuide?type=note&id=%d", nt.ID), map[string]string{"Accept": "application/json"}, nil, nil)
+	require.Equal(t, http.StatusOK, res.Code)
+	require.Contains(t, res.Body.String(), "Many", "the JSON form shows what was loaded")
+	assert.NotContains(t, res.Body.String(), "MEMBER-NOTE")
+}

@@ -12,7 +12,7 @@ func IsShareSlot(field string) bool {
 // page this server does not serve, so a share page renders a comment for them.
 var shareInert = map[string]bool{
 	"mrql": true, "chart": true, "pivot": true, "calendar": true, "using": true,
-	"gallery": true, "relations": true, "adjacent": true, "action": true,
+	"gallery": true, "thumbnail": true, "relations": true, "adjacent": true, "action": true,
 }
 
 // lintPublicShare reports a shortcode that renders nothing on a share page.
@@ -21,6 +21,9 @@ func lintPublicShare(tk token, add func(start, end int, severity, msg string)) {
 	switch {
 	case shareInert[tk.name] || strings.HasPrefix(tk.name, "plugin:"):
 		what = "[" + tk.name + "]"
+	case tk.name == "conditional" && tk.attrs["tag"] != "":
+		// The share server loads no tags.
+		what = "[conditional tag=…]"
 	case tk.name == "conditional":
 		for attr, value := range tk.attrs {
 			if stripTrailingDigits(attr) == "mrql" && strings.TrimSpace(value) != "" {
@@ -29,6 +32,6 @@ func lintPublicShare(tk token, add func(start, end int, severity, msg string)) {
 		}
 	}
 	if what != "" {
-		add(tk.start, tk.end, SeverityWarning, what+" renders nothing on a share page: visitors run no queries, plugins or actions")
+		add(tk.start, tk.end, SeverityWarning, what+" renders nothing on a share page: visitors run no queries, plugins or actions, and see no tags")
 	}
 }

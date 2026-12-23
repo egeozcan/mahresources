@@ -256,6 +256,7 @@ func slotRoleLine(slot, entityType string) string {
 		return slot + " is the global CSS companion of " + strings.TrimSuffix(slot, "CSS") + ". Use distinctive template-owned selectors; no <style> wrapper. It shares the page-wide cascade with CustomCSS and other companion styles."
 	}
 	const staticContent = ` Use static markup. For values use shortcodes such as [property path="Name"] or [meta path="artist" inline="true"]. Include no links, controls, widgets, event handlers or tabindex and no Alpine directives. Empty or interactive output restores the default.`
+	const relatedScope = ` Linked entities can be anywhere, so give an [mrql] that lists them scope="global".`
 	const shareContent = ` It shows only when the note type applies templates to share pages. Queries, plugin shortcodes, [relations] and [action] render nothing there, [meta] is read-only, and links must not point at pages of this app. Include nothing private.`
 	switch slot {
 	case "CustomDetailTitle":
@@ -307,11 +308,11 @@ func slotRoleLine(slot, entityType string) string {
 	case "CustomRelatedEntities":
 		switch entityType {
 		case "group":
-			return "CustomRelatedEntities replaces the body of the group detail page's \"Related Entities\" section, which otherwise lists related groups, notes and resources as card grids. It does not enable a section disabled by Section Config."
+			return "CustomRelatedEntities replaces the body of the group detail page's \"Related Entities\" section, which otherwise lists related groups, notes and resources as card grids. It does not enable a section disabled by Section Config." + relatedScope
 		case "resource":
-			return "CustomRelatedEntities replaces the Notes and Groups panels of the resource detail page. It has no heading of its own, so start with an <h2>. It does not enable panels disabled by Section Config."
+			return "CustomRelatedEntities replaces the Notes and Groups panels of the resource detail page. It has no heading of its own, so start with an <h2>. It does not enable panels disabled by Section Config." + relatedScope
 		}
-		return "CustomRelatedEntities replaces the Groups and Resources panels of the note detail page. It has no heading of its own, so start with an <h2>. It does not enable panels disabled by Section Config."
+		return "CustomRelatedEntities replaces the Groups and Resources panels of the note detail page. It has no heading of its own, so start with an <h2>. It does not enable panels disabled by Section Config." + relatedScope
 	case "CustomSidebarFooter":
 		return "CustomSidebarFooter renders at the very bottom of the sidebar of the entity's detail page, below every built-in and plugin section, against the entity itself. The sidebar is narrow."
 	case "CustomCardFooter":

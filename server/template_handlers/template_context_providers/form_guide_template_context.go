@@ -11,7 +11,8 @@ import (
 // the fragment a create or edit form loads when the reader chooses another
 // category: the CustomFormGuide of the Category, ResourceCategory or NoteType
 // with that id. An unknown type or id leaves guideCarrier nil, which renders
-// nothing.
+// nothing. The getters used here load the row alone: the ones for the carrier's
+// own page also load its members, which for a note type is every note.
 func FormGuideContextProvider(context FormGuidePageContext) func(request *http.Request) pongo2.Context {
 	return func(request *http.Request) pongo2.Context {
 		base := pongo2.Context{"guideCarrier": nil}
@@ -19,20 +20,20 @@ func FormGuideContextProvider(context FormGuidePageContext) func(request *http.R
 		if err != nil || id64 == 0 {
 			return base
 		}
-		id := uint(id64)
+		ids := []uint{uint(id64)}
 
 		switch request.URL.Query().Get("type") {
 		case "group":
-			if c, err := context.GetCategory(id); err == nil {
-				base["guideCarrier"] = c
+			if c, err := context.GetCategoriesWithIds(&ids, 1); err == nil && len(c) == 1 {
+				base["guideCarrier"] = &c[0]
 			}
 		case "resource":
-			if c, err := context.GetResourceCategory(id); err == nil {
-				base["guideCarrier"] = c
+			if c, err := context.GetResourceCategoriesWithIds(&ids, 1); err == nil && len(c) == 1 {
+				base["guideCarrier"] = &c[0]
 			}
 		case "note":
-			if c, err := context.GetNoteType(id); err == nil {
-				base["guideCarrier"] = c
+			if c, err := context.GetNoteTypesWithIds(ids); err == nil && len(c) == 1 {
+				base["guideCarrier"] = &c[0]
 			}
 		}
 		return base

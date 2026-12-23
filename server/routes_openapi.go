@@ -2824,8 +2824,9 @@ Request body fields:
   - categoryId (integer) — the category being edited (for a mismatch warning;
     required when carrier is set)
   - carrier    (boolean) — render against the category/type itself rather than a
-    member entity (used for the CustomListHeader slot). entityId is then ignored
-    and categoryId identifies the carrier.
+    member entity (used for CustomListHeader, CustomListFooter, CustomListEmpty,
+    CustomFormGuide and CustomCellHeader). entityId is then ignored and categoryId
+    identifies the carrier.
 
 Response: {"html", "css", "entity", "issues": [...], "cssIssues": [...]}.
 "issues" holds the content buffer's lint findings and warnings about a category

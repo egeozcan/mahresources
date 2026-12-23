@@ -91,6 +91,21 @@ describe('formGuide', () => {
         expect((window as any).mahAnnounce).not.toHaveBeenCalled();
     });
 
+    // happy-dom lays nothing out, so the form's position is given: it moves by the guide's height.
+    test.each([
+        ['scrolled past the top of the form, the scroll follows the form', -300, [[{ top: 120, behavior: 'instant' }]]],
+        ['with the top of the form in view, the page is left alone', 40, []],
+    ])('%s', async (_name, top, calls) => {
+        choose({ ID: 7, Name: 'Books', CustomFormGuide: 'x' });
+        form.getBoundingClientRect = () => ({ top: top + (root.hidden ? 0 : 120) }) as DOMRect;
+        const scrollBy = vi.spyOn(window, 'scrollBy').mockImplementation(() => {});
+        requests[0].respond('<p>Books</p>');
+        await settle();
+        expect(scrollBy.mock.calls).toEqual(calls);
+        expect(document.documentElement.style.overflowAnchor).toBe('');
+        scrollBy.mockRestore();
+    });
+
     test('stops following the selector once it is gone', () => {
         component.destroy();
         choose({ ID: 7, Name: 'Books', CustomFormGuide: 'x' });

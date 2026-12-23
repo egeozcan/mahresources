@@ -12,10 +12,14 @@ import { stripTemplateComments } from './templateCommentRanges.js';
 const SLOTS = [
   { name: 'CustomHeader', label: 'Header' },
   { name: 'CustomHeaderCSS', label: 'Header CSS' },
+  { name: 'CustomDetailBody', label: 'Detail Body' },
+  { name: 'CustomDetailBodyCSS', label: 'Detail Body CSS' },
   { name: 'CustomDetailFooter', label: 'Detail Footer' },
   { name: 'CustomDetailFooterCSS', label: 'Detail Footer CSS' },
   { name: 'CustomSidebar', label: 'Sidebar' },
   { name: 'CustomSidebarCSS', label: 'Sidebar CSS' },
+  { name: 'CustomSidebarFooter', label: 'Sidebar Footer' },
+  { name: 'CustomSidebarFooterCSS', label: 'Sidebar Footer CSS' },
   { name: 'CustomPreview', label: 'Preview', only: 'resource' },
   { name: 'CustomPreviewCSS', label: 'Preview CSS', only: 'resource' },
   { name: 'CustomLightbox', label: 'Lightbox', only: 'resource' },
@@ -28,14 +32,24 @@ const SLOTS = [
   { name: 'CustomHoverCardCSS', label: 'Hover Card CSS' },
   { name: 'CustomPanelSummary', label: 'Panel Summary' },
   { name: 'CustomPanelSummaryCSS', label: 'Panel Summary CSS' },
+  { name: 'CustomCardFooter', label: 'Card Footer' },
+  { name: 'CustomCardFooterCSS', label: 'Card Footer CSS' },
+  { name: 'CustomRelatedEntities', label: 'Related Entities' },
+  { name: 'CustomRelatedEntitiesCSS', label: 'Related Entities CSS' },
   { name: 'CustomCell', label: 'Table Cell', only: 'resource' },
   { name: 'CustomCellCSS', label: 'Table Cell CSS', only: 'resource' },
+  { name: 'CustomCellHeader', label: 'Table Cell Header', only: 'resource' },
+  { name: 'CustomCellHeaderCSS', label: 'Table Cell Header CSS', only: 'resource' },
   { name: 'CustomOwnEntities', label: 'Own Entities', only: 'group' },
   { name: 'CustomOwnEntitiesCSS', label: 'Own Entities CSS', only: 'group' },
   { name: 'CustomListHeader', label: 'List Header' },
   { name: 'CustomListHeaderCSS', label: 'List Header CSS' },
   { name: 'CustomListFooter', label: 'List Footer' },
   { name: 'CustomListFooterCSS', label: 'List Footer CSS' },
+  { name: 'CustomListEmpty', label: 'List Empty' },
+  { name: 'CustomListEmptyCSS', label: 'List Empty CSS' },
+  { name: 'CustomFormGuide', label: 'Form Guide' },
+  { name: 'CustomFormGuideCSS', label: 'Form Guide CSS' },
   { name: 'CustomMRQLResult', label: 'MRQL Result' },
   { name: 'CustomMRQLResultCSS', label: 'MRQL Result CSS' },
   { name: 'CustomEntityPickerResult', label: 'Entity Picker Result' },
@@ -52,20 +66,6 @@ const SLOTS = [
   { name: 'CustomDetailPreviewCSS', label: 'Detail Preview CSS', only: 'resource' },
   { name: 'CustomCardPreview', label: 'Card Preview', only: 'resource' },
   { name: 'CustomCardPreviewCSS', label: 'Card Preview CSS', only: 'resource' },
-  { name: 'CustomDetailBody', label: 'Detail Body' },
-  { name: 'CustomDetailBodyCSS', label: 'Detail Body CSS' },
-  { name: 'CustomRelatedEntities', label: 'Related Entities' },
-  { name: 'CustomRelatedEntitiesCSS', label: 'Related Entities CSS' },
-  { name: 'CustomSidebarFooter', label: 'Sidebar Footer' },
-  { name: 'CustomSidebarFooterCSS', label: 'Sidebar Footer CSS' },
-  { name: 'CustomCardFooter', label: 'Card Footer' },
-  { name: 'CustomCardFooterCSS', label: 'Card Footer CSS' },
-  { name: 'CustomListEmpty', label: 'List Empty' },
-  { name: 'CustomListEmptyCSS', label: 'List Empty CSS' },
-  { name: 'CustomFormGuide', label: 'Form Guide' },
-  { name: 'CustomFormGuideCSS', label: 'Form Guide CSS' },
-  { name: 'CustomCellHeader', label: 'Table Cell Header', only: 'resource' },
-  { name: 'CustomCellHeaderCSS', label: 'Table Cell Header CSS', only: 'resource' },
   { name: 'CustomShareHeader', label: 'Share Header', only: 'note' },
   { name: 'CustomShareHeaderCSS', label: 'Share Header CSS', only: 'note' },
   { name: 'CustomShareFooter', label: 'Share Footer', only: 'note' },
@@ -205,8 +205,8 @@ export function renderErrorsFrom(html) {
 // The rendered slot is wrapped in the same x-data="{ entity: ... }" scope the
 // display pages provide, so Alpine expressions like x-text="entity.Name" behave
 // as they will on the real page; the picker result gets its own wrapper class
-// and no Alpine, as the picker renders it, and a share slot gets no scope, as
-// the share page has none. sandbox="allow-scripts" (no
+// and no Alpine, as the picker renders it, and a share slot or a carrier slot
+// gets no scope, as its page has no entity there. sandbox="allow-scripts" (no
 // allow-same-origin) keeps the frame origin-isolated.
 //
 // Finding 95: the bundle's user-settings module used to GET
@@ -219,7 +219,7 @@ export function frameDocument(html, css, entity, slot, { static: isStatic = fals
   // break out of the inline script block.
   const entityJson = JSON.stringify(entity ?? null).replace(/</g, '\\u003c');
   const settingsJson = JSON.stringify(userSettings.snapshot()).replace(/</g, '\\u003c');
-  const wrapper = isPickerSlot(slot) ? 'class="entity-picker-result" x-ignore' : isShareSlot(slot) ? '' : 'x-data="{ entity: window.__previewEntity }"';
+  const wrapper = isPickerSlot(slot) ? 'class="entity-picker-result" x-ignore' : isShareSlot(slot) || isCarrierSlot(slot) ? '' : 'x-data="{ entity: window.__previewEntity }"';
   return `<!doctype html><html><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">

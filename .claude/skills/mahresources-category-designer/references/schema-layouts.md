@@ -73,7 +73,7 @@ More slots on all three carriers, bound to the entity:
 | --- | --- |
 | `CustomDetailBody` | main column of the detail page, after the description and the schema display, before Own Entities (group), the Metadata panel (resource) or the Groups panel (note) |
 | `CustomSidebarFooter` | bottom of the detail page sidebar; not in the lightbox |
-| `CustomRelatedEntities` | replaces the body of the group's Related Entities section, a resource's Notes and Groups panels, or a note's Groups and Resources panels; still gated by `SectionConfig`. Start with an `<h2>` on resources and notes |
+| `CustomRelatedEntities` | replaces the body of the group's Related Entities section, a resource's Notes and Groups panels, or a note's Groups and Resources panels; still gated by `SectionConfig`. Start with an `<h2>` on resources and notes, and give an `[mrql]` that lists linked entities `scope="global"` |
 | `CustomCardFooter` | bottom of cards, below the tags and plugin actions |
 
 List slots, on all three carriers, but bound to the **carrier** rather than a member entity, and rendered only when the list is filtered to exactly that one carrier:

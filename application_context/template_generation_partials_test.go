@@ -39,7 +39,7 @@ func TestPartialLinesListSummariesInNameOrder(t *testing.T) {
 	if !strings.Contains(lines, "- badge\n- card: Shows a card. (reads meta path=rating)") {
 		t.Fatalf("partials block:\n%s", lines)
 	}
-	for _, want := range []string{"Only these template partials exist", "takes no parameters", "CustomListHeader and CustomListFooter"} {
+	for _, want := range []string{"Only these template partials exist", "takes no parameters", "CustomListHeader, CustomListFooter, CustomListEmpty, CustomFormGuide and CustomCellHeader"} {
 		if !strings.Contains(lines, want) {
 			t.Errorf("block is missing %q", want)
 		}

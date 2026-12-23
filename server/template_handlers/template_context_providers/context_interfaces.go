@@ -127,9 +127,9 @@ type GroupPageContext interface {
 
 // FormGuidePageContext serves the guide above a create or edit form.
 type FormGuidePageContext interface {
-	GetCategory(id uint) (*models.Category, error)
-	GetResourceCategory(id uint) (*models.ResourceCategory, error)
-	GetNoteType(id uint) (*models.NoteType, error)
+	GetCategoriesWithIds(ids *[]uint, limit int) ([]models.Category, error)
+	GetResourceCategoriesWithIds(ids *[]uint, limit int) ([]models.ResourceCategory, error)
+	GetNoteTypesWithIds(ids []uint) ([]models.NoteType, error)
 }
 
 // HoverCardPageContext serves the entity hover cards.

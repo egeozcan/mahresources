@@ -13,10 +13,12 @@ export function formGuide({ type, field }) {
     return {
         _unobserve: null,
         _abort: null,
+        _form: null,
 
         init() {
             const form = document.getElementById('entity-form');
             if (!form) return;
+            this._form = form;
             this._unobserve = selectorRegistry.observe(form, field, ({ values }) => {
                 this.show(values[0]);
             });
@@ -49,17 +51,23 @@ export function formGuide({ type, field }) {
             window.mahAnnounce?.(`Guide for ${carrier.Name} shown above the form`);
         },
 
-        // The selector can be far below the guide. Browsers with scroll anchoring keep it where
-        // it is by themselves; the others get the height difference added to the scroll.
+        // The selector can be far below the guide. Once the reader has scrolled past the top of the
+        // form, the scroll moves by as much as the form does, so the selector stays where it is.
+        // The browser's own scroll anchoring does not do this reliably on these pages; it is off
+        // meanwhile so that the two cannot both correct. The form is measured, not the guide,
+        // because a hidden element has no position.
         replace(html) {
             const root = this.$root;
-            const before = root.offsetHeight;
-            const scrolledPast = root.getBoundingClientRect().top < 0;
+            const top = () => this._form?.getBoundingClientRect().top ?? 0;
+            const before = top();
+            const page = document.documentElement;
+            const anchoring = page.style.overflowAnchor;
+            page.style.overflowAnchor = 'none';
             root.innerHTML = html;
             root.hidden = !html;
-            if (scrolledPast && !window.CSS?.supports?.('overflow-anchor', 'auto')) {
-                window.scrollBy(0, root.offsetHeight - before);
-            }
+            const moved = top() - before;
+            if (before < 0 && moved) window.scrollBy({ top: moved, behavior: 'instant' });
+            page.style.overflowAnchor = anchoring;
         },
 
         destroy() {

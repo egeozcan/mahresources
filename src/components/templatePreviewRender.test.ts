@@ -31,6 +31,10 @@ describe('cssCascade of a share slot', () => {
 });
 
 describe('frameDocument', () => {
+  it('gives a carrier slot no entity scope, since its page has none', () => {
+    expect(frameDocument('<b>x</b>', '', { Name: 'n' }, 'CustomFormGuide')).not.toContain('x-data="{ entity');
+  });
+
   it('gives a share slot no entity scope, since the share page has none', () => {
     expect(frameDocument('<b>x</b>', '', { Name: 'n' }, 'CustomShareHeader')).not.toContain('x-data="{ entity');
     expect(frameDocument('<b>x</b>', '', { Name: 'n' }, 'CustomHeader')).toContain('x-data="{ entity');

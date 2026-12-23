@@ -76,12 +76,15 @@ func SharedCalendarContent(raw []byte) map[string]interface{} {
 }
 
 // SharedTemplateNote is the note a share page's templates render against: a
-// shallow copy whose calendar blocks carry SharedCalendarContent, the same
+// shallow copy without the associations the share server does not load (owner,
+// groups, tags), so that a preview, whose note has them, shows the same, and
+// whose calendar blocks carry SharedCalendarContent, the same
 // projection the page's own calendar block publishes. [property] walks any
 // field of the note, so against the stored note Blocks.N.Content printed the
 // private feed URLs that projection drops (#160).
 func SharedTemplateNote(note *models.Note) *models.Note {
 	copied := *note
+	copied.Owner, copied.Groups, copied.Tags = nil, nil, nil
 	copied.Blocks = make([]*models.NoteBlock, len(note.Blocks))
 	for i, block := range note.Blocks {
 		if block == nil || block.Type != "calendar" {

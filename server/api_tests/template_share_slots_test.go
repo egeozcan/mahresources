@@ -163,6 +163,25 @@ func TestShareSlots_RestrictedInEveryRenderer(t *testing.T) {
 	})
 }
 
+// The share server loads a note without its owner, groups and tags. A preview
+// that printed them would promise a header the visitor sees with holes in it.
+func TestShareSlots_PreviewShowsNoAssociationTheSharePageLacks(t *testing.T) {
+	const source = `A:[property path="Owner.Name"]|[property path="Groups.0.Name"]|[property path="Tags.0.Name"]:Z`
+	tc := SetupTestEnv(t)
+	note := shareSlotNote(t, tc, models.NoteType{ApplyTemplatesToShares: true, CustomShareHeader: source})
+	owner, linked, tag := models.Group{Name: "OWNER"}, models.Group{Name: "LINKED"}, models.Tag{Name: "TAG"}
+	for _, v := range []any{&owner, &linked, &tag} {
+		require.NoError(t, tc.DB.Create(v).Error)
+	}
+	require.NoError(t, tc.DB.Model(note).Update("owner_id", owner.ID).Error)
+	require.NoError(t, tc.DB.Model(note).Association("Groups").Append(&linked))
+	require.NoError(t, tc.DB.Model(note).Association("Tags").Append(&tag))
+	require.Contains(t, renderShare(t, tc, note.ID), "A:||:Z")
+	res := tc.MakeRequest(http.MethodPost, "/v1/noteType/previewTemplate", map[string]any{"slot": "CustomShareHeader", "content": source, "entityId": note.ID})
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	assert.Contains(t, decode(t, res.Body.String())["html"], "A:||:Z")
+}
+
 // A visitor holds the share token already; a reader that may not share a note
 // must not learn it by previewing a share slot.
 func TestShareSlots_PreviewWithholdsTheTokenFromAReaderThatMayNotShare(t *testing.T) {
@@ -224,7 +243,7 @@ func TestShareSlots_LintSaysWhatRendersNothing(t *testing.T) {
 		require.Equal(t, http.StatusOK, res.Code, res.Body.String())
 		return res.Body.String()
 	}
-	for _, c := range []string{`[mrql query="type = note"]`, `[relations]`, `[plugin:demo:widget]`, `[conditional mrql="type = note" gt="0"]x[/conditional]`} {
+	for _, c := range []string{`[mrql query="type = note"]`, `[relations]`, `[plugin:demo:widget]`, `[conditional mrql="type = note" gt="0"]x[/conditional]`, `[conditional tag="a"]x[/conditional]`, `[thumbnail]`} {
 		assert.Contains(t, lint("CustomShareHeader", c), "renders nothing on a share page", c)
 		assert.NotContains(t, lint("CustomHeader", c), "renders nothing on a share page", c)
 	}

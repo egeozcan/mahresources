@@ -91,7 +91,7 @@ func GetPreviewTemplateHandler(ctx TemplatePreviewContext, entityType string) fu
 		var err error
 		if req.Carrier {
 			if req.CategoryID == 0 {
-				http_utils.HandleError(errors.New("categoryId is required to preview a list-header template"), writer, request, http.StatusBadRequest)
+				http_utils.HandleError(errors.New("categoryId is required to preview a template that renders against the category"), writer, request, http.StatusBadRequest)
 				return
 			}
 			entity, err = loadPreviewCarrier(ctx, entityType, req.CategoryID)
