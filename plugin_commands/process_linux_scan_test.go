@@ -114,7 +114,14 @@ func TestNativeInspectorOwnsAndKillsAProcessWhoseMainThreadExited(t *testing.T) 
 	pgid := cmd.Process.Pid
 	exited := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(exited) }()
-	t.Cleanup(func() { _ = syscall.Kill(-pgid, syscall.SIGKILL); <-exited })
+	t.Cleanup(func() {
+		select {
+		case <-exited: // the ID is free, and may be someone else's by now
+		default:
+			_ = syscall.Kill(-pgid, syscall.SIGKILL)
+			<-exited
+		}
+	})
 	stat := filepath.Join("/proc", strconv.Itoa(pgid), "stat")
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 		data, err := os.ReadFile(stat)
