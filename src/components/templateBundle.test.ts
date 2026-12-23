@@ -45,6 +45,21 @@ describe('templateBundle.entityToBundle', () => {
     expect(bundle.slots.entityPickerResultCSS).toBe('.person{color:red}');
   });
 
+  it('keeps the detail, card, list, form, cell and share slots in an exported bundle', () => {
+    const keys = ['detailBody', 'relatedEntities', 'sidebarFooter', 'cardFooter', 'listEmpty', 'formGuide', 'cellHeader', 'shareHeader', 'shareFooter'];
+    const entity: Record<string, unknown> = { ID: 7, Name: 'All' };
+    for (const key of keys) {
+      const field = 'Custom' + key[0].toUpperCase() + key.slice(1);
+      entity[field] = `<i>${key}</i>`;
+      entity[field + 'CSS'] = `.${key}{}`;
+    }
+    const slots = tb.entityToBundle(entity, 'category').slots as Record<string, string>;
+    for (const key of keys) {
+      expect(slots[key]).toBe(`<i>${key}</i>`);
+      expect(slots[key + 'CSS']).toBe(`.${key}{}`);
+    }
+  });
+
   it('yields an empty section config when the entity has none', () => {
     const bundle = tb.entityToBundle({ ID: 5, Name: 'Cat' }, 'category');
     expect(bundle.sectionConfig).toBe('');

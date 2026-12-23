@@ -2824,8 +2824,9 @@ Request body fields:
   - categoryId (integer) — the category being edited (for a mismatch warning;
     required when carrier is set)
   - carrier    (boolean) — render against the category/type itself rather than a
-    member entity (used for the CustomListHeader slot). entityId is then ignored
-    and categoryId identifies the carrier.
+    member entity (used for CustomListHeader, CustomListFooter, CustomListEmpty,
+    CustomFormGuide and CustomCellHeader). entityId is then ignored and categoryId
+    identifies the carrier.
 
 Response: {"html", "css", "entity", "issues": [...], "cssIssues": [...]}.
 "issues" holds the content buffer's lint findings and warnings about a category
@@ -2864,10 +2865,12 @@ Request body fields:
     carrier declares, which is CustomHeader, CustomDetailFooter, CustomSidebar,
     CustomSummary, CustomPanelSummary, CustomAvatar, CustomHoverCard, CustomListHeader,
     CustomListFooter, CustomMRQLResult, CustomEntityPickerResult, CustomDetailTitle,
-    CustomDetailDescription, CustomCardTitle, CustomCardDescription and CustomCSS on all
-    three carriers, plus CustomOwnEntities on a category and CustomPreview,
-    CustomDetailPreview, CustomCardPreview, CustomLightbox and CustomCell on a resource
-    category. Each HTML field also has a CSS companion, e.g. CustomCardTitleCSS.
+    CustomDetailDescription, CustomCardTitle, CustomCardDescription, CustomDetailBody,
+    CustomRelatedEntities, CustomSidebarFooter, CustomCardFooter, CustomListEmpty,
+    CustomFormGuide and CustomCSS on all three carriers, plus CustomOwnEntities on a
+    category, CustomPreview, CustomDetailPreview, CustomCardPreview, CustomLightbox,
+    CustomCell and CustomCellHeader on a resource category, and CustomShareHeader and
+    CustomShareFooter on a note type. Each HTML field also has a CSS companion, e.g. CustomCardTitleCSS.
     A slot the carrier does not declare is rejected with 400 "unknown template slot",
     so the accepted set differs per endpoint.
   - mode       (string) — "html", "css" or "json". Ignored wherever the target

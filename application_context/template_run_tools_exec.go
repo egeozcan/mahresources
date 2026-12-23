@@ -565,6 +565,7 @@ func ValidateTemplateRunContent(ctx context.Context, v TemplateRunValidation, fi
 		ValidateMRQL: v.ValidateMRQL,
 		CSSMode:      strings.HasSuffix(field, "CSS"),
 		Carrier:      shortcodes.IsCarrierSlot(field),
+		PublicShare:  shortcodes.IsShareSlot(field),
 		EntityType:   v.EntityType,
 		Context:      ctx,
 		MetaSchema:   v.MetaSchema,

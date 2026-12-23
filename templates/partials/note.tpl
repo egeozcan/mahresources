@@ -41,6 +41,7 @@
         </div>
         {% endif %}
         {% include "partials/pluginActionsCard.tpl" with entityType="note" %}
+        {% if entity.NoteType.CustomCardFooter|wordcount %}<div class="custom-card-footer wrap-anywhere">{% process_shortcodes entity.NoteType.CustomCardFooter entity %}</div>{% endif %}
     </div>
 </article>
 {% endcard_entity %}

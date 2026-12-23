@@ -175,6 +175,7 @@ func GetShortcodeLintHandler(ctx ShortcodeLintContext) func(http.ResponseWriter,
 			ActionExists:  actionExistsFn(ctx.PluginManager(), auth.PluginActionAccessFor(request.Context(), ctx.PluginAllowsScopedPrincipals)),
 			CSSMode:       strings.EqualFold(req.Mode, "css"),
 			Carrier:       shortcodes.IsCarrierSlot(req.Slot),
+			PublicShare:   shortcodes.IsShareSlot(req.Slot),
 			EntityType:    req.EntityType,
 		})
 		if issues == nil {

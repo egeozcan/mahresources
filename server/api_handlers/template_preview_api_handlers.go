@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"mahresources/constants"
+	"mahresources/models"
 	"mahresources/server/http_utils"
 	"mahresources/server/template_handlers/template_filters"
 	"mahresources/shortcodes"
@@ -38,8 +39,9 @@ type templatePreviewRequest struct {
 	Slot       string `json:"slot" schema:"slot"`
 	CategoryID uint   `json:"categoryId" schema:"categoryId"` // optional: the category being edited, for a mismatch warning
 	// Carrier previews the slot against the carrier (Category/ResourceCategory/
-	// NoteType) itself rather than a member entity — used for CustomListHeader and
-	// CustomListFooter, which render against the category, not a group/resource/note.
+	// NoteType) itself rather than a member entity — used for the slots
+	// shortcodes.IsCarrierSlot names, which render against the category, not a
+	// group/resource/note.
 	// CategoryID is then required and EntityID is ignored.
 	Carrier bool `json:"carrier" schema:"carrier"`
 	// Draft marks content nobody has read yet: a generated template under
@@ -89,7 +91,7 @@ func GetPreviewTemplateHandler(ctx TemplatePreviewContext, entityType string) fu
 		var err error
 		if req.Carrier {
 			if req.CategoryID == 0 {
-				http_utils.HandleError(errors.New("categoryId is required to preview a list-header template"), writer, request, http.StatusBadRequest)
+				http_utils.HandleError(errors.New("categoryId is required to preview a template that renders against the category"), writer, request, http.StatusBadRequest)
 				return
 			}
 			entity, err = loadPreviewCarrier(ctx, entityType, req.CategoryID)
@@ -107,7 +109,14 @@ func GetPreviewTemplateHandler(ctx TemplatePreviewContext, entityType string) fu
 
 		entity = auth.EntityForRender(request.Context(), entity)
 
-		metaCtx := template_filters.BuildMetaContextForEntity(entity, ctx)
+		// A share slot is previewed as a visitor's page renders it: against the
+		// blocks that page publishes, without queries, plugins or actions.
+		shareSlot := shortcodes.IsShareSlot(req.Slot)
+		rendered := entity
+		if note, ok := entity.(*models.Note); ok && shareSlot {
+			rendered = template_filters.SharedTemplateNote(note)
+		}
+		metaCtx := template_filters.BuildMetaContextForEntity(rendered, ctx)
 		if metaCtx == nil {
 			http_utils.HandleError(errors.New("could not build preview context for entity"), writer, request, http.StatusInternalServerError)
 			return
@@ -151,10 +160,18 @@ func GetPreviewTemplateHandler(ctx TemplatePreviewContext, entityType string) fu
 				}
 			})
 		}
-		html := shortcodes.Process(observeDates(contentCtx), req.Content, *metaCtx, renderer, executor)
+		render := func(ctx context.Context, source string) string {
+			if shareSlot {
+				// The error is the deadline passing, which leaves the pane empty.
+				out, _ := template_filters.RenderShareSlot(ctx, source, *metaCtx)
+				return out
+			}
+			return shortcodes.Process(ctx, source, *metaCtx, renderer, executor)
+		}
+		html := render(observeDates(contentCtx), req.Content)
 		css := ""
 		if req.CSS != "" {
-			css = shortcodes.Process(observeDates(cssCtx), req.CSS, *metaCtx, renderer, executor)
+			css = render(observeDates(cssCtx), req.CSS)
 		}
 
 		// Piggyback lint issues so the preview pane can show them without a second
@@ -179,7 +196,7 @@ func GetPreviewTemplateHandler(ctx TemplatePreviewContext, entityType string) fu
 		// "becomes real elements on the page" warning, which is the XSS one.
 		// Markup is the safe reading and was the endpoint's only one.
 		lintOpts.CSSMode = contentIsCSS
-		lintOpts.Carrier, lintOpts.EntityType = req.Carrier, entityType
+		lintOpts.Carrier, lintOpts.PublicShare, lintOpts.EntityType = req.Carrier, shareSlot, entityType
 		issues := shortcodes.Lint(req.Content, lintOpts)
 		if strings.TrimSpace(req.Content) != "" {
 			live := html
@@ -302,7 +319,7 @@ func loadPreviewEntity(ctx TemplatePreviewContext, entityType string, id uint) (
 }
 
 // loadPreviewCarrier fetches the carrier itself (Category / ResourceCategory /
-// NoteType) for a carrier-mode preview (CustomListHeader/CustomListFooter). entityType is the
+// NoteType) for a carrier-mode preview (shortcodes.IsCarrierSlot). entityType is the
 // member entity type the carrier governs ("group"/"resource"/"note").
 func loadPreviewCarrier(ctx TemplatePreviewContext, entityType string, id uint) (any, error) {
 	switch entityType {

@@ -76,6 +76,22 @@ type NoteTypeEditor struct {
 	CustomHoverCardCSS          string
 	CustomPanelSummary          string
 	CustomPanelSummaryCSS       string
+	CustomDetailBody            string
+	CustomDetailBodyCSS         string
+	CustomRelatedEntities       string
+	CustomRelatedEntitiesCSS    string
+	CustomSidebarFooter         string
+	CustomSidebarFooterCSS      string
+	CustomCardFooter            string
+	CustomCardFooterCSS         string
+	CustomListEmpty             string
+	CustomListEmptyCSS          string
+	CustomFormGuide             string
+	CustomFormGuideCSS          string
+	CustomShareHeader           string
+	CustomShareHeaderCSS        string
+	CustomShareFooter           string
+	CustomShareFooterCSS        string
 	ApplyTemplatesToShares      bool
 	CustomMRQLResult            string
 	CustomMRQLResultCSS         string

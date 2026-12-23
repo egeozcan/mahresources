@@ -33,7 +33,7 @@
                     <th scope="col">Original Name</th>
                     <th scope="col">Original Location</th>
                     {# CustomCell adds one trailing column, and only when the list is filtered to exactly one category (listHeaderCarrier) -- a mixed list has no single template to run, and a column present for some rows and absent for others is not a table. Header and cell read the same field, so the two can never disagree on the column count. #}
-                    {% if listHeaderCarrier && listHeaderCarrier.CustomCell %}<th scope="col">Custom</th>{% endif %}
+                    {% if listHeaderCarrier && listHeaderCarrier.CustomCell %}{% process_shortcodes listHeaderCarrier.CustomCellHeader listHeaderCarrier as cellHeader %}<th scope="col">{% if cellHeader|validReplacement:"title" %}{% custom_css listHeaderCarrier %}{{ cellHeader|safe }}{% else %}Custom{% endif %}</th>{% endif %}
                 </tr>
             </thead>
             <tbody>

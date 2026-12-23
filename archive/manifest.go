@@ -357,6 +357,18 @@ type CategoryDef struct {
 	CustomHoverCardCSS          string         `json:"custom_hover_card_css,omitempty"`
 	CustomPanelSummary          string         `json:"custom_panel_summary,omitempty"`
 	CustomPanelSummaryCSS       string         `json:"custom_panel_summary_css,omitempty"`
+	CustomDetailBody            string         `json:"custom_detail_body,omitempty"`
+	CustomDetailBodyCSS         string         `json:"custom_detail_body_css,omitempty"`
+	CustomRelatedEntities       string         `json:"custom_related_entities,omitempty"`
+	CustomRelatedEntitiesCSS    string         `json:"custom_related_entities_css,omitempty"`
+	CustomSidebarFooter         string         `json:"custom_sidebar_footer,omitempty"`
+	CustomSidebarFooterCSS      string         `json:"custom_sidebar_footer_css,omitempty"`
+	CustomCardFooter            string         `json:"custom_card_footer,omitempty"`
+	CustomCardFooterCSS         string         `json:"custom_card_footer_css,omitempty"`
+	CustomListEmpty             string         `json:"custom_list_empty,omitempty"`
+	CustomListEmptyCSS          string         `json:"custom_list_empty_css,omitempty"`
+	CustomFormGuide             string         `json:"custom_form_guide,omitempty"`
+	CustomFormGuideCSS          string         `json:"custom_form_guide_css,omitempty"`
 	CustomDetailTitle           string         `json:"custom_detail_title,omitempty"`
 	CustomDetailTitleCSS        string         `json:"custom_detail_title_css,omitempty"`
 	CustomDetailDescription     string         `json:"custom_detail_description,omitempty"`
@@ -384,6 +396,11 @@ type CategoryDef struct {
 type NoteTypeDef struct {
 	CategoryDef
 	ApplyTemplatesToShares bool `json:"apply_templates_to_shares,omitempty"`
+	// Note-type-only slots; additive, same rules as the CategoryDef additions.
+	CustomShareHeader    string `json:"custom_share_header,omitempty"`
+	CustomShareHeaderCSS string `json:"custom_share_header_css,omitempty"`
+	CustomShareFooter    string `json:"custom_share_footer,omitempty"`
+	CustomShareFooterCSS string `json:"custom_share_footer_css,omitempty"`
 }
 
 // ResourceCategoryDef adds AutoDetectRules.
@@ -391,12 +408,14 @@ type ResourceCategoryDef struct {
 	CategoryDef
 	AutoDetectRules string `json:"auto_detect_rules"`
 	// Resource-only slots; additive, same rules as the CategoryDef additions.
-	CustomPreview     string `json:"custom_preview,omitempty"`
-	CustomPreviewCSS  string `json:"custom_preview_css,omitempty"`
-	CustomLightbox    string `json:"custom_lightbox,omitempty"`
-	CustomLightboxCSS string `json:"custom_lightbox_css,omitempty"`
-	CustomCell        string `json:"custom_cell,omitempty"`
-	CustomCellCSS     string `json:"custom_cell_css,omitempty"`
+	CustomPreview       string `json:"custom_preview,omitempty"`
+	CustomPreviewCSS    string `json:"custom_preview_css,omitempty"`
+	CustomLightbox      string `json:"custom_lightbox,omitempty"`
+	CustomLightboxCSS   string `json:"custom_lightbox_css,omitempty"`
+	CustomCell          string `json:"custom_cell,omitempty"`
+	CustomCellCSS       string `json:"custom_cell_css,omitempty"`
+	CustomCellHeader    string `json:"custom_cell_header,omitempty"`
+	CustomCellHeaderCSS string `json:"custom_cell_header_css,omitempty"`
 
 	CustomDetailPreview    string `json:"custom_detail_preview,omitempty"`
 	CustomDetailPreviewCSS string `json:"custom_detail_preview_css,omitempty"`

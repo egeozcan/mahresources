@@ -123,7 +123,7 @@ func (ctx *MahresourcesContext) SharedApps(noteID uint) ([]SharedApp, error) {
 // SharedItem is one thing a share page shows, or would show were it not for an
 // app on the note.
 type SharedItem struct {
-	// Kind is "description", "header", "block" or "resource".
+	// Kind is "description", "header", "footer", "block" or "resource".
 	Kind string
 	ID   uint
 	// Label is a short human description for the owner's panel: a block's type
@@ -191,8 +191,8 @@ func NoteHasAppBlock(note *models.Note) bool {
 // its Blocks, Resources and NoteType loaded, as GetNoteByShareToken loads them.
 //
 // A note without an app block shows what it always has: the description (unless
-// a text block mirrors it), the type template's header (when the type opted in),
-// every block, and the resources of its gallery blocks. A note with an app block
+// a text block mirrors it), the type template's header and footer (when the type
+// opted in), every block, and the resources of its gallery blocks. A note with an app block
 // shows its app blocks and nothing else, whatever ApplyTemplatesToShares says:
 // adding a block, attaching a file or editing the description cannot change what
 // visitors see without a person publishing, and an attached .html file or a
@@ -204,7 +204,12 @@ func SharedNoteExposure(note *models.Note) NoteExposure {
 	}
 	e.AppOnly = NoteHasAppBlock(note)
 
-	headerOn := note.NoteType != nil && note.NoteType.ApplyTemplatesToShares && note.NoteType.CustomHeader != ""
+	var header, headerCSS, footer string
+	if note.NoteType != nil && note.NoteType.ApplyTemplatesToShares {
+		header, headerCSS = note.NoteType.ShareHeader()
+		footer, _ = note.NoteType.ShareFooter()
+		headerCSS += note.NoteType.CustomCSS
+	}
 	descOn := note.Description != "" && !note.HasTextBlock()
 
 	if e.AppOnly {
@@ -221,8 +226,11 @@ func SharedNoteExposure(note *models.Note) NoteExposure {
 		if note.Description != "" {
 			e.NotShared = append([]SharedItem{{Kind: "description", Label: "description"}}, e.NotShared...)
 		}
-		if note.NoteType != nil && note.NoteType.ApplyTemplatesToShares && (note.NoteType.CustomHeader != "" || note.NoteType.CustomCSS != "" || note.NoteType.CustomHeaderCSS != "") {
+		if header != "" || headerCSS != "" {
 			e.NotShared = append(e.NotShared, SharedItem{Kind: "header", Label: "type template"})
+		}
+		if footer != "" {
+			e.NotShared = append(e.NotShared, SharedItem{Kind: "footer", Label: "type template footer"})
 		}
 		for _, r := range note.Resources {
 			e.NotShared = append(e.NotShared, SharedItem{Kind: "resource", ID: r.ID, Label: r.Name})
@@ -230,7 +238,7 @@ func SharedNoteExposure(note *models.Note) NoteExposure {
 		return e
 	}
 
-	if headerOn {
+	if header != "" {
 		e.Shown = append(e.Shown, SharedItem{Kind: "header", Label: "type template"})
 	}
 	if descOn {
@@ -252,6 +260,9 @@ func SharedNoteExposure(note *models.Note) NoteExposure {
 				}
 			}
 		}
+	}
+	if footer != "" {
+		e.Shown = append(e.Shown, SharedItem{Kind: "footer", Label: "type template footer"})
 	}
 	return e
 }

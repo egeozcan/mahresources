@@ -270,6 +270,9 @@ func planTaskLines(in TemplateGenerationInput, fan *templateFanOut) []string {
 		lines = append(lines, "The user chose exactly these sections: set fill to true for every one of them.")
 	} else {
 		lines = append(lines, "Choose which of these sections the request needs: set fill to true only for those, and false for the rest. A section with fill false is left as it is.")
+		if line := askedOnlyLine(fan.bases); line != "" {
+			lines = append(lines, line)
+		}
 	}
 	if fan.css {
 		lines = append(lines, "CustomCSS was requested: sharedCssAdditions holds new CSS rules for styling the sections share, every class starting with your classPrefix. They are appended to the existing CustomCSS, which is never rewritten, so do not repeat existing rules. Use an empty string when nothing shared is needed.")

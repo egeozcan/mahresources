@@ -24,19 +24,21 @@ import (
 
 // templateGenerateSharedSlots are the slot fields every carrier has, in a stable
 // order. templateGenerateCarrierSlots adds the ones whose render surface exists
-// for a single carrier only: there is no group table view and no note lightbox,
-// so those fields are not on the other two models and generating one would
+// for a single carrier only: there is no group table view, no note lightbox and
+// no resource share page, so those fields are not on the other two models and generating one would
 // produce markup with nowhere to go.
 var templateGenerateSharedSlots = []string{
 	"CustomHeader", "CustomDetailFooter", "CustomSidebar", "CustomSummary", "CustomAvatar",
 	"CustomHoverCard", "CustomPanelSummary", "CustomListHeader", "CustomListFooter", "CustomMRQLResult", "CustomEntityPickerResult",
-	"CustomDetailTitle", "CustomDetailDescription", "CustomCardTitle", "CustomCardDescription", "CustomCSS",
+	"CustomDetailTitle", "CustomDetailDescription", "CustomCardTitle", "CustomCardDescription",
+	"CustomDetailBody", "CustomRelatedEntities", "CustomSidebarFooter", "CustomCardFooter", "CustomListEmpty", "CustomFormGuide",
+	"CustomCSS",
 }
 
 var templateGenerateCarrierSlots = map[string][]string{
 	"group":    {"CustomOwnEntities"},
-	"resource": {"CustomPreview", "CustomLightbox", "CustomCell", "CustomDetailPreview", "CustomCardPreview"},
-	"note":     nil,
+	"resource": {"CustomPreview", "CustomLightbox", "CustomCell", "CustomCellHeader", "CustomDetailPreview", "CustomCardPreview"},
+	"note":     {"CustomShareHeader", "CustomShareFooter"},
 }
 
 // templateGenerateBundleSlots is the ordered slot list a whole-template

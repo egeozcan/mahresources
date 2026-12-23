@@ -599,109 +599,48 @@ func normalizeTableBlockContent(content map[string]interface{}) {
 	content["rows"] = normRows
 }
 
-// processShareTemplates renders a NoteType's CustomHeader and CustomCSS for the
-// public /s/<token> page, but only when the type has opted in via
-// ApplyTemplatesToShares. Templates run in a deliberately restricted mode
-// appropriate to an anonymous surface (Phase 6 work item 2):
-//
-//   - QueryExecutor is nil: [mrql] must not run queries on the unauthenticated
-//     surface (it would leak beyond the shared note and add DB load). With the
-//     failure markers this renders an HTML comment, not raw shortcode text.
-//   - PluginRenderer is nil: plugin Lua runs against the unscoped DB handle, so
-//     an anonymous surface must never trigger it. [plugin:*] renders a comment.
-//   - ForceReadOnly forces every [meta] non-editable, so the page ships no edit
-//     affordance that would POST to the primary server.
-//
-// [property]/[conditional]/[each]/[link]/[partial]/[excerpt] are pure functions
-// over the already-authorized note and run normally; [partial] resolution is a
-// plain DB read, so the resolver is wired. WithPublicSharePage tells [excerpt]
-// to leave out its more= link, which would point at a detail page this server
-// does not serve.
-func (s *ShareServer) processShareTemplates(note *models.Note) (header, css string) {
-	if note.NoteType == nil || !note.NoteType.ApplyTemplatesToShares {
-		return "", ""
-	}
-	if note.NoteType.CustomHeader == "" && (note.NoteType.CustomCSS+"\n"+note.NoteType.CustomHeaderCSS) == "" {
-		return "", ""
-	}
-	metaCtx := template_filters.BuildMetaContextForEntity(note, s.appContext)
-	if metaCtx == nil {
-		return "", ""
-	}
-	metaCtx.ForceReadOnly = true
+// shareTemplates are the note type's rendered parts of a share page.
+type shareTemplates struct{ header, footer, css string }
 
+// processShareTemplates renders a note type's header, footer and CSS for the
+// public /s/<token> page, but only when the type has opted in via
+// ApplyTemplatesToShares. template_filters.RenderShareSlot holds the restricted
+// mode every part runs in.
+func (s *ShareServer) processShareTemplates(note *models.Note) shareTemplates {
+	var out shareTemplates
+	if note.NoteType == nil || !note.NoteType.ApplyTemplatesToShares {
+		return out
+	}
+	metaCtx := template_filters.BuildMetaContextForEntity(template_filters.SharedTemplateNote(note), s.appContext)
+	if metaCtx == nil {
+		return out
+	}
 	reqCtx := shortcodes.WithPartialResolver(context.Background(), template_filters.BuildPartialResolver(s.appContext))
-	reqCtx = shortcodes.WithPublicSharePage(reqCtx)
 	// The visitor reached this page with the note's share token, and nothing
 	// here renders another entity, so a header that prints it discloses nothing.
 	reqCtx = shortcodes.WithCredentialFieldsVisible(reqCtx, true)
-	if note.NoteType.CustomHeader != "" {
-		header = shortcodes.Process(reqCtx, note.NoteType.CustomHeader, *metaCtx, nil, nil)
-	}
-	if note.NoteType.CustomCSS != "" || note.NoteType.CustomHeaderCSS != "" {
-		var parts []string
-		for _, part := range []string{note.NoteType.CustomCSS, note.NoteType.CustomHeaderCSS} {
-			if part != "" {
-				parts = append(parts, part)
-			}
+	render := func(ctx context.Context, source string) string {
+		if source == "" {
+			return ""
 		}
-		css = shortcodes.Process(shortcodes.WithinCSS(reqCtx), shortcodes.JoinCSS(parts...), *metaCtx, nil, nil)
-	}
-	return header, css
-}
-
-// sharedCalendarContent projects a calendar block's Content to the fields an
-// anonymous visitor needs: each calendar's id, name and color. The source
-// (private ICS URL or resource ID) is dropped. The typed decode means any
-// field added later is dropped by default. On a decode error it returns an
-// empty list, never the raw content.
-func sharedCalendarContent(raw []byte) map[string]interface{} {
-	out := []interface{}{}
-	if len(raw) > 0 {
-		var typed struct {
-			Calendars []struct {
-				ID    string `json:"id"`
-				Name  string `json:"name"`
-				Color string `json:"color"`
-			} `json:"calendars"`
-		}
-		if err := json.Unmarshal(raw, &typed); err != nil {
-			log.Printf("Error decoding calendar block content for share page: %v", err)
-		} else {
-			for _, cal := range typed.Calendars {
-				out = append(out, map[string]interface{}{
-					"id":    cal.ID,
-					"name":  cal.Name,
-					"color": cal.Color,
-				})
-			}
-		}
-	}
-	return map[string]interface{}{"calendars": out}
-}
-
-// sharedTemplateNote is the note a share page's templates render against: a
-// shallow copy whose calendar blocks carry sharedCalendarContent, the same
-// projection the page's own calendar block publishes. [property] walks any
-// field of the note, so against the stored note Blocks.N.Content printed the
-// private feed URLs that projection drops (#160).
-func sharedTemplateNote(note *models.Note) *models.Note {
-	copied := *note
-	copied.Blocks = make([]*models.NoteBlock, len(note.Blocks))
-	for i, block := range note.Blocks {
-		if block == nil || block.Type != "calendar" {
-			copied.Blocks[i] = block
-			continue
-		}
-		projected := *block
-		raw, err := json.Marshal(sharedCalendarContent(block.Content))
+		html, err := template_filters.RenderShareSlot(ctx, source, *metaCtx)
 		if err != nil {
-			raw = []byte(`{"calendars":[]}`)
+			log.Printf("Error rendering a note type template for a share page: %v", err)
 		}
-		projected.Content = raw
-		copied.Blocks[i] = &projected
+		return html
 	}
-	return &copied
+	header, headerCSS := note.NoteType.ShareHeader()
+	footer, footerCSS := note.NoteType.ShareFooter()
+	out.header = render(reqCtx, header)
+	out.footer = render(reqCtx, footer)
+	var parts []string
+	for _, part := range []string{note.NoteType.CustomCSS, headerCSS, footerCSS} {
+		if part != "" {
+			parts = append(parts, part)
+		}
+	}
+	out.css = render(shortcodes.WithinCSS(reqCtx), shortcodes.JoinCSS(parts...))
+	return out
 }
 
 func (s *ShareServer) renderSharedNote(w http.ResponseWriter, note *models.Note, shareToken string) {
@@ -753,7 +692,7 @@ func (s *ShareServer) renderSharedNote(w http.ResponseWriter, note *models.Note,
 		// A calendar block's stored Content holds private ICS feed URLs and
 		// resource IDs. Publish only the display fields the page reads.
 		if block.Type == "calendar" {
-			tb.Content = sharedCalendarContent(block.Content)
+			tb.Content = template_filters.SharedCalendarContent(block.Content)
 		}
 
 		// The whole workbook is published: the grid computes it in the reader's browser
@@ -865,7 +804,7 @@ func (s *ShareServer) renderSharedNote(w http.ResponseWriter, note *models.Note,
 
 	// Opt-in NoteType templating for the public share page (Phase 6 item 2).
 	// It reads the blocks the page publishes, not the stored ones (#160).
-	shareCustomHeader, shareCustomCSS := s.processShareTemplates(sharedTemplateNote(note))
+	custom := s.processShareTemplates(note)
 
 	ctx := pongo2.Context{
 		"note":            note,
@@ -876,10 +815,12 @@ func (s *ShareServer) renderSharedNote(w http.ResponseWriter, note *models.Note,
 		"resourceNameMap": resourceNameMap,
 		"groupDataMap":    groupDataMap,
 		"assetVersion":    template_context_providers.AssetVersion,
-		"customHeader":    shareCustomHeader,
-		"customCSS":       shareCustomCSS,
+		"customHeader":    custom.header,
+		"customFooter":    custom.footer,
+		"customCSS":       custom.css,
 		"exposure":        exposure,
 		"showHeader":      exposure.Has("header"),
+		"showFooter":      exposure.Has("footer"),
 		"showDescription": exposure.Has("description"),
 	}
 

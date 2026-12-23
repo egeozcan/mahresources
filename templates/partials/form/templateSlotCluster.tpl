@@ -2,7 +2,7 @@
 {#   slot (CustomHeader), label (Header), title (the editor's name, Custom Header), hint (one line), description (HTML, what the slot is and where it renders), #}
 {#   group (the group heading it sits under), value and cssValue (the saved template and CSS: the first status is rendered from them, in the browser #}
 {#   the editors keep it current), usesSummary=true (Hover Card, Panel Summary: both empty means the Summary slot renders), cssOnly=true (Shared CSS: value is the CSS), #}
-{#   cssDescription, extra (a partial included after the editor). tpEntityType, tpPreviewPath, tpCarrierId come from the enclosing with. #}
+{#   cssDescription. tpEntityType, tpPreviewPath, tpCarrierId come from the enclosing with. #}
 <details class="template-cluster" data-template-cluster="{{ slot }}" data-template-group="{{ group }}" data-template-label="{{ label }}"
          x-data="templateSlotCluster({ slot: '{{ slot }}'{% if usesSummary %}, usesSummary: true{% endif %}{% if cssOnly %}, cssOnly: true{% endif %} })"
          @template-slot-changed="changed($event)" @input="$el.open = true">
@@ -36,6 +36,5 @@
     </details>
     {% else %}
     {% include "/partials/form/createFormCodeEditorInput.tpl" with title=title name=slot value=value mode="css" description="" shortcodes=true generate=true genLabel=label stacked=true minLines=12 %}
-    {% if extra %}{% include extra %}{% endif %}
     {% endif %}
 </details>

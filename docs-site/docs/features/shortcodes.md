@@ -850,7 +850,7 @@ Every other group with the same client. The default scope is the current group a
 - **A list or an object** in Meta is an error: use a path to one value.
 - **The view-all link** has the values written into the query. A negative number cannot be written in MRQL, so a query that reads one has no link.
 
-`$this` does not work in `[chart]`, `[pivot]`, `[calendar]` or a list header or footer, which has no current entity. A saved query, the `/mrql` page and the `mr` CLI have none either: use a `$name` parameter there.
+`$this` does not work in `[chart]`, `[pivot]`, `[calendar]` or the slots that render a category (`CustomListHeader`, `CustomListFooter`, `CustomListEmpty`, `CustomFormGuide` and `CustomCellHeader`), which have no current entity. A saved query, the `/mrql` page and the `mr` CLI have none either: use a `$name` parameter there.
 
 ### Per-page query budget
 
@@ -1656,7 +1656,7 @@ The load-on-open mechanism is the same signed round-trip as `[lazy]`.
 
 ### Where deferral applies
 
-`[lazy]` and `[details]` defer across the **standard authenticated template pipeline**, wherever a `Custom*` slot renders a member entity (Group, Resource, or Note). That includes the entity detail pages, list-page `CustomSummary` cards, the dashboard, hovercards, and the lightbox's info panel (`CustomLightbox`, or the `CustomSidebar` it falls back to). Everywhere else the body renders **inline** as a graceful fallback -- the content still appears, and `[details]` remains a plain collapsible `<details>` -- either because no deferred signer is installed (public share pages, the live authoring preview, JSON API responses other than the lightbox's) or because the context is a carrier rather than a member entity (carrier list slots (`CustomListHeader`, `CustomListFooter`), whose `category` / `resource_category` / `note_type` context cannot be reloaded by the deferred endpoint). A `lazy="true"` tab of a [`[tabs]`](#tabs----tabbed-sections) block is a `[lazy]` block and follows the same rules. When a page re-render (a paste upload, or a list refreshed after a bulk edit) reaches a lazy tab the reader had opened and then left, it is not fetched again in the background: it loads fresh the next time its tab is opened. Only the lazy tab on screen re-fetches at once.
+`[lazy]` and `[details]` defer across the **standard authenticated template pipeline**, wherever a `Custom*` slot renders a member entity (Group, Resource, or Note). That includes the entity detail pages, list-page `CustomSummary` cards, the dashboard, hovercards, and the lightbox's info panel (`CustomLightbox`, or the `CustomSidebar` it falls back to). Everywhere else the body renders **inline** as a graceful fallback -- the content still appears, and `[details]` remains a plain collapsible `<details>` -- either because no deferred signer is installed (public share pages, the live authoring preview, JSON API responses other than the lightbox's) or because the context is a carrier rather than a member entity (the carrier slots `CustomListHeader`, `CustomListFooter`, `CustomListEmpty`, `CustomFormGuide` and `CustomCellHeader`, whose `category` / `resource_category` / `note_type` context cannot be reloaded by the deferred endpoint). A `lazy="true"` tab of a [`[tabs]`](#tabs----tabbed-sections) block is a `[lazy]` block and follows the same rules. When a page re-render (a paste upload, or a list refreshed after a bulk edit) reaches a lazy tab the reader had opened and then left, it is not fetched again in the background: it loads fresh the next time its tab is opened. Only the lazy tab on screen re-fetches at once.
 
 ### Limitations
 
@@ -1756,8 +1756,8 @@ To refresh only one part of a slot, put the button inside a `[lazy]` block with 
 Walking up from the button, the first of these wins:
 
 1. **The innermost enclosing `[lazy]`, `[details]` or `[autorefresh]` block.** It already carries a sealed token for its own body, so only that block is re-rendered.
-2. **Otherwise the whole custom-content slot the button was written in**, which is any slot the `process_shortcodes` tag renders against a group, resource, or note: CustomHeader, CustomDetailFooter, CustomSidebar, CustomPreview, CustomOwnEntities, CustomSummary, CustomAvatar, CustomHoverCard, CustomCell, or a description. The JSON rendering of the `Custom*` slots does the same for every slot but the CSS, which is how `CustomLightbox` (or the `CustomSidebar` the lightbox falls back to) gets one in the lightbox's info panel. Both wrap such a slot in `<div class="shortcode-region" data-shortcode-region="TOKEN">`, where the token seals the whole raw slot body the same way `[lazy]` seals its own. The wrapper is emitted only when the rendered slot actually contains a reload button and the slot is rendering against a group, resource, or note, so slots without a `[reload]` are byte-for-byte unchanged. It is `display: contents`, so it adds no layout box.
-3. **Otherwise the page** (`window.location.reload()`). Anywhere the walk finds neither a deferred block nor a region, the button falls straight through to a page reload without attempting a request. That covers every surface whose slots are rendered without a signing key: the public share server, the category-template live preview, and `CustomMRQLResult` cards on `/mrql`. It also covers the `CustomListHeader` and `CustomListFooter` carrier slots, whose `category` / `resource_category` / `note_type` context the deferred endpoint cannot load by id.
+2. **Otherwise the whole custom-content slot the button was written in**, which is any slot the `process_shortcodes` tag renders against a group, resource, or note: CustomHeader, CustomDetailBody, CustomDetailFooter, CustomSidebar, CustomSidebarFooter, CustomPreview, CustomOwnEntities, CustomRelatedEntities, CustomSummary, CustomCardFooter, CustomAvatar, CustomHoverCard, CustomCell, or a description. The JSON rendering of the `Custom*` slots does the same for every slot but the CSS, which is how `CustomLightbox` (or the `CustomSidebar` the lightbox falls back to) gets one in the lightbox's info panel. Both wrap such a slot in `<div class="shortcode-region" data-shortcode-region="TOKEN">`, where the token seals the whole raw slot body the same way `[lazy]` seals its own. The wrapper is emitted only when the rendered slot actually contains a reload button and the slot is rendering against a group, resource, or note, so slots without a `[reload]` are byte-for-byte unchanged. It is `display: contents`, so it adds no layout box.
+3. **Otherwise the page** (`window.location.reload()`). Anywhere the walk finds neither a deferred block nor a region, the button falls straight through to a page reload without attempting a request. That covers every surface whose slots are rendered without a signing key: the public share server, the category-template live preview, and `CustomMRQLResult` cards on `/mrql`. It also covers the carrier slots `CustomListHeader`, `CustomListFooter`, `CustomListEmpty`, `CustomFormGuide` and `CustomCellHeader`, whose `category` / `resource_category` / `note_type` context the deferred endpoint cannot load by id.
 
 Cases 1 and 2 fetch `POST /v1/shortcodes/deferred`, the endpoint `[lazy]` and `[details]` use. `TEMPLATE_SIGNING_KEY` applies to region tokens exactly as it does to `[lazy]`/`[details]` tokens.
 
@@ -1823,7 +1823,7 @@ Saves made any other way do not trigger it: the metadata panel, the lightbox edi
 
 The server wraps the rendered body in `<autorefresh-shortcode data-token="TOKEN" data-entity-type="…" data-entity-id="…">`. The token seals the block's **raw** body the same way `[lazy]` seals its own, so a refresh re-evaluates every shortcode in it against the current entity. The element is `display: contents` and adds no layout box. A refresh fetches `POST /v1/shortcodes/deferred`, the endpoint `[lazy]`, `[details]` and `[reload]` use, and behaves like a `[reload]` of a deferred block: the current content stays on screen dimmed while the request is in flight, a matching Alpine `entity` scope is refreshed along with the markup, and a newer refresh or reload of an overlapping area wins over an older one.
 
-The host is emitted on full pages, in content those pages load through `[lazy]` and `[details]`, and in the lightbox's info panel. Everywhere else the body renders with no wrapper and never refreshes: the public share server, the category-template live preview, `CustomMRQLResult` cards on `/mrql`, and the `CustomListHeader` and `CustomListFooter` carrier slots.
+The host is emitted on full pages, in content those pages load through `[lazy]` and `[details]`, and in the lightbox's info panel. Everywhere else the body renders with no wrapper and never refreshes: the public share server, the category-template live preview, `CustomMRQLResult` cards on `/mrql`, and the carrier slots `CustomListHeader`, `CustomListFooter`, `CustomListEmpty`, `CustomFormGuide` and `CustomCellHeader`.
 
 A `[reload]` inside an `[autorefresh]` reloads that block, not the slot around it.
 
@@ -1884,7 +1884,7 @@ The button is drawn only where the click could succeed. Every other case renders
 - **An entity the action does not apply to:** the action's `entity` is a different type, its `filters` (content types, categories, note types) exclude this entity, or the filters of a visible `entity_ref` exclude the trigger it would receive. In an `[mrql]` result, only matching rows get a button.
 - **A missing or disabled plugin or action.**
 - **A Description or note text block when login is on.** That text may be written by a user-role account, and a button there would run with the rights of whoever clicks it, behind a confirmation text its author chose. Category, Resource Category and Note Type templates are written by admins and editors and are not affected.
-- **Surfaces that cannot run it:** share pages, the live template preview, the description preview, hover cards, `CustomListHeader` and `CustomListFooter` (they render a category, not an entity), the direct MRQL API render (`render=1`), the entity picker, and template generation tools.
+- **Surfaces that cannot run it:** share pages, the live template preview, the description preview, hover cards, `CustomListHeader`, `CustomListFooter`, `CustomListEmpty`, `CustomFormGuide` and `CustomCellHeader` (they render a category, not an entity), the direct MRQL API render (`render=1`), the entity picker, and template generation tools.
 
 The button works on display pages, list cards (including `CustomMRQLResult` cards on `/mrql`, which use `render=list`), `[mrql]` and `[using]` results, `[lazy]`, `[details]` and `[autorefresh]` bodies, and the lightbox. The run endpoint checks everything again on the click: a button for an entity outside a group-limited account's subtree gets the endpoint's 403, as a hand-made request would.
 
@@ -2269,7 +2269,7 @@ On a group, a note or a list header it renders an error marker. In an `[mrql]` b
 
 | Attribute | Required | Default | Description |
 |-----------|----------|---------|-------------|
-| `query` | On a resource, and in list headers and footers | | An MRQL query whose images are shown instead of the entity's own. |
+| `query` | On a resource, and in the slots that render a category | | An MRQL query whose images are shown instead of the entity's own. |
 | `scope` | No | `entity` | With `query` only: `entity`, `parent`, `root`, `global` or a group ID, as on `[mrql]`. |
 | `limit` | No | `12` | The most images shown, a whole number from 1 to 60. |
 | `size` | No | `md` | The edge of each square tile: `sm` is 48 px, `md` 96 px, `lg` 200 px. |
@@ -2282,7 +2282,7 @@ On a group, a note or a list header it renders an error marker. In an `[mrql]` b
 
 - On a **group**: the images it owns and the images linked to it, each once. Images of its subgroups are not included.
 - On a **note**: the images linked to it.
-- On a **resource**, and in `CustomListHeader` and `CustomListFooter`, there are none, so `query` is required. For the lookalikes of a resource use `[similar]`.
+- On a **resource**, and in the slots that render a category (`CustomListHeader`, `CustomListFooter`, `CustomListEmpty`, `CustomFormGuide` and `CustomCellHeader`), there are none, so `query` is required. For the lookalikes of a resource use `[similar]`.
 
 The newest come first.
 

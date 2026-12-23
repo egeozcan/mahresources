@@ -22,6 +22,18 @@ type CategoryCreator struct {
 	CustomHoverCardCSS          string
 	CustomPanelSummary          string
 	CustomPanelSummaryCSS       string
+	CustomDetailBody            string
+	CustomDetailBodyCSS         string
+	CustomRelatedEntities       string
+	CustomRelatedEntitiesCSS    string
+	CustomSidebarFooter         string
+	CustomSidebarFooterCSS      string
+	CustomCardFooter            string
+	CustomCardFooterCSS         string
+	CustomListEmpty             string
+	CustomListEmptyCSS          string
+	CustomFormGuide             string
+	CustomFormGuideCSS          string
 	CustomOwnEntities           string
 	CustomOwnEntitiesCSS        string
 	CustomMRQLResult            string

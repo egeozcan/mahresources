@@ -193,7 +193,7 @@ export function diffRows(before, after, context = 3) {
 const SMALL_RENDER_SLOTS = new Set([
   'CustomSummary', 'CustomAvatar', 'CustomHoverCard', 'CustomPanelSummary',
   'CustomDetailTitle', 'CustomCardTitle', 'CustomCardDescription', 'CustomCardPreview',
-  'CustomCell', 'CustomMRQLResult', 'CustomEntityPickerResult',
+  'CustomCell', 'CustomCellHeader', 'CustomCardFooter', 'CustomMRQLResult', 'CustomEntityPickerResult',
 ]);
 
 /**

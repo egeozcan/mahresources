@@ -70,6 +70,26 @@ func TestDescribeSectionConfig(t *testing.T) {
 	}
 }
 
+func TestDescribeSectionConfigSaysWhenRelatedEntitiesNeverRender(t *testing.T) {
+	const never = "CustomRelatedEntities never renders"
+	for _, c := range []struct {
+		entityType, config string
+		never              bool
+	}{
+		{"group", "", false},
+		{"group", `{"relatedEntities":{"state":"off"}}`, true},
+		{"resource", `{"notes":false}`, false},
+		{"resource", `{"notes":false,"groups":false}`, true},
+		{"note", `{"resources":false}`, false},
+		{"note", `{"groups":false,"resources":false}`, true},
+	} {
+		got := strings.Join(DescribeSectionConfig(c.entityType, c.config, false), "\n")
+		if strings.Contains(got, never) != c.never {
+			t.Errorf("%s %s: says never renders = %v, want %v:\n%s", c.entityType, c.config, !c.never, c.never, got)
+		}
+	}
+}
+
 // TestCSSClassSelectorsSurviveIncompleteCSS: unsaved CSS is often half
 // typed, and the disclosure must never panic on it.
 func TestCSSClassSelectorsSurviveIncompleteCSS(t *testing.T) {

@@ -278,7 +278,7 @@ func partialLinesFor(partials []TemplatePartialSummary, total int, harness bool)
 // partialBlock is the partials section for the listed entries, omitted
 // naming how many partials exist but are not listed.
 func partialBlock(entries []string, omitted int, harness bool) []string {
-	rules := "[partial] takes no parameters: a partial renders against the entity that includes it, so one that reads [meta] renders empty in CustomListHeader and CustomListFooter, which bind the category."
+	rules := "[partial] takes no parameters: a partial renders against the entity that includes it, so one that reads [meta] renders empty in CustomListHeader, CustomListFooter, CustomListEmpty, CustomFormGuide and CustomCellHeader, which bind the category."
 	if harness {
 		// A partial may be used if it is listed here or get_partial finds it.
 		if omitted > 0 {

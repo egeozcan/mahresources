@@ -1,6 +1,6 @@
 /**
  * The Templates section of the category, resource category and note type
- * editors lists its slots in five named groups. Each slot is a cluster whose
+ * editors lists its slots in named groups: six, and a Share page group on note types. Each slot is a cluster whose
  * summary says what it holds (Custom, CSS only, Uses Summary, Not set), the
  * clusters open on request ("Expand all", or the first three a fill wrote),
  * and no two buttons in the section share a name.
@@ -9,33 +9,43 @@
 import type { Page, Route } from '@playwright/test';
 import { test, expect } from '../fixtures/base.fixture';
 
-const GROUP_NAMES = ['Detail page', 'Cards and previews', 'List pages', 'Query results and pickers', 'Shared styling'];
 
 const MEMBERS: Record<string, Record<string, string[]>> = {
   '/category/new': {
-    'Detail page': ['CustomHeader', 'CustomDetailTitle', 'CustomDetailDescription', 'CustomSidebar', 'CustomOwnEntities', 'CustomDetailFooter'],
-    'Cards and previews': ['CustomCardTitle', 'CustomCardDescription', 'CustomSummary', 'CustomAvatar', 'CustomHoverCard', 'CustomPanelSummary'],
-    'List pages': ['CustomListHeader', 'CustomListFooter'],
+    'Detail page': ['CustomHeader', 'CustomDetailTitle', 'CustomDetailDescription', 'CustomDetailBody', 'CustomSidebar', 'CustomSidebarFooter', 'CustomOwnEntities', 'CustomRelatedEntities', 'CustomDetailFooter'],
+    'Cards and previews': ['CustomCardTitle', 'CustomCardDescription', 'CustomSummary', 'CustomAvatar', 'CustomHoverCard', 'CustomPanelSummary', 'CustomCardFooter'],
+    'List pages': ['CustomListHeader', 'CustomListFooter', 'CustomListEmpty'],
+    Forms: ['CustomFormGuide'],
     'Query results and pickers': ['CustomMRQLResult', 'CustomEntityPickerResult'],
     'Shared styling': ['CustomCSS'],
   },
   '/resourceCategory/new': {
-    'Detail page': ['CustomHeader', 'CustomDetailTitle', 'CustomDetailDescription', 'CustomSidebar', 'CustomPreview', 'CustomDetailPreview', 'CustomDetailFooter'],
-    'Cards and previews': ['CustomCardTitle', 'CustomCardDescription', 'CustomSummary', 'CustomAvatar', 'CustomHoverCard', 'CustomPanelSummary', 'CustomCardPreview', 'CustomLightbox', 'CustomCell'],
-    'List pages': ['CustomListHeader', 'CustomListFooter'],
+    'Detail page': ['CustomHeader', 'CustomDetailTitle', 'CustomDetailDescription', 'CustomDetailBody', 'CustomSidebar', 'CustomSidebarFooter', 'CustomPreview', 'CustomDetailPreview', 'CustomRelatedEntities', 'CustomDetailFooter'],
+    'Cards and previews': ['CustomCardTitle', 'CustomCardDescription', 'CustomSummary', 'CustomAvatar', 'CustomHoverCard', 'CustomPanelSummary', 'CustomCardFooter', 'CustomCardPreview', 'CustomLightbox', 'CustomCell', 'CustomCellHeader'],
+    'List pages': ['CustomListHeader', 'CustomListFooter', 'CustomListEmpty'],
+    Forms: ['CustomFormGuide'],
     'Query results and pickers': ['CustomMRQLResult', 'CustomEntityPickerResult'],
     'Shared styling': ['CustomCSS'],
   },
   '/noteType/new': {
-    'Detail page': ['CustomHeader', 'CustomDetailTitle', 'CustomDetailDescription', 'CustomSidebar', 'CustomDetailFooter'],
-    'Cards and previews': ['CustomCardTitle', 'CustomCardDescription', 'CustomSummary', 'CustomAvatar', 'CustomHoverCard', 'CustomPanelSummary'],
-    'List pages': ['CustomListHeader', 'CustomListFooter'],
+    'Detail page': ['CustomHeader', 'CustomDetailTitle', 'CustomDetailDescription', 'CustomDetailBody', 'CustomSidebar', 'CustomSidebarFooter', 'CustomRelatedEntities', 'CustomDetailFooter'],
+    'Cards and previews': ['CustomCardTitle', 'CustomCardDescription', 'CustomSummary', 'CustomAvatar', 'CustomHoverCard', 'CustomPanelSummary', 'CustomCardFooter'],
+    'List pages': ['CustomListHeader', 'CustomListFooter', 'CustomListEmpty'],
+    Forms: ['CustomFormGuide'],
     'Query results and pickers': ['CustomMRQLResult', 'CustomEntityPickerResult'],
+    'Share page': ['CustomShareHeader', 'CustomShareFooter'],
     'Shared styling': ['CustomCSS'],
   },
 };
 
+/** Each group's heading id, which its nav link points at. */
+const GROUP_IDS: Record<string, string> = {
+  'Detail page': 'detail', 'Cards and previews': 'cards', 'List pages': 'lists', Forms: 'forms',
+  'Query results and pickers': 'queries', 'Share page': 'share', 'Shared styling': 'styling',
+};
+
 const PATHS = Object.keys(MEMBERS);
+const groupNames = (path: string) => Object.keys(MEMBERS[path]);
 const clusterCount = (path: string) => Object.values(MEMBERS[path]).flat().length;
 const cluster = (page: Page, slot: string) => page.locator(`[data-template-cluster="${slot}"]`);
 
@@ -70,10 +80,10 @@ async function stubBundle(page: Page, reply: Record<string, unknown>) {
 
 for (const path of PATHS) {
   test.describe(`${path} groups`, () => {
-    test('clusters sit under the five group headings, per the membership table', async ({ page }) => {
+    test('clusters sit under the group headings, per the membership table', async ({ page }) => {
       await page.goto(path);
       const templates = page.locator('#editor-templates');
-      for (const name of GROUP_NAMES) {
+      for (const name of groupNames(path)) {
         await expect(templates.getByRole('heading', { level: 3, name, exact: true })).toHaveCount(1);
       }
       // Walk the section in document order: each cluster belongs to the nearest group heading above it.
@@ -91,22 +101,21 @@ for (const path of PATHS) {
           }
         });
         return out;
-      }, GROUP_NAMES);
+      }, groupNames(path));
       expect(walked).toEqual(MEMBERS[path]);
       // Each group heading is a focus target for the nav.
-      for (const id of ['detail', 'cards', 'lists', 'queries', 'styling']) {
-        await expect(page.locator(`h3#editor-group-${id}`)).toHaveAttribute('tabindex', '-1');
+      for (const name of groupNames(path)) {
+        await expect(page.locator(`h3#editor-group-${GROUP_IDS[name]}`)).toHaveAttribute('tabindex', '-1');
       }
     });
 
-    test('the nav lists the five groups under Templates, and a link focuses its heading', async ({ page }) => {
+    test('the nav lists the groups under Templates, and a link focuses its heading', async ({ page }) => {
       await page.goto(path);
       const nav = page.getByRole('navigation', { name: 'On this page' });
-      const labels = ['Detail page', 'Cards and previews', 'List pages', 'Query results and pickers', 'Shared styling'];
-      const ids = ['detail', 'cards', 'lists', 'queries', 'styling'];
-      for (let i = 0; i < labels.length; i++) {
-        await expect(nav.getByRole('link', { name: labels[i], exact: true })).toHaveAttribute('href', `#editor-group-${ids[i]}`);
+      for (const name of groupNames(path)) {
+        await expect(nav.getByRole('link', { name, exact: true })).toHaveAttribute('href', `#editor-group-${GROUP_IDS[name]}`);
       }
+      await expect(nav.getByRole('link', { name: 'Share page', exact: true })).toHaveCount(path === '/noteType/new' ? 1 : 0);
       await nav.getByRole('link', { name: 'List pages', exact: true }).click();
       await expect(page.locator('h3#editor-group-lists')).toBeFocused();
       await nav.getByRole('link', { name: 'Shared styling', exact: true }).click();
@@ -125,7 +134,14 @@ for (const path of PATHS) {
       await expect(css.locator('details')).toHaveCount(0);
       await expect(css.getByRole('button', { name: 'Generate Shared CSS' })).toBeVisible();
       if (path === '/noteType/new') {
-        await expect(css.locator('input[type="checkbox"][name="ApplyTemplatesToShares"]')).toBeVisible();
+        // The opt-in sits in the Share page group, above its slots, and is visible with every cluster closed.
+        const optIn = page.locator('input[type="checkbox"][name="ApplyTemplatesToShares"]');
+        await expect(optIn).toBeVisible();
+        expect(await optIn.evaluate((el) => {
+          const after = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+          return after(document.querySelector('#editor-group-share')!, el)
+            && after(el, document.querySelector('[data-template-cluster="CustomShareHeader"]')!);
+        })).toBe(true);
       } else {
         await expect(page.locator('input[name="ApplyTemplatesToShares"]')).toHaveCount(0);
       }

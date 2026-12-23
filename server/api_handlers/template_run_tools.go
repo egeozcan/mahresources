@@ -724,7 +724,7 @@ func (e *templateToolExecutor) preview(ctx context.Context, mc *application_cont
 	switch {
 	case carrierMode:
 		if e.cfg.CarrierID == 0 {
-			return "", refusef("the carrier being edited is not saved yet, so a list header or footer has nothing to render against")
+			return "", refusef("the carrier being edited is not saved yet, so this slot has nothing to render against")
 		}
 		entity, err = loadPreviewCarrier(mc, e.cfg.EntityType, e.cfg.CarrierID)
 	default:
@@ -755,6 +755,12 @@ func (e *templateToolExecutor) preview(ctx context.Context, mc *application_cont
 			return "", merr
 		}
 		entity = masked
+	}
+	// A share slot renders as a visitor's page does: against the blocks that page
+	// publishes, without queries, plugins or actions, whatever the opt-ins say.
+	shareSlot := shortcodes.IsShareSlot(a.Field)
+	if note, ok := entity.(*models.Note); ok && shareSlot {
+		entity = template_filters.SharedTemplateNote(note)
 	}
 	metaCtx := template_filters.BuildMetaContextForEntity(entity, mc)
 	if metaCtx == nil {
@@ -811,15 +817,21 @@ func (e *templateToolExecutor) preview(ctx context.Context, mc *application_cont
 		renderer = previewPluginRenderer(renderCtx, mc)
 	}
 
+	render := func(ctx context.Context, source string) (string, error) {
+		if shareSlot {
+			return template_filters.RenderShareSlot(ctx, source, *metaCtx)
+		}
+		return processTemplateToolSource(ctx, source, *metaCtx, renderer, executor)
+	}
 	result := map[string]any{"field": a.Field}
 	if strings.HasSuffix(a.Field, "CSS") {
-		out, err := processTemplateToolSource(shortcodes.WithinCSS(renderCtx), content, *metaCtx, renderer, executor)
+		out, err := render(shortcodes.WithinCSS(renderCtx), content)
 		if err != nil {
 			return "", err
 		}
 		result["css"] = out
 	} else {
-		html, err := processTemplateToolSource(renderCtx, content, *metaCtx, renderer, executor)
+		html, err := render(renderCtx, content)
 		if err != nil {
 			return "", err
 		}
@@ -828,7 +840,7 @@ func (e *templateToolExecutor) preview(ctx context.Context, mc *application_cont
 		// each [meta] element replaced by its value.
 		result["text"] = previewText(html)
 		if css != "" {
-			cssOut, err := processTemplateToolSource(shortcodes.WithinCSS(renderCtx), css, *metaCtx, renderer, executor)
+			cssOut, err := render(shortcodes.WithinCSS(renderCtx), css)
 			if err != nil {
 				return "", err
 			}

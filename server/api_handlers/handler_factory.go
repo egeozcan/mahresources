@@ -381,6 +381,42 @@ func CreateCategoryHandler(ctx contracts.CategoryCRUDReader) http.HandlerFunc {
 				if !fieldWasSent("CustomPanelSummaryCSS") {
 					editor.CustomPanelSummaryCSS = existing.CustomPanelSummaryCSS
 				}
+				if !fieldWasSent("CustomDetailBody") {
+					editor.CustomDetailBody = existing.CustomDetailBody
+				}
+				if !fieldWasSent("CustomDetailBodyCSS") {
+					editor.CustomDetailBodyCSS = existing.CustomDetailBodyCSS
+				}
+				if !fieldWasSent("CustomRelatedEntities") {
+					editor.CustomRelatedEntities = existing.CustomRelatedEntities
+				}
+				if !fieldWasSent("CustomRelatedEntitiesCSS") {
+					editor.CustomRelatedEntitiesCSS = existing.CustomRelatedEntitiesCSS
+				}
+				if !fieldWasSent("CustomSidebarFooter") {
+					editor.CustomSidebarFooter = existing.CustomSidebarFooter
+				}
+				if !fieldWasSent("CustomSidebarFooterCSS") {
+					editor.CustomSidebarFooterCSS = existing.CustomSidebarFooterCSS
+				}
+				if !fieldWasSent("CustomCardFooter") {
+					editor.CustomCardFooter = existing.CustomCardFooter
+				}
+				if !fieldWasSent("CustomCardFooterCSS") {
+					editor.CustomCardFooterCSS = existing.CustomCardFooterCSS
+				}
+				if !fieldWasSent("CustomListEmpty") {
+					editor.CustomListEmpty = existing.CustomListEmpty
+				}
+				if !fieldWasSent("CustomListEmptyCSS") {
+					editor.CustomListEmptyCSS = existing.CustomListEmptyCSS
+				}
+				if !fieldWasSent("CustomFormGuide") {
+					editor.CustomFormGuide = existing.CustomFormGuide
+				}
+				if !fieldWasSent("CustomFormGuideCSS") {
+					editor.CustomFormGuideCSS = existing.CustomFormGuideCSS
+				}
 				if !fieldWasSent("CustomDetailTitle") {
 					editor.CustomDetailTitle = existing.CustomDetailTitle
 				}
@@ -565,6 +601,42 @@ func CreateResourceCategoryHandler(writer contracts.ResourceCategoryWriter) http
 				if !fieldWasSent("CustomPanelSummaryCSS") {
 					editor.CustomPanelSummaryCSS = existing.CustomPanelSummaryCSS
 				}
+				if !fieldWasSent("CustomDetailBody") {
+					editor.CustomDetailBody = existing.CustomDetailBody
+				}
+				if !fieldWasSent("CustomDetailBodyCSS") {
+					editor.CustomDetailBodyCSS = existing.CustomDetailBodyCSS
+				}
+				if !fieldWasSent("CustomRelatedEntities") {
+					editor.CustomRelatedEntities = existing.CustomRelatedEntities
+				}
+				if !fieldWasSent("CustomRelatedEntitiesCSS") {
+					editor.CustomRelatedEntitiesCSS = existing.CustomRelatedEntitiesCSS
+				}
+				if !fieldWasSent("CustomSidebarFooter") {
+					editor.CustomSidebarFooter = existing.CustomSidebarFooter
+				}
+				if !fieldWasSent("CustomSidebarFooterCSS") {
+					editor.CustomSidebarFooterCSS = existing.CustomSidebarFooterCSS
+				}
+				if !fieldWasSent("CustomCardFooter") {
+					editor.CustomCardFooter = existing.CustomCardFooter
+				}
+				if !fieldWasSent("CustomCardFooterCSS") {
+					editor.CustomCardFooterCSS = existing.CustomCardFooterCSS
+				}
+				if !fieldWasSent("CustomListEmpty") {
+					editor.CustomListEmpty = existing.CustomListEmpty
+				}
+				if !fieldWasSent("CustomListEmptyCSS") {
+					editor.CustomListEmptyCSS = existing.CustomListEmptyCSS
+				}
+				if !fieldWasSent("CustomFormGuide") {
+					editor.CustomFormGuide = existing.CustomFormGuide
+				}
+				if !fieldWasSent("CustomFormGuideCSS") {
+					editor.CustomFormGuideCSS = existing.CustomFormGuideCSS
+				}
 				if !fieldWasSent("CustomDetailTitle") {
 					editor.CustomDetailTitle = existing.CustomDetailTitle
 				}
@@ -624,6 +696,12 @@ func CreateResourceCategoryHandler(writer contracts.ResourceCategoryWriter) http
 				}
 				if !fieldWasSent("CustomCellCSS") {
 					editor.CustomCellCSS = existing.CustomCellCSS
+				}
+				if !fieldWasSent("CustomCellHeader") {
+					editor.CustomCellHeader = existing.CustomCellHeader
+				}
+				if !fieldWasSent("CustomCellHeaderCSS") {
+					editor.CustomCellHeaderCSS = existing.CustomCellHeaderCSS
 				}
 				if !fieldWasSent("CustomMRQLResult") {
 					editor.CustomMRQLResult = existing.CustomMRQLResult

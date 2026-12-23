@@ -183,9 +183,17 @@ components:
                     type: string
                 CustomCardDescriptionCSS:
                     type: string
+                CustomCardFooter:
+                    type: string
+                CustomCardFooterCSS:
+                    type: string
                 CustomCardTitle:
                     type: string
                 CustomCardTitleCSS:
+                    type: string
+                CustomDetailBody:
+                    type: string
+                CustomDetailBodyCSS:
                     type: string
                 CustomDetailDescription:
                     type: string
@@ -203,6 +211,10 @@ components:
                     type: string
                 CustomEntityPickerResultCSS:
                     type: string
+                CustomFormGuide:
+                    type: string
+                CustomFormGuideCSS:
+                    type: string
                 CustomHeader:
                     type: string
                 CustomHeaderCSS:
@@ -210,6 +222,10 @@ components:
                 CustomHoverCard:
                     type: string
                 CustomHoverCardCSS:
+                    type: string
+                CustomListEmpty:
+                    type: string
+                CustomListEmptyCSS:
                     type: string
                 CustomListFooter:
                     type: string
@@ -231,9 +247,17 @@ components:
                     type: string
                 CustomPanelSummaryCSS:
                     type: string
+                CustomRelatedEntities:
+                    type: string
+                CustomRelatedEntitiesCSS:
+                    type: string
                 CustomSidebar:
                     type: string
                 CustomSidebarCSS:
+                    type: string
+                CustomSidebarFooter:
+                    type: string
+                CustomSidebarFooterCSS:
                     type: string
                 CustomSummary:
                     type: string
@@ -281,9 +305,17 @@ components:
                     type: string
                 CustomCardDescriptionCSS:
                     type: string
+                CustomCardFooter:
+                    type: string
+                CustomCardFooterCSS:
+                    type: string
                 CustomCardTitle:
                     type: string
                 CustomCardTitleCSS:
+                    type: string
+                CustomDetailBody:
+                    type: string
+                CustomDetailBodyCSS:
                     type: string
                 CustomDetailDescription:
                     type: string
@@ -301,6 +333,10 @@ components:
                     type: string
                 CustomEntityPickerResultCSS:
                     type: string
+                CustomFormGuide:
+                    type: string
+                CustomFormGuideCSS:
+                    type: string
                 CustomHeader:
                     type: string
                 CustomHeaderCSS:
@@ -308,6 +344,10 @@ components:
                 CustomHoverCard:
                     type: string
                 CustomHoverCardCSS:
+                    type: string
+                CustomListEmpty:
+                    type: string
+                CustomListEmptyCSS:
                     type: string
                 CustomListFooter:
                     type: string
@@ -329,9 +369,17 @@ components:
                     type: string
                 CustomPanelSummaryCSS:
                     type: string
+                CustomRelatedEntities:
+                    type: string
+                CustomRelatedEntitiesCSS:
+                    type: string
                 CustomSidebar:
                     type: string
                 CustomSidebarCSS:
+                    type: string
+                CustomSidebarFooter:
+                    type: string
+                CustomSidebarFooterCSS:
                     type: string
                 CustomSummary:
                     type: string
@@ -2084,9 +2132,17 @@ components:
                     type: string
                 CustomCardDescriptionCSS:
                     type: string
+                CustomCardFooter:
+                    type: string
+                CustomCardFooterCSS:
+                    type: string
                 CustomCardTitle:
                     type: string
                 CustomCardTitleCSS:
+                    type: string
+                CustomDetailBody:
+                    type: string
+                CustomDetailBodyCSS:
                     type: string
                 CustomDetailDescription:
                     type: string
@@ -2104,6 +2160,10 @@ components:
                     type: string
                 CustomEntityPickerResultCSS:
                     type: string
+                CustomFormGuide:
+                    type: string
+                CustomFormGuideCSS:
+                    type: string
                 CustomHeader:
                     type: string
                 CustomHeaderCSS:
@@ -2111,6 +2171,10 @@ components:
                 CustomHoverCard:
                     type: string
                 CustomHoverCardCSS:
+                    type: string
+                CustomListEmpty:
+                    type: string
+                CustomListEmptyCSS:
                     type: string
                 CustomListFooter:
                     type: string
@@ -2128,9 +2192,25 @@ components:
                     type: string
                 CustomPanelSummaryCSS:
                     type: string
+                CustomRelatedEntities:
+                    type: string
+                CustomRelatedEntitiesCSS:
+                    type: string
+                CustomShareFooter:
+                    type: string
+                CustomShareFooterCSS:
+                    type: string
+                CustomShareHeader:
+                    type: string
+                CustomShareHeaderCSS:
+                    type: string
                 CustomSidebar:
                     type: string
                 CustomSidebarCSS:
+                    type: string
+                CustomSidebarFooter:
+                    type: string
+                CustomSidebarFooterCSS:
                     type: string
                 CustomSummary:
                     type: string
@@ -2180,9 +2260,17 @@ components:
                     type: string
                 CustomCardDescriptionCSS:
                     type: string
+                CustomCardFooter:
+                    type: string
+                CustomCardFooterCSS:
+                    type: string
                 CustomCardTitle:
                     type: string
                 CustomCardTitleCSS:
+                    type: string
+                CustomDetailBody:
+                    type: string
+                CustomDetailBodyCSS:
                     type: string
                 CustomDetailDescription:
                     type: string
@@ -2200,6 +2288,10 @@ components:
                     type: string
                 CustomEntityPickerResultCSS:
                     type: string
+                CustomFormGuide:
+                    type: string
+                CustomFormGuideCSS:
+                    type: string
                 CustomHeader:
                     type: string
                 CustomHeaderCSS:
@@ -2207,6 +2299,10 @@ components:
                 CustomHoverCard:
                     type: string
                 CustomHoverCardCSS:
+                    type: string
+                CustomListEmpty:
+                    type: string
+                CustomListEmptyCSS:
                     type: string
                 CustomListFooter:
                     type: string
@@ -2224,9 +2320,25 @@ components:
                     type: string
                 CustomPanelSummaryCSS:
                     type: string
+                CustomRelatedEntities:
+                    type: string
+                CustomRelatedEntitiesCSS:
+                    type: string
+                CustomShareFooter:
+                    type: string
+                CustomShareFooterCSS:
+                    type: string
+                CustomShareHeader:
+                    type: string
+                CustomShareHeaderCSS:
+                    type: string
                 CustomSidebar:
                     type: string
                 CustomSidebarCSS:
+                    type: string
+                CustomSidebarFooter:
+                    type: string
+                CustomSidebarFooterCSS:
                     type: string
                 CustomSummary:
                     type: string
@@ -2569,6 +2681,10 @@ components:
                     type: string
                 CustomCardDescriptionCSS:
                     type: string
+                CustomCardFooter:
+                    type: string
+                CustomCardFooterCSS:
+                    type: string
                 CustomCardPreview:
                     type: string
                 CustomCardPreviewCSS:
@@ -2580,6 +2696,14 @@ components:
                 CustomCell:
                     type: string
                 CustomCellCSS:
+                    type: string
+                CustomCellHeader:
+                    type: string
+                CustomCellHeaderCSS:
+                    type: string
+                CustomDetailBody:
+                    type: string
+                CustomDetailBodyCSS:
                     type: string
                 CustomDetailDescription:
                     type: string
@@ -2601,6 +2725,10 @@ components:
                     type: string
                 CustomEntityPickerResultCSS:
                     type: string
+                CustomFormGuide:
+                    type: string
+                CustomFormGuideCSS:
+                    type: string
                 CustomHeader:
                     type: string
                 CustomHeaderCSS:
@@ -2612,6 +2740,10 @@ components:
                 CustomLightbox:
                     type: string
                 CustomLightboxCSS:
+                    type: string
+                CustomListEmpty:
+                    type: string
+                CustomListEmptyCSS:
                     type: string
                 CustomListFooter:
                     type: string
@@ -2633,9 +2765,17 @@ components:
                     type: string
                 CustomPreviewCSS:
                     type: string
+                CustomRelatedEntities:
+                    type: string
+                CustomRelatedEntitiesCSS:
+                    type: string
                 CustomSidebar:
                     type: string
                 CustomSidebarCSS:
+                    type: string
+                CustomSidebarFooter:
+                    type: string
+                CustomSidebarFooterCSS:
                     type: string
                 CustomSummary:
                     type: string
@@ -2685,6 +2825,10 @@ components:
                     type: string
                 CustomCardDescriptionCSS:
                     type: string
+                CustomCardFooter:
+                    type: string
+                CustomCardFooterCSS:
+                    type: string
                 CustomCardPreview:
                     type: string
                 CustomCardPreviewCSS:
@@ -2696,6 +2840,14 @@ components:
                 CustomCell:
                     type: string
                 CustomCellCSS:
+                    type: string
+                CustomCellHeader:
+                    type: string
+                CustomCellHeaderCSS:
+                    type: string
+                CustomDetailBody:
+                    type: string
+                CustomDetailBodyCSS:
                     type: string
                 CustomDetailDescription:
                     type: string
@@ -2717,6 +2869,10 @@ components:
                     type: string
                 CustomEntityPickerResultCSS:
                     type: string
+                CustomFormGuide:
+                    type: string
+                CustomFormGuideCSS:
+                    type: string
                 CustomHeader:
                     type: string
                 CustomHeaderCSS:
@@ -2728,6 +2884,10 @@ components:
                 CustomLightbox:
                     type: string
                 CustomLightboxCSS:
+                    type: string
+                CustomListEmpty:
+                    type: string
+                CustomListEmptyCSS:
                     type: string
                 CustomListFooter:
                     type: string
@@ -2749,9 +2909,17 @@ components:
                     type: string
                 CustomPreviewCSS:
                     type: string
+                CustomRelatedEntities:
+                    type: string
+                CustomRelatedEntitiesCSS:
+                    type: string
                 CustomSidebar:
                     type: string
                 CustomSidebarCSS:
+                    type: string
+                CustomSidebarFooter:
+                    type: string
+                CustomSidebarFooterCSS:
                     type: string
                 CustomSummary:
                     type: string
@@ -4848,10 +5016,12 @@ paths:
                     carrier declares, which is CustomHeader, CustomDetailFooter, CustomSidebar,
                     CustomSummary, CustomPanelSummary, CustomAvatar, CustomHoverCard, CustomListHeader,
                     CustomListFooter, CustomMRQLResult, CustomEntityPickerResult, CustomDetailTitle,
-                    CustomDetailDescription, CustomCardTitle, CustomCardDescription and CustomCSS on all
-                    three carriers, plus CustomOwnEntities on a category and CustomPreview,
-                    CustomDetailPreview, CustomCardPreview, CustomLightbox and CustomCell on a resource
-                    category. Each HTML field also has a CSS companion, e.g. CustomCardTitleCSS.
+                    CustomDetailDescription, CustomCardTitle, CustomCardDescription, CustomDetailBody,
+                    CustomRelatedEntities, CustomSidebarFooter, CustomCardFooter, CustomListEmpty,
+                    CustomFormGuide and CustomCSS on all three carriers, plus CustomOwnEntities on a
+                    category, CustomPreview, CustomDetailPreview, CustomCardPreview, CustomLightbox,
+                    CustomCell and CustomCellHeader on a resource category, and CustomShareHeader and
+                    CustomShareFooter on a note type. Each HTML field also has a CSS companion, e.g. CustomCardTitleCSS.
                     A slot the carrier does not declare is rejected with 400 "unknown template slot",
                     so the accepted set differs per endpoint.
                   - mode       (string) — "html", "css" or "json". Ignored wherever the target
@@ -5134,8 +5304,9 @@ paths:
                   - categoryId (integer) — the category being edited (for a mismatch warning;
                     required when carrier is set)
                   - carrier    (boolean) — render against the category/type itself rather than a
-                    member entity (used for the CustomListHeader slot). entityId is then ignored
-                    and categoryId identifies the carrier.
+                    member entity (used for CustomListHeader, CustomListFooter, CustomListEmpty,
+                    CustomFormGuide and CustomCellHeader). entityId is then ignored and categoryId
+                    identifies the carrier.
 
                 Response: {"html", "css", "entity", "issues": [...], "cssIssues": [...]}.
                 "issues" holds the content buffer's lint findings and warnings about a category
@@ -11518,10 +11689,12 @@ paths:
                     carrier declares, which is CustomHeader, CustomDetailFooter, CustomSidebar,
                     CustomSummary, CustomPanelSummary, CustomAvatar, CustomHoverCard, CustomListHeader,
                     CustomListFooter, CustomMRQLResult, CustomEntityPickerResult, CustomDetailTitle,
-                    CustomDetailDescription, CustomCardTitle, CustomCardDescription and CustomCSS on all
-                    three carriers, plus CustomOwnEntities on a category and CustomPreview,
-                    CustomDetailPreview, CustomCardPreview, CustomLightbox and CustomCell on a resource
-                    category. Each HTML field also has a CSS companion, e.g. CustomCardTitleCSS.
+                    CustomDetailDescription, CustomCardTitle, CustomCardDescription, CustomDetailBody,
+                    CustomRelatedEntities, CustomSidebarFooter, CustomCardFooter, CustomListEmpty,
+                    CustomFormGuide and CustomCSS on all three carriers, plus CustomOwnEntities on a
+                    category, CustomPreview, CustomDetailPreview, CustomCardPreview, CustomLightbox,
+                    CustomCell and CustomCellHeader on a resource category, and CustomShareHeader and
+                    CustomShareFooter on a note type. Each HTML field also has a CSS companion, e.g. CustomCardTitleCSS.
                     A slot the carrier does not declare is rejected with 400 "unknown template slot",
                     so the accepted set differs per endpoint.
                   - mode       (string) — "html", "css" or "json". Ignored wherever the target
@@ -11804,8 +11977,9 @@ paths:
                   - categoryId (integer) — the category being edited (for a mismatch warning;
                     required when carrier is set)
                   - carrier    (boolean) — render against the category/type itself rather than a
-                    member entity (used for the CustomListHeader slot). entityId is then ignored
-                    and categoryId identifies the carrier.
+                    member entity (used for CustomListHeader, CustomListFooter, CustomListEmpty,
+                    CustomFormGuide and CustomCellHeader). entityId is then ignored and categoryId
+                    identifies the carrier.
 
                 Response: {"html", "css", "entity", "issues": [...], "cssIssues": [...]}.
                 "issues" holds the content buffer's lint findings and warnings about a category
@@ -15451,10 +15625,12 @@ paths:
                     carrier declares, which is CustomHeader, CustomDetailFooter, CustomSidebar,
                     CustomSummary, CustomPanelSummary, CustomAvatar, CustomHoverCard, CustomListHeader,
                     CustomListFooter, CustomMRQLResult, CustomEntityPickerResult, CustomDetailTitle,
-                    CustomDetailDescription, CustomCardTitle, CustomCardDescription and CustomCSS on all
-                    three carriers, plus CustomOwnEntities on a category and CustomPreview,
-                    CustomDetailPreview, CustomCardPreview, CustomLightbox and CustomCell on a resource
-                    category. Each HTML field also has a CSS companion, e.g. CustomCardTitleCSS.
+                    CustomDetailDescription, CustomCardTitle, CustomCardDescription, CustomDetailBody,
+                    CustomRelatedEntities, CustomSidebarFooter, CustomCardFooter, CustomListEmpty,
+                    CustomFormGuide and CustomCSS on all three carriers, plus CustomOwnEntities on a
+                    category, CustomPreview, CustomDetailPreview, CustomCardPreview, CustomLightbox,
+                    CustomCell and CustomCellHeader on a resource category, and CustomShareHeader and
+                    CustomShareFooter on a note type. Each HTML field also has a CSS companion, e.g. CustomCardTitleCSS.
                     A slot the carrier does not declare is rejected with 400 "unknown template slot",
                     so the accepted set differs per endpoint.
                   - mode       (string) — "html", "css" or "json". Ignored wherever the target
@@ -15737,8 +15913,9 @@ paths:
                   - categoryId (integer) — the category being edited (for a mismatch warning;
                     required when carrier is set)
                   - carrier    (boolean) — render against the category/type itself rather than a
-                    member entity (used for the CustomListHeader slot). entityId is then ignored
-                    and categoryId identifies the carrier.
+                    member entity (used for CustomListHeader, CustomListFooter, CustomListEmpty,
+                    CustomFormGuide and CustomCellHeader). entityId is then ignored and categoryId
+                    identifies the carrier.
 
                 Response: {"html", "css", "entity", "issues": [...], "cssIssues": [...]}.
                 "issues" holds the content buffer's lint findings and warnings about a category

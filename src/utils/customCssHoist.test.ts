@@ -27,6 +27,13 @@ describe('hoistCustomCSS', () => {
     expect(document.body.querySelectorAll('style').length).toBe(0);
   });
 
+  it('leaves a block whose container keeps its own, so that it goes away with it', () => {
+    document.body.innerHTML = `<div data-mr-own-css>${block('group:3', '.a{}')}</div>`;
+    hoistCustomCSS(document.body);
+    expect(headBlocks()).toEqual([]);
+    expect(document.body.querySelectorAll('style').length).toBe(1);
+  });
+
   it('leaves other style elements, the lightbox copy included, where they are', () => {
     document.body.innerHTML = '<style data-mr-lightbox-css>.l{}</style><style>.x{}</style>';
     hoistCustomCSS(document.body);

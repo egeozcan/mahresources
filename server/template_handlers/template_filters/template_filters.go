@@ -43,6 +43,7 @@ func registerExtensions(set *pongo2.TemplateSet) {
 	must(set.RegisterFilter("sanitize_under_auth", sanitizeUnderAuthFilter))
 	must(set.RegisterFilter("sanitize_html", sanitizeHTMLFilter))
 	must(set.RegisterFilter("validReplacement", validReplacementFilter))
+	must(set.RegisterFilter("showsContent", showsContentFilter))
 	must(set.RegisterFilter("sectionConfig", sectionConfigFilter))
 	must(set.RegisterFilter("relationPanel", relationPanelFilter))
 	must(set.RegisterFilter("relationListRows", relationListRowsFilter))

@@ -51,13 +51,15 @@ type Case struct {
 var sharedSlots = []string{
 	"CustomHeader", "CustomDetailFooter", "CustomSidebar", "CustomSummary", "CustomAvatar",
 	"CustomHoverCard", "CustomPanelSummary", "CustomListHeader", "CustomListFooter", "CustomMRQLResult", "CustomEntityPickerResult",
-	"CustomDetailTitle", "CustomDetailDescription", "CustomCardTitle", "CustomCardDescription", "CustomCSS",
+	"CustomDetailTitle", "CustomDetailDescription", "CustomCardTitle", "CustomCardDescription",
+	"CustomDetailBody", "CustomRelatedEntities", "CustomSidebarFooter", "CustomCardFooter", "CustomListEmpty", "CustomFormGuide",
+	"CustomCSS",
 }
 
 var carrierSlots = map[string][]string{
 	"group":    {"CustomOwnEntities"},
-	"resource": {"CustomPreview", "CustomLightbox", "CustomCell", "CustomDetailPreview", "CustomCardPreview"},
-	"note":     nil,
+	"resource": {"CustomPreview", "CustomLightbox", "CustomCell", "CustomCellHeader", "CustomDetailPreview", "CustomCardPreview"},
+	"note":     {"CustomShareHeader", "CustomShareFooter"},
 }
 
 // BundleSlots is the slot list a whole-template request fills for a carrier, in
@@ -89,6 +91,11 @@ var browserBundleFields = []string{
 	"CustomDetailTitle", "CustomDetailTitleCSS", "CustomDetailDescription", "CustomDetailDescriptionCSS",
 	"CustomCardTitle", "CustomCardTitleCSS", "CustomCardDescription", "CustomCardDescriptionCSS",
 	"CustomDetailPreview", "CustomDetailPreviewCSS", "CustomCardPreview", "CustomCardPreviewCSS",
+	"CustomDetailBody", "CustomDetailBodyCSS", "CustomRelatedEntities", "CustomRelatedEntitiesCSS",
+	"CustomSidebarFooter", "CustomSidebarFooterCSS", "CustomCardFooter", "CustomCardFooterCSS",
+	"CustomListEmpty", "CustomListEmptyCSS", "CustomFormGuide", "CustomFormGuideCSS",
+	"CustomCellHeader", "CustomCellHeaderCSS", "CustomShareHeader", "CustomShareHeaderCSS",
+	"CustomShareFooter", "CustomShareFooterCSS",
 	"CustomCSS",
 }
 
@@ -108,7 +115,11 @@ func CarrierRoute(carrier string) string {
 // RendersAgainstCarrier reports whether a slot renders against the category
 // itself (previewTemplate's carrier mode) rather than a member entity.
 func RendersAgainstCarrier(slot string) bool {
-	return slot == "CustomListHeader" || slot == "CustomListFooter"
+	switch slot {
+	case "CustomListHeader", "CustomListFooter", "CustomListEmpty", "CustomFormGuide", "CustomCellHeader":
+		return true
+	}
+	return false
 }
 
 // FixtureForCase returns the fixture a case runs against.

@@ -6,7 +6,8 @@
   <p class="text-sm font-medium text-red-800"><strong>Could not save:</strong> {{ queryValues.error.0 }}</p>
 </div>
 {% endif %}
-<form class="space-y-8" method="post" action="/v1/note" x-data="{ preview: '{{ note.Preview|base64 }}' }">
+{% include "/partials/formGuideMount.tpl" with guideType="note" guideField="NoteTypeId" guideCarrier=noteType.0 %}
+<form id="entity-form" class="space-y-8" method="post" action="/v1/note" x-data="{ preview: '{{ note.Preview|base64 }}' }">
     <input type="hidden" value="{{ note.ID }}" name="ID">
     <div class="space-y-8 sm:space-y-5">
         <div>

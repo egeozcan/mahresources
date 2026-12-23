@@ -54,6 +54,32 @@ func TestReplacementContent(t *testing.T) {
 	}
 }
 
+func TestShowsContent(t *testing.T) {
+	for markup, want := range map[string]bool{
+		"":                                  false,
+		" \n &nbsp;":                        false,
+		"<!-- note --><div><br></div>":      false,
+		"<style>.a{color:red}</style>":      false,
+		"<script>let a = 1</script>":        false,
+		"<template><p>later</p></template>": false,
+		`<template><template>a</template>b</template>`: false,
+		`<img src="/a" alt="">`:                        false,
+		`<img src="/a" alt="An empty shelf">`:          true,
+		"<style>.a{}</style><p>Nothing yet</p>":        true,
+		"<template>a</template><a href=/x>Add</a>":     true,
+		"plain": true,
+	} {
+		require.Equal(t, want, showsContent(markup), markup)
+	}
+}
+
+func TestReplacementWarningForListSlots(t *testing.T) {
+	require.Empty(t, ReplacementWarning("CustomCellHeader", "<b>Rating</b>"))
+	require.Contains(t, ReplacementWarning("CustomCellHeader", "<button>x</button>"), `"Custom"`)
+	require.Empty(t, ReplacementWarning("CustomListEmpty", "<a href='/x'>Add one</a>"))
+	require.Contains(t, ReplacementWarning("CustomListEmpty", "<!-- none -->"), "built-in message")
+}
+
 func TestReplacementCapture(t *testing.T) {
 	tpl, err := pongo2.FromString(`{% for slot in slots %}{% process_shortcodes slot e as label %}{% if label|validReplacement:"title" %}{{ label|safe }}{% else %}default{% endif %}{% endfor %}`)
 	require.NoError(t, err)

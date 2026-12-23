@@ -239,7 +239,7 @@ Values of the current entity in a query (`query=` of `[mrql]`, `[using]` and `[g
 
 - Inside an `[mrql]` or `[using]` body it is the row or target; inside `[each]` still the page's entity.
 - No value (missing key, empty text, no owner) means an empty result, also under `!=`: `[else]` renders, and a summary's count is 0.
-- A list or object is an error. So is `$this` in `[chart]`, `[pivot]`, `[calendar]`, a list header or footer, or a saved query.
+- A list or object is an error. So is `$this` in `[chart]`, `[pivot]`, `[calendar]`, a carrier slot (`CustomListHeader`, `CustomListFooter`, `CustomListEmpty`, `CustomFormGuide`, `CustomCellHeader`), or a saved query.
 - Looking beyond the current group needs `scope="global"`.
 
 Use `[mrql]` in `CustomHeader` or `CustomSidebar` for "recent related items", "children by type", "open tasks", or rollups.
@@ -265,7 +265,7 @@ Both are block shortcodes that **defer server-side rendering** of their body to 
 - `[lazy]...[/lazy]` -- renders when the block scrolls into view. Reach for it in `CustomSummary` (per-card slots on list pages) so an entity-scoped `[mrql]` runs only for cards the user actually sees.
 - `[details summary="..." open="true|false"]...[/details]` -- a keyboard/screen-reader-accessible disclosure that renders its body the first time it is opened.
 
-Deferral applies on the main display pages and in the lightbox's info panel (`CustomLightbox`, or `CustomSidebar` as its fallback); on share pages, the live preview, and the carrier slots (`CustomListHeader`, `CustomListFooter`) the body renders inline (and `[details]` stays a plain collapsible `<details>`). Requires JavaScript; the deferred body renders against the entity, so an `[item]` from an enclosing `[each]` is not visible inside it.
+Deferral applies on the main display pages and in the lightbox's info panel (`CustomLightbox`, or `CustomSidebar` as its fallback); on share pages, the live preview, and the carrier slots (`CustomListHeader`, `CustomListFooter`, `CustomListEmpty`, `CustomFormGuide`, `CustomCellHeader`) the body renders inline (and `[details]` stays a plain collapsible `<details>`). Requires JavaScript; the deferred body renders against the entity, so an `[item]` from an enclosing `[each]` is not visible inside it.
 
 ```
 [lazy][mrql query='type = "resource"' format="list"][/lazy]
@@ -302,7 +302,7 @@ What gets reloaded is resolved in the browser at click time by walking up from t
 
 1. the innermost enclosing `[lazy]`, `[details]` or `[autorefresh]` block, if there is one -- only that block re-renders;
 2. otherwise the whole custom-content slot being rendered (`CustomHeader`, `CustomSidebar`, `CustomSummary`, `CustomAvatar`, `CustomLightbox` in the lightbox, or a description). A `[reload]` inside a `CustomMRQLResult` card reloads the slot holding the `[mrql]`, not the card;
-3. otherwise the page -- share pages, the live preview iframe, the carrier slots (`CustomListHeader`, `CustomListFooter`), and `/mrql` result cards.
+3. otherwise the page -- share pages, the live preview iframe, the carrier slots (`CustomListHeader`, `CustomListFooter`, `CustomListEmpty`, `CustomFormGuide`, `CustomCellHeader`), and `/mrql` result cards.
 
 So pair `[reload]` with `[lazy]` to scope the refresh to that one block, and place it outside any deferred block to refresh the entire slot. Prefer the paired form in `CustomSummary`: a bare `[reload]` makes every card on a list page carry a sealed copy of the slot's source (about 1.34x the slot's own size, per card), while one inside a `[lazy]` reuses the token that block seals anyway. Steps 1 and 2 go through the same deferred-render fetch `[lazy]` and `[details]` use; the current content stays on screen dimmed while the request is in flight, and is left exactly as it was if the request fails. Requires JavaScript.
 
@@ -445,7 +445,7 @@ The preview picture of the current resource as one `<img>`, with its name as alt
 
 Square image tiles that open in the lightbox, which steps through this gallery only. On a group: its owned and linked images, each once, without those of subgroups. On a note: its linked images. Newest first. Attributes: `query` (an MRQL query whose images replace the entity's own; `type = resource` may be left out; `SCOPE` and `ORDER BY` allowed, `GROUP BY`, `LIMIT`, `OFFSET` and `$params` not), `scope` (as `[mrql]`, only with `query`; the default is the group and everything below it, not only its own images), `limit` (1 to 60, default 12), `size` (`sm`, `md` default, `lg`, as `[similar]`), `label` (accessible name, default "Gallery"), `default` (text when empty; unset, an empty gallery renders nothing).
 
-A resource and the list header and footer have no images of their own: `query` is required there, and without it they get an error marker. One page-query budget unit each. Hover cards show the pictures without links; the lightbox's info panel links them to their resource pages; share pages render an "unavailable" comment. Inline only: `[gallery]…[/gallery]` is an error. Not allowed inside a `[reload]` face. For a layout of your own, use `[mrql]` with `[thumbnail]`.
+A resource and the carrier slots have no images of their own: `query` is required there, and without it they get an error marker. One page-query budget unit each. Hover cards show the pictures without links; the lightbox's info panel links them to their resource pages; share pages render an "unavailable" comment. Inline only: `[gallery]…[/gallery]` is an error. Not allowed inside a `[reload]` face. For a layout of your own, use `[mrql]` with `[thumbnail]`.
 
 ```
 [gallery]

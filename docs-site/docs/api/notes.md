@@ -1223,7 +1223,15 @@ POST /v1/note/noteType
 | `CustomListFooter` | string | Custom list-page footer template (carrier-bound, like `CustomListHeader`) |
 | `CustomHoverCard` | string | Hover-card template; falls back to `CustomSummary` when empty |
 | `CustomPanelSummary` | string | Replaces `CustomSummary` on cards inside another entity's detail page panels; falls back to `CustomSummary` when empty |
-| `ApplyTemplatesToShares` | boolean | Apply this note type's `CustomHeader` and `CustomCSS` to shared-note pages |
+| `CustomDetailBody` | string | Template in the main column of the detail page, before the built-in lists |
+| `CustomRelatedEntities` | string | Replaces the Groups and Resources panels of the detail page |
+| `CustomSidebarFooter` | string | Template at the bottom of the detail page sidebar |
+| `CustomCardFooter` | string | Template at the bottom of cards, below the tags |
+| `CustomListEmpty` | string | Replaces the "no match" message of a filtered list (carrier-bound, like `CustomListHeader`) |
+| `CustomFormGuide` | string | Instructions above the create and edit forms (carrier-bound, like `CustomListHeader`) |
+| `CustomShareHeader` | string | Replaces `CustomHeader` on shared-note pages; used only with `ApplyTemplatesToShares` |
+| `CustomShareFooter` | string | Template at the bottom of shared-note pages; used only with `ApplyTemplatesToShares` |
+| `ApplyTemplatesToShares` | boolean | Apply this note type's `CustomShareHeader` (or `CustomHeader` when it is empty), `CustomShareFooter` and `CustomCSS` to shared-note pages |
 | `CustomMRQLResult` | string | Custom MRQL result-card template |
 | `CustomCSS` | string | Custom CSS injected on note type pages |
 | `MetaSchema` | string | JSON schema for metadata validation |

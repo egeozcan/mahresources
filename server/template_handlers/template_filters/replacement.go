@@ -28,6 +28,14 @@ func ReplacementWarning(slot, rendered string) string {
 		if !validReplacement(rendered, false) {
 			return `The built-in title will appear. Use readable inline text without links or controls. For metadata, use [meta path="…" inline="true"].`
 		}
+	case "CustomCellHeader":
+		if !validReplacement(rendered, false) {
+			return `The column heading will read "Custom". Use readable inline text without links or controls.`
+		}
+	case "CustomListEmpty":
+		if !showsContent(rendered) {
+			return "The built-in message will appear, because this shows a reader nothing. Add text, or an image with a description."
+		}
 	case "CustomCardPreview", "CustomDetailPreview":
 		if !validReplacement(rendered, true) {
 			return "The built-in preview will appear. Use static artwork or text without links, widgets or controls."
@@ -38,6 +46,51 @@ func ReplacementWarning(slot, rendered string) string {
 
 func validReplacementFilter(in, kind *pongo2.Value) (*pongo2.Value, error) {
 	return pongo2.AsValue(validReplacement(in.String(), kind.String() == "preview")), nil
+}
+
+func showsContentFilter(in, _ *pongo2.Value) (*pongo2.Value, error) {
+	return pongo2.AsValue(showsContent(in.String())), nil
+}
+
+// showsContent reports whether rendered markup gives a reader anything: text
+// outside comments, scripts, styles and templates, or an image that describes
+// itself. A slot that replaces a built-in message uses it to decide whether the
+// message is still needed, so a comment or an unavailable shortcode never
+// leaves the page blank.
+func showsContent(markup string) bool {
+	z := html.NewTokenizer(strings.NewReader(markup))
+	skip, depth := "", 0
+	for {
+		switch typ := z.Next(); typ {
+		case html.ErrorToken:
+			return false
+		case html.TextToken:
+			if skip == "" && strings.TrimSpace(string(z.Text())) != "" {
+				return true
+			}
+		case html.StartTagToken, html.SelfClosingTagToken:
+			tok := z.Token()
+			switch tok.Data {
+			case "script", "style", "template":
+				if typ == html.StartTagToken && (skip == "" || skip == tok.Data) {
+					skip = tok.Data
+					depth++
+				}
+			case "img":
+				for _, a := range tok.Attr {
+					if skip == "" && a.Key == "alt" && strings.TrimSpace(a.Val) != "" {
+						return true
+					}
+				}
+			}
+		case html.EndTagToken:
+			if name, _ := z.TagName(); skip != "" && string(name) == skip {
+				if depth--; depth == 0 {
+					skip = ""
+				}
+			}
+		}
+	}
 }
 
 var hiddenStyle = regexp.MustCompile(`(?i)(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b`)

@@ -171,7 +171,11 @@ func refuseThis(name string, q *mrql.Query) string {
 // IsCarrierSlot reports whether a template field renders for the category or
 // type itself instead of one of its entities.
 func IsCarrierSlot(field string) bool {
-	return strings.HasPrefix(field, "CustomListHeader") || strings.HasPrefix(field, "CustomListFooter")
+	switch strings.TrimSuffix(field, "CSS") {
+	case "CustomListHeader", "CustomListFooter", "CustomListEmpty", "CustomFormGuide", "CustomCellHeader":
+		return true
+	}
+	return false
 }
 
 // lintThis reports a $this reference with nothing to read: noEntity says that
