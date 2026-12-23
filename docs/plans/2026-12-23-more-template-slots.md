@@ -279,17 +279,17 @@ slots render.
 
 ## Steps
 
-- [ ] 1. Baseline Go, JS and E2E suites.
-- [ ] 2. Failing round-trip and render tests.
-- [ ] 3. Storage, write paths, archive, plugins, revisions until the round trip passes.
-- [ ] 4. Detail page, card and list render sites, JSON responses.
-- [ ] 5. Share slots: `RenderShareSlot`, exposure, page, preview, run tool, lint.
-- [ ] 6. Form guide: mount, fragment, route, component.
-- [ ] 7. Editor, bundle, generation, CLI, OpenAPI.
-- [ ] 8. Docs and skill.
-- [ ] 9. Compare HTML with `master` on the same database with no new slot set,
+- [x] 1. Baseline Go, JS and E2E suites.
+- [x] 2. Failing round-trip and render tests.
+- [x] 3. Storage, write paths, archive, plugins, revisions until the round trip passes.
+- [x] 4. Detail page, card and list render sites, JSON responses.
+- [x] 5. Share slots: `RenderShareSlot`, exposure, page, preview, run tool, lint.
+- [x] 6. Form guide: mount, fragment, route, component.
+- [x] 7. Editor, bundle, generation, CLI, OpenAPI.
+- [x] 8. Docs and skill.
+- [x] 9. Compare HTML with `master` on the same database with no new slot set,
       after removing the new empty keys from embedded JSON.
-- [ ] 10. Review and fix until no P0 or P1 is left; full suites.
+- [x] 10. Review and fix until no P0 or P1 is left; full suites.
 
 Each of steps 3 to 8 is its own commit.
 
@@ -311,3 +311,35 @@ Each of steps 3 to 8 is its own commit.
 - Postgres: a separately named test that AutoMigrate adds the columns to a table
   from before this change and that the round trip holds.
 - Suites: tagged Go, JS, browser and CLI E2E, Postgres.
+
+## Review
+
+Built as planned: nine slots, each with a CSS companion. Three review rounds after
+the implementation: the first found two P1s, the second one, the third none. All
+three were in the form guide: its CSS outlived it once the page moved the
+`<style>` into the head, and twice the category selector left the screen when a
+guide loaded or went away.
+
+What changed on the way:
+
+- The browser's scroll anchoring did not hold the selector, so the component
+  corrects the scroll itself. See CustomFormGuide above for when it does.
+- `data-mr-own-css` marks a container whose category CSS stays inside it.
+- A share slot preview drops the owner, groups and tags, which the share page does
+  not load.
+
+Known limit: on the note and resource forms the category selector is far down, so
+a guide opens above the screen. Screen readers hear of it; a sighted reader gets no
+sign near the selector.
+
+Checked:
+
+- Go on SQLite, Go on Postgres 16 (858 tests) and Vitest pass.
+- HTML of more than 40 pages against `master` on one database with no new slot set:
+  the same but for the forms' `id="entity-form"` and hidden guide mount.
+- Browser, auth, CLI and doctest E2E ran in full desktop Chrome, where the project
+  uses the headless shell. No failure came from this change. Those that failed on
+  `master` too, and three process-group tests in `plugin_commands`, were fixed on
+  `master` first; this branch is based on that.
+
+Not run: E2E on Postgres.
