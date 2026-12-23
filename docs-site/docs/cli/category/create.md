@@ -95,6 +95,18 @@ ID=$(mr category create --name "Location" --description "Places you know about" 
 | `--custom-entity-picker-result-file` | string | `` | Read --custom-entity-picker-result from a UTF-8 file (mutually exclusive with the inline flag) |
 | `--custom-entity-picker-result-css` | string | `` | Global CSS for CustomEntityPickerResult |
 | `--custom-entity-picker-result-css-file` | string | `` | Read --custom-entity-picker-result-css from a UTF-8 file (mutually exclusive with the inline flag) |
+| `--custom-detail-body` | string | `` | Rendered in the main column of the group detail page, before the built-in lists |
+| `--custom-detail-body-css` | string | `` | Global CSS for CustomDetailBody |
+| `--custom-related-entities` | string | `` | Replaces the related entities on the group detail page: the Related Entities section of a group, the Groups and Notes or Resources panels of a resource or note |
+| `--custom-related-entities-css` | string | `` | Global CSS for CustomRelatedEntities |
+| `--custom-sidebar-footer` | string | `` | Rendered at the bottom of the group detail page sidebar |
+| `--custom-sidebar-footer-css` | string | `` | Global CSS for CustomSidebarFooter |
+| `--custom-card-footer` | string | `` | Rendered at the bottom of group cards, below the tags |
+| `--custom-card-footer-css` | string | `` | Global CSS for CustomCardFooter |
+| `--custom-list-empty` | string | `` | Replaces the "no match" message on group list pages filtered to exactly this category, against the category itself |
+| `--custom-list-empty-css` | string | `` | Global CSS for CustomListEmpty |
+| `--custom-form-guide` | string | `` | Rendered above the form that creates or edits a group of this category, against the category itself |
+| `--custom-form-guide-css` | string | `` | Global CSS for CustomFormGuide |
 | `--custom-css` | string | `` | CSS injected as a &lt;style&gt; block on the group detail page and its list pages |
 | `--custom-own-entities` | string | `` | Replaces the body of the group detail page's Own Entities section |
 | `--custom-own-entities-css` | string | `` | Global CSS for CustomOwnEntities |
@@ -109,7 +121,7 @@ ID=$(mr category create --name "Location" --description "Places you know about" 
 | `--server` | string | `http://localhost:8181` | mahresources server URL (env: MAHRESOURCES_URL) |
 ## Output
 
-Created Category object with ID (uint), Name (string), Description (string), MetaSchema, sectionConfig, CustomDetailTitle/DetailDescription/CardTitle/CardDescription/Header/DetailFooter/Sidebar/Summary/Avatar/HoverCard/PanelSummary/OwnEntities/ListHeader/ListFooter/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, CreatedAt, UpdatedAt
+Created Category object with ID (uint), Name (string), Description (string), MetaSchema, sectionConfig, CustomDetailTitle/DetailDescription/DetailBody/CardTitle/CardDescription/Header/DetailFooter/Sidebar/SidebarFooter/Summary/Avatar/HoverCard/PanelSummary/CardFooter/OwnEntities/RelatedEntities/ListHeader/ListFooter/ListEmpty/FormGuide/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, CreatedAt, UpdatedAt
 
 ## Exit Codes
 

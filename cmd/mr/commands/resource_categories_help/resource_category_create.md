@@ -1,5 +1,5 @@
 ---
-outputShape: Created ResourceCategory object with ID, Name, Description, MetaSchema, AutoDetectRules, sectionConfig, CustomDetailTitle/DetailDescription/CardTitle/CardDescription/Header/DetailFooter/Sidebar/Preview/DetailPreview/CardPreview/Lightbox/Summary/Avatar/HoverCard/PanelSummary/Cell/ListHeader/ListFooter/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, CreatedAt, UpdatedAt
+outputShape: Created ResourceCategory object with ID, Name, Description, MetaSchema, AutoDetectRules, sectionConfig, CustomDetailTitle/DetailDescription/DetailBody/CardTitle/CardDescription/Header/DetailFooter/Sidebar/SidebarFooter/Preview/DetailPreview/CardPreview/Lightbox/Summary/Avatar/HoverCard/PanelSummary/CardFooter/Cell/CellHeader/RelatedEntities/ListHeader/ListFooter/ListEmpty/FormGuide/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, CreatedAt, UpdatedAt
 exitCodes: 0 on success; 1 on any error
 relatedCmds: resource-category get, resource-category edit-name, resource-categories list
 ---
@@ -12,7 +12,8 @@ every template slot, and structural fields (`--meta-schema`,
 `--section-config`). Resource categories also support
 `--custom-preview` (above the main preview),
 `--custom-lightbox` (the lightbox details panel), and `--custom-cell`
-(an extra column in the resources details table).
+with `--custom-cell-header` (an extra column in the resources details table and
+its heading).
 `--custom-entity-picker-result` sets picker result content, and
 `--custom-entity-picker-result-css` sets its companion stylesheet. Selection
 controls remain host-owned. Run

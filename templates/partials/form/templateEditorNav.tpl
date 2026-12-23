@@ -12,7 +12,11 @@
                     <li><a href="#editor-group-detail" data-nav-target="editor-group-detail" @click="go($event)" class="template-editor-nav-link block py-1 pl-5 pr-2 rounded text-stone-700 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Detail page</a></li>
                     <li><a href="#editor-group-cards" data-nav-target="editor-group-cards" @click="go($event)" class="template-editor-nav-link block py-1 pl-5 pr-2 rounded text-stone-700 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Cards and previews</a></li>
                     <li><a href="#editor-group-lists" data-nav-target="editor-group-lists" @click="go($event)" class="template-editor-nav-link block py-1 pl-5 pr-2 rounded text-stone-700 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">List pages</a></li>
+                    <li><a href="#editor-group-forms" data-nav-target="editor-group-forms" @click="go($event)" class="template-editor-nav-link block py-1 pl-5 pr-2 rounded text-stone-700 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Forms</a></li>
                     <li><a href="#editor-group-queries" data-nav-target="editor-group-queries" @click="go($event)" class="template-editor-nav-link block py-1 pl-5 pr-2 rounded text-stone-700 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Query results and pickers</a></li>
+                    {% if navSharePage %}
+                    <li><a href="#editor-group-share" data-nav-target="editor-group-share" @click="go($event)" class="template-editor-nav-link block py-1 pl-5 pr-2 rounded text-stone-700 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Share page</a></li>
+                    {% endif %}
                     <li><a href="#editor-group-styling" data-nav-target="editor-group-styling" @click="go($event)" class="template-editor-nav-link block py-1 pl-5 pr-2 rounded text-stone-700 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Shared styling</a></li>
                 </ul>
             </li>

@@ -9,7 +9,21 @@ export interface Entity {
 
 export type Tag = Entity;
 
-export interface Category extends Entity {
+/** Slots every carrier has, beyond the ones the interfaces below list one by one. */
+const EXTRA_SLOTS = [
+  'CustomDetailBody', 'CustomRelatedEntities', 'CustomSidebarFooter', 'CustomCardFooter', 'CustomListEmpty', 'CustomFormGuide',
+  'CustomCellHeader', 'CustomShareHeader', 'CustomShareFooter',
+] as const;
+type ExtraSlots = Partial<Record<(typeof EXTRA_SLOTS)[number] | `${(typeof EXTRA_SLOTS)[number]}CSS`, string>>;
+
+function appendExtraSlots(formData: URLSearchParams, options?: ExtraSlots) {
+  for (const slot of EXTRA_SLOTS) {
+    if (options?.[slot]) formData.append(slot, options[slot]!);
+    if (options?.[`${slot}CSS`]) formData.append(`${slot}CSS`, options[`${slot}CSS`]!);
+  }
+}
+
+export interface Category extends Entity, ExtraSlots {
   CustomHeader?: string;
   CustomSidebar?: string;
   CustomSummary?: string;
@@ -27,7 +41,7 @@ export interface Category extends Entity {
   SectionConfig?: string;
 }
 
-export interface ResourceCategory extends Entity {
+export interface ResourceCategory extends Entity, ExtraSlots {
   CustomHeader?: string;
   CustomSidebar?: string;
   CustomSummary?: string;
@@ -47,7 +61,7 @@ export interface ResourceCategory extends Entity {
   SectionConfig?: string;
 }
 
-export interface NoteType extends Entity {
+export interface NoteType extends Entity, ExtraSlots {
   CustomHeader?: string;
   CustomSidebar?: string;
   CustomSummary?: string;
@@ -269,6 +283,7 @@ export class ApiClient {
     if (options?.CustomPanelSummaryCSS) formData.append('CustomPanelSummaryCSS', options.CustomPanelSummaryCSS);
     if (options?.CustomOwnEntities) formData.append('CustomOwnEntities', options.CustomOwnEntities);
     if (options?.CustomMRQLResult) formData.append('CustomMRQLResult', options.CustomMRQLResult);
+    appendExtraSlots(formData, options);
     if (options?.CustomCSS) formData.append('CustomCSS', options.CustomCSS);
     if (options?.MetaSchema) formData.append('MetaSchema', options.MetaSchema);
     if (options?.SectionConfig) formData.append('SectionConfig', options.SectionConfig);
@@ -310,7 +325,7 @@ export class ApiClient {
       MetaSchema?: string;
       AutoDetectRules?: string;
       SectionConfig?: string;
-    }
+    } & ExtraSlots
   ): Promise<ResourceCategory> {
     const formData = new URLSearchParams();
     formData.append('name', name);
@@ -328,6 +343,7 @@ export class ApiClient {
     if (options?.CustomPreview) formData.append('CustomPreview', options.CustomPreview);
     if (options?.CustomLightbox) formData.append('CustomLightbox', options.CustomLightbox);
     if (options?.CustomCell) formData.append('CustomCell', options.CustomCell);
+    appendExtraSlots(formData, options);
     if (options?.CustomCSS) formData.append('CustomCSS', options.CustomCSS);
     if (options?.MetaSchema) formData.append('MetaSchema', options.MetaSchema);
     if (options?.AutoDetectRules) formData.append('AutoDetectRules', options.AutoDetectRules);
@@ -367,8 +383,10 @@ export class ApiClient {
     if (options?.CustomHoverCard) formData.append('CustomHoverCard', options.CustomHoverCard);
     if (options?.CustomPanelSummary) formData.append('CustomPanelSummary', options.CustomPanelSummary);
     if (options?.CustomPanelSummaryCSS) formData.append('CustomPanelSummaryCSS', options.CustomPanelSummaryCSS);
+    appendExtraSlots(formData, options);
     if (options?.CustomCSS) formData.append('CustomCSS', options.CustomCSS);
     if (options?.MetaSchema) formData.append('MetaSchema', options.MetaSchema);
+    if (options?.ApplyTemplatesToShares) formData.append('ApplyTemplatesToShares', 'true');
     if (options?.SectionConfig) formData.append('SectionConfig', options.SectionConfig);
 
     return this.postRetry<NoteType>(`${this.baseUrl}/v1/note/noteType`, {

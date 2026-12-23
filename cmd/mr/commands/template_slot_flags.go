@@ -59,11 +59,24 @@ var sharedCustomSlots = []customSlotFlag{
 	{"custom-mrql-result-css", "CustomMRQLResultCSS", "Global CSS for CustomMRQLResult"},
 	{"custom-entity-picker-result", "CustomEntityPickerResult", "Template for {member} content inside an entity picker result"},
 	{"custom-entity-picker-result-css", "CustomEntityPickerResultCSS", "Global CSS for CustomEntityPickerResult"},
+	{"custom-detail-body", "CustomDetailBody", "Rendered in the main column of the {member} detail page, before the built-in lists"},
+	{"custom-detail-body-css", "CustomDetailBodyCSS", "Global CSS for CustomDetailBody"},
+	{"custom-related-entities", "CustomRelatedEntities", "Replaces the related entities on the {member} detail page: the Related Entities section of a group, the Groups and Notes or Resources panels of a resource or note"},
+	{"custom-related-entities-css", "CustomRelatedEntitiesCSS", "Global CSS for CustomRelatedEntities"},
+	{"custom-sidebar-footer", "CustomSidebarFooter", "Rendered at the bottom of the {member} detail page sidebar"},
+	{"custom-sidebar-footer-css", "CustomSidebarFooterCSS", "Global CSS for CustomSidebarFooter"},
+	{"custom-card-footer", "CustomCardFooter", "Rendered at the bottom of {member} cards, below the tags"},
+	{"custom-card-footer-css", "CustomCardFooterCSS", "Global CSS for CustomCardFooter"},
+	{"custom-list-empty", "CustomListEmpty", `Replaces the "no match" message on {member} list pages filtered to exactly this {carrier}, against the {carrier} itself`},
+	{"custom-list-empty-css", "CustomListEmptyCSS", "Global CSS for CustomListEmpty"},
+	{"custom-form-guide", "CustomFormGuide", "Rendered above the form that creates or edits a {member} of this {carrier}, against the {carrier} itself"},
+	{"custom-form-guide-css", "CustomFormGuideCSS", "Global CSS for CustomFormGuide"},
 	{"custom-css", "CustomCSS", "CSS injected as a <style> block on the {member} detail page and its list pages"},
 }
 
 // carrierOnlyCustomSlots hold slots whose render surface exists for a single
-// carrier: there is no group or note table view, and no note lightbox.
+// carrier: there is no group or note table view, no note lightbox, and no share
+// page of a group or resource.
 var carrierOnlyCustomSlots = map[string][]customSlotFlag{
 	"group": {
 		{"custom-own-entities", "CustomOwnEntities", "Replaces the body of the group detail page's Own Entities section"},
@@ -80,8 +93,15 @@ var carrierOnlyCustomSlots = map[string][]customSlotFlag{
 		{"custom-lightbox-css", "CustomLightboxCSS", "Global CSS for CustomLightbox"},
 		{"custom-cell", "CustomCell", "Rendered as one extra cell per row in the resources details table"},
 		{"custom-cell-css", "CustomCellCSS", "Global CSS for CustomCell"},
+		{"custom-cell-header", "CustomCellHeader", "The heading of the --custom-cell column, as static inline markup, against the {carrier} itself"},
+		{"custom-cell-header-css", "CustomCellHeaderCSS", "Global CSS for CustomCellHeader"},
 	},
-	"note": nil,
+	"note": {
+		{"custom-share-header", "CustomShareHeader", "Rendered above a note on its public share page instead of --custom-header; shows only when ApplyTemplatesToShares is on"},
+		{"custom-share-header-css", "CustomShareHeaderCSS", "Global CSS for CustomShareHeader"},
+		{"custom-share-footer", "CustomShareFooter", "Rendered below a note on its public share page; shows only when ApplyTemplatesToShares is on"},
+		{"custom-share-footer-css", "CustomShareFooterCSS", "Global CSS for CustomShareFooter"},
+	},
 }
 
 // customSlotFlags holds the registered flag targets for one command.
