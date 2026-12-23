@@ -22,12 +22,26 @@ type ResourceCategoryCreator struct {
 	CustomHoverCardCSS          string
 	CustomPanelSummary          string
 	CustomPanelSummaryCSS       string
+	CustomDetailBody            string
+	CustomDetailBodyCSS         string
+	CustomRelatedEntities       string
+	CustomRelatedEntitiesCSS    string
+	CustomSidebarFooter         string
+	CustomSidebarFooterCSS      string
+	CustomCardFooter            string
+	CustomCardFooterCSS         string
+	CustomListEmpty             string
+	CustomListEmptyCSS          string
+	CustomFormGuide             string
+	CustomFormGuideCSS          string
 	CustomPreview               string
 	CustomPreviewCSS            string
 	CustomLightbox              string
 	CustomLightboxCSS           string
 	CustomCell                  string
 	CustomCellCSS               string
+	CustomCellHeader            string
+	CustomCellHeaderCSS         string
 	CustomMRQLResult            string
 	CustomMRQLResultCSS         string
 	CustomEntityPickerResult    string

@@ -8,11 +8,17 @@ func (c Category) TemplateCSSParts() []string {
 	if c.CustomHeaderCSS != "" {
 		parts = append(parts, c.CustomHeaderCSS)
 	}
+	if c.CustomDetailBodyCSS != "" {
+		parts = append(parts, c.CustomDetailBodyCSS)
+	}
 	if c.CustomDetailFooterCSS != "" {
 		parts = append(parts, c.CustomDetailFooterCSS)
 	}
 	if c.CustomSidebarCSS != "" {
 		parts = append(parts, c.CustomSidebarCSS)
+	}
+	if c.CustomSidebarFooterCSS != "" {
+		parts = append(parts, c.CustomSidebarFooterCSS)
 	}
 	if c.CustomSummaryCSS != "" {
 		parts = append(parts, c.CustomSummaryCSS)
@@ -26,6 +32,12 @@ func (c Category) TemplateCSSParts() []string {
 	if c.CustomPanelSummaryCSS != "" {
 		parts = append(parts, c.CustomPanelSummaryCSS)
 	}
+	if c.CustomCardFooterCSS != "" {
+		parts = append(parts, c.CustomCardFooterCSS)
+	}
+	if c.CustomRelatedEntitiesCSS != "" {
+		parts = append(parts, c.CustomRelatedEntitiesCSS)
+	}
 	if c.CustomOwnEntitiesCSS != "" {
 		parts = append(parts, c.CustomOwnEntitiesCSS)
 	}
@@ -34,6 +46,12 @@ func (c Category) TemplateCSSParts() []string {
 	}
 	if c.CustomListFooterCSS != "" {
 		parts = append(parts, c.CustomListFooterCSS)
+	}
+	if c.CustomListEmptyCSS != "" {
+		parts = append(parts, c.CustomListEmptyCSS)
+	}
+	if c.CustomFormGuideCSS != "" {
+		parts = append(parts, c.CustomFormGuideCSS)
 	}
 	if c.CustomMRQLResultCSS != "" {
 		parts = append(parts, c.CustomMRQLResultCSS)
@@ -57,11 +75,17 @@ func (c ResourceCategory) TemplateCSSParts() []string {
 	if c.CustomHeaderCSS != "" {
 		parts = append(parts, c.CustomHeaderCSS)
 	}
+	if c.CustomDetailBodyCSS != "" {
+		parts = append(parts, c.CustomDetailBodyCSS)
+	}
 	if c.CustomDetailFooterCSS != "" {
 		parts = append(parts, c.CustomDetailFooterCSS)
 	}
 	if c.CustomSidebarCSS != "" {
 		parts = append(parts, c.CustomSidebarCSS)
+	}
+	if c.CustomSidebarFooterCSS != "" {
+		parts = append(parts, c.CustomSidebarFooterCSS)
 	}
 	if c.CustomPreviewCSS != "" {
 		parts = append(parts, c.CustomPreviewCSS)
@@ -81,14 +105,29 @@ func (c ResourceCategory) TemplateCSSParts() []string {
 	if c.CustomPanelSummaryCSS != "" {
 		parts = append(parts, c.CustomPanelSummaryCSS)
 	}
+	if c.CustomCardFooterCSS != "" {
+		parts = append(parts, c.CustomCardFooterCSS)
+	}
+	if c.CustomRelatedEntitiesCSS != "" {
+		parts = append(parts, c.CustomRelatedEntitiesCSS)
+	}
 	if c.CustomCellCSS != "" {
 		parts = append(parts, c.CustomCellCSS)
+	}
+	if c.CustomCellHeaderCSS != "" {
+		parts = append(parts, c.CustomCellHeaderCSS)
 	}
 	if c.CustomListHeaderCSS != "" {
 		parts = append(parts, c.CustomListHeaderCSS)
 	}
 	if c.CustomListFooterCSS != "" {
 		parts = append(parts, c.CustomListFooterCSS)
+	}
+	if c.CustomListEmptyCSS != "" {
+		parts = append(parts, c.CustomListEmptyCSS)
+	}
+	if c.CustomFormGuideCSS != "" {
+		parts = append(parts, c.CustomFormGuideCSS)
 	}
 	if c.CustomMRQLResultCSS != "" {
 		parts = append(parts, c.CustomMRQLResultCSS)
@@ -118,11 +157,17 @@ func (c NoteType) TemplateCSSParts() []string {
 	if c.CustomHeaderCSS != "" {
 		parts = append(parts, c.CustomHeaderCSS)
 	}
+	if c.CustomDetailBodyCSS != "" {
+		parts = append(parts, c.CustomDetailBodyCSS)
+	}
 	if c.CustomDetailFooterCSS != "" {
 		parts = append(parts, c.CustomDetailFooterCSS)
 	}
 	if c.CustomSidebarCSS != "" {
 		parts = append(parts, c.CustomSidebarCSS)
+	}
+	if c.CustomSidebarFooterCSS != "" {
+		parts = append(parts, c.CustomSidebarFooterCSS)
 	}
 	if c.CustomSummaryCSS != "" {
 		parts = append(parts, c.CustomSummaryCSS)
@@ -136,11 +181,23 @@ func (c NoteType) TemplateCSSParts() []string {
 	if c.CustomPanelSummaryCSS != "" {
 		parts = append(parts, c.CustomPanelSummaryCSS)
 	}
+	if c.CustomCardFooterCSS != "" {
+		parts = append(parts, c.CustomCardFooterCSS)
+	}
+	if c.CustomRelatedEntitiesCSS != "" {
+		parts = append(parts, c.CustomRelatedEntitiesCSS)
+	}
 	if c.CustomListHeaderCSS != "" {
 		parts = append(parts, c.CustomListHeaderCSS)
 	}
 	if c.CustomListFooterCSS != "" {
 		parts = append(parts, c.CustomListFooterCSS)
+	}
+	if c.CustomListEmptyCSS != "" {
+		parts = append(parts, c.CustomListEmptyCSS)
+	}
+	if c.CustomFormGuideCSS != "" {
+		parts = append(parts, c.CustomFormGuideCSS)
 	}
 	if c.CustomMRQLResultCSS != "" {
 		parts = append(parts, c.CustomMRQLResultCSS)

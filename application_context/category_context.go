@@ -110,6 +110,18 @@ func (ctx *MahresourcesContext) CreateCategory(categoryQuery *query_models.Categ
 		CustomHoverCardCSS:          categoryQuery.CustomHoverCardCSS,
 		CustomPanelSummary:          categoryQuery.CustomPanelSummary,
 		CustomPanelSummaryCSS:       categoryQuery.CustomPanelSummaryCSS,
+		CustomDetailBody:            categoryQuery.CustomDetailBody,
+		CustomDetailBodyCSS:         categoryQuery.CustomDetailBodyCSS,
+		CustomRelatedEntities:       categoryQuery.CustomRelatedEntities,
+		CustomRelatedEntitiesCSS:    categoryQuery.CustomRelatedEntitiesCSS,
+		CustomSidebarFooter:         categoryQuery.CustomSidebarFooter,
+		CustomSidebarFooterCSS:      categoryQuery.CustomSidebarFooterCSS,
+		CustomCardFooter:            categoryQuery.CustomCardFooter,
+		CustomCardFooterCSS:         categoryQuery.CustomCardFooterCSS,
+		CustomListEmpty:             categoryQuery.CustomListEmpty,
+		CustomListEmptyCSS:          categoryQuery.CustomListEmptyCSS,
+		CustomFormGuide:             categoryQuery.CustomFormGuide,
+		CustomFormGuideCSS:          categoryQuery.CustomFormGuideCSS,
 		CustomDetailTitle:           categoryQuery.CustomDetailTitle,
 		CustomDetailTitleCSS:        categoryQuery.CustomDetailTitleCSS,
 		CustomDetailDescription:     categoryQuery.CustomDetailDescription,
@@ -249,6 +261,18 @@ func applyCategoryEditor(category *models.Category, categoryQuery *query_models.
 	category.CustomHoverCardCSS = categoryQuery.CustomHoverCardCSS
 	category.CustomPanelSummary = categoryQuery.CustomPanelSummary
 	category.CustomPanelSummaryCSS = categoryQuery.CustomPanelSummaryCSS
+	category.CustomDetailBody = categoryQuery.CustomDetailBody
+	category.CustomDetailBodyCSS = categoryQuery.CustomDetailBodyCSS
+	category.CustomRelatedEntities = categoryQuery.CustomRelatedEntities
+	category.CustomRelatedEntitiesCSS = categoryQuery.CustomRelatedEntitiesCSS
+	category.CustomSidebarFooter = categoryQuery.CustomSidebarFooter
+	category.CustomSidebarFooterCSS = categoryQuery.CustomSidebarFooterCSS
+	category.CustomCardFooter = categoryQuery.CustomCardFooter
+	category.CustomCardFooterCSS = categoryQuery.CustomCardFooterCSS
+	category.CustomListEmpty = categoryQuery.CustomListEmpty
+	category.CustomListEmptyCSS = categoryQuery.CustomListEmptyCSS
+	category.CustomFormGuide = categoryQuery.CustomFormGuide
+	category.CustomFormGuideCSS = categoryQuery.CustomFormGuideCSS
 	category.CustomDetailTitle = categoryQuery.CustomDetailTitle
 	category.CustomDetailTitleCSS = categoryQuery.CustomDetailTitleCSS
 	category.CustomDetailDescription = categoryQuery.CustomDetailDescription

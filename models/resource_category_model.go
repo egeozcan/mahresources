@@ -22,6 +22,11 @@ type ResourceCategory struct {
 	// Shortcodes are processed server-side; an Alpine entity variable is available.
 	CustomHeader    string `gorm:"type:text"`
 	CustomHeaderCSS string `gorm:"type:text"`
+	// CustomDetailBody is rendered inside the main column of the resource detail page,
+	// below the description and schema display and above the Metadata panel.
+	// Shortcodes are processed server-side; an Alpine entity variable is available.
+	CustomDetailBody    string `gorm:"type:text"`
+	CustomDetailBodyCSS string `gorm:"type:text"`
 	// CustomDetailFooter is rendered at the bottom of the resource detail page body, below
 	// every built-in section and above the resource_detail_after plugin slot. Unlike that
 	// plugin slot it is per-resource. Shortcodes are processed server-side; an Alpine entity
@@ -32,6 +37,11 @@ type ResourceCategory struct {
 	// Shortcodes are processed server-side; an Alpine entity variable is available.
 	CustomSidebar    string `gorm:"type:text"`
 	CustomSidebarCSS string `gorm:"type:text"`
+	// CustomSidebarFooter is rendered last in the resource detail page sidebar, below the built-in
+	// tools. The lightbox panel never shows it. Shortcodes are processed server-side; an Alpine
+	// entity variable is available.
+	CustomSidebarFooter    string `gorm:"type:text"`
+	CustomSidebarFooterCSS string `gorm:"type:text"`
 	// CustomPreview is rendered in the resource detail sidebar directly above the built-in
 	// preview image, for file types the built-in preview cannot show: a PDF or model viewer,
 	// an audio waveform, an embed for a link resource. It does not replace the preview image,
@@ -69,13 +79,29 @@ type ResourceCategory struct {
 	// an Alpine entity variable is available.
 	CustomPanelSummary    string `gorm:"type:text"`
 	CustomPanelSummaryCSS string `gorm:"type:text"`
+	// CustomCardFooter is rendered last inside resource cards, below the tags and plugin actions, in
+	// lists, detail panels, the dashboard and owner cards. Shortcodes are processed server-side;
+	// an Alpine entity variable is available.
+	CustomCardFooter    string `gorm:"type:text"`
+	CustomCardFooterCSS string `gorm:"type:text"`
+	// CustomRelatedEntities replaces the Notes and Groups panels of the resource detail page,
+	// once, where the first of them would render. When empty the built-in panels render.
+	// SectionConfig still governs them: with both toggles off this renders nothing. Shortcodes
+	// are processed server-side; an Alpine entity variable is available.
+	CustomRelatedEntities    string `gorm:"type:text"`
+	CustomRelatedEntitiesCSS string `gorm:"type:text"`
 	// CustomCell is rendered as one extra trailing cell per row in the resources details
-	// table view (?display=details). The column header reads "Custom" and the column is
+	// table view (?display=details). The column header reads CustomCellHeader and the column is
 	// emitted only when the list is filtered to exactly this one category, so a mixed list
 	// keeps the built-in columns. Output should be a bare cell body, not a <td>. Shortcodes
 	// are processed server-side; keep it short — it shares a horizontally scrolling table.
 	CustomCell    string `gorm:"type:text"`
 	CustomCellCSS string `gorm:"type:text"`
+	// CustomCellHeader is the heading of the CustomCell column, inside the host's <th>. It is
+	// processed with the category itself as the entity and accepts the same static inline
+	// markup as a custom title; anything else, or an empty value, reads "Custom".
+	CustomCellHeader    string `gorm:"type:text"`
+	CustomCellHeaderCSS string `gorm:"type:text"`
 	// CustomListHeader is rendered at the top of resource list pages when the list is
 	// filtered to exactly this one category. It is processed with the category itself
 	// as the entity: [property path="Name"] yields the category name, [meta] renders its
@@ -89,6 +115,17 @@ type ResourceCategory struct {
 	// [mrql] resolves against global scope.
 	CustomListFooter    string `gorm:"type:text"`
 	CustomListFooterCSS string `gorm:"type:text"`
+	// CustomListEmpty replaces the "no matches" sentence of resource lists filtered to exactly this
+	// one category, when no resource matches. The list keeps its "Clear filters" link. Like
+	// CustomListHeader it is processed with the category itself as the entity. Output that shows
+	// nothing falls back to the built-in sentence.
+	CustomListEmpty    string `gorm:"type:text"`
+	CustomListEmptyCSS string `gorm:"type:text"`
+	// CustomFormGuide is rendered above the create and edit forms of resources with this category,
+	// and follows the form's category picker. Like CustomListHeader it is processed with the
+	// category itself as the entity.
+	CustomFormGuide    string `gorm:"type:text"`
+	CustomFormGuideCSS string `gorm:"type:text"`
 	// CustomMRQLResult is an HTML+shortcode template for rendering resources of this category
 	// in [mrql] query results. Processed entirely server-side; Alpine directives are not
 	// initialized in the rendered output.
