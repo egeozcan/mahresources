@@ -26,7 +26,8 @@
     <p x-show="previewLoading" class="text-xs text-stone-600 font-sans mb-1" role="status">Rendering preview…</p>
     <p x-show="previewError" x-text="previewError" role="alert" class="text-sm text-red-700 font-sans mb-1"></p>
     {# No allow-same-origin and no allow-scripts: raw HTML in a Description cannot reach this page or its form. #}
-    <iframe x-ref="previewFrame" data-markdown-preview sandbox="allow-popups allow-popups-to-escape-sandbox"
+    {# Hidden until the request succeeds, so a failed refresh does not show the previous text as if it were current. Blanking its document first instead made desktop Chrome lose the new one now and then. #}
+    <iframe x-ref="previewFrame" :class="(previewLoading || previewError) && 'invisible'" data-markdown-preview sandbox="allow-popups allow-popups-to-escape-sandbox"
             title="{{ title }} preview"
             class="w-full border border-stone-300 rounded-md bg-white" style="height: 16rem;"></iframe>
 </div>

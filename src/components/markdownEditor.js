@@ -7,6 +7,7 @@
 // to it. If loading fails the textarea simply stays.
 import * as commands from './markdownCommands.js';
 import { createLiveRegion } from '../utils/ariaLiveRegion.js';
+import { PREVIEW_BODY_ATTRS, PREVIEW_FOCUS_CSS } from '../utils/previewFrame.js';
 import { templateCommentRanges } from './templateCommentRanges.js';
 
 // About six lines of the editor's text, then up to 60% of the viewport.
@@ -388,9 +389,6 @@ export function markdownEditor({
       this._container.hidden = true;
       this.previewLoading = true;
       this.previewError = '';
-      // Blank until this request succeeds: a failed refresh must not leave the
-      // previous text on show as if it were the preview of the current text.
-      if (this._frame) this._frame.srcdoc = '';
       const url = previewId ? `${previewUrl}?id=${encodeURIComponent(previewId)}` : previewUrl;
       const body = new FormData();
       body.append('text', this._source.value);
@@ -427,8 +425,9 @@ export function markdownEditor({
 <meta charset="utf-8">
 <base target="_blank">
 ${links}
-<style>body{margin:0;padding:1rem;background:#fff;color:#1c1917;}</style>
-</head><body><div class="prose lg:prose-xl max-w-none font-sans">${html}</div></body></html>`;
+<style>body{margin:0;padding:1rem;background:#fff;color:#1c1917;}
+${PREVIEW_FOCUS_CSS}</style>
+</head><body ${PREVIEW_BODY_ATTRS}><div class="prose lg:prose-xl max-w-none font-sans">${html}</div></body></html>`;
     },
 
     focusEditor(event) {

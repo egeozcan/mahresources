@@ -218,6 +218,7 @@
                         <div class="flex gap-2">
                             <div class="flex-1">
                                 {% include "/partials/form/autocompleter.tpl" with profile='single' entity='resourceCategory' elName='ResourceCategoryId' title='Resource Category' selectedItems=resourceCategories min=0 max=1 id=getNextId("autocompleter") %}
+                                {% include "/partials/formGuideLink.tpl" with guideCarrier=resourceCategories.0 %}
                             </div>
                         </div>
                     </div>

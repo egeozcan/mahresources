@@ -79,6 +79,7 @@
                         <div class="flex gap-2">
                             <div class="flex-1">
                                 {% include "/partials/form/autocompleter.tpl" with profile='single' entity='noteType' elName='NoteTypeId' title='Note Type' selectedItems=noteType min=0 max=1 id=getNextId("autocompleter") %}
+                                {% include "/partials/formGuideLink.tpl" with guideCarrier=noteType.0 %}
                             </div>
                         </div>
                     </div>

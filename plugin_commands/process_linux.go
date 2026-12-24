@@ -52,11 +52,7 @@ func inspectLinuxGroup(procRoot string, pgid int, runID string, probe func(int) 
 		sort.Ints(pids)
 		want := []byte("MAHR_COMMAND_RUN_ID=" + runID)
 		for _, pid := range pids {
-			environ, err := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "environ"))
-			if err != nil {
-				continue
-			}
-			for _, item := range bytes.Split(environ, []byte{0}) {
+			for _, item := range bytes.Split(linuxProcessEnviron(procRoot, pid), []byte{0}) {
 				if bytes.Equal(item, want) {
 					// One marked member binds the process group to this run. Descendants
 					// may deliberately scrub their environments without becoming a new
@@ -90,6 +86,26 @@ func inspectLinuxGroup(procRoot string, pgid int, runID string, probe func(int) 
 	default:
 		return GroupIdentity{}, fmt.Errorf("probe process group %d: %w", pgid, err)
 	}
+}
+
+// linuxProcessEnviron reads the environment a process started with, or nothing.
+// A process whose main thread has exited no longer has one under its own ID;
+// its other threads share the same environment and still show it.
+func linuxProcessEnviron(procRoot string, pid int) []byte {
+	dir := filepath.Join(procRoot, strconv.Itoa(pid))
+	if environ, err := os.ReadFile(filepath.Join(dir, "environ")); err == nil && len(environ) > 0 {
+		return environ
+	}
+	threads, err := os.ReadDir(filepath.Join(dir, "task"))
+	if err != nil {
+		return nil
+	}
+	for _, thread := range threads {
+		if environ, err := os.ReadFile(filepath.Join(dir, "task", thread.Name(), "environ")); err == nil && len(environ) > 0 {
+			return environ
+		}
+	}
+	return nil
 }
 
 func inspectLinuxProcess(procRoot string, pid int) (pgid int, zombie bool, observed bool) {

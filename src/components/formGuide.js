@@ -31,6 +31,7 @@ export function formGuide({ type, field }) {
             // At once: the guide of a category that is no longer chosen must not stay up while
             // the next one loads. Its <style> is inside, so its rules go with it.
             this._replace('');
+            this._link('');
             // A newer server always sends the field, so an empty one means there is no guide.
             if (!carrier?.ID || carrier.CustomFormGuide === '') return;
 
@@ -50,7 +51,16 @@ export function formGuide({ type, field }) {
             this._abort = null;
             if (!html) return;
             this._replace(html);
+            this._link(carrier.Name);
             window.mahAnnounce?.(`Guide for ${carrier.Name} shown above the form`);
+        },
+
+        // Beside a selector that is far below the guide: a link that says there is one.
+        _link(name) {
+            const cue = this._form?.querySelector('[data-form-guide-link]');
+            if (!cue) return;
+            cue.querySelector('span').textContent = name;
+            cue.hidden = !name;
         },
 
         // The selector can be far below the guide. Once the reader has scrolled past the top of the
