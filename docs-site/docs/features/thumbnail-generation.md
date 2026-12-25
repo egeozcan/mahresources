@@ -11,13 +11,13 @@ Thumbnails are generated on demand and cached in the database. The system handle
 
 When a thumbnail is requested for a Resource:
 
-1. **Lock** -- Acquires a per-Resource lock to prevent duplicate generation
-2. **Dimension capping** -- Requested width and height are each capped at 600px. When you request only one axis, the other is derived from the resource's aspect ratio and is not capped
-3. **Null thumbnail check** -- Looks for a canonical full-size preview (stored at width=0, height=0). If one exists it becomes the resize source for every size and the automatic pipeline is bypassed. This is how an uploaded custom thumbnail takes precedence (see [Custom Thumbnails](#custom-thumbnails)); it also drives the target-dimension calculation from the resource's aspect ratio.
-4. **Cache check** -- Looks for an existing thumbnail at the exact target dimensions and returns it if present
-5. **Generate** -- Creates the thumbnail based on content type. Images and SVGs always decode from the original file; videos and office documents extract or render a full-size frame once and cache it as their own null thumbnail (width=0, height=0) so later sizes resize from it without re-running FFmpeg or LibreOffice
-6. **Resize** -- Scales to the requested dimensions using Lanczos filtering
-7. **Store** -- Saves as JPEG in the database (Preview table)
+1. **Dimension capping** -- Requested width and height are each capped at 600px. When you request only one axis, the other is derived from the aspect ratio (and bounded defensively to 8192px per edge and 8M total pixels so extreme aspect ratios stay JPEG-encodable)
+2. **Lock-free cache-hit fast path** -- Checks for a canonical null thumbnail (width=0, height=0) using a metadata-only query (including SQL byte-length validation) and an in-memory LRU cache of canonical dimensions, then looks up the exact target dimensions in the `previews` table (backed by the `(resource_id, width, height)` composite index `idx_preview_resource_dims`). On a **warm** canonical dimension-cache hit (or when no canonical row exists), exact-size cache hits return immediately without acquiring the per-Resource generation lock or reading the canonical `(0,0)` BLOB. On a **cold** hit (the first request for a resource with a canonical row after server startup, LRU eviction, or replacement from another process), the pipeline acquires the per-Resource generation lock once to read and validate the canonical BLOB and populate the LRU; every subsequent hit takes the lock-free path with zero canonical BLOB reads
+3. **Lock & double-check** -- On a cache miss, acquires a per-Resource lock to prevent duplicate generation, re-reads the Resource, and re-checks the cache
+4. **Canonical source / larger-preview reuse** -- If a canonical null thumbnail (width=0, height=0) exists (from a custom thumbnail, video frame, audio cover, or office document), every size is derived from it. Otherwise, for raster images with known dimensions, the pipeline looks for the smallest already-cached preview that is at least as large on both axes and matches the original aspect ratio, downscaling from it without re-decoding the original file
+5. **Generate** -- On a full miss, generates the thumbnail based on content type. Videos, audio covers, and office documents extract or render a canonical frame once and store it as the resource's null thumbnail (width=0, height=0) so later sizes resize from it without re-running FFmpeg or LibreOffice
+6. **Resize** -- Scales to the requested dimensions using a parallel, coverage-weighted box pre-shrink (at >= 4x downscales) followed by Lanczos-3 filtering
+7. **Store** -- Publishes as JPEG in the database (`previews` table) only if the resource's hash, version, and canonical thumbnail have not changed while generation was running
 
 ## Image Thumbnails
 
@@ -32,7 +32,7 @@ The image is decoded, resized, and encoded as JPEG with adaptive quality:
 | 400px | 80 |
 | > 400px | 85 |
 
-When the native Go decoders cannot handle an `image/*` file (HEIC, AVIF, and other formats), the system falls back to ImageMagick, re-encoding the decoded frame as PNG before resizing. ImageMagick is auto-detected on `PATH` (`magick` or `convert`); there is no configuration flag for its location. If it is not installed, these formats cannot be thumbnailed.
+When the native Go decoders cannot handle a supported `image/*` file (such as HEIC, AVIF, PSD, JPEG XL, JPEG 2000, animated WebP, ICO, or unsupported TIFF variants), the system falls back to ImageMagick with an explicit coder allowlist, resource limits, `-auto-orient`, sRGB normalization, and direct `-thumbnail` JPEG output. ImageMagick is auto-detected on `PATH` (`magick` or `convert`); there is no configuration flag for its location. If it is not installed, these formats cannot be thumbnailed.
 
 ## SVG Thumbnails
 
@@ -40,9 +40,9 @@ Content type: `image/svg+xml`
 
 1. The SVG is read and preprocessed (percentage-based width/height attributes are removed to prevent rendering issues)
 2. Parsed with `oksvg` and rasterized with `rasterx`
-3. Rendered at the SVG's viewBox dimensions (default 800x600 if no viewBox is defined, capped at 2000px)
+3. When a valid `viewBox` is present, rasterized directly at the target thumbnail dimensions (compensating for non-zero `viewBox` origins); SVGs without a `viewBox` fall back to 800x600 and are resized afterward
 4. Drawn onto a white background
-5. Resized and encoded as JPEG
+5. Encoded as JPEG
 
 ## Audio Cover Art
 
@@ -66,7 +66,7 @@ FFmpeg extracts a single frame using a three-tier fallback strategy:
 2. **Stdin piping** -- Streams the file to FFmpeg via stdin (for non-local filesystems or if direct access failed). Tries at 1 and 0 seconds. Analyzes FFmpeg error output for seek-related failures.
 3. **Temp file** -- Copies the file to a temporary location for formats that require seeking (e.g., MOV files with moov atom at end).
 
-FFmpeg parameters: `-vframes 1 -vf scale=640:-1 -c:v mjpeg -q:v 3`
+FFmpeg parameters: `-v error -threads 2 ... -an -sn -dn -vframes 1 -vf scale=640:-1 -c:v mjpeg -q:v 3`
 
 ### Null Thumbnail Pattern
 
@@ -91,7 +91,7 @@ Process:
 1. Locate LibreOffice (configured path, or auto-detect `soffice`/`libreoffice` in PATH)
 2. Copy the file to a temporary directory
 3. Run LibreOffice headless: `--convert-to png`
-4. Decode the generated PNG, resize, and encode as JPEG
+4. Decode the generated PNG, store a canonical null thumbnail (width=0, height=0, longest edge capped at 1920px as JPEG quality 90), and resize from it to the requested dimensions so later sizes never re-run LibreOffice
 
 Per-Resource lock with a fixed 30-second timeout. Unlike the video thumbnail lock (`-video-thumb-lock-timeout`), this timeout is hardcoded and has no configuration flag.
 
@@ -119,7 +119,7 @@ The worker operates in two modes:
 - **Queue-based** -- Newly uploaded videos are queued for immediate thumbnail generation
 - **Backfill** -- When enabled, scans for existing videos without thumbnails and processes them in batches. After an initial scan following server startup, it repeats on the `-thumb-poll-interval` schedule for the life of the process.
 
-The worker creates null thumbnails (width=0, height=0) so any size can be derived from the cached frame.
+The worker pre-generates thumbnails at height 300px (matching resource list cards and detail views), creating both the canonical null thumbnail (width=0, height=0) and the primary display size in one pass.
 
 ## Custom Thumbnails
 
@@ -137,11 +137,14 @@ The uploaded image is decoded, resized so its longest edge is at most 1920px, an
 
 Because the custom image is stored as the null thumbnail, every later request at any size is derived from it -- the automatic pipeline (FFmpeg, LibreOffice, or decoding the original image) is bypassed entirely. This is how a custom thumbnail takes precedence for images, videos, and office documents alike.
 
-The upload body is bounded by the per-upload size limit:
+The upload body is bounded by the per-upload size limit, and custom thumbnails are additionally checked before full pixel decoding against fixed decode caps (at most **64 MiB** encoded payload, **40 megapixels** / 40,000,000 total pixels, and **65,535 px** per edge; larger uploads or headers are rejected with HTTP 400):
 
-| Flag | Env Variable | Default | Description |
-|------|-------------|---------|-------------|
+| Flag / Limit | Env Variable | Default | Description |
+|--------------|-------------|---------|-------------|
 | `-max-upload-size` | `MAX_UPLOAD_SIZE` | `2 GB` | Maximum per-upload body size in bytes for resource and version uploads. Runtime-editable at `/admin/settings` |
+| Decode payload cap | — | `64 MiB` | Maximum encoded byte size accepted for a custom thumbnail |
+| Decode pixel cap | — | `40 MP` | Maximum decoded pixel area (`width * height <= 40,000,000`) checked from the image header before pixel allocation |
+| Decode edge cap | — | `65,535 px` | Maximum width or height accepted before pixel decoding |
 
 | Method | Path | Description |
 |--------|------|-------------|
@@ -184,4 +187,4 @@ Per-version video frames are not generated. Version panels use video icons; the 
 
 ### Thumbnails appear but are wrong size
 
-The pipeline caps each requested axis at 600px, so requesting more returns 600px on that axis. When you request only one axis, the other is derived from the aspect ratio and is not capped, so an extreme aspect ratio can exceed 600px on that side. The cache stores exact dimensions, so different sizes are generated and cached independently.
+The pipeline caps each requested axis at 600px, so requesting more returns 600px on that axis. When you request only one axis, the other is derived from the aspect ratio (bounded defensively at 8192px per edge and 8M total pixels so extreme aspect ratios stay encodable), so a wide or tall image can exceed 600px on the derived side. The cache stores exact dimensions, so different sizes are generated and cached independently.

@@ -11,6 +11,7 @@ import (
 
 	"github.com/disintegration/imaging"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"mahresources/constants"
 	"mahresources/models"
@@ -60,28 +61,27 @@ func (ctx *MahresourcesContext) SetCustomThumbnail(
 		return errors.New("resource id is required")
 	}
 
-	// RBAC: a group-limited principal may only mutate previews for resources in
-	// its subtree. The mutations below re-bind the DB to the bare HTTP request
-	// context (for cancellation), which drops the GORM scope filter, and the
-	// previews table is not itself owner-scoped — so visibility must be asserted
-	// explicitly here. Unscoped/admin principals always pass.
-	if !ctx.ResourceVisible(resourceID) {
-		return gorm.ErrRecordNotFound
-	}
-
-	// Confirm the resource exists so we surface a clean error rather than
-	// orphaning a Preview row referencing a missing ID.
+	// Fast-fail RBAC & existence check through the scope-preserving handle
+	// before reading or decoding the uploaded body.
 	var resource models.Resource
-	if err := ctx.db.WithContext(httpContext).First(&resource, resourceID).Error; err != nil {
+	if err := ctx.dbWithRequestContext(httpContext).
+		Select("id").
+		First(&resource, resourceID).Error; err != nil {
 		return err
 	}
 
-	raw, err := io.ReadAll(reader)
+	raw, err := io.ReadAll(io.LimitReader(reader, int64(maxPreviewDecodeBytes)+1))
 	if err != nil {
 		return fmt.Errorf("failed to read uploaded thumbnail: %w", err)
 	}
 	if len(raw) == 0 {
 		return &InvalidThumbnailError{Err: errors.New("empty upload")}
+	}
+	if len(raw) > maxPreviewDecodeBytes {
+		return &InvalidThumbnailError{Err: fmt.Errorf("uploaded thumbnail exceeds %d byte limit", maxPreviewDecodeBytes)}
+	}
+	if _, _, boundErr := validatePreviewImageBounds(raw); boundErr != nil {
+		return &InvalidThumbnailError{Err: boundErr}
 	}
 
 	img, _, decodeErr := image.Decode(bytes.NewReader(raw))
@@ -110,6 +110,13 @@ func (ctx *MahresourcesContext) SetCustomThumbnail(
 		return fmt.Errorf("failed to encode custom thumbnail: %w", err)
 	}
 
+	// Serialize against concurrent thumbnail generation and poison repair so
+	// an in-flight read/repair cannot race with or delete the new custom row.
+	if err := ctx.locks.ThumbnailGenerationLock.AcquireContext(httpContext, resourceID); err != nil {
+		return fmt.Errorf("failed to acquire thumbnail lock: %w", err)
+	}
+	defer ctx.locks.ThumbnailGenerationLock.Release(resourceID)
+
 	resID := resourceID
 	preview := &models.Preview{
 		Data:        buf.Bytes(),
@@ -119,7 +126,20 @@ func (ctx *MahresourcesContext) SetCustomThumbnail(
 		ResourceId:  &resID,
 	}
 
-	return ctx.db.WithContext(httpContext).Transaction(func(tx *gorm.DB) error {
+	err = ctx.dbWithRequestContext(httpContext).Transaction(func(tx *gorm.DB) error {
+		if tx.Dialector.Name() == "sqlite" {
+			if err := tx.Exec("UPDATE resources SET id = id WHERE id = ?", resourceID).Error; err != nil {
+				return err
+			}
+		}
+		q := tx.Select("id")
+		if tx.Dialector.Name() == "postgres" {
+			q = q.Clauses(clause.Locking{Strength: "UPDATE"})
+		}
+		var current models.Resource
+		if err := q.Where("id = ?", resourceID).First(&current).Error; err != nil {
+			return err
+		}
 		if err := tx.Where("resource_id = ?", resourceID).Delete(&models.Preview{}).Error; err != nil {
 			return fmt.Errorf("failed to clear existing previews: %w", err)
 		}
@@ -128,6 +148,12 @@ func (ctx *MahresourcesContext) SetCustomThumbnail(
 		}
 		return nil
 	})
+	if err == nil {
+		ctx.nullPreviewDims.invalidateResource(resourceID)
+		fb := img.Bounds()
+		ctx.nullPreviewDims.put(resourceID, preview.ID, previewCacheTimestamp(preview.CreatedAt), uint(fb.Dx()), uint(fb.Dy()))
+	}
+	return err
 }
 
 // ClearThumbnails deletes every Preview row for the resource. The next
@@ -140,17 +166,42 @@ func (ctx *MahresourcesContext) ClearThumbnails(
 	if resourceID == 0 {
 		return errors.New("resource id is required")
 	}
-	// RBAC: confine a group-limited principal to its subtree. The delete targets
-	// the (un-scoped) previews table via the bare request context, so visibility
-	// must be asserted explicitly. Unscoped/admin principals always pass.
-	if !ctx.ResourceVisible(resourceID) {
-		return gorm.ErrRecordNotFound
+	isScoped := ctx.isScopedPrincipal() || ctx.groupScopeFilter() != nil
+	if err := ctx.verifyScopedResourceVisible(resourceID, httpContext); err != nil {
+		return err
 	}
-	if err := ctx.db.WithContext(httpContext).
-		Where("resource_id = ?", resourceID).
-		Delete(&models.Preview{}).Error; err != nil {
-		return fmt.Errorf("failed to clear thumbnails: %w", err)
+
+	// Serialize against concurrent thumbnail generation and poison repair.
+	if err := ctx.locks.ThumbnailGenerationLock.AcquireContext(httpContext, resourceID); err != nil {
+		return fmt.Errorf("failed to acquire thumbnail lock: %w", err)
 	}
+	defer ctx.locks.ThumbnailGenerationLock.Release(resourceID)
+
+	if err := ctx.dbWithRequestContext(httpContext).Transaction(func(tx *gorm.DB) error {
+		if tx.Dialector.Name() == "sqlite" {
+			if err := tx.Exec("UPDATE resources SET id = id WHERE id = ?", resourceID).Error; err != nil {
+				return err
+			}
+		}
+		q := tx.Select("id")
+		if tx.Dialector.Name() == "postgres" {
+			q = q.Clauses(clause.Locking{Strength: "UPDATE"})
+		}
+		var rows []models.Resource
+		if err := q.Where("id = ?", resourceID).Limit(1).Find(&rows).Error; err != nil {
+			return err
+		}
+		if isScoped && len(rows) == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		if err := tx.Where("resource_id = ?", resourceID).Delete(&models.Preview{}).Error; err != nil {
+			return fmt.Errorf("failed to clear thumbnails: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	ctx.nullPreviewDims.invalidateResource(resourceID)
 	return nil
 }
 
@@ -174,8 +225,14 @@ func (ctx *MahresourcesContext) RasterPreviewMatchesRequest(
 	if width == 0 && height == 0 {
 		return false, nil
 	}
+	if err := ctx.verifyScopedResourceVisible(resourceId, httpContext); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
 	var rows []models.Preview
-	err := ctx.db.WithContext(httpContext).
+	err := ctx.dbWithRequestContext(httpContext).
 		Select("id", "content_type", "width", "height").
 		Where("id = ? AND resource_id = ?", previewId, resourceId).
 		Limit(1).

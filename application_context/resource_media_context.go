@@ -13,11 +13,13 @@ import (
 	"mahresources/models"
 	"mahresources/models/query_models"
 	"math"
+	"math/bits"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/anthonynsimon/bild/transform"
@@ -36,217 +38,1101 @@ import (
 	_ "golang.org/x/image/webp"
 )
 
-// LoadOrCreateThumbnailForResource generates or retrieves a thumbnail for a given resource.
-// It respects the provided context for cancellation and timeout.
-func (ctx *MahresourcesContext) LoadOrCreateThumbnailForResource(
-	resourceId, width, height uint,
-	httpContext context.Context,
-) (*models.Preview, error) {
-	// Acquire the ThumbnailGenerationLock for the given resourceId with context support
-	if err := ctx.locks.ThumbnailGenerationLock.AcquireContext(httpContext, resourceId); err != nil {
-		return nil, fmt.Errorf("failed to acquire thumbnail generation lock: %w", err)
+// Bounds checked on every preview/canonical BLOB before calling image.Decode,
+// protecting against oversized or decompression-bomb images (e.g. imported
+// via group import without pixel caps). maxPreviewDecodeBytes is a var so tests
+// can exercise pre-read byte-limit enforcement without allocating 64 MiB.
+var maxPreviewDecodeBytes = 64 << 20
+
+const (
+	maxPreviewDecodeEdge   = 65535
+	maxPreviewDecodePixels = 40_000_000
+
+	// Bounds on derived thumbnail target dimensions shared by computeActualTargetDims,
+	// decodeSVGForTarget, and encodeResizedThumbnail. Keeps auto-derived sizes
+	// well below JPEG's 65535 edge limit and avoids giant allocations on extreme
+	// aspect ratios while letting lookup and rendering always agree on cache keys.
+	maxDerivedThumbnailEdge   = 8192
+	maxDerivedThumbnailPixels = 8_000_000
+
+	maxLargerPreviewCandidates = 8
+	largerPreviewPageSize      = 64
+	maxLargerPreviewMetadata   = 512
+
+	thumbnailMagickMaxStdout = 16 << 20
+	thumbnailMagickMaxStderr = 64 << 10
+)
+
+// officeDocumentThumbnailTimeout bounds headless LibreOffice conversions; var so
+// tests can verify timeout cancellation and lock release promptly.
+var officeDocumentThumbnailTimeout = 30 * time.Second
+
+// errCorruptPreviewImage marks preview bytes that fail pre-decode bounds or
+// image.Decode (e.g. truncated JPEGs whose header passed DecodeConfig), as
+// distinct from context cancellation or database errors.
+var errCorruptPreviewImage = errors.New("corrupt preview image")
+
+// dbWithRequestContext returns a *gorm.DB bound to httpContext for cancellation
+// and deadlines while preserving the scope filter and acting user already
+// installed on ctx.db. Calling ctx.db.WithContext(httpContext) directly would
+// replace Statement.Context and silently drop subtree confinement and actor
+// attribution.
+func (ctx *MahresourcesContext) dbWithRequestContext(httpContext context.Context) *gorm.DB {
+	if httpContext == nil {
+		return ctx.db
 	}
-	defer ctx.locks.ThumbnailGenerationLock.Release(resourceId)
+	var baseCtx context.Context
+	if ctx.db != nil && ctx.db.Statement != nil {
+		baseCtx = ctx.db.Statement.Context
+	}
+	merged := httpContext
+	if sf := scopeFromContext(baseCtx); sf != nil {
+		merged = context.WithValue(merged, scopeCtxKey{}, sf)
+	}
+	if actorID, ok := actingUserFromContext(baseCtx); ok && actorID != 0 {
+		merged = context.WithValue(merged, actingUserCtxKey{}, actorID)
+	}
+	return ctx.db.WithContext(merged)
+}
 
-	// Ensure width and height do not exceed maximum allowed values
-	width = uint(math.Min(constants.MaxThumbWidth, float64(width)))
-	height = uint(math.Min(constants.MaxThumbHeight, float64(height)))
+func (ctx *MahresourcesContext) blobLengthExpr() string {
+	if ctx.db != nil && ctx.db.Dialector != nil && ctx.db.Dialector.Name() == "postgres" {
+		return "COALESCE(OCTET_LENGTH(data), 0)"
+	}
+	return "COALESCE(LENGTH(data), 0)"
+}
 
-	// Retrieve the resource from the database (needed to compute target dims and to branch).
-	resource, err := ctx.getResourceForThumbnail(resourceId, httpContext)
+func (ctx *MahresourcesContext) resourceVisibleWithContext(resourceID uint, httpContext context.Context) (bool, error) {
+	if resourceID == 0 {
+		return false, nil
+	}
+	var count int64
+	if err := ctx.dbWithRequestContext(httpContext).
+		Model(&models.Resource{}).
+		Where("id = ?", resourceID).
+		Limit(1).
+		Count(&count).Error; err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
+// verifyScopedResourceVisible ensures a group-scoped principal can still see
+// resourceID right before returning a cached preview row. It is a no-op for
+// unscoped principals and returns gorm.ErrRecordNotFound when hidden.
+func (ctx *MahresourcesContext) verifyScopedResourceVisible(resourceID uint, httpContext context.Context) error {
+	if !ctx.isScopedPrincipal() && ctx.groupScopeFilter() == nil {
+		return nil
+	}
+	visible, err := ctx.resourceVisibleWithContext(resourceID, httpContext)
 	if err != nil {
-		return nil, fmt.Errorf("error retrieving resource: %w", err)
+		return fmt.Errorf("error verifying resource visibility: %w", err)
 	}
+	if !visible {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
 
-	isImage := strings.HasPrefix(resource.ContentType, "image/") && resource.ContentType != "image/svg+xml"
-	isSVG := resource.ContentType == "image/svg+xml"
-	isAudio := isAudioContentType(resource.ContentType)
+// validatePreviewImageBounds checks byte length, header dimensions, and
+// overflow-safe pixel area before any full pixel decode.
+func validatePreviewImageBounds(data []byte) (uint, uint, error) {
+	if len(data) == 0 {
+		return 0, 0, errors.New("empty image data")
+	}
+	if len(data) > maxPreviewDecodeBytes {
+		return 0, 0, fmt.Errorf("preview image exceeds %d byte limit (%d bytes)", maxPreviewDecodeBytes, len(data))
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return 0, 0, err
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxPreviewDecodeEdge || cfg.Height > maxPreviewDecodeEdge {
+		return 0, 0, fmt.Errorf("preview image dimensions out of bounds (%dx%d)", cfg.Width, cfg.Height)
+	}
+	if int64(cfg.Width)*int64(cfg.Height) > maxPreviewDecodePixels {
+		return 0, 0, fmt.Errorf("preview image exceeds %d pixel limit (%dx%d)", maxPreviewDecodePixels, cfg.Width, cfg.Height)
+	}
+	return uint(cfg.Width), uint(cfg.Height), nil
+}
 
-	// If a canonical/custom null thumbnail (Width=0, Height=0) already exists,
-	// every requested size is derived from it instead of re-decoding the
-	// original file. For images and SVGs this is how user-uploaded custom
-	// thumbnails take precedence; for videos and office docs it is the
-	// existing optimization.
-	var customNull models.Preview
-	hasCustomNull := false
-	if err := ctx.db.WithContext(httpContext).
-		Where("resource_id = ? AND width = 0 AND height = 0", resourceId).
-		Omit(clause.Associations).
-		First(&customNull).Error; err == nil {
-		// A (0, 0) row only means "canonical source" if its bytes really are
-		// an image. Deployments that ran the old pipeline have rows whose
-		// data decodes to 0x0 — the degenerate output of
-		// imaging.Resize(img, 0, 0) — and treating those as canonical is what
-		// made the breakage permanent: every size resized from a 0x0 source
-		// and produced another 0x0 (findings 72, 73). Repair them on read.
-		if hasPixels(customNull.Data) {
-			hasCustomNull = true
-		} else {
-			ctx.discardPoisonedPreviews(resourceId, httpContext)
+// clampDerivedThumbnailDims clamps floating-point target dimensions to
+// [1, maxDerivedThumbnailEdge] per axis and total area <= maxDerivedThumbnailPixels,
+// preserving aspect ratio. Clamping happens in float64 BEFORE converting to
+// int/uint so extreme ratios never overflow.
+func clampDerivedThumbnailDims(wF, hF float64) (uint, uint) {
+	if math.IsNaN(wF) || math.IsInf(wF, 0) || math.IsNaN(hF) || math.IsInf(hF, 0) || wF <= 0 || hF <= 0 {
+		return 0, 0
+	}
+	maxEdge := math.Max(wF, hF)
+	if maxEdge > maxDerivedThumbnailEdge {
+		scale := maxDerivedThumbnailEdge / maxEdge
+		wF *= scale
+		hF *= scale
+	}
+	if area := wF * hF; area > maxDerivedThumbnailPixels {
+		scale := math.Sqrt(maxDerivedThumbnailPixels / area)
+		wF *= scale
+		hF *= scale
+	}
+	w := math.Round(wF)
+	h := math.Round(hF)
+	if w < 1 {
+		w = 1
+	}
+	if h < 1 {
+		h = 1
+	}
+	if w > maxDerivedThumbnailEdge {
+		w = maxDerivedThumbnailEdge
+	}
+	if h > maxDerivedThumbnailEdge {
+		h = maxDerivedThumbnailEdge
+	}
+	if int64(w)*int64(h) > maxDerivedThumbnailPixels {
+		scale := math.Sqrt(maxDerivedThumbnailPixels / (w * h))
+		w = math.Max(1, math.Floor(w*scale))
+		h = math.Max(1, math.Floor(h*scale))
+	}
+	return uint(w), uint(h)
+}
+
+// derivedAxisFromRatio computes the complementary axis for a single-axis
+// thumbnail request (req * num / den) without float64 divide-then-multiply
+// half-pixel rounding drift (e.g. 131x120 at height=300 -> exact 327.5 -> 328).
+func derivedAxisFromRatio(req uint, num, den float64) (uint, uint, bool) {
+	// Exact integer half-up arithmetic when both source dimensions are exact
+	// positive integers that fit safely in uint64 without overflow.
+	const maxExactInt = 1 << 30
+	if num >= 1 && den >= 1 && num <= maxExactInt && den <= maxExactInt &&
+		num == math.Trunc(num) && den == math.Trunc(den) {
+		r, n, d := uint64(req), uint64(num), uint64(den)
+		derived := (r*n*2 + d) / (2 * d)
+		if derived == 0 {
+			derived = 1
 		}
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, fmt.Errorf("error checking for custom thumbnail: %w", err)
+		if derived <= maxDerivedThumbnailEdge && r*derived <= maxDerivedThumbnailPixels {
+			return req, uint(derived), true
+		}
+	}
+	// Multiply before dividing when safe to avoid intermediate ratio truncation.
+	prod := float64(req) * num
+	if !math.IsInf(prod, 0) && !math.IsNaN(prod) {
+		val := prod / den
+		if !math.IsInf(val, 0) && !math.IsNaN(val) {
+			w, h := clampDerivedThumbnailDims(float64(req), val)
+			return w, h, true
+		}
+	}
+	return 0, 0, false
+}
+
+// computeDerivedTargetDims computes target pixel dimensions from source
+// dimensions (srcW, srcH) and requested dimensions (reqW, reqH). Shared by
+// computeActualTargetDims, decodeSVGForTarget, and encodeResizedThumbnail so
+// cache lookup and rendering always agree on dimensions.
+func computeDerivedTargetDims(srcW, srcH float64, reqW, reqH uint) (uint, uint) {
+	if float64(reqW) > constants.MaxThumbWidth {
+		reqW = uint(constants.MaxThumbWidth)
+	}
+	if float64(reqH) > constants.MaxThumbHeight {
+		reqH = uint(constants.MaxThumbHeight)
 	}
 
-	// For images and SVGs, derive the actual target dimensions from the
-	// resource's known aspect ratio. Lookups and saves use these so callers
-	// requesting only height never collide with the legacy (0, H) rows.
-	targetW, targetH := width, height
-	if isImage || isSVG || hasCustomNull {
-		srcW, srcH := resource.Width, resource.Height
-		if hasCustomNull {
-			if aw, ah, decErr := decodeImageDimensions(customNull.Data); decErr == nil {
-				srcW, srcH = aw, ah
+	knownAspect := srcW > 0 && srcH > 0 &&
+		!math.IsNaN(srcW) && !math.IsInf(srcW, 0) &&
+		!math.IsNaN(srcH) && !math.IsInf(srcH, 0)
+
+	if reqW > 0 && reqH > 0 {
+		return reqW, reqH
+	}
+	if reqW == 0 && reqH == 0 {
+		if !knownAspect {
+			return 0, 0
+		}
+		if srcW <= constants.MaxThumbWidth && srcH <= constants.MaxThumbHeight {
+			return clampDerivedThumbnailDims(srcW, srcH)
+		}
+		if constants.MaxThumbWidth/srcW <= constants.MaxThumbHeight/srcH {
+			reqW = uint(constants.MaxThumbWidth)
+		} else {
+			reqH = uint(constants.MaxThumbHeight)
+		}
+	}
+	if !knownAspect {
+		return reqW, reqH
+	}
+	if reqW > 0 {
+		if w, h, ok := derivedAxisFromRatio(reqW, srcH, srcW); ok {
+			return w, h
+		}
+		ratio := srcH / srcW
+		if math.IsInf(ratio, 0) || math.IsNaN(ratio) || ratio >= float64(2*maxDerivedThumbnailEdge) {
+			return 1, maxDerivedThumbnailEdge
+		}
+		return clampDerivedThumbnailDims(float64(reqW), float64(reqW)*ratio)
+	}
+	if h, w, ok := derivedAxisFromRatio(reqH, srcW, srcH); ok {
+		return w, h
+	}
+	ratio := srcW / srcH
+	if math.IsInf(ratio, 0) || math.IsNaN(ratio) || ratio >= float64(2*maxDerivedThumbnailEdge) {
+		return maxDerivedThumbnailEdge, 1
+	}
+	return clampDerivedThumbnailDims(float64(reqH)*ratio, float64(reqH))
+}
+
+type thumbnailSnapshot struct {
+	resourceID       uint
+	hash             string
+	currentVersionID *uint
+	nullPreviewID    uint // non-zero if derived from an existing canonical (0,0) row
+	createdNullID    uint // non-zero if this generation itself created a canonical (0,0) row
+	sourcePreviewID  uint // non-zero if derived by downscaling a larger cached preview row
+}
+
+func cloneUintPtr(p *uint) *uint {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+func equalUintPtr(a, b *uint) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return *a == *b
+}
+
+// lockResourceForPreviewPublish verifies inside tx (under a FOR UPDATE row lock
+// on Postgres) that the resource still exists, is still visible to the current
+// principal, and still matches the snapshotted hash and CurrentVersionID.
+// Returns (current=true, gone=false, nil) when safe to persist,
+// (false, true, nil) when the resource was deleted or moved out of scope, and
+// (false, false, nil) when the resource changed concurrently.
+func lockResourceForPreviewPublish(tx *gorm.DB, snap thumbnailSnapshot) (current bool, gone bool, err error) {
+	if tx.Dialector.Name() == "sqlite" {
+		// Acquire SQLite's writer lock before the first read so deferred-BEGIN
+		// handles (such as test fixtures) queue through busy_timeout instead of
+		// failing a later write with SQLITE_BUSY_SNAPSHOT.
+		if err := tx.Exec("UPDATE resources SET id = id WHERE id = ?", snap.resourceID).Error; err != nil {
+			return false, false, err
+		}
+	}
+	q := tx.Select("id", "hash", "current_version_id")
+	if tx.Dialector.Name() == "postgres" {
+		q = q.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	var res models.Resource
+	err = q.Where("id = ?", snap.resourceID).First(&res).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, true, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	if res.Hash != snap.hash || !equalUintPtr(res.CurrentVersionID, snap.currentVersionID) {
+		return false, false, nil
+	}
+	return true, false, nil
+}
+
+// publishCanonicalPreviewIfCurrent persists a newly generated canonical (0,0)
+// preview only if the resource still matches snap and no canonical (0,0) row
+// has appeared in the meantime (such as a concurrent custom thumbnail upload).
+func (ctx *MahresourcesContext) publishCanonicalPreviewIfCurrent(
+	snap *thumbnailSnapshot,
+	preview *models.Preview,
+	dimsW, dimsH uint,
+	httpContext context.Context,
+) (bool, error) {
+	persisted := false
+	err := ctx.dbWithRequestContext(httpContext).Transaction(func(tx *gorm.DB) error {
+		ok, _, lockErr := lockResourceForPreviewPublish(tx, *snap)
+		if lockErr != nil || !ok {
+			return lockErr
+		}
+		var existingCount int64
+		if err := tx.Model(&models.Preview{}).
+			Where("resource_id = ? AND width = 0 AND height = 0", snap.resourceID).
+			Count(&existingCount).Error; err != nil {
+			return err
+		}
+		if existingCount > 0 {
+			return nil
+		}
+		if err := tx.Create(preview).Error; err != nil {
+			return err
+		}
+		persisted = true
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	if persisted {
+		snap.createdNullID = preview.ID
+		if dimsW > 0 && dimsH > 0 {
+			ctx.nullPreviewDims.put(snap.resourceID, preview.ID, previewCacheTimestamp(preview.CreatedAt), dimsW, dimsH)
+		}
+	}
+	return persisted, nil
+}
+
+// publishPreviewIfCurrent persists a derived preview row only if the resource
+// still exists, is visible, still has the snapshotted hash/version, and its
+// canonical (0,0) state has not been invalidated concurrently.
+func (ctx *MahresourcesContext) publishPreviewIfCurrent(
+	snap thumbnailSnapshot,
+	preview *models.Preview,
+	httpContext context.Context,
+) (persisted bool, gone bool, err error) {
+	err = ctx.dbWithRequestContext(httpContext).Transaction(func(tx *gorm.DB) error {
+		ok, isGone, lockErr := lockResourceForPreviewPublish(tx, snap)
+		if lockErr != nil {
+			return lockErr
+		}
+		if isGone {
+			gone = true
+			return nil
+		}
+		if !ok {
+			return nil
+		}
+
+		expectedCanonicalID := snap.nullPreviewID
+		if expectedCanonicalID == 0 {
+			expectedCanonicalID = snap.createdNullID
+		}
+		if expectedCanonicalID != 0 {
+			var count int64
+			if err := tx.Model(&models.Preview{}).
+				Where("id = ? AND resource_id = ? AND width = 0 AND height = 0", expectedCanonicalID, snap.resourceID).
+				Count(&count).Error; err != nil {
+				return err
 			}
+			if count == 0 {
+				return nil
+			}
+		} else {
+			var count int64
+			if err := tx.Model(&models.Preview{}).
+				Where("resource_id = ? AND width = 0 AND height = 0", snap.resourceID).
+				Count(&count).Error; err != nil {
+				return err
+			}
+			if count > 0 {
+				return nil
+			}
+		}
+
+		if snap.sourcePreviewID != 0 {
+			var count int64
+			if err := tx.Model(&models.Preview{}).
+				Where("id = ? AND resource_id = ?", snap.sourcePreviewID, snap.resourceID).
+				Count(&count).Error; err != nil {
+				return err
+			}
+			if count == 0 {
+				return nil
+			}
+		}
+
+		if err := tx.Create(preview).Error; err != nil {
+			return err
+		}
+		persisted = true
+		return nil
+	})
+	return persisted, gone, err
+}
+
+// writeResourceDimensionsIfUnset backfills Width and Height when a resource was
+// stored with unknown dimensions (width = 0 OR height = 0) and still matches
+// snap's hash/version. Best effort: never fails thumbnail delivery.
+func (ctx *MahresourcesContext) writeResourceDimensionsIfUnset(
+	snap thumbnailSnapshot,
+	srcW, srcH uint,
+	httpContext context.Context,
+) {
+	if srcW == 0 || srcH == 0 {
+		return
+	}
+	q := ctx.dbWithRequestContext(httpContext).
+		Model(&models.Resource{}).
+		Where("id = ? AND hash = ? AND (width = 0 OR height = 0)", snap.resourceID, snap.hash)
+	if snap.currentVersionID == nil {
+		q = q.Where("current_version_id IS NULL")
+	} else {
+		q = q.Where("current_version_id = ?", *snap.currentVersionID)
+	}
+	if err := q.Updates(map[string]any{"width": srcW, "height": srcH}).Error; err != nil {
+		log.Printf("warning: could not backfill dimensions for resource %d: %v", snap.resourceID, err)
+	}
+}
+
+// writeResourceDimensionsIfMatching updates Width and Height only when the row
+// still carries the exact expected (oldW, oldH) and snapshotted hash/version
+// (used when ImageMagick -auto-orient swaps pre-rotation stored dimensions).
+func (ctx *MahresourcesContext) writeResourceDimensionsIfMatching(
+	snap thumbnailSnapshot,
+	oldW, oldH, newW, newH uint,
+	httpContext context.Context,
+) {
+	if newW == 0 || newH == 0 || (oldW == newW && oldH == newH) {
+		return
+	}
+	q := ctx.dbWithRequestContext(httpContext).
+		Model(&models.Resource{}).
+		Where("id = ? AND hash = ? AND width = ? AND height = ?", snap.resourceID, snap.hash, oldW, oldH)
+	if snap.currentVersionID == nil {
+		q = q.Where("current_version_id IS NULL")
+	} else {
+		q = q.Where("current_version_id = ?", *snap.currentVersionID)
+	}
+	if err := q.Updates(map[string]any{"width": newW, "height": newH}).Error; err != nil {
+		log.Printf("warning: could not update oriented dimensions for resource %d: %v", snap.resourceID, err)
+	}
+}
+
+type canonicalNullLookup struct {
+	exists    bool
+	poisoned  bool
+	needsLock bool
+	id        uint
+	createdAt int64
+	width     uint
+	height    uint
+	data      []byte
+}
+
+// lookupCanonicalNullPreview checks whether the resource has a canonical (0,0)
+// Preview row without reading its BLOB when its pixel dimensions are already in
+// the process-wide LRU cache. The metadata query checks byte length in SQL
+// before any BLOB read so oversized or empty rows are flagged poisoned without
+// allocating their bytes. When allowBlobRead is false (lock-free fast path) and
+// the LRU misses, it returns needsLock=true so only one goroutine reads the
+// canonical BLOB under ThumbnailGenerationLock.
+func (ctx *MahresourcesContext) lookupCanonicalNullPreview(
+	resourceID uint,
+	allowBlobRead bool,
+	httpContext context.Context,
+) (canonicalNullLookup, error) {
+	type canonicalNullMeta struct {
+		ID        uint      `gorm:"column:id"`
+		CreatedAt time.Time `gorm:"column:created_at"`
+		DataLen   int64     `gorm:"column:data_len"`
+	}
+	var meta canonicalNullMeta
+	err := ctx.dbWithRequestContext(httpContext).
+		Model(&models.Preview{}).
+		Select("id, created_at, "+ctx.blobLengthExpr()+" AS data_len").
+		Where("resource_id = ? AND width = 0 AND height = 0", resourceID).
+		First(&meta).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return canonicalNullLookup{}, nil
+	}
+	if err != nil {
+		return canonicalNullLookup{}, err
+	}
+
+	if meta.DataLen <= 0 || meta.DataLen > int64(maxPreviewDecodeBytes) {
+		return canonicalNullLookup{poisoned: true, id: meta.ID}, nil
+	}
+
+	createdAt := previewCacheTimestamp(meta.CreatedAt)
+	if w, h, ok := ctx.nullPreviewDims.get(resourceID, meta.ID, createdAt); ok {
+		return canonicalNullLookup{
+			exists:    true,
+			id:        meta.ID,
+			createdAt: createdAt,
+			width:     w,
+			height:    h,
+		}, nil
+	}
+
+	if !allowBlobRead {
+		return canonicalNullLookup{
+			exists:    true,
+			needsLock: true,
+			id:        meta.ID,
+			createdAt: createdAt,
+		}, nil
+	}
+
+	var blob models.Preview
+	if err := ctx.dbWithRequestContext(httpContext).
+		Select("data").
+		Where("id = ?", meta.ID).
+		First(&blob).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return canonicalNullLookup{}, nil
+		}
+		return canonicalNullLookup{}, err
+	}
+
+	if len(blob.Data) == 0 || len(blob.Data) > maxPreviewDecodeBytes {
+		return canonicalNullLookup{poisoned: true, id: meta.ID}, nil
+	}
+	cfg, _, decErr := image.DecodeConfig(bytes.NewReader(blob.Data))
+	if decErr != nil || cfg.Width <= 0 || cfg.Height <= 0 ||
+		cfg.Width > maxPreviewDecodeEdge || cfg.Height > maxPreviewDecodeEdge ||
+		int64(cfg.Width)*int64(cfg.Height) > maxPreviewDecodePixels {
+		return canonicalNullLookup{poisoned: true, id: meta.ID}, nil
+	}
+	aw, ah := uint(cfg.Width), uint(cfg.Height)
+	ctx.nullPreviewDims.put(resourceID, meta.ID, createdAt, aw, ah)
+	return canonicalNullLookup{
+		exists:    true,
+		id:        meta.ID,
+		createdAt: createdAt,
+		width:     aw,
+		height:    ah,
+		data:      blob.Data,
+	}, nil
+}
+
+func resolveThumbnailTargetDims(
+	resource models.Resource,
+	width, height uint,
+	nullInfo canonicalNullLookup,
+	isImage, isSVG bool,
+) (uint, uint) {
+	targetW, targetH := width, height
+	if isImage || isSVG || nullInfo.exists {
+		srcW, srcH := resource.Width, resource.Height
+		if nullInfo.exists && nullInfo.width > 0 && nullInfo.height > 0 {
+			srcW, srcH = nullInfo.width, nullInfo.height
 		}
 		tW, tH := computeActualTargetDims(models.Resource{Width: srcW, Height: srcH}, width, height)
 		if tW > 0 || tH > 0 {
 			targetW, targetH = tW, tH
 		}
 	}
+	return targetW, targetH
+}
 
-	// Attempt to retrieve an existing thumbnail with the target dimensions
-	existingThumbnail, err := ctx.getExistingThumbnail(resourceId, targetW, targetH, httpContext)
-	if err == nil {
-		return &existingThumbnail, nil
+// aspectRatioMatches reports whether (w, h) matches the aspect ratio of
+// (refW, refH) within 1px rounding tolerance on the longer reference axis.
+// Used to ensure we only downscale from cached previews that preserve the
+// original image's true aspect ratio (Rule 2).
+func aspectRatioMatches(w, h, refW, refH uint) bool {
+	if w == 0 || h == 0 || refW == 0 || refH == 0 {
+		return false
 	}
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, fmt.Errorf("error retrieving existing thumbnail: %w", err)
+	hi1, lo1 := bits.Mul64(uint64(w), uint64(refH))
+	hi2, lo2 := bits.Mul64(uint64(h), uint64(refW))
+
+	var diffHi, diffLo uint64
+	if hi1 > hi2 || (hi1 == hi2 && lo1 >= lo2) {
+		var borrow uint64
+		diffLo, borrow = bits.Sub64(lo1, lo2, 0)
+		diffHi = hi1 - hi2 - borrow
+	} else {
+		var borrow uint64
+		diffLo, borrow = bits.Sub64(lo2, lo1, 0)
+		diffHi = hi2 - hi1 - borrow
+	}
+
+	tol := uint64(refW)
+	if uint64(refH) > tol {
+		tol = uint64(refH)
+	}
+	return diffHi == 0 && diffLo <= tol
+}
+
+// tryGenerateFromLargerCachedPreview attempts to satisfy an image thumbnail
+// request by downscaling an already-cached preview that is at least as large on
+// both axes (Rule 1: no upscaling) and matches the original resource's true
+// aspect ratio (Rule 2: no cross-aspect pollution). Pages through index-ordered
+// metadata in chunks, skips oversized BLOBs in SQL before reading data, and
+// tries up to maxLargerPreviewCandidates before falling back to the original.
+// Returns (resizedBytes, sourcePreviewID, ok).
+func (ctx *MahresourcesContext) tryGenerateFromLargerCachedPreview(
+	resource models.Resource,
+	targetW, targetH uint,
+	httpContext context.Context,
+) ([]byte, uint, bool) {
+	if resource.Width == 0 || resource.Height == 0 || targetW == 0 || targetH == 0 {
+		return nil, 0, false
+	}
+
+	type candidateMeta struct {
+		ID          uint   `gorm:"column:id"`
+		Width       uint   `gorm:"column:width"`
+		Height      uint   `gorm:"column:height"`
+		ContentType string `gorm:"column:content_type"`
+		DataLen     int64  `gorm:"column:data_len"`
+	}
+
+	lenExpr := ctx.blobLengthExpr()
+	tried := 0
+	scanned := 0
+	var lastW, lastH, lastID uint
+	hasCursor := false
+
+	for scanned < maxLargerPreviewMetadata && tried < maxLargerPreviewCandidates {
+		q := ctx.dbWithRequestContext(httpContext).
+			Model(&models.Preview{}).
+			Select("id, width, height, content_type, "+lenExpr+" AS data_len").
+			Where("resource_id = ? AND width >= ? AND height >= ?",
+				resource.ID, targetW, targetH)
+		if hasCursor {
+			q = q.Where(
+				"width > ? OR (width = ? AND height > ?) OR (width = ? AND height = ? AND id > ?)",
+				lastW, lastW, lastH, lastW, lastH, lastID,
+			)
+		}
+
+		var candidates []candidateMeta
+		if err := q.Order("width ASC, height ASC, id ASC").
+			Limit(largerPreviewPageSize).
+			Find(&candidates).Error; err != nil || len(candidates) == 0 {
+			return nil, 0, false
+		}
+
+		for _, c := range candidates {
+			lastW, lastH, lastID = c.Width, c.Height, c.ID
+			hasCursor = true
+			scanned++
+
+			if c.DataLen <= 0 || c.DataLen > int64(maxPreviewDecodeBytes) {
+				continue
+			}
+			if !models.IsRasterImageContentType(c.ContentType) {
+				continue
+			}
+			if !aspectRatioMatches(c.Width, c.Height, resource.Width, resource.Height) {
+				continue
+			}
+			if tried >= maxLargerPreviewCandidates {
+				return nil, 0, false
+			}
+			tried++
+
+			var row models.Preview
+			if err := ctx.dbWithRequestContext(httpContext).
+				Select("data").
+				Where("id = ?", c.ID).
+				First(&row).Error; err != nil || len(row.Data) == 0 {
+				continue
+			}
+
+			// Verify byte/pixel bounds and actual decoded dimensions before full
+			// pixel decode (no upscaling from a corrupted/mismatched preview row
+			// and no unbounded decode of an oversized imported preview).
+			aw, ah, decErr := validatePreviewImageBounds(row.Data)
+			if decErr != nil || aw < targetW || ah < targetH || !aspectRatioMatches(aw, ah, resource.Width, resource.Height) {
+				continue
+			}
+
+			resized, err := ctx.generateImageThumbnail(row.Data, targetW, targetH)
+			if err != nil || len(resized) == 0 {
+				continue
+			}
+			return resized, c.ID, true
+		}
+
+		if len(candidates) < largerPreviewPageSize {
+			break
+		}
+	}
+
+	return nil, 0, false
+}
+
+// LoadOrCreateThumbnailForResource generates or retrieves a thumbnail for a given resource.
+// It respects the provided context for cancellation and timeout.
+func (ctx *MahresourcesContext) LoadOrCreateThumbnailForResource(
+	resourceId, width, height uint,
+	httpContext context.Context,
+) (*models.Preview, error) {
+	return ctx.loadOrCreateThumbnail(resourceId, nil, width, height, httpContext)
+}
+
+// LoadOrCreateThumbnailForLoadedResource is LoadOrCreateThumbnailForResource
+// for callers that have already fetched and authorized the resource row (such
+// as GetResourceThumbnailHandler), avoiding a duplicate SELECT on cache hits
+// for unscoped callers. Group-scoped principals always re-verify current
+// resource visibility through the scoped handle.
+func (ctx *MahresourcesContext) LoadOrCreateThumbnailForLoadedResource(
+	resource *models.Resource,
+	width, height uint,
+	httpContext context.Context,
+) (*models.Preview, error) {
+	if resource == nil {
+		return nil, errors.New("resource is required")
+	}
+	return ctx.loadOrCreateThumbnail(resource.ID, resource, width, height, httpContext)
+}
+
+func (ctx *MahresourcesContext) loadOrCreateThumbnail(
+	resourceId uint,
+	preloaded *models.Resource,
+	width, height uint,
+	httpContext context.Context,
+) (*models.Preview, error) {
+	// Ensure width and height do not exceed maximum allowed values
+	width = uint(math.Min(constants.MaxThumbWidth, float64(width)))
+	height = uint(math.Min(constants.MaxThumbHeight, float64(height)))
+
+	isScoped := ctx.isScopedPrincipal() || ctx.groupScopeFilter() != nil
+
+	// Lock-free cache-hit fast path: avoid acquiring ThumbnailGenerationLock,
+	// re-reading the Resource row (for unscoped callers), or reading the
+	// canonical (0,0) BLOB when the requested preview is already cached.
+	// Scoped callers never trust a stale preloaded resource and always verify
+	// current visibility through the scoped DB handle.
+	var fastResource models.Resource
+	if preloaded != nil && !isScoped {
+		fastResource = *preloaded
+	} else {
+		var err error
+		fastResource, err = ctx.getResourceForThumbnail(resourceId, httpContext)
+		if err != nil {
+			return nil, fmt.Errorf("error retrieving resource: %w", err)
+		}
+	}
+
+	isImage := strings.HasPrefix(fastResource.ContentType, "image/") && fastResource.ContentType != "image/svg+xml"
+	isSVG := fastResource.ContentType == "image/svg+xml"
+
+	fastNull, err := ctx.lookupCanonicalNullPreview(resourceId, false, httpContext)
+	if err != nil {
+		return nil, fmt.Errorf("error checking for custom thumbnail: %w", err)
+	}
+	if !fastNull.poisoned && !fastNull.needsLock {
+		fastTargetW, fastTargetH := resolveThumbnailTargetDims(fastResource, width, height, fastNull, isImage, isSVG)
+		if fastTargetW > 0 && fastTargetH > 0 {
+			existing, lookupErr := ctx.getExistingThumbnail(resourceId, fastTargetW, fastTargetH, httpContext)
+			if lookupErr == nil {
+				if err := ctx.verifyScopedResourceVisible(resourceId, httpContext); err != nil {
+					return nil, err
+				}
+				return &existing, nil
+			}
+			if !errors.Is(lookupErr, gorm.ErrRecordNotFound) {
+				return nil, fmt.Errorf("error retrieving existing thumbnail: %w", lookupErr)
+			}
+		}
+	}
+
+	// Cache miss (or poisoned / cold canonical row): serialize per-resource generation.
+	if err := ctx.locks.ThumbnailGenerationLock.AcquireContext(httpContext, resourceId); err != nil {
+		return nil, fmt.Errorf("failed to acquire thumbnail generation lock: %w", err)
+	}
+	defer ctx.locks.ThumbnailGenerationLock.Release(resourceId)
+
+	// Re-read the resource under the lock so concurrent edits (rotate/crop/
+	// version change) and subtree moves are always observed before generating.
+	resource, err := ctx.getResourceForThumbnail(resourceId, httpContext)
+	if err != nil {
+		return nil, fmt.Errorf("error retrieving resource: %w", err)
+	}
+
+	isImage = strings.HasPrefix(resource.ContentType, "image/") && resource.ContentType != "image/svg+xml"
+	isSVG = resource.ContentType == "image/svg+xml"
+	isAudio := isAudioContentType(resource.ContentType)
+
+	// Double-check canonical (0,0) row under the lock. A (0,0) row only means
+	// "canonical source" if its bytes really are an image within safe bounds;
+	// repair poisoned/oversized 0x0 rows under the scoped resource lock.
+	nullInfo, err := ctx.lookupCanonicalNullPreview(resourceId, true, httpContext)
+	if err != nil {
+		return nil, fmt.Errorf("error checking for custom thumbnail: %w", err)
+	}
+	if nullInfo.poisoned {
+		if gone := ctx.discardPoisonedPreview(resourceId, nullInfo.id, httpContext); gone {
+			return nil, fmt.Errorf("error retrieving resource: %w", gorm.ErrRecordNotFound)
+		}
+		nullInfo = canonicalNullLookup{}
+	}
+	hasCustomNull := nullInfo.exists
+
+	snap := thumbnailSnapshot{
+		resourceID:       resource.ID,
+		hash:             resource.Hash,
+		currentVersionID: cloneUintPtr(resource.CurrentVersionID),
+		nullPreviewID:    nullInfo.id,
+	}
+
+	targetW, targetH := resolveThumbnailTargetDims(resource, width, height, nullInfo, isImage, isSVG)
+
+	// Double-check cache under the lock in case another goroutine generated
+	// this exact size while we were waiting. Require both axes > 0 so legacy
+	// zero-axis rows can never match an ordinary exact-size lookup.
+	if targetW > 0 && targetH > 0 {
+		existingThumbnail, err := ctx.getExistingThumbnail(resourceId, targetW, targetH, httpContext)
+		if err == nil {
+			if err := ctx.verifyScopedResourceVisible(resourceId, httpContext); err != nil {
+				return nil, err
+			}
+			return &existingThumbnail, nil
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("error retrieving existing thumbnail: %w", err)
+		}
 	}
 
 	var fileBytes []byte
 
-	// Custom thumbnail short-circuit: resize from the canonical null thumbnail.
-	// No filesystem access or external converters needed.
+	// Custom/canonical thumbnail short-circuit: resize from the canonical null
+	// thumbnail. No filesystem access or external converters needed.
 	if hasCustomNull {
-		fileBytes, err = ctx.generateImageThumbnail(customNull.Data, targetW, targetH)
-		if err != nil {
-			return nil, fmt.Errorf("error resizing custom thumbnail: %w", err)
-		}
-		saveW, saveH := targetW, targetH
-		if aw, ah, decErr := decodeImageDimensions(fileBytes); decErr == nil {
-			saveW, saveH = aw, ah
-		}
-		if saveW == 0 || saveH == 0 {
-			// Never cache a degenerate variant; fall back to the placeholder.
-			return nil, nil
-		}
-		preview := &models.Preview{
-			Data:        fileBytes,
-			Width:       saveW,
-			Height:      saveH,
-			ContentType: "image/jpeg",
-			ResourceId:  &resource.ID,
-		}
-		if err := ctx.db.WithContext(httpContext).Create(preview).Error; err != nil {
-			return nil, fmt.Errorf("error saving custom thumbnail variant: %w", err)
-		}
-		return preview, nil
-	}
-
-	// Get the filesystem interface for the resource's storage location
-	fs, storageError := ctx.GetFsForStorageLocation(resource.StorageLocation)
-	if storageError != nil {
-		return nil, fmt.Errorf("error getting filesystem: %w", storageError)
-	}
-
-	switch {
-	case isSVG:
-		// Always render SVG from the original file — never resize from a
-		// cached thumbnail, satisfying Rules 1 & 2 (no smaller, no different
-		// aspect ratio sources).
-		fileBytes, err = ctx.generateSVGThumbnailFromFile(fs, resource.GetCleanLocation(), targetW, targetH, httpContext)
-		if err != nil {
-			return nil, fmt.Errorf("error generating SVG thumbnail from file: %w", err)
-		}
-
-	case isImage:
-		// Always decode from the original image file. Skipping the null
-		// thumbnail / cached-preview source path eliminates any chance of
-		// resizing from a polluted cached preview (Rules 1 & 2).
-		fileBytes, err = ctx.generateImageThumbnailFromFile(fs, resource.GetCleanLocation(), targetW, targetH, httpContext)
-		if err != nil {
-			return nil, fmt.Errorf("error generating image thumbnail from file: %w", err)
-		}
-
-	case strings.HasPrefix(resource.ContentType, "video/"):
-		// Videos keep the (0,0) canonical-source optimization: ffmpeg output
-		// is correctly proportioned by construction, and re-running ffmpeg
-		// per request is expensive.
-		nullThumbnail, _, nerr := ctx.getOrCreateNullThumbnail(resource, fs, httpContext)
-		if nerr != nil {
-			return nil, fmt.Errorf("error handling null thumbnail: %w", nerr)
-		}
-		if nullThumbnail.ID != 0 {
-			fileBytes, err = ctx.generateImageThumbnail(nullThumbnail.Data, targetW, targetH)
-			if err != nil {
-				return nil, fmt.Errorf("error generating image thumbnail from null thumbnail: %w", err)
-			}
-		} else {
-			// A video that failed to give a frame is remembered like a coverless
-			// audio file (in memory only), so a list of audio-only files labelled
-			// video/* does not run ffmpeg again on every view.
-			if ctx.audioCoverMisses.has(resource.ID, resource.Hash) {
-				return nil, nil
-			}
-			fileBytes, err = ctx.generateVideoThumbnail(resource, fs, targetW, targetH, httpContext)
-			if err != nil {
-				switch {
-				case httpContext.Err() != nil:
-					// The client went away: say nothing about the file.
-				case errors.Is(err, errNoVideoStream):
-					ctx.audioCoverMisses.add(resource.ID, resource.Hash, coverMissNone)
-					return nil, nil
-				case errors.Is(err, errTransientVideoThumbnail):
-					// A timeout or a busy generation lock says nothing about the file: it is not
-					// remembered, so the next request tries again instead of pinning the placeholder
-					// for ten minutes. This request still answers "unavailable" through the error.
-				default:
-					// ffmpeg ran and rejected the file: remembered like a coverless audio file, so a
-					// list of broken videos does not run ffmpeg again on every view.
-					ctx.audioCoverMisses.add(resource.ID, resource.Hash, coverMissUnavailable)
+		nullData := nullInfo.data
+		if len(nullData) == 0 {
+			var row models.Preview
+			loadErr := ctx.dbWithRequestContext(httpContext).
+				Select("data").
+				Where("id = ?", nullInfo.id).
+				First(&row).Error
+			if errors.Is(loadErr, gorm.ErrRecordNotFound) {
+				// Canonical row was replaced or cleared concurrently; re-resolve once.
+				ctx.nullPreviewDims.invalidateResource(resourceId)
+				refreshed, refErr := ctx.lookupCanonicalNullPreview(resourceId, true, httpContext)
+				if refErr != nil {
+					return nil, fmt.Errorf("error re-checking for custom thumbnail: %w", refErr)
 				}
-				return nil, fmt.Errorf("error generating video thumbnail: %w", err)
+				if refreshed.poisoned {
+					if gone := ctx.discardPoisonedPreview(resourceId, refreshed.id, httpContext); gone {
+						return nil, fmt.Errorf("error retrieving resource: %w", gorm.ErrRecordNotFound)
+					}
+					refreshed = canonicalNullLookup{}
+				}
+				nullInfo = refreshed
+				hasCustomNull = refreshed.exists
+				snap.nullPreviewID = refreshed.id
+				targetW, targetH = resolveThumbnailTargetDims(resource, width, height, nullInfo, isImage, isSVG)
+				if hasCustomNull {
+					if targetW > 0 && targetH > 0 {
+						existingThumbnail, exErr := ctx.getExistingThumbnail(resourceId, targetW, targetH, httpContext)
+						if exErr == nil {
+							if err := ctx.verifyScopedResourceVisible(resourceId, httpContext); err != nil {
+								return nil, err
+							}
+							return &existingThumbnail, nil
+						}
+						if !errors.Is(exErr, gorm.ErrRecordNotFound) {
+							return nil, fmt.Errorf("error retrieving existing thumbnail: %w", exErr)
+						}
+					}
+					nullData = refreshed.data
+					if len(nullData) == 0 {
+						if err := ctx.dbWithRequestContext(httpContext).
+							Select("data").
+							Where("id = ?", refreshed.id).
+							First(&row).Error; err != nil {
+							return nil, fmt.Errorf("error loading custom thumbnail data: %w", err)
+						}
+						nullData = row.Data
+					}
+				}
+			} else if loadErr != nil {
+				return nil, fmt.Errorf("error loading custom thumbnail data: %w", loadErr)
+			} else {
+				nullData = row.Data
 			}
 		}
-
-	case isAudio:
-		// Audio: the embedded cover art, extracted once into the canonical (0,0)
-		// row like a video's frame. A file with no cover answers nil, nil from the
-		// in-memory miss cache and never writes a row.
-		fileBytes, err = ctx.generateAudioCoverThumbnail(resource, fs, targetW, targetH, httpContext)
-		if err != nil {
-			return nil, fmt.Errorf("error generating audio cover thumbnail: %w", err)
-		}
-		if fileBytes == nil {
-			return nil, nil
-		}
-
-	case isOfficeDocument(resource.ContentType):
-		// Office documents: same canonical-source pattern as video.
-		nullThumbnail, _, nerr := ctx.getOrCreateNullThumbnail(resource, fs, httpContext)
-		if nerr != nil {
-			return nil, fmt.Errorf("error handling null thumbnail: %w", nerr)
-		}
-		if nullThumbnail.ID != 0 {
-			fileBytes, err = ctx.generateImageThumbnail(nullThumbnail.Data, targetW, targetH)
+		if hasCustomNull {
+			fileBytes, err = ctx.generateImageThumbnail(nullData, targetW, targetH)
 			if err != nil {
-				return nil, fmt.Errorf("error generating image thumbnail from null thumbnail: %w", err)
+				if httpContext.Err() != nil {
+					return nil, httpContext.Err()
+				}
+				if errors.Is(err, errCorruptPreviewImage) {
+					// Canonical row passed header DecodeConfig (or was cached)
+					// but failed full pixel decode (e.g. truncated JPEG): repair
+					// it once and fall through to regenerate from the original.
+					ctx.nullPreviewDims.invalidateResource(resourceId)
+					if gone := ctx.discardPoisonedPreview(resourceId, nullInfo.id, httpContext); gone {
+						return nil, fmt.Errorf("error retrieving resource: %w", gorm.ErrRecordNotFound)
+					}
+					nullInfo = canonicalNullLookup{}
+					hasCustomNull = false
+					snap.nullPreviewID = 0
+					targetW, targetH = resolveThumbnailTargetDims(resource, width, height, nullInfo, isImage, isSVG)
+					fileBytes = nil
+				} else {
+					return nil, fmt.Errorf("error resizing custom thumbnail: %w", err)
+				}
 			}
-		} else {
-			fileBytes, err = ctx.generateOfficeDocumentThumbnail(resource, fs, targetW, targetH, httpContext)
+			if hasCustomNull {
+				saveW, saveH := targetW, targetH
+				if aw, ah, decErr := decodeImageDimensions(fileBytes); decErr == nil {
+					saveW, saveH = aw, ah
+				}
+				if saveW == 0 || saveH == 0 {
+					// Never cache a degenerate variant; fall back to the placeholder.
+					return nil, nil
+				}
+				preview := &models.Preview{
+					Data:        fileBytes,
+					Width:       saveW,
+					Height:      saveH,
+					ContentType: "image/jpeg",
+					ResourceId:  &resource.ID,
+				}
+				_, gone, pubErr := ctx.publishPreviewIfCurrent(snap, preview, httpContext)
+				if pubErr != nil {
+					return nil, fmt.Errorf("error saving custom thumbnail variant: %w", pubErr)
+				}
+				if gone {
+					return nil, fmt.Errorf("error retrieving resource: %w", gorm.ErrRecordNotFound)
+				}
+				return preview, nil
+			}
+		}
+	}
+
+	// Fast path for images: reuse a larger cached preview whose aspect ratio
+	// matches the original image (Rules 1 & 2: no upscaling, no cross-aspect
+	// reuse), avoiding re-reading and re-decoding the full original from disk.
+	// Bind publication to the chosen sourcePreviewID so a concurrent thumbnail
+	// clear cannot be resurrected; if the source vanished, fall back to the
+	// original file for a fresh persisted preview.
+	if isImage {
+		if reused, sourcePreviewID, ok := ctx.tryGenerateFromLargerCachedPreview(resource, targetW, targetH, httpContext); ok {
+			saveW, saveH := targetW, targetH
+			if aw, ah, decErr := decodeImageDimensions(reused); decErr == nil {
+				saveW, saveH = aw, ah
+			}
+			if saveW > 0 && saveH > 0 {
+				reusedSnap := snap
+				reusedSnap.sourcePreviewID = sourcePreviewID
+				reusedPreview := &models.Preview{
+					Data:        reused,
+					Width:       saveW,
+					Height:      saveH,
+					ContentType: "image/jpeg",
+					ResourceId:  &resource.ID,
+				}
+				persisted, gone, pubErr := ctx.publishPreviewIfCurrent(reusedSnap, reusedPreview, httpContext)
+				if pubErr != nil {
+					return nil, fmt.Errorf("error saving new thumbnail to database: %w", pubErr)
+				}
+				if gone {
+					return nil, fmt.Errorf("error retrieving resource: %w", gorm.ErrRecordNotFound)
+				}
+				if persisted {
+					return reusedPreview, nil
+				}
+			}
+		}
+	}
+
+	var discoveredSrcW, discoveredSrcH uint
+	var usedMagick bool
+
+	if fileBytes == nil {
+		// Get the filesystem interface for the resource's storage location
+		fs, storageError := ctx.GetFsForStorageLocation(resource.StorageLocation)
+		if storageError != nil {
+			return nil, fmt.Errorf("error getting filesystem: %w", storageError)
+		}
+
+		switch {
+		case isSVG:
+			// Always render SVG from the original file — never resize from a
+			// cached thumbnail, satisfying Rules 1 & 2.
+			fileBytes, discoveredSrcW, discoveredSrcH, err = ctx.generateSVGThumbnailFromFileWithMeta(fs, resource.GetCleanLocation(), targetW, targetH, httpContext)
 			if err != nil {
-				return nil, fmt.Errorf("error generating office document thumbnail: %w", err)
+				return nil, fmt.Errorf("error generating SVG thumbnail from file: %w", err)
+			}
+
+		case isImage:
+			probeUnknown := resource.Width == 0 || resource.Height == 0
+			fileBytes, discoveredSrcW, discoveredSrcH, usedMagick, err = ctx.generateImageThumbnailFromFileWithMeta(
+				fs, resource.GetCleanLocation(), resource.ContentType,
+				targetW, targetH, width, height, probeUnknown, httpContext,
+			)
+			if err != nil {
+				return nil, fmt.Errorf("error generating image thumbnail from file: %w", err)
+			}
+
+		case strings.HasPrefix(resource.ContentType, "video/"):
+			// Videos keep the (0,0) canonical-source optimization: ffmpeg output
+			// is correctly proportioned by construction, and re-running ffmpeg
+			// per request is expensive.
+			nullThumbnail, _, nerr := ctx.getOrCreateNullThumbnail(resource, &snap, fs, httpContext)
+			if nerr != nil {
+				return nil, fmt.Errorf("error handling null thumbnail: %w", nerr)
+			}
+			if nullThumbnail.ID != 0 {
+				fileBytes, err = ctx.generateImageThumbnail(nullThumbnail.Data, targetW, targetH)
+				if err != nil {
+					return nil, fmt.Errorf("error generating image thumbnail from null thumbnail: %w", err)
+				}
+			} else {
+				// A video that failed to give a frame is remembered like a coverless
+				// audio file (in memory only), so a list of audio-only files labelled
+				// video/* does not run ffmpeg again on every view.
+				if ctx.audioCoverMisses.has(resource.ID, resource.Hash) {
+					return nil, nil
+				}
+				fileBytes, err = ctx.generateVideoThumbnail(resource, &snap, fs, targetW, targetH, httpContext)
+				if err != nil {
+					switch {
+					case httpContext.Err() != nil:
+						// The client went away: say nothing about the file.
+					case errors.Is(err, errNoVideoStream):
+						ctx.audioCoverMisses.add(resource.ID, resource.Hash, coverMissNone)
+						return nil, nil
+					case errors.Is(err, errTransientVideoThumbnail):
+						// A timeout or a busy generation lock says nothing about the file: it is not
+						// remembered, so the next request tries again instead of pinning the placeholder
+						// for ten minutes. This request still answers "unavailable" through the error.
+					default:
+						// ffmpeg ran and rejected the file: remembered like a coverless audio file, so a
+						// list of broken videos does not run ffmpeg again on every view.
+						ctx.audioCoverMisses.add(resource.ID, resource.Hash, coverMissUnavailable)
+					}
+					return nil, fmt.Errorf("error generating video thumbnail: %w", err)
+				}
+			}
+
+		case isAudio:
+			// Audio: the embedded cover art, extracted once into the canonical (0,0)
+			// row like a video's frame. A file with no cover answers nil, nil from the
+			// in-memory miss cache and never writes a row.
+			fileBytes, err = ctx.generateAudioCoverThumbnail(resource, &snap, fs, targetW, targetH, httpContext)
+			if err != nil {
+				return nil, fmt.Errorf("error generating audio cover thumbnail: %w", err)
 			}
 			if fileBytes == nil {
-				// LibreOffice not available, skip thumbnail generation
 				return nil, nil
 			}
-		}
 
-	default:
-		// Unsupported content type; no thumbnail to generate
-		return nil, nil
+		case isOfficeDocument(resource.ContentType):
+			// Office documents: same canonical-source pattern as video.
+			nullThumbnail, _, nerr := ctx.getOrCreateNullThumbnail(resource, &snap, fs, httpContext)
+			if nerr != nil {
+				return nil, fmt.Errorf("error handling null thumbnail: %w", nerr)
+			}
+			if nullThumbnail.ID != 0 {
+				fileBytes, err = ctx.generateImageThumbnail(nullThumbnail.Data, targetW, targetH)
+				if err != nil {
+					return nil, fmt.Errorf("error generating image thumbnail from null thumbnail: %w", err)
+				}
+			} else {
+				fileBytes, err = ctx.generateOfficeDocumentThumbnail(resource, &snap, fs, targetW, targetH, httpContext)
+				if err != nil {
+					return nil, fmt.Errorf("error generating office document thumbnail: %w", err)
+				}
+				if fileBytes == nil {
+					// LibreOffice not available, skip thumbnail generation
+					return nil, nil
+				}
+			}
+
+		default:
+			// Unsupported content type; no thumbnail to generate
+			return nil, nil
+		}
 	}
 
 	// Determine the dimensions to persist. Image/SVG thumbnails record the
@@ -291,8 +1177,35 @@ func (ctx *MahresourcesContext) LoadOrCreateThumbnailForResource(
 		ResourceId:  &resource.ID,
 	}
 
-	if err := ctx.db.WithContext(httpContext).Create(preview).Error; err != nil {
-		return nil, fmt.Errorf("error saving new thumbnail to database: %w", err)
+	persisted, gone, pubErr := ctx.publishPreviewIfCurrent(snap, preview, httpContext)
+	if pubErr != nil {
+		return nil, fmt.Errorf("error saving new thumbnail to database: %w", pubErr)
+	}
+	if gone {
+		return nil, fmt.Errorf("error retrieving resource: %w", gorm.ErrRecordNotFound)
+	}
+
+	// Backfill unknown or pre-rotation source dimensions once the preview
+	// published cleanly, so subsequent requests hit the exact-dimension cache.
+	// Never infer orientation or mutate stored dimensions from a forced-aspect
+	// (width > 0 && height > 0) thumbnail request; prefer verified upright dims
+	// from `identify -ping`.
+	if persisted {
+		if (isImage || isSVG) && (resource.Width == 0 || resource.Height == 0) && discoveredSrcW > 0 && discoveredSrcH > 0 {
+			ctx.writeResourceDimensionsIfUnset(snap, discoveredSrcW, discoveredSrcH, httpContext)
+		} else if isImage && usedMagick && !(width > 0 && height > 0) && resource.Width > 0 && resource.Height > 0 &&
+			!aspectRatioMatches(saveW, saveH, resource.Width, resource.Height) &&
+			aspectRatioMatches(saveW, saveH, resource.Height, resource.Width) {
+			if fs, fsErr := ctx.GetFsForStorageLocation(resource.StorageLocation); fsErr == nil {
+				if pw, ph, ok := ctx.probeImageMagickDimensions(httpContext, fs, resource.GetCleanLocation(), resource.ContentType); ok {
+					if pw == resource.Height && ph == resource.Width {
+						ctx.writeResourceDimensionsIfMatching(snap, resource.Width, resource.Height, pw, ph, httpContext)
+					}
+				} else {
+					ctx.writeResourceDimensionsIfMatching(snap, resource.Width, resource.Height, resource.Height, resource.Width, httpContext)
+				}
+			}
+		}
 	}
 
 	return preview, nil
@@ -308,16 +1221,50 @@ func (ctx *MahresourcesContext) ThumbnailUnavailable(resourceId uint, hash strin
 	return ok && kind == coverMissUnavailable
 }
 
-// discardPoisonedPreviews removes the degenerate rows left behind by the old
-// pipeline for a resource, so the next request regenerates from the original
-// file. Best effort: a failure here only costs a placeholder instead of a
-// preview, so it is logged rather than propagated.
-func (ctx *MahresourcesContext) discardPoisonedPreviews(resourceId uint, httpContext context.Context) {
-	if err := ctx.db.WithContext(httpContext).
-		Where("resource_id = ? AND (width = 0 OR height = 0)", resourceId).
-		Delete(&models.Preview{}).Error; err != nil {
-		log.Printf("warning: could not clear degenerate preview rows for resource %d: %v", resourceId, err)
+// discardPoisonedPreview removes a specific degenerate/oversized canonical row
+// scoped by its observed ID inside a transaction that first verifies (and on
+// Postgres locks FOR UPDATE) that the parent resource exists and is visible to
+// the current principal. Returns gone=true if the parent resource was deleted
+// or moved outside the caller's subtree.
+func (ctx *MahresourcesContext) discardPoisonedPreview(resourceId, poisonedPreviewID uint, httpContext context.Context) (gone bool) {
+	if poisonedPreviewID == 0 || resourceId == 0 {
+		return false
 	}
+	var deleted bool
+	err := ctx.dbWithRequestContext(httpContext).Transaction(func(tx *gorm.DB) error {
+		if tx.Dialector.Name() == "sqlite" {
+			if err := tx.Exec("UPDATE resources SET id = id WHERE id = ?", resourceId).Error; err != nil {
+				return err
+			}
+		}
+		q := tx.Select("id")
+		if tx.Dialector.Name() == "postgres" {
+			q = q.Clauses(clause.Locking{Strength: "UPDATE"})
+		}
+		var res models.Resource
+		if err := q.Where("id = ?", resourceId).First(&res).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				gone = true
+				return nil
+			}
+			return err
+		}
+		if err := tx.
+			Where("id = ? AND resource_id = ? AND (width = 0 OR height = 0)", poisonedPreviewID, resourceId).
+			Delete(&models.Preview{}).Error; err != nil {
+			return err
+		}
+		deleted = true
+		return nil
+	})
+	if err != nil {
+		log.Printf("warning: could not clear degenerate preview row %d for resource %d: %v", poisonedPreviewID, resourceId, err)
+		return false
+	}
+	if deleted {
+		ctx.nullPreviewDims.invalidateResource(resourceId)
+	}
+	return gone
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -332,7 +1279,7 @@ func (ctx *MahresourcesContext) getExistingThumbnail(
 	var thumbnail models.Preview
 	// Use raw SQL conditions: GORM's struct-based Where silently drops zero-valued
 	// fields, which would cause width=0 or height=0 to match arbitrary rows.
-	err := ctx.db.WithContext(httpContext).
+	err := ctx.dbWithRequestContext(httpContext).
 		Where("resource_id = ? AND width = ? AND height = ?", resourceId, width, height).
 		Omit(clause.Associations).
 		First(&thumbnail).Error
@@ -345,7 +1292,7 @@ func (ctx *MahresourcesContext) getResourceForThumbnail(
 	httpContext context.Context,
 ) (models.Resource, error) {
 	var resource models.Resource
-	err := ctx.db.WithContext(httpContext).
+	err := ctx.dbWithRequestContext(httpContext).
 		Omit(clause.Associations).
 		First(&resource, resourceId).Error
 	return resource, err
@@ -354,6 +1301,7 @@ func (ctx *MahresourcesContext) getResourceForThumbnail(
 // getOrCreateNullThumbnail attempts to retrieve a null thumbnail or create one if it doesn't exist.
 func (ctx *MahresourcesContext) getOrCreateNullThumbnail(
 	resource models.Resource,
+	snap *thumbnailSnapshot,
 	fs afero.Fs,
 	httpContext context.Context,
 ) (models.Preview, []byte, error) {
@@ -362,13 +1310,13 @@ func (ctx *MahresourcesContext) getOrCreateNullThumbnail(
 
 	// Use raw SQL: GORM's struct Where would drop the Width=0 and Height=0
 	// conditions and return any preview row for the resource.
-	err := ctx.db.WithContext(httpContext).
+	err := ctx.dbWithRequestContext(httpContext).
 		Where("resource_id = ? AND width = 0 AND height = 0", resource.ID).
 		Omit(clause.Associations).
 		First(&nullThumbnail).Error
 
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		// Null thumbnail doesn't exist; attempt to create it from the original image
+		// Null thumbnail doesn't exist; attempt to create it from a sidecar thumbnail file
 		name := resource.GetCleanLocation() + constants.ThumbFileSuffix
 		file, fopenErr := fs.Open(name)
 		if fopenErr != nil {
@@ -376,10 +1324,14 @@ func (ctx *MahresourcesContext) getOrCreateNullThumbnail(
 		}
 		defer file.Close()
 
-		// Read the file bytes
-		fileBytes, readErr := io.ReadAll(file)
+		// Read the file bytes within decode bounds
+		fileBytes, readErr := io.ReadAll(io.LimitReader(file, int64(maxPreviewDecodeBytes)+1))
 		if readErr != nil {
 			return nullThumbnail, fileBytes, fmt.Errorf("failed to read null thumbnail file: %w", readErr)
+		}
+		aw, ah, boundErr := validatePreviewImageBounds(fileBytes)
+		if boundErr != nil {
+			return models.Preview{}, nil, nil
 		}
 
 		// Initialize nullThumbnail correctly
@@ -391,13 +1343,19 @@ func (ctx *MahresourcesContext) getOrCreateNullThumbnail(
 			ResourceId:  &resource.ID,
 		}
 
-		// Save the null thumbnail to the database
-		if saveErr := ctx.db.WithContext(httpContext).Create(&nullThumbnail).Error; saveErr != nil {
+		// Save the null thumbnail to the database only if the resource is still current
+		if _, saveErr := ctx.publishCanonicalPreviewIfCurrent(snap, &nullThumbnail, aw, ah, httpContext); saveErr != nil {
 			return nullThumbnail, fileBytes, fmt.Errorf("failed to save null thumbnail to database: %w", saveErr)
 		}
 	} else if err != nil {
 		// An unexpected error occurred while retrieving the null thumbnail
 		return nullThumbnail, fileBytes, fmt.Errorf("error retrieving null thumbnail: %w", err)
+	} else if nullThumbnail.ID != 0 {
+		// Verify existing null thumbnail is within safe decode bounds
+		if _, _, boundErr := validatePreviewImageBounds(nullThumbnail.Data); boundErr != nil {
+			return models.Preview{}, nil, nil
+		}
+		snap.nullPreviewID = nullThumbnail.ID
 	}
 
 	return nullThumbnail, fileBytes, nil
@@ -435,52 +1393,38 @@ func decodeImageDimensions(data []byte) (uint, uint, error) {
 }
 
 // computeActualTargetDims derives the pixel dimensions a thumbnail should
-// actually have. Mirrors the legacy behavior of capping the explicitly
-// requested axes against MaxThumbWidth/MaxThumbHeight while letting the
-// auto-derived axis follow the source aspect ratio (which may itself
-// exceed MaxThumb for extreme aspect ratios — same as imaging.Resize
-// would produce when given a zero axis).
+// actually have, bounded by clampDerivedThumbnailDims so extreme aspect ratios
+// never exceed JPEG limits or allocate giant rasters.
 //
 // Returns zero-bearing requested values unchanged when the resource has
-// unknown dims, so callers pass those zeros to the resize library which
-// derives the missing axis from the source image.
+// unknown dims, so callers pass those zeros to the resize/raster layer which
+// derives and clamps the missing axis from the source image.
 func computeActualTargetDims(resource models.Resource, reqW, reqH uint) (uint, uint) {
-	// Cap requested dims first — matches the previous LoadOrCreateThumbnailForResource
-	// behavior of clamping the user-provided width/height up front.
-	if float64(reqW) > constants.MaxThumbWidth {
-		reqW = uint(constants.MaxThumbWidth)
-	}
-	if float64(reqH) > constants.MaxThumbHeight {
-		reqH = uint(constants.MaxThumbHeight)
-	}
+	return computeDerivedTargetDims(float64(resource.Width), float64(resource.Height), reqW, reqH)
+}
 
-	rW, rH := resource.Width, resource.Height
-	knownAspect := rW > 0 && rH > 0
-
-	if reqW > 0 && reqH > 0 {
-		return reqW, reqH
-	}
-	if reqW == 0 && reqH == 0 {
-		if !knownAspect {
-			return 0, 0
+// encodeResizedThumbnail resizes an already-decoded image and encodes it as
+// JPEG using adaptive quality.
+func encodeResizedThumbnail(img image.Image, width, height uint) ([]byte, error) {
+	b := img.Bounds()
+	if b.Dx() > 0 && b.Dy() > 0 {
+		if width == 0 || height == 0 {
+			if tw, th := computeDerivedTargetDims(float64(b.Dx()), float64(b.Dy()), width, height); tw > 0 && th > 0 {
+				width, height = tw, th
+			}
+		} else {
+			if tw, th := clampDerivedThumbnailDims(float64(width), float64(height)); tw > 0 && th > 0 {
+				width, height = tw, th
+			}
 		}
-		// Both axes auto: scale the source down so neither exceeds its cap.
-		iW, iH := float64(rW), float64(rH)
-		scale := math.Min(1.0, math.Min(constants.MaxThumbWidth/iW, constants.MaxThumbHeight/iH))
-		return uint(math.Round(iW * scale)), uint(math.Round(iH * scale))
 	}
-	if !knownAspect {
-		return reqW, reqH
+	newImage := resizeForThumbnail(img, width, height)
+	quality := getJPEGQuality(width, height)
+	var buf bytes.Buffer
+	if err := imaging.Encode(&buf, newImage, imaging.JPEG, imaging.JPEGQuality(quality)); err != nil {
+		return nil, fmt.Errorf("failed to encode resized image: %w", err)
 	}
-	// One axis specified; derive the other from the resource aspect ratio.
-	// The derived axis is intentionally NOT clamped to MaxThumb so we match
-	// imaging.Resize's existing behavior when called with one zero axis.
-	if reqW > 0 {
-		h := float64(reqW) * float64(rH) / float64(rW)
-		return reqW, uint(math.Round(h))
-	}
-	w := float64(reqH) * float64(rW) / float64(rH)
-	return uint(math.Round(w)), reqH
+	return buf.Bytes(), nil
 }
 
 // generateImageThumbnail resizes the provided image data to the desired dimensions.
@@ -488,23 +1432,15 @@ func (ctx *MahresourcesContext) generateImageThumbnail(
 	imageData []byte,
 	width, height uint,
 ) ([]byte, error) {
+	if _, _, err := validatePreviewImageBounds(imageData); err != nil {
+		return nil, fmt.Errorf("%w: preview image failed safety bounds: %v", errCorruptPreviewImage, err)
+	}
 	originalImage, _, err := image.Decode(bytes.NewReader(imageData))
 	if err != nil {
-		return nil, fmt.Errorf("failed to decode image data: %w", err)
+		return nil, fmt.Errorf("%w: failed to decode image data: %v", errCorruptPreviewImage, err)
 	}
 
-	// Derive any axis the caller left at zero from the source image rather
-	// than passing the zero to imaging.Resize, which returns a 0x0 image.
-	newImage := resizeForThumbnail(originalImage, width, height)
-
-	// Use adaptive JPEG quality based on dimensions
-	quality := getJPEGQuality(width, height)
-	var buf bytes.Buffer
-	if err := imaging.Encode(&buf, newImage, imaging.JPEG, imaging.JPEGQuality(quality)); err != nil {
-		return nil, fmt.Errorf("failed to encode resized image: %w", err)
-	}
-
-	return buf.Bytes(), nil
+	return encodeResizedThumbnail(originalImage, width, height)
 }
 
 // decodeImageWithFallback attempts to decode an image using Go's standard decoders,
@@ -512,6 +1448,7 @@ func (ctx *MahresourcesContext) generateImageThumbnail(
 func (ctx *MahresourcesContext) decodeImageWithFallback(
 	httpContext context.Context,
 	file io.ReadSeeker,
+	contentType string,
 ) (image.Image, error) {
 	// First, try standard Go decoders (PNG, JPEG, GIF, WebP, BMP, TIFF)
 	img, _, err := image.Decode(file)
@@ -525,13 +1462,13 @@ func (ctx *MahresourcesContext) decodeImageWithFallback(
 	}
 
 	// Try ImageMagick as fallback for HEIC, AVIF, and other formats
-	img, fallbackErr := ctx.decodeWithImageMagick(httpContext, file)
+	img, fallbackErr := ctx.decodeWithImageMagick(httpContext, file, contentType)
 	if fallbackErr == nil {
 		return img, nil
 	}
 
 	// Return original error if all decoders fail
-	return nil, fmt.Errorf("failed to decode image (tried standard decoders and ImageMagick): %w", err)
+	return nil, fmt.Errorf("failed to decode image (tried standard decoders and ImageMagick: %v): %w", truncateStderr(fallbackErr.Error(), 200), err)
 }
 
 // truncateStderr limits stderr output to a reasonable length for error messages.
@@ -613,48 +1550,330 @@ func parseFFmpegError(stderr string) (needsTempFile bool, errorCategory string) 
 	return false, ""
 }
 
+// thumbnailCoders is the explicit allowlist of content types permitted to fall
+// back to ImageMagick for thumbnailing or transform decoding. Every invocation
+// prefixes stdin with "<coder>:-[0]" so ImageMagick never sniffs MVG, MSL, SVG,
+// or text payloads.
+var thumbnailCoders = map[string]string{
+	"image/tiff":                "tiff",
+	"image/heic":                "heic",
+	"image/heif":                "heic",
+	"image/vnd.adobe.photoshop": "psd",
+	"image/x-photoshop":         "psd",
+	"image/jxl":                 "jxl",
+	"image/jp2":                 "jp2",
+	"image/avif":                "avif",
+	"image/bmp":                 "bmp",
+	"image/webp":                "webp",
+	"image/x-icon":              "ico",
+	"image/vnd.microsoft.icon":  "ico",
+}
+
+func thumbnailCoder(contentType string) (string, bool) {
+	coder, ok := thumbnailCoders[models.BaseContentType(contentType)]
+	return coder, ok
+}
+
+var (
+	imageMagickNegativeCacheTTL = 30 * time.Second
+	imageMagickNow              = time.Now
+)
+
+// imageMagickConvertCache caches the resolved `magick` or `convert` binary
+// keyed by the current PATH environment variable so repeated calls avoid
+// LookPath stat syscalls while tests that override PATH still take effect.
+// Negative entries expire after imageMagickNegativeCacheTTL, and positive
+// entries are invalidated if execution fails with os.ErrNotExist/exec.ErrNotFound.
+var imageMagickConvertCache struct {
+	mu        sync.Mutex
+	envPath   string
+	bin       string
+	checked   bool
+	checkedAt time.Time
+}
+
+func resetImageMagickConvertCache() {
+	imageMagickConvertCache.mu.Lock()
+	imageMagickConvertCache.envPath = ""
+	imageMagickConvertCache.bin = ""
+	imageMagickConvertCache.checked = false
+	imageMagickConvertCache.checkedAt = time.Time{}
+	imageMagickConvertCache.mu.Unlock()
+}
+
+func invalidateImageMagickConvertCache(failedPath string) {
+	imageMagickConvertCache.mu.Lock()
+	if imageMagickConvertCache.checked && imageMagickConvertCache.bin == failedPath {
+		imageMagickConvertCache.bin = ""
+		imageMagickConvertCache.checked = false
+		imageMagickConvertCache.checkedAt = time.Time{}
+	}
+	imageMagickConvertCache.mu.Unlock()
+}
+
+func findImageMagickConvertPath() (string, error) {
+	envPath := os.Getenv("PATH")
+	now := imageMagickNow()
+	imageMagickConvertCache.mu.Lock()
+	if imageMagickConvertCache.checked && imageMagickConvertCache.envPath == envPath {
+		if imageMagickConvertCache.bin != "" {
+			bin := imageMagickConvertCache.bin
+			imageMagickConvertCache.mu.Unlock()
+			return bin, nil
+		}
+		if now.Sub(imageMagickConvertCache.checkedAt) < imageMagickNegativeCacheTTL {
+			imageMagickConvertCache.mu.Unlock()
+			return "", errors.New("ImageMagick not available (install ImageMagick for HEIC/AVIF support)")
+		}
+	}
+	imageMagickConvertCache.mu.Unlock()
+
+	var found string
+	if p, err := exec.LookPath("magick"); err == nil {
+		found = p
+	} else if p, err := exec.LookPath("convert"); err == nil {
+		found = p
+	}
+
+	imageMagickConvertCache.mu.Lock()
+	imageMagickConvertCache.envPath = envPath
+	imageMagickConvertCache.bin = found
+	imageMagickConvertCache.checked = true
+	imageMagickConvertCache.checkedAt = imageMagickNow()
+	imageMagickConvertCache.mu.Unlock()
+
+	if found == "" {
+		return "", errors.New("ImageMagick not available (install ImageMagick for HEIC/AVIF support)")
+	}
+	return found, nil
+}
+
 // decodeWithImageMagick uses ImageMagick's convert command to decode unsupported formats.
 func (ctx *MahresourcesContext) decodeWithImageMagick(
 	httpContext context.Context,
 	file io.Reader,
+	contentType string,
 ) (image.Image, error) {
-	// Check if ImageMagick is available by looking for 'convert' or 'magick' command
-	convertPath := "convert"
-	if _, err := exec.LookPath("magick"); err == nil {
-		convertPath = "magick"
-	} else if _, err := exec.LookPath("convert"); err == nil {
-		convertPath = "convert"
-	} else {
-		fmt.Println("Warning: ImageMagick not found. Install ImageMagick to enable HEIC/AVIF thumbnail support.")
-		return nil, errors.New("ImageMagick not available (install ImageMagick for HEIC/AVIF support)")
+	coder, ok := thumbnailCoder(contentType)
+	if !ok {
+		return nil, fmt.Errorf("ImageMagick decode unsupported content type %q", contentType)
+	}
+	convertPath, err := findImageMagickConvertPath()
+	if err != nil {
+		return nil, err
 	}
 
 	// Use ImageMagick to convert to PNG (lossless, supports transparency)
-	cmd := exec.CommandContext(httpContext, convertPath,
-		"-",      // read from stdin
+	args := append(imageMagickLimitArgs(),
+		coder+":-[0]", // explicit coder on first frame from stdin
+		"-auto-orient",
+		"-colorspace", "sRGB",
+		"-depth", "8",
 		"-strip", // remove metadata for smaller output
 		"png:-",  // output PNG to stdout
 	)
+	runCtx, cancel := context.WithTimeout(httpContext, displayMagickLimit)
+	defer cancel()
 
+	cmd := exec.CommandContext(runCtx, convertPath, args...)
 	cmd.Stdin = file
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	stdout := &cappedBuffer{max: displayMaxOutput}
+	stderr := &cappedBuffer{max: thumbnailMagickMaxStderr}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
 
 	if err := cmd.Run(); err != nil {
 		if httpContext.Err() != nil {
 			return nil, httpContext.Err()
 		}
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, exec.ErrNotFound) {
+			invalidateImageMagickConvertCache(convertPath)
+		}
+		if runCtx.Err() != nil {
+			return nil, fmt.Errorf("ImageMagick conversion timed out: %w", runCtx.Err())
+		}
+		if stdout.overflowed {
+			return nil, fmt.Errorf("ImageMagick output exceeded %d byte limit", displayMaxOutput)
+		}
 		return nil, fmt.Errorf("ImageMagick conversion failed: %w (stderr: %s)", err, truncateStderr(stderr.String(), 200))
 	}
 
+	out := stdout.Bytes()
+	cfg, _, cfgErr := image.DecodeConfig(bytes.NewReader(out))
+	if cfgErr != nil || cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > displayMaxPixels {
+		return nil, errors.New("ImageMagick produced invalid or oversized output")
+	}
+
 	// Decode the PNG output
-	img, _, err := image.Decode(&stdout)
+	img, _, err := image.Decode(bytes.NewReader(out))
 	if err != nil {
 		return nil, fmt.Errorf("failed to decode ImageMagick output: %w", err)
 	}
 
 	return img, nil
+}
+
+// generateThumbnailWithImageMagick resizes and encodes an unsupported image
+// format (HEIC, AVIF, PSD, JXL, etc.) directly inside ImageMagick instead of
+// streaming a full-resolution lossless PNG to Go and re-decoding it.
+// reqW/reqH are the caller's clamped requested dimensions (0 means auto axis),
+// so -auto-orient preserves upright aspect ratio when only one axis is given.
+func (ctx *MahresourcesContext) generateThumbnailWithImageMagick(
+	httpContext context.Context,
+	file io.Reader,
+	contentType string,
+	reqW, reqH uint,
+) ([]byte, error) {
+	return ctx.generateThumbnailWithImageMagickWithQualityDims(httpContext, file, contentType, reqW, reqH, 0, 0)
+}
+
+func (ctx *MahresourcesContext) generateThumbnailWithImageMagickWithQualityDims(
+	httpContext context.Context,
+	file io.Reader,
+	contentType string,
+	reqW, reqH uint,
+	resolvedW, resolvedH uint,
+) ([]byte, error) {
+	coder, ok := thumbnailCoder(contentType)
+	if !ok {
+		return nil, fmt.Errorf("ImageMagick thumbnail unsupported content type %q", contentType)
+	}
+	convertPath, err := findImageMagickConvertPath()
+	if err != nil {
+		return nil, err
+	}
+
+	inputSpec := coder + ":-[0]"
+
+	var geom string
+	switch {
+	case reqW > 0 && reqH > 0:
+		geom = fmt.Sprintf("%dx%d!", reqW, reqH)
+	case reqW > 0:
+		maxH := min(uint(maxDerivedThumbnailEdge), max(uint(1), uint(maxDerivedThumbnailPixels)/reqW))
+		geom = fmt.Sprintf("%dx%d", reqW, maxH)
+	case reqH > 0:
+		maxW := min(uint(maxDerivedThumbnailEdge), max(uint(1), uint(maxDerivedThumbnailPixels)/reqH))
+		geom = fmt.Sprintf("%dx%d", maxW, reqH)
+	default:
+		geom = fmt.Sprintf("%dx%d>", int(constants.MaxThumbWidth), int(constants.MaxThumbHeight))
+	}
+
+	var quality int
+	switch {
+	case resolvedW > 0 || resolvedH > 0:
+		quality = getJPEGQuality(resolvedW, resolvedH)
+	case reqW == 0 && reqH == 0:
+		quality = getJPEGQuality(uint(constants.MaxThumbWidth), uint(constants.MaxThumbHeight))
+	default:
+		quality = getJPEGQuality(reqW, reqH)
+	}
+	args := append(imageMagickLimitArgs(),
+		inputSpec,
+		"-auto-orient",
+		"-colorspace", "sRGB",
+		"-depth", "8",
+		"-strip",
+		"-background", "black",
+		"-alpha", "remove",
+		"-alpha", "off",
+		"-thumbnail", geom,
+		"-quality", strconv.Itoa(quality),
+		"jpeg:-",
+	)
+	runCtx, cancel := context.WithTimeout(httpContext, displayMagickLimit)
+	defer cancel()
+
+	cmd := exec.CommandContext(runCtx, convertPath, args...)
+	cmd.Stdin = file
+	stdout := &cappedBuffer{max: thumbnailMagickMaxStdout}
+	stderr := &cappedBuffer{max: thumbnailMagickMaxStderr}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+
+	if err := cmd.Run(); err != nil {
+		if httpContext.Err() != nil {
+			return nil, httpContext.Err()
+		}
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, exec.ErrNotFound) {
+			invalidateImageMagickConvertCache(convertPath)
+		}
+		if runCtx.Err() != nil {
+			return nil, fmt.Errorf("ImageMagick thumbnail timed out: %w", runCtx.Err())
+		}
+		if stdout.overflowed {
+			return nil, fmt.Errorf("ImageMagick thumbnail output exceeded %d byte limit", thumbnailMagickMaxStdout)
+		}
+		return nil, fmt.Errorf("ImageMagick thumbnail failed: %w (stderr: %s)", err, truncateStderr(stderr.String(), 200))
+	}
+	if stdout.overflowed {
+		return nil, fmt.Errorf("ImageMagick thumbnail output exceeded %d byte limit", thumbnailMagickMaxStdout)
+	}
+
+	out := stdout.Bytes()
+	cfg, format, cfgErr := image.DecodeConfig(bytes.NewReader(out))
+	if cfgErr != nil || format != "jpeg" || cfg.Width <= 0 || cfg.Height <= 0 ||
+		cfg.Width > maxDerivedThumbnailEdge || cfg.Height > maxDerivedThumbnailEdge ||
+		int64(cfg.Width)*int64(cfg.Height) > maxDerivedThumbnailPixels {
+		return nil, errors.New("ImageMagick produced no valid JPEG image output")
+	}
+	return out, nil
+}
+
+// probeImageMagickDimensions reads upright source dimensions via ImageMagick
+// `identify -ping` without decoding pixels, used to backfill unknown (0x0)
+// resource dimensions so subsequent requests hit the exact-dimension cache.
+func (ctx *MahresourcesContext) probeImageMagickDimensions(
+	httpContext context.Context,
+	fs afero.Fs,
+	location string,
+	contentType string,
+) (uint, uint, bool) {
+	coder, ok := thumbnailCoder(contentType)
+	if !ok {
+		return 0, 0, false
+	}
+	convertPath, err := findImageMagickConvertPath()
+	if err != nil {
+		return 0, 0, false
+	}
+	var cmdName string
+	var prefixArgs []string
+	if strings.EqualFold(strings.TrimSuffix(filepath.Base(convertPath), filepath.Ext(convertPath)), "magick") {
+		cmdName = convertPath
+		prefixArgs = []string{"identify"}
+	} else {
+		p, lookErr := exec.LookPath("identify")
+		if lookErr != nil {
+			return 0, 0, false
+		}
+		cmdName = p
+	}
+	f, err := fs.Open(location)
+	if err != nil {
+		return 0, 0, false
+	}
+	defer f.Close()
+
+	args := append(prefixArgs, imageMagickLimitArgs()...)
+	args = append(args, "-ping", "-format", "%w %h %[orientation]", coder+":-[0]")
+
+	runCtx, cancel := context.WithTimeout(httpContext, displayMagickLimit)
+	defer cancel()
+	cmd := exec.CommandContext(runCtx, cmdName, args...)
+	cmd.Stdin = io.LimitReader(f, displayMaxFileBytes+1)
+	stdout := &cappedBuffer{max: 64 << 10}
+	stderr := &cappedBuffer{max: thumbnailMagickMaxStderr}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	if err := cmd.Run(); err != nil {
+		return 0, 0, false
+	}
+	w, h, err := parseMagickProbe(stdout.Bytes())
+	if err != nil || w <= 0 || h <= 0 {
+		return 0, 0, false
+	}
+	return uint(w), uint(h), true
 }
 
 // preprocessSVG cleans up SVG content to work around oksvg limitations.
@@ -698,13 +1917,81 @@ func preprocessSVG(data []byte) []byte {
 	return []byte(content)
 }
 
-// decodeSVG renders an SVG file to a raster image using the oksvg/rasterx libraries.
-// It reads the SVG, determines its dimensions, and rasterizes it to an RGBA image.
-func (ctx *MahresourcesContext) decodeSVG(file io.Reader) (image.Image, error) {
+// decodeSVGForTarget renders an SVG file directly at the requested thumbnail
+// dimensions when a valid viewBox is present, avoiding an unnecessary 2000x2000
+// intermediate rasterization and Lanczos resize. Returns (img, alreadySized, err).
+func (ctx *MahresourcesContext) decodeSVGForTarget(file io.Reader, targetW, targetH uint) (image.Image, bool, error) {
+	img, alreadySized, _, _, err := ctx.decodeSVGForTargetWithMeta(file, targetW, targetH)
+	return img, alreadySized, err
+}
+
+// scaleSVGPathStrokes scales every path's stroke width, dash array, and dash
+// offset by uniform scale s. oksvg applies icon.Transform to path geometry but
+// passes LineWidth/Dash/DashOffset unscaled to rasterx.
+func scaleSVGPathStrokes(icon *oksvg.SvgIcon, scale float64) {
+	if icon == nil || math.IsNaN(scale) || math.IsInf(scale, 0) || scale <= 0 || math.Abs(scale-1.0) <= 1e-9 {
+		return
+	}
+	for i := range icon.SVGPaths {
+		p := &icon.SVGPaths[i]
+		if p.LineWidth > 0 {
+			p.LineWidth *= scale
+		}
+		if len(p.Dash) > 0 {
+			scaledDash := make([]float64, len(p.Dash))
+			for j, d := range p.Dash {
+				scaledDash[j] = d * scale
+			}
+			p.Dash = scaledDash
+		}
+		if p.DashOffset != 0 {
+			p.DashOffset *= scale
+		}
+	}
+}
+
+// normalizeSVGSourceDims converts a valid SVG viewBox (including fractional or
+// very large viewBoxes) into positive integer dimensions preserving aspect
+// ratio so resources.width/height can be persisted and reused for cache lookups.
+func normalizeSVGSourceDims(vbW, vbH float64) (uint, uint) {
+	if math.IsNaN(vbW) || math.IsInf(vbW, 0) || math.IsNaN(vbH) || math.IsInf(vbH, 0) || vbW <= 0 || vbH <= 0 {
+		return 0, 0
+	}
+	const maxSVGDimension = float64(1 << 20)
+	if vbW >= 1 && vbH >= 1 && vbW <= maxSVGDimension && vbH <= maxSVGDimension &&
+		math.Abs(vbW-math.Round(vbW)) <= 1e-6 && math.Abs(vbH-math.Round(vbH)) <= 1e-6 {
+		return uint(math.Round(vbW)), uint(math.Round(vbH))
+	}
+	maxVB := math.Max(vbW, vbH)
+	minVB := math.Min(vbW, vbH)
+	scale := 1.0
+	if maxVB > maxSVGDimension {
+		scale = maxSVGDimension / maxVB
+	} else if minVB < 1000.0 {
+		scale = math.Min(1000.0/minVB, maxSVGDimension/maxVB)
+	}
+	rw := math.Round(vbW * scale)
+	rh := math.Round(vbH * scale)
+	if rw < 1 {
+		rw = 1
+	}
+	if rh < 1 {
+		rh = 1
+	}
+	if rw > maxSVGDimension {
+		rw = maxSVGDimension
+	}
+	if rh > maxSVGDimension {
+		rh = maxSVGDimension
+	}
+	return uint(rw), uint(rh)
+}
+
+func (ctx *MahresourcesContext) decodeSVGForTargetWithMeta(file io.Reader, targetW, targetH uint) (image.Image, bool, uint, uint, error) {
 	// Read all SVG data for preprocessing
 	data, err := io.ReadAll(file)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read SVG data: %w", err)
+		return nil, false, 0, 0, fmt.Errorf("failed to read SVG data: %w", err)
 	}
 
 	// Preprocess to fix oksvg limitations with percentage dimensions
@@ -712,34 +1999,79 @@ func (ctx *MahresourcesContext) decodeSVG(file io.Reader) (image.Image, error) {
 
 	icon, err := oksvg.ReadIconStream(bytes.NewReader(data))
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse SVG: %w", err)
+		return nil, false, 0, 0, fmt.Errorf("failed to parse SVG: %w", err)
 	}
 
-	// Get the SVG's viewbox dimensions
-	w := int(icon.ViewBox.W)
-	h := int(icon.ViewBox.H)
+	// Validate viewBox values before arithmetic so NaN/Inf/non-positive values
+	// never overflow int conversions or panic rasterx/image.NewRGBA.
+	finite := func(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+	vbX, vbY := icon.ViewBox.X, icon.ViewBox.Y
+	vbW, vbH := icon.ViewBox.W, icon.ViewBox.H
+	hasViewBox := finite(vbW) && finite(vbH) && vbW > 0 && vbH > 0 && finite(vbX) && finite(vbY)
 
-	// Track if we have a valid viewbox for scaling
-	hasViewBox := w > 0 && h > 0
+	var w, h int
+	var srcW, srcH uint
+	alreadySized := false
+	if hasViewBox {
+		srcW, srcH = normalizeSVGSourceDims(vbW, vbH)
 
-	// Use default dimensions if viewbox is missing
-	if !hasViewBox {
+		var tw, th uint
+		if targetW > 0 && targetH > 0 {
+			tw, th = clampDerivedThumbnailDims(float64(targetW), float64(targetH))
+		} else {
+			tw, th = computeDerivedTargetDims(vbW, vbH, targetW, targetH)
+		}
+		if tw == 0 || th == 0 {
+			return nil, false, 0, 0, errors.New("could not compute valid SVG target dimensions")
+		}
+		w, h = int(tw), int(th)
+
+		// Apply Scale then Translate so non-zero ViewBox origins (both positive
+		// and negative) map (x, y) -> ((x - vbX)*scaleW, (y - vbY)*scaleH).
+		// oksvg.SetTarget multiplies Translate before Scale, which omits the
+		// scale factor on the origin offset whenever scale != 1.
+		scaleW := float64(w) / vbW
+		scaleH := float64(h) / vbH
+		maxScale := math.Max(scaleW, scaleH)
+		uniform := math.Abs(scaleW-scaleH) <= 1e-3*maxScale
+		if uniform {
+			scaleSVGPathStrokes(icon, (scaleW+scaleH)/2)
+			icon.Transform = rasterx.Identity.Scale(scaleW, scaleH).Translate(-vbX, -vbY)
+			alreadySized = true
+		} else if targetW > 0 && targetH > 0 {
+			// Forced non-uniform aspect ratio: rasterize uniformly (capped at
+			// 2000px longest edge) with strokes scaled uniformly, then let
+			// resizeForThumbnail apply the non-uniform stretch to fills and strokes.
+			const maxUniformRasterEdge = 2000.0
+			maxVB := math.Max(vbW, vbH)
+			uScale := 1.0
+			if maxVB > maxUniformRasterEdge {
+				uScale = maxUniformRasterEdge / maxVB
+			} else if maxVB < float64(max(tw, th)) {
+				uScale = math.Min(maxUniformRasterEdge, float64(max(tw, th))) / maxVB
+			}
+			uw, uh := clampDerivedThumbnailDims(vbW*uScale, vbH*uScale)
+			if uw == 0 || uh == 0 {
+				uw, uh = tw, th
+			}
+			uScaleW := float64(uw) / vbW
+			uScaleH := float64(uh) / vbH
+			scaleSVGPathStrokes(icon, math.Min(uScaleW, uScaleH))
+			icon.Transform = rasterx.Identity.Scale(uScaleW, uScaleH).Translate(-vbX, -vbY)
+			w, h = int(uw), int(uh)
+			alreadySized = false
+		} else {
+			scaleSVGPathStrokes(icon, math.Min(scaleW, scaleH))
+			icon.Transform = rasterx.Identity.Scale(scaleW, scaleH).Translate(-vbX, -vbY)
+			alreadySized = true
+		}
+	} else {
+		// When viewbox is 0x0 or invalid, render at effective 800x600 fallback
+		// and return those effective dims so subsequent single-axis requests hit cache.
 		w = 800
 		h = 600
-	}
-
-	// Cap dimensions to prevent excessive memory usage
-	maxDim := 2000
-	if w > maxDim || h > maxDim {
-		scale := float64(maxDim) / math.Max(float64(w), float64(h))
-		w = int(float64(w) * scale)
-		h = int(float64(h) * scale)
-	}
-
-	// Only set target if we have a valid viewbox to scale from.
-	// When viewbox is 0x0, SetTarget breaks scaling math - let content render at natural coords.
-	if hasViewBox {
-		icon.SetTarget(0, 0, float64(w), float64(h))
+		srcW = 800
+		srcH = 600
 	}
 
 	// Create an RGBA image to draw onto
@@ -753,7 +2085,7 @@ func (ctx *MahresourcesContext) decodeSVG(file io.Reader) (image.Image, error) {
 	raster := rasterx.NewDasher(w, h, scanner)
 	icon.Draw(raster, 1.0)
 
-	return rgba, nil
+	return rgba, alreadySized, srcW, srcH, nil
 }
 
 // generateSVGThumbnailFromFile generates a thumbnail from an SVG file.
@@ -763,64 +2095,124 @@ func (ctx *MahresourcesContext) generateSVGThumbnailFromFile(
 	width, height uint,
 	httpContext context.Context,
 ) ([]byte, error) {
+	out, _, _, err := ctx.generateSVGThumbnailFromFileWithMeta(fs, location, width, height, httpContext)
+	return out, err
+}
+
+func (ctx *MahresourcesContext) generateSVGThumbnailFromFileWithMeta(
+	fs afero.Fs,
+	location string,
+	width, height uint,
+	httpContext context.Context,
+) ([]byte, uint, uint, error) {
 	file, err := fs.Open(location)
 	if err != nil {
-		return nil, fmt.Errorf("failed to open SVG file: %w", err)
+		return nil, 0, 0, fmt.Errorf("failed to open SVG file: %w", err)
 	}
 	defer file.Close()
 
-	// Decode SVG to raster image
-	originalImage, err := ctx.decodeSVG(file)
+	// Rasterize directly at the target dimensions when viewBox is available.
+	rendered, alreadySized, srcW, srcH, err := ctx.decodeSVGForTargetWithMeta(file, width, height)
 	if err != nil {
-		return nil, fmt.Errorf("failed to decode SVG file: %w", err)
+		return nil, 0, 0, fmt.Errorf("failed to decode SVG file: %w", err)
 	}
 
-	// Derive any axis the caller left at zero from the rasterised SVG. An
-	// SVG's stored Width/Height are 0 unless the upload path read its viewBox,
-	// so this path is the one that produced the 591-byte 0x0 JPEG.
-	newImage := resizeForThumbnail(originalImage, width, height)
+	outImg := rendered
+	if !alreadySized {
+		b := rendered.Bounds()
+		rw, rh := width, height
+		if b.Dx() > 0 && b.Dy() > 0 {
+			if rw == 0 || rh == 0 {
+				if tw, th := computeDerivedTargetDims(float64(b.Dx()), float64(b.Dy()), rw, rh); tw > 0 && th > 0 {
+					rw, rh = tw, th
+				}
+			} else if tw, th := clampDerivedThumbnailDims(float64(rw), float64(rh)); tw > 0 && th > 0 {
+				rw, rh = tw, th
+			}
+		}
+		outImg = resizeForThumbnail(rendered, rw, rh)
+	}
 
-	// Encode as JPEG with adaptive quality
-	quality := getJPEGQuality(width, height)
+	// Encode as JPEG with adaptive quality based on actual rendered dimensions
+	outBounds := outImg.Bounds()
+	quality := getJPEGQuality(uint(outBounds.Dx()), uint(outBounds.Dy()))
 	var buf bytes.Buffer
-	if err := imaging.Encode(&buf, newImage, imaging.JPEG, imaging.JPEGQuality(quality)); err != nil {
-		return nil, fmt.Errorf("failed to encode resized SVG image: %w", err)
+	if err := imaging.Encode(&buf, outImg, imaging.JPEG, imaging.JPEGQuality(quality)); err != nil {
+		return nil, 0, 0, fmt.Errorf("failed to encode resized SVG image: %w", err)
 	}
 
-	return buf.Bytes(), nil
+	return buf.Bytes(), srcW, srcH, nil
 }
 
 // generateImageThumbnailFromFile generates a thumbnail from the image file at the given location.
 func (ctx *MahresourcesContext) generateImageThumbnailFromFile(
 	fs afero.Fs,
 	location string,
+	contentType string,
 	width, height uint,
 	httpContext context.Context,
 ) ([]byte, error) {
+	out, _, _, _, err := ctx.generateImageThumbnailFromFileWithMeta(
+		fs, location, contentType, width, height, width, height, false, httpContext,
+	)
+	return out, err
+}
+
+func (ctx *MahresourcesContext) generateImageThumbnailFromFileWithMeta(
+	fs afero.Fs,
+	location string,
+	contentType string,
+	targetW, targetH uint,
+	reqW, reqH uint,
+	probeUnknownDims bool,
+	httpContext context.Context,
+) ([]byte, uint, uint, bool, error) {
 	file, err := fs.Open(location)
 	if err != nil {
-		return nil, fmt.Errorf("failed to open image file: %w", err)
+		return nil, 0, 0, false, fmt.Errorf("failed to open image file: %w", err)
 	}
 	defer file.Close()
 
-	// Use fallback decoder for better format support (HEIC, AVIF, etc.)
-	originalImage, err := ctx.decodeImageWithFallback(httpContext, file)
-	if err != nil {
-		return nil, fmt.Errorf("failed to decode image file: %w", err)
+	// Try standard Go decoders first (JPEG, PNG, GIF, WebP, BMP, TIFF).
+	originalImage, _, decErr := image.Decode(file)
+	if decErr == nil {
+		b := originalImage.Bounds()
+		var srcW, srcH uint
+		if b.Dx() > 0 && b.Dy() > 0 {
+			srcW, srcH = uint(b.Dx()), uint(b.Dy())
+		}
+		out, encErr := encodeResizedThumbnail(originalImage, targetW, targetH)
+		return out, srcW, srcH, false, encErr
 	}
 
-	// Derive any axis the caller left at zero from the source image rather
-	// than passing the zero to imaging.Resize, which returns a 0x0 image.
-	newImage := resizeForThumbnail(originalImage, width, height)
-
-	// Use adaptive JPEG quality based on dimensions
-	quality := getJPEGQuality(width, height)
-	var buf bytes.Buffer
-	if err := imaging.Encode(&buf, newImage, imaging.JPEG, imaging.JPEGQuality(quality)); err != nil {
-		return nil, fmt.Errorf("failed to encode resized image: %w", err)
+	// Fallback to ImageMagick for unsupported formats (HEIC, AVIF, PSD, etc.),
+	// resizing directly inside ImageMagick to avoid piping a full-res PNG.
+	// Probe unknown source dims first when needed so we can backfill verified
+	// upright dimensions and pick the right JPEG quality tier.
+	if _, seekErr := file.Seek(0, io.SeekStart); seekErr != nil {
+		return nil, 0, 0, false, fmt.Errorf("failed to seek image file: %w", seekErr)
+	}
+	var srcW, srcH uint
+	qualityW, qualityH := targetW, targetH
+	if probeUnknownDims {
+		if pw, ph, ok := ctx.probeImageMagickDimensions(httpContext, fs, location, contentType); ok {
+			srcW, srcH = pw, ph
+			if rw, rh := computeDerivedTargetDims(float64(pw), float64(ph), reqW, reqH); rw > 0 || rh > 0 {
+				qualityW, qualityH = rw, rh
+			}
+		}
+	}
+	thumbBytes, magickErr := ctx.generateThumbnailWithImageMagickWithQualityDims(
+		httpContext, file, contentType, reqW, reqH, qualityW, qualityH,
+	)
+	if magickErr == nil {
+		return thumbBytes, srcW, srcH, true, nil
+	}
+	if httpContext.Err() != nil {
+		return nil, 0, 0, false, httpContext.Err()
 	}
 
-	return buf.Bytes(), nil
+	return nil, 0, 0, false, fmt.Errorf("failed to decode image file: %w (ImageMagick fallback: %s)", decErr, truncateStderr(magickErr.Error(), 300))
 }
 
 // resolveLocalFilePath attempts to resolve the real OS path for a file in an afero filesystem.
@@ -849,6 +2241,7 @@ func resolveLocalFilePath(fs afero.Fs, name string) (string, bool) {
 // so subsequent requests for any size can resize from the cached version without ffmpeg.
 func (ctx *MahresourcesContext) generateVideoThumbnail(
 	resource models.Resource,
+	snap *thumbnailSnapshot,
 	fs afero.Fs,
 	width, height uint,
 	httpContext context.Context,
@@ -872,9 +2265,15 @@ func (ctx *MahresourcesContext) generateVideoThumbnail(
 		ctx.Config.VideoThumbnailLockTimeout,
 		runTimeout,
 		func() error {
+			// Bound ffmpeg itself with runTimeout so a stalled subprocess is
+			// terminated promptly and releases both VideoThumbnailGenerationLock
+			// and the outer ThumbnailGenerationLock.
+			runCtx, cancelRun := context.WithTimeout(httpContext, runTimeout)
+			defer cancelRun()
+
 			select {
-			case <-httpContext.Done():
-				return httpContext.Err()
+			case <-runCtx.Done():
+				return runCtx.Err()
 			default:
 			}
 
@@ -884,10 +2283,16 @@ func (ctx *MahresourcesContext) generateVideoThumbnail(
 
 			// Priority 1: Try direct file path with fast seeking (local filesystems only)
 			if localPath, ok := resolveLocalFilePath(fs, resource.GetCleanLocation()); ok {
-				extractErr = ctx.createThumbFromVideoFileAtTime(httpContext, localPath, resultBuffer, 1)
+				extractErr = ctx.createThumbFromVideoFileAtTime(runCtx, localPath, resultBuffer, 1)
+				if runCtx.Err() != nil {
+					return runCtx.Err()
+				}
 				if extractErr != nil || resultBuffer.Len() == 0 {
 					resultBuffer.Reset()
-					extractErr = ctx.createThumbFromVideoFileAtTime(httpContext, localPath, resultBuffer, 0)
+					extractErr = ctx.createThumbFromVideoFileAtTime(runCtx, localPath, resultBuffer, 0)
+					if runCtx.Err() != nil {
+						return runCtx.Err()
+					}
 				}
 			}
 
@@ -905,7 +2310,10 @@ func (ctx *MahresourcesContext) generateVideoThumbnail(
 				}
 				defer file.Close()
 
-				extractErr = ctx.createThumbFromVideo(httpContext, file, resultBuffer, &resource)
+				extractErr = ctx.createThumbFromVideo(runCtx, file, resultBuffer, &resource)
+				if runCtx.Err() != nil {
+					return runCtx.Err()
+				}
 				if extractErr != nil {
 					return fmt.Errorf("failed to create thumbnail from video: %w", extractErr)
 				}
@@ -924,6 +2332,10 @@ func (ctx *MahresourcesContext) generateVideoThumbnail(
 			// The ffmpeg output is now JPEG. Store it as a null thumbnail (width=0, height=0)
 			// so subsequent requests for any size can resize from this cached version.
 			nullThumbData := resultBuffer.Bytes()
+			aw, ah, boundErr := validatePreviewImageBounds(nullThumbData)
+			if boundErr != nil {
+				return fmt.Errorf("ffmpeg output failed image validation: %w", boundErr)
+			}
 			nullPreview := &models.Preview{
 				Data:        nullThumbData,
 				Width:       0,
@@ -932,7 +2344,7 @@ func (ctx *MahresourcesContext) generateVideoThumbnail(
 				ResourceId:  &resource.ID,
 			}
 
-			if err := ctx.db.WithContext(httpContext).Create(nullPreview).Error; err != nil {
+			if _, err := ctx.publishCanonicalPreviewIfCurrent(snap, nullPreview, aw, ah, httpContext); err != nil {
 				log.Printf("Warning: failed to save null thumbnail for resource %d: %v", resource.ID, err)
 				// Continue anyway - we can still resize for this request
 			}
@@ -983,6 +2395,7 @@ func isAudioContentType(contentType string) bool {
 // resizes from it and ffmpeg never runs again.
 func (ctx *MahresourcesContext) generateAudioCoverThumbnail(
 	resource models.Resource,
+	snap *thumbnailSnapshot,
 	fs afero.Fs,
 	width, height uint,
 	httpContext context.Context,
@@ -1072,12 +2485,13 @@ func (ctx *MahresourcesContext) generateAudioCoverThumbnail(
 		ContentType: "image/jpeg",
 		ResourceId:  &resource.ID,
 	}
-	if err := ctx.db.WithContext(httpContext).Create(nullPreview).Error; err != nil {
+	fb := flat.Bounds()
+	if _, err := ctx.publishCanonicalPreviewIfCurrent(snap, nullPreview, uint(fb.Dx()), uint(fb.Dy()), httpContext); err != nil {
 		log.Printf("Warning: failed to save audio cover for resource %d: %v", resource.ID, err)
 		// Continue anyway: this request can still be answered from the bytes.
 	}
 
-	resized, err := ctx.generateImageThumbnail(jpegBuf.Bytes(), width, height)
+	resized, err := encodeResizedThumbnail(flat, width, height)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resize audio cover: %w", err)
 	}
@@ -1176,6 +2590,9 @@ func (ctx *MahresourcesContext) createThumbFromVideo(
 	var stderrContent string
 
 	stdinErr = ctx.createThumbFromVideoAtGivenTime(httpContext, file, resultBuffer, 1)
+	if httpContext.Err() != nil {
+		return httpContext.Err()
+	}
 
 	// Check if we got a result
 	if stdinErr == nil && resultBuffer.Len() > 0 {
@@ -1198,6 +2615,9 @@ func (ctx *MahresourcesContext) createThumbFromVideo(
 		}
 
 		stdinErr = ctx.createThumbFromVideoAtGivenTime(httpContext, file, resultBuffer, 0)
+		if httpContext.Err() != nil {
+			return httpContext.Err()
+		}
 		if stdinErr == nil && resultBuffer.Len() > 0 {
 			return nil
 		}
@@ -1237,8 +2657,11 @@ func (ctx *MahresourcesContext) createThumbFromVideoAtGivenTime(
 
 	// Construct the ffmpeg command with context support
 	cmd := exec.CommandContext(context, ctx.Config.FfmpegPath,
+		"-v", "error",
+		"-threads", "2",
 		"-protocol_whitelist", ffmpegPipeInputProtocols,
 		"-i", "pipe:0", // input from stdin
+		"-an", "-sn", "-dn", // skip audio, subtitle, and data streams
 		"-ss", fmt.Sprintf("00:00:%02d", secondsIn), // capture frame at secondsIn
 		"-vframes", "1", // grab one frame
 		"-vf", "scale=640:-1", // scale the image if needed
@@ -1257,6 +2680,7 @@ func (ctx *MahresourcesContext) createThumbFromVideoAtGivenTime(
 	// Optionally, capture stderr for debugging purposes
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
+	cmd.WaitDelay = 500 * time.Millisecond
 
 	// Run the ffmpeg command
 	err := cmd.Run()
@@ -1321,6 +2745,9 @@ func (ctx *MahresourcesContext) createThumbFromVideoWithTempFile(
 
 	// Try at 1 second first
 	err = ctx.createThumbFromVideoFileAtTime(httpContext, tempPath, resultBuffer, 1)
+	if httpContext.Err() != nil {
+		return httpContext.Err()
+	}
 	if err == nil && resultBuffer.Len() > 0 {
 		return nil
 	}
@@ -1349,9 +2776,12 @@ func (ctx *MahresourcesContext) createThumbFromVideoFileAtTime(
 
 	// Construct ffmpeg command with -ss BEFORE -i for fast seeking
 	cmd := exec.CommandContext(httpContext, ctx.Config.FfmpegPath,
+		"-v", "error",
+		"-threads", "2",
 		"-ss", fmt.Sprintf("%d", secondsIn), // Seek BEFORE input (fast input seeking)
 		"-protocol_whitelist", ffmpegLocalInputProtocols,
 		"-i", filePath, // File input (enables seeking)
+		"-an", "-sn", "-dn", // skip audio, subtitle, and data streams
 		"-vframes", "1", // Grab one frame
 		"-vf", "scale=640:-1", // Scale the image
 		"-c:v", "mjpeg", // Encode to JPEG (faster than PNG)
@@ -1364,6 +2794,7 @@ func (ctx *MahresourcesContext) createThumbFromVideoFileAtTime(
 
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
+	cmd.WaitDelay = 500 * time.Millisecond
 
 	err := cmd.Run()
 	if err != nil {
@@ -1424,6 +2855,7 @@ func (ctx *MahresourcesContext) findLibreOfficePath() string {
 // Returns nil, nil if LibreOffice is not available.
 func (ctx *MahresourcesContext) generateOfficeDocumentThumbnail(
 	resource models.Resource,
+	snap *thumbnailSnapshot,
 	fs afero.Fs,
 	width, height uint,
 	httpContext context.Context,
@@ -1434,8 +2866,8 @@ func (ctx *MahresourcesContext) generateOfficeDocumentThumbnail(
 		return nil, nil
 	}
 
-	// Determine runTimeout based on context's deadline
-	runTimeout := 30 * time.Second // default timeout for office documents
+	// Determine runTimeout based on default timeout and context's deadline
+	runTimeout := officeDocumentThumbnailTimeout
 
 	if deadline, ok := httpContext.Deadline(); ok {
 		remaining := time.Until(deadline)
@@ -1452,6 +2884,11 @@ func (ctx *MahresourcesContext) generateOfficeDocumentThumbnail(
 		30*time.Second, // lockTimeout
 		runTimeout,     // runTimeout
 		func() error {
+			// Bound LibreOffice itself with runTimeout so a stalled soffice
+			// process is terminated promptly and releases locks.
+			runCtx, cancelRun := context.WithTimeout(httpContext, runTimeout)
+			defer cancelRun()
+
 			// Open the source file from the filesystem
 			file, openErr := fs.Open(resource.GetCleanLocation())
 			if openErr != nil {
@@ -1460,8 +2897,8 @@ func (ctx *MahresourcesContext) generateOfficeDocumentThumbnail(
 			defer file.Close()
 
 			select {
-			case <-httpContext.Done():
-				return httpContext.Err()
+			case <-runCtx.Done():
+				return runCtx.Err()
 			default:
 			}
 
@@ -1492,8 +2929,8 @@ func (ctx *MahresourcesContext) generateOfficeDocumentThumbnail(
 			dst.Close()
 
 			select {
-			case <-httpContext.Done():
-				return httpContext.Err()
+			case <-runCtx.Done():
+				return runCtx.Err()
 			default:
 			}
 
@@ -1503,7 +2940,7 @@ func (ctx *MahresourcesContext) generateOfficeDocumentThumbnail(
 				return fmt.Errorf("failed to create output directory: %w", err)
 			}
 
-			cmd := exec.CommandContext(httpContext, libreOfficePath,
+			cmd := exec.CommandContext(runCtx, libreOfficePath,
 				"--headless",
 				"--convert-to", "png",
 				"--outdir", outputDir,
@@ -1512,12 +2949,22 @@ func (ctx *MahresourcesContext) generateOfficeDocumentThumbnail(
 
 			var stderr bytes.Buffer
 			cmd.Stderr = &stderr
+			cmd.WaitDelay = 500 * time.Millisecond
 
 			if err := cmd.Run(); err != nil {
 				if httpContext.Err() != nil {
 					return httpContext.Err()
 				}
+				if runCtx.Err() != nil {
+					return runCtx.Err()
+				}
 				return fmt.Errorf("LibreOffice conversion failed: %w (stderr: %s)", err, truncateStderr(stderr.String(), 200))
+			}
+
+			select {
+			case <-httpContext.Done():
+				return httpContext.Err()
+			default:
 			}
 
 			// Find the generated PNG file
@@ -1538,15 +2985,41 @@ func (ctx *MahresourcesContext) generateOfficeDocumentThumbnail(
 				return fmt.Errorf("failed to decode generated PNG: %w", err)
 			}
 
-			newImage := resizeForThumbnail(img, width, height)
-
-			quality := getJPEGQuality(width, height)
-			var buf bytes.Buffer
-			if err := imaging.Encode(&buf, newImage, imaging.JPEG, imaging.JPEGQuality(quality)); err != nil {
-				return fmt.Errorf("failed to encode resized image: %w", err)
+			// Persist a canonical (0,0) JPEG preview so subsequent thumbnail
+			// sizes resize directly from DB without launching LibreOffice again.
+			canonicalImg := img
+			cb := canonicalImg.Bounds()
+			if cb.Dx() > maxCustomThumbnailDimension || cb.Dy() > maxCustomThumbnailDimension {
+				if cb.Dx() >= cb.Dy() {
+					canonicalImg = resizeForThumbnail(canonicalImg, maxCustomThumbnailDimension, 0)
+				} else {
+					canonicalImg = resizeForThumbnail(canonicalImg, 0, maxCustomThumbnailDimension)
+				}
+			}
+			var nullBuf bytes.Buffer
+			if encErr := imaging.Encode(&nullBuf, canonicalImg, imaging.JPEG, imaging.JPEGQuality(90)); encErr == nil && nullBuf.Len() > 0 {
+				nullPreview := &models.Preview{
+					Data:        nullBuf.Bytes(),
+					Width:       0,
+					Height:      0,
+					ContentType: "image/jpeg",
+					ResourceId:  &resource.ID,
+				}
+				nb := canonicalImg.Bounds()
+				if _, saveErr := ctx.publishCanonicalPreviewIfCurrent(snap, nullPreview, uint(nb.Dx()), uint(nb.Dy()), httpContext); saveErr != nil {
+					log.Printf("Warning: failed to save office canonical thumbnail for resource %d: %v", resource.ID, saveErr)
+				}
 			}
 
-			fileBytes = buf.Bytes()
+			// Derive the first returned variant from canonicalImg so the first
+			// request and subsequent requests (which resize from the canonical
+			// (0,0) row) produce identical dimensions and hit the cache.
+			resized, err := encodeResizedThumbnail(canonicalImg, width, height)
+			if err != nil {
+				return err
+			}
+
+			fileBytes = resized
 			return nil
 		},
 	)
@@ -1703,7 +3176,7 @@ func (ctx *MahresourcesContext) RotateResource(httpContext context.Context, reso
 	if decodeErr != nil {
 		// Same fallback CropResource uses, so the allowlist above can honestly
 		// include the formats Go has no native decoder for (HEIC, AVIF, …).
-		fallbackImg, fbErr := ctx.decodeImageWithFallback(httpContext, bytes.NewReader(srcBytes))
+		fallbackImg, fbErr := ctx.decodeImageWithFallback(httpContext, bytes.NewReader(srcBytes), resource.ContentType)
 		if fbErr != nil {
 			return errUndecodableImage("rotation", resource.ContentType, decodeErr)
 		}
@@ -1905,7 +3378,7 @@ func (ctx *MahresourcesContext) cropResourceImage(
 	if decodeErr != nil {
 		// Fall back to ImageMagick for formats Go doesn't handle natively
 		// (HEIC, AVIF, etc.) — same path used by the thumbnail pipeline.
-		fallbackImg, fbErr := ctx.decodeImageWithFallback(httpContext, bytes.NewReader(srcBytes))
+		fallbackImg, fbErr := ctx.decodeImageWithFallback(httpContext, bytes.NewReader(srcBytes), resource.ContentType)
 		if fbErr != nil {
 			return nil, errUndecodableImage("cropping", resource.ContentType,
 				fmt.Errorf("source is %d bytes: %w", len(srcBytes), decodeErr))
@@ -2776,5 +4249,5 @@ func (ctx *MahresourcesContext) LoadVersionThumbnail(versionID, width, height ui
 	if version.ContentType == "image/svg+xml" {
 		return ctx.generateSVGThumbnailFromFile(fs, version.Location, width, height, httpCtx)
 	}
-	return ctx.generateImageThumbnailFromFile(fs, version.Location, width, height, httpCtx)
+	return ctx.generateImageThumbnailFromFile(fs, version.Location, version.ContentType, width, height, httpCtx)
 }
