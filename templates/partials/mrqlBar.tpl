@@ -2,7 +2,8 @@
 <div
     class="mrql-bar mb-3"
     x-id="['mrql-bar']"
-    x-data="mrqlBar({ entity: '{{ entity }}', value: '{{ parsedQuery.MRQL|escapejs }}', error: '{{ mrqlError|escapejs }}' })"
+    {% if entity == "resource" %}data-raw-name-prefix-json="{{ parsedQuery.NamePrefix|json }}"{% endif %}
+    x-data="mrqlBar({ entity: '{{ entity }}', value: '{{ parsedQuery.MRQL|escapejs }}', error: '{{ mrqlError|escapejs }}'{% if entity == "resource" %}, namePrefix: '{{ parsedQuery.NamePrefix|escapejs }}'{% endif %} })"
 >
     <div
         x-show="!formCompatible"
@@ -34,14 +35,17 @@
                 @keydown.arrow-down.prevent="navigateDown()"
                 @keydown.arrow-up.prevent="navigateUp()"
                 @keydown.enter="onEnter($event)"
-                @keydown.escape.prevent="closeSuggestions()"
+                @keydown.escape.prevent="dismissSuggestions()"
                 @blur="onBlur()"
+                @focus="refreshHints()"
+                @keyup="refreshHints()"
+                @click="refreshHints()"
                 role="combobox"
                 aria-autocomplete="list"
                 :aria-expanded="open ? 'true' : 'false'"
                 :aria-controls="$id('mrql-bar') + '-listbox'"
                 :aria-activedescendant="activeDescendant()"
-                :aria-describedby="error ? ($id('mrql-bar') + '-error') : null"
+                :aria-describedby="descriptionIds($id('mrql-bar'))"
                 :aria-invalid="error ? 'true' : 'false'"
                 placeholder="Filter, e.g. tags = &quot;vacation&quot; AND created &gt; -30d"
                 autocomplete="off"
@@ -77,8 +81,24 @@
             </ul>
         </div>
         <button type="submit" class="px-3 py-2 text-sm rounded bg-blue-600 text-white hover:bg-blue-700">Filter</button>
-        <a :href="editorLink()" class="px-2 py-2 text-sm text-blue-600 underline whitespace-nowrap self-center">Edit in MRQL editor</a>
+        <a
+            :href="editorLink()"
+            :role="editorLinkDisabled() ? 'link' : null"
+            :aria-disabled="editorLinkDisabled() ? 'true' : null"
+            :aria-describedby="editorLinkDisabled() ? ($id('mrql-bar') + '-editor-disabled-reason') : null"
+            :title="editorLinkDisabledReason() || null"
+            @click="if (editorLinkDisabled()) $event.preventDefault()"
+            class="px-2 py-2 text-sm whitespace-nowrap self-center"
+            :class="editorLinkDisabled() ? 'text-gray-600 cursor-not-allowed no-underline' : 'text-blue-600 underline'"
+        >Edit in MRQL editor</a>
     </form>
+    <p
+        x-show="editorLinkDisabled()"
+        x-cloak
+        :id="$id('mrql-bar') + '-editor-disabled-reason'"
+        class="mt-1 text-xs text-gray-600"
+        x-text="editorLinkDisabledReason()"
+    ></p>
     <p
         x-show="error"
         x-cloak
@@ -87,4 +107,16 @@
         role="alert"
         x-text="error"
     ></p>
+    {# Hints are advice, not errors: the expression is valid and the list answers it. The live region says a new one once, so this list is silent. #}
+    <ul
+        x-show="hints.length > 0"
+        x-cloak
+        :id="$id('mrql-bar') + '-hints'"
+        data-testid="mrql-bar-hints"
+        class="mt-1 space-y-0.5 text-sm text-stone-700"
+    >
+        <template x-for="hint in hints" :key="hint">
+            <li><span class="font-semibold">Note:</span> <span x-text="hint"></span></li>
+        </template>
+    </ul>
 </div>

@@ -2,6 +2,7 @@ package models
 
 import (
 	"mahresources/models/types"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -20,6 +21,11 @@ type NoteType struct {
 	// Shortcodes are processed server-side; an Alpine entity variable is available.
 	CustomHeader    string `gorm:"type:text"`
 	CustomHeaderCSS string `gorm:"type:text"`
+	// CustomDetailBody is rendered inside the main column of the note detail page,
+	// below the content and above the linked groups and resources (default and wide layouts).
+	// Shortcodes are processed server-side; an Alpine entity variable is available.
+	CustomDetailBody    string `gorm:"type:text"`
+	CustomDetailBodyCSS string `gorm:"type:text"`
 	// CustomDetailFooter is rendered at the bottom of the note detail page body, below
 	// every built-in section and above the note_detail_after plugin slot. Unlike that
 	// plugin slot it is per-note. Shortcodes are processed server-side; an Alpine entity
@@ -30,6 +36,11 @@ type NoteType struct {
 	// Shortcodes are processed server-side; an Alpine entity variable is available.
 	CustomSidebar    string `gorm:"type:text"`
 	CustomSidebarCSS string `gorm:"type:text"`
+	// CustomSidebarFooter is rendered last in the note detail page sidebar, below the built-in
+	// tools (default and wide layouts). Shortcodes are processed server-side; an Alpine entity
+	// variable is available.
+	CustomSidebarFooter    string `gorm:"type:text"`
+	CustomSidebarFooterCSS string `gorm:"type:text"`
 	// CustomSummary is rendered on note cards in list views, below the title.
 	// Shortcodes are processed server-side; an Alpine entity variable is available.
 	CustomSummary    string `gorm:"type:text"`
@@ -54,6 +65,18 @@ type NoteType struct {
 	// an Alpine entity variable is available.
 	CustomPanelSummary    string `gorm:"type:text"`
 	CustomPanelSummaryCSS string `gorm:"type:text"`
+	// CustomCardFooter is rendered last inside note cards, below the tags and plugin actions, in
+	// lists, detail panels, the dashboard and owner cards. Shortcodes are processed server-side;
+	// an Alpine entity variable is available.
+	CustomCardFooter    string `gorm:"type:text"`
+	CustomCardFooterCSS string `gorm:"type:text"`
+	// CustomRelatedEntities replaces the Groups and Resources panels of the note detail page,
+	// once, where the first of them would render. When empty the built-in panels render.
+	// SectionConfig still governs them: with both toggles off this renders nothing. The wide
+	// layout has no such panels. Shortcodes are processed server-side; an Alpine entity
+	// variable is available.
+	CustomRelatedEntities    string `gorm:"type:text"`
+	CustomRelatedEntitiesCSS string `gorm:"type:text"`
 	// CustomListHeader is rendered at the top of note list pages when the list is
 	// filtered to exactly this one note type. It is processed with the note type itself
 	// as the entity: [property path="Name"] yields the type name, [meta] renders its
@@ -67,11 +90,32 @@ type NoteType struct {
 	// [mrql] resolves against global scope.
 	CustomListFooter    string `gorm:"type:text"`
 	CustomListFooterCSS string `gorm:"type:text"`
-	// ApplyTemplatesToShares opts this note type's CustomHeader and CustomCSS into the
-	// public /s/<token> share page. Default false: existing shares keep their appearance
-	// until an author explicitly enables it. On share pages templates run in a restricted
-	// mode — no [mrql] queries, no plugin shortcodes, read-only [meta] (see share_server.go).
+	// CustomListEmpty replaces the "no matches" sentence of note lists filtered to exactly this
+	// one note type, when no note matches. The list keeps its "Clear filters" link. Like
+	// CustomListHeader it is processed with the note type itself as the entity. Output that shows
+	// nothing falls back to the built-in sentence.
+	CustomListEmpty    string `gorm:"type:text"`
+	CustomListEmptyCSS string `gorm:"type:text"`
+	// CustomFormGuide is rendered above the create and edit forms of notes with this note type,
+	// and follows the form's note type picker. Like CustomListHeader it is processed with the
+	// note type itself as the entity.
+	CustomFormGuide    string `gorm:"type:text"`
+	CustomFormGuideCSS string `gorm:"type:text"`
+	// ApplyTemplatesToShares opts this note type's CustomHeader (or CustomShareHeader),
+	// CustomShareFooter and CustomCSS into the public /s/<token> share page. Default false:
+	// existing shares keep their appearance until an author explicitly enables it. On share
+	// pages templates run in a restricted mode — no [mrql] queries, no plugin shortcodes, read-only [meta] (see share_server.go).
 	ApplyTemplatesToShares bool `gorm:"not null;default:false"`
+	// CustomShareHeader replaces CustomHeader at the top of the public share page. When empty
+	// the page uses CustomHeader. It renders in the restricted mode above and only with
+	// ApplyTemplatesToShares on. A value that renders nothing, such as an HTML comment, keeps
+	// CustomHeader off the page.
+	CustomShareHeader    string `gorm:"type:text"`
+	CustomShareHeaderCSS string `gorm:"type:text"`
+	// CustomShareFooter is rendered below the note on the public share page, under the same
+	// conditions as CustomShareHeader. When empty nothing renders.
+	CustomShareFooter    string `gorm:"type:text"`
+	CustomShareFooterCSS string `gorm:"type:text"`
 	// CustomMRQLResult is an HTML+shortcode template for rendering notes of this type
 	// in [mrql] query results. Processed entirely server-side; Alpine directives are not
 	// initialized in the rendered output.
@@ -120,4 +164,23 @@ func (a NoteType) GetName() string {
 
 func (a NoteType) GetDescription() string {
 	return a.Description
+}
+
+// ShareHeader is the header template of the public share page and its companion
+// CSS: CustomShareHeader when it is set, otherwise CustomHeader. Whether a share
+// renders templates at all is ApplyTemplatesToShares.
+func (n NoteType) ShareHeader() (template, css string) {
+	if strings.TrimSpace(n.CustomShareHeader) != "" {
+		return n.CustomShareHeader, n.CustomShareHeaderCSS
+	}
+	return n.CustomHeader, n.CustomHeaderCSS
+}
+
+// ShareFooter is the footer template of the public share page and its companion
+// CSS, both empty when the slot is not set.
+func (n NoteType) ShareFooter() (template, css string) {
+	if strings.TrimSpace(n.CustomShareFooter) == "" {
+		return "", ""
+	}
+	return n.CustomShareFooter, n.CustomShareFooterCSS
 }

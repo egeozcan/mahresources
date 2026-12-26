@@ -224,6 +224,9 @@ func harnessTaskLines(in TemplateGenerationInput, fields []string, required, css
 		lines = append(lines, "Task: write these fields and submit every one of them (a missing one is reported as a warning): "+strings.Join(fields, ", ")+".")
 	} else {
 		lines = append(lines, "Task: the user did not choose sections. These are the candidate fields: "+strings.Join(fields, ", ")+". Choose the ones the request needs and submit only those; a field you do not submit is left as it is.")
+		if line := askedOnlyLine(fields); line != "" {
+			lines = append(lines, line)
+		}
 	}
 	lines = append(lines, "Each field has a distinct role:")
 	for _, field := range fields {

@@ -85,19 +85,7 @@ func RenderEachShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShortcode
 		// Values are formatted at their sentinel, one at a time, so a budget
 		// stop precedes the next formatting instead of following a slice of all.
 		spliced, ok := spliceLazy(m, rendered, len(items), func(idx int) string {
-			switch items[idx].Name {
-			case "calc":
-				return stripNUL(renderCalc(ctx, items[idx], elem, true))
-			case "inspect":
-				// One panel per loop, for the element [item] binds to here.
-				if i != 0 {
-					return ""
-				}
-				return renderInspectGated(reqCtx, items[idx], ctx, elem, true)
-			case "using":
-				return renderUsingForElement(reqCtx, items[idx], ctx, elem, renderer, executor, depth)
-			}
-			return stripNUL(renderItemValueObserved(ctx, items[idx], elem, i+1))
+			return renderElementToken(reqCtx, items[idx], ctx, loopElement{value: elem, index: i + 1}, renderer, executor, depth)
 		})
 		if !ok {
 			return ""
@@ -107,17 +95,17 @@ func RenderEachShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShortcode
 	return b.String()
 }
 
-// markItems replaces every top-level [item …], [calc …] and [inspect …] token in
-// branch with its inert sentinel, returning the marked branch and the tokens in
-// sentinel order. All three read the element, so all are evaluated at the
-// splice; [inspect] there renders only for the first element. Tokens
-// inside a nested [each] block are not top-level (they live in that block's
-// inner content), so they are left untouched to bind to the nearest enclosing
-// [each]. A [calc] inside any other block is rendered by the processor's
-// dispatch instead, where its item operands have no value.
+// markItems replaces every top-level token in branch that reads the element
+// (isElementToken) with its inert sentinel, returning the marked branch and the
+// tokens in sentinel order. All are evaluated at the splice; [inspect] there
+// renders only for the first element. Tokens inside a nested [each] block are
+// not top-level (they live in that block's inner content), so they are left
+// untouched to bind to the nearest enclosing [each]. A [calc] inside any other
+// block is rendered by the processor's dispatch instead, where its item
+// operands have no value.
 //
 // Top-level is a proxy for "belongs to this loop", and it is a conservative one:
-// an [item] inside *any* block — a [conditional], say — is also left alone, and
+// an [item] inside a block other than a [conditional] is also left alone, and
 // the processor's own dispatch then renders it empty. That predates the sentinel
 // scheme (it was equally true when the branch was substituted before being
 // processed) and is deliberately kept, because marking deeper is not a local
@@ -125,22 +113,28 @@ func RenderEachShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShortcode
 // that a *later* request renders, and a sentinel sealed into one would be
 // emitted to the page by a render that has no splice pass to consume it — and,
 // the prefix being per-process, could not be consumed even in principle.
-// Widening this means classifying every block by whether its body is rendered in
-// this pass, which belongs with those handlers rather than here.
-// isElementToken names the shortcodes markItems turns into sentinels: the three
-// above, and a [using] block that names its target with id-item, which is
-// rendered whole at the splice with the element bound.
-func isElementToken(sc Shortcode) bool {
-	switch sc.Name {
-	case "item", "calc", "inspect":
-		return true
-	case "using":
-		return sc.IsBlock && strings.TrimSpace(sc.Attrs["id-item"]) != ""
-	}
-	return false
+// A [conditional] has no such trouble: its branch is rendered in this pass, so
+// one that reads the element is a token of its own, rendered whole at the
+// splice (renderConditionalForElement). Widening this to another block means
+// classifying it by whether its body is rendered in this pass, which belongs
+// with that block's handler rather than here.
+func markItems(m *renderMeter, branch string) (string, []Shortcode) {
+	return markTokens(m, branch, isElementToken)
 }
 
-func markItems(m *renderMeter, branch string) (string, []Shortcode) {
+// isElementToken names the shortcodes markItems turns into sentinels: [item],
+// [calc], [inspect], a [using] block that names its target with id-item, and a
+// [conditional] that reads the element.
+func isElementToken(m *renderMeter, sc Shortcode) bool {
+	switch sc.Name {
+	case "calc", "inspect":
+		return true
+	}
+	return readsElement(m, sc)
+}
+
+// markTokens is markItems for the top-level tokens isToken picks.
+func markTokens(m *renderMeter, branch string, isToken func(*renderMeter, Shortcode) bool) (string, []Shortcode) {
 	// A branch that already contains NUL could otherwise carry sentinel bytes
 	// of its own. Replacing it byte-for-byte keeps every parsed offset valid.
 	if strings.IndexByte(branch, 0) >= 0 {
@@ -155,30 +149,26 @@ func markItems(m *renderMeter, branch string) (string, []Shortcode) {
 	// The marked source is longer than the branch (a sentinel is longer than
 	// most [item] tokens), so its size is admitted before it is built, and the
 	// item records are reserved with it.
-	size, count := int64(len(branch)), 0
+	size := int64(len(branch))
+	items := scs[:0]
 	for _, sc := range scs {
-		if isElementToken(sc) {
-			size += int64(len(itemSentinelPrefix)+decimalDigits(count)+1) - int64(sc.End-sc.Start)
-			count++
+		if isToken(m, sc) {
+			size += int64(len(itemSentinelPrefix)+decimalDigits(len(items))+1) - int64(sc.End-sc.Start)
+			items = append(items, sc)
 		}
 	}
-	if m.Err() != nil || !m.admitParsed(size) || !m.chargeScratch(int64(count)*160) {
+	if m.Err() != nil || !m.admitParsed(size) || !m.chargeScratch(int64(len(items))*160) {
 		return "", nil
 	}
 
-	var items []Shortcode
 	var b strings.Builder
 	lastEnd := 0
-	for _, sc := range scs {
-		if !isElementToken(sc) {
-			continue
-		}
+	for i, sc := range items {
 		if !m.tick() {
 			return "", nil
 		}
 		b.WriteString(branch[lastEnd:sc.Start])
-		b.WriteString(itemSentinel(len(items)))
-		items = append(items, sc)
+		b.WriteString(itemSentinel(i))
 		lastEnd = sc.End
 	}
 	b.WriteString(branch[lastEnd:])
@@ -262,16 +252,11 @@ func stripNUL(s string) string {
 // that and nothing more: the value is text either way, never template source —
 // the same contract raw= carries on [property] and [meta inline="true"].
 func renderItemValue(sc Shortcode, elem any, index int) string {
-	return renderItemValueObserved(MetaShortcodeContext{}, sc, elem, index)
+	return renderItemValueFor(MetaShortcodeContext{}, sc, elem, index, false)
 }
 
-// renderItemValueObserved is renderItemValue for a render whose scalar-format
-// hook (WithScalarFormatObserver) rides on ctx.
-func renderItemValueObserved(ctx MetaShortcodeContext, sc Shortcode, elem any, index int) string {
-	return renderItemValueFor(ctx, sc, elem, index, false)
-}
-
-// renderItemValueFor renders [item]. relationEdge marks a [relations] edge,
+// renderItemValueFor is renderItemValue for a render whose scalar-format hook
+// (WithScalarFormatObserver) rides on ctx. relationEdge marks a [relations] edge,
 // whose GroupDescription and EntityDescription are the far entity's raw
 // Description.
 func renderItemValueFor(ctx MetaShortcodeContext, sc Shortcode, elem any, index int, relationEdge bool) string {

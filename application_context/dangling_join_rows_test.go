@@ -643,9 +643,7 @@ func testDanglingJoinRowSweepRunsPeriodically(t *testing.T, ctx *MahresourcesCon
 		t.Fatalf("create tag: %v", err)
 	}
 	insert := func(resourceID int) {
-		if err := ctx.db.Exec("INSERT INTO resource_tags (resource_id, tag_id) VALUES (?, ?)", resourceID, tag.ID).Error; err != nil {
-			t.Fatalf("insert: %v", err)
-		}
+		seedJoinRows(t, ctx, "INSERT INTO resource_tags (resource_id, tag_id) VALUES (?, ?)", resourceID, tag.ID)
 	}
 	insert(missingJoinRefID)
 	stop, cancel := context.WithCancel(context.Background())
@@ -826,15 +824,17 @@ func TestDanglingJoinRowWithMalformedKeyRemoved_ProductionSQLite(t *testing.T) {
 	testDanglingJoinRowWithMalformedKeyRemoved(t, newProductionSQLiteJoinSweepContext(t))
 }
 
+// The sweep runs beside the test's own reads and writes, so these tests need the
+// server's SQLite driver: see docs/architecture/sqlite-transactions.md.
 func TestDanglingJoinRowSweepRunsPeriodically(t *testing.T) {
-	testDanglingJoinRowSweepRunsPeriodically(t, createTestContext(t))
+	testDanglingJoinRowSweepRunsPeriodically(t, newProductionSQLiteJoinSweepContext(t))
 }
 
 // An interval shorter than the first-run delay starts the first sweep after
 // one interval: with the production delay of minutes and an interval of 50 ms,
 // the row is gone within seconds, and the sweep stops on cancellation.
 func TestDanglingJoinRowSweepFirstRunWaitsAtMostOneInterval(t *testing.T) {
-	ctx := createTestContext(t)
+	ctx := newProductionSQLiteJoinSweepContext(t)
 	if danglingJoinRowSweepFirstRun < time.Minute {
 		t.Fatalf("first-run delay %v, want the production delay of minutes", danglingJoinRowSweepFirstRun)
 	}
@@ -842,9 +842,7 @@ func TestDanglingJoinRowSweepFirstRunWaitsAtMostOneInterval(t *testing.T) {
 	if err := ctx.db.Create(tag).Error; err != nil {
 		t.Fatalf("create tag: %v", err)
 	}
-	if err := ctx.db.Exec("INSERT INTO resource_tags (resource_id, tag_id) VALUES (?, ?)", missingJoinRefID, tag.ID).Error; err != nil {
-		t.Fatalf("insert: %v", err)
-	}
+	insertDanglingResourceTags(t, ctx, tag.ID, 1)
 	stop, cancel := context.WithCancel(context.Background())
 	done := ctx.StartDanglingJoinRowSweep(stop, 50*time.Millisecond)
 	stopJoinSweepAtCleanup(t, cancel, done)

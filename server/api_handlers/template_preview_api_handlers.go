@@ -7,9 +7,11 @@ import (
 	"mahresources/auth"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 
 	"mahresources/constants"
+	"mahresources/models"
 	"mahresources/server/http_utils"
 	"mahresources/server/template_handlers/template_filters"
 	"mahresources/shortcodes"
@@ -18,6 +20,10 @@ import (
 // previewMRQLLimitCap keeps preview snappy on large deployments by clamping the
 // per-[mrql] result limit — a preview only needs a representative sample.
 const previewMRQLLimitCap = 5
+
+// previewUnreadableDates caps the notes about values a date condition could not
+// read: a loop tests one per element.
+const previewUnreadableDates = 5
 
 type templatePreviewRequest struct {
 	EntityID uint   `json:"entityId" schema:"entityId"`
@@ -33,8 +39,9 @@ type templatePreviewRequest struct {
 	Slot       string `json:"slot" schema:"slot"`
 	CategoryID uint   `json:"categoryId" schema:"categoryId"` // optional: the category being edited, for a mismatch warning
 	// Carrier previews the slot against the carrier (Category/ResourceCategory/
-	// NoteType) itself rather than a member entity — used for CustomListHeader and
-	// CustomListFooter, which render against the category, not a group/resource/note.
+	// NoteType) itself rather than a member entity — used for the slots
+	// shortcodes.IsCarrierSlot names, which render against the category, not a
+	// group/resource/note.
 	// CategoryID is then required and EntityID is ignored.
 	Carrier bool `json:"carrier" schema:"carrier"`
 	// Draft marks content nobody has read yet: a generated template under
@@ -53,7 +60,7 @@ type templatePreviewResponse struct {
 	// those pages wrap the Custom* slots in.
 	Entity json.RawMessage `json:"entity"`
 	// Issues are the content buffer's, plus the whole-request notes (the
-	// category mismatch), which index nothing. CSSIssues are the css buffer's.
+	// category mismatch, dates a condition could not read), which index nothing. CSSIssues are the css buffer's.
 	// They are two lists because a LintIssue's Start/End are offsets, and one
 	// list of offsets into two different buffers is not readable by anything
 	// but the pane, which shows severity and message only.
@@ -84,7 +91,7 @@ func GetPreviewTemplateHandler(ctx TemplatePreviewContext, entityType string) fu
 		var err error
 		if req.Carrier {
 			if req.CategoryID == 0 {
-				http_utils.HandleError(errors.New("categoryId is required to preview a list-header template"), writer, request, http.StatusBadRequest)
+				http_utils.HandleError(errors.New("categoryId is required to preview a template that renders against the category"), writer, request, http.StatusBadRequest)
 				return
 			}
 			entity, err = loadPreviewCarrier(ctx, entityType, req.CategoryID)
@@ -102,11 +109,19 @@ func GetPreviewTemplateHandler(ctx TemplatePreviewContext, entityType string) fu
 
 		entity = auth.EntityForRender(request.Context(), entity)
 
-		metaCtx := template_filters.BuildMetaContextForEntity(entity, ctx)
+		// A share slot is previewed as a visitor's page renders it: against the
+		// blocks that page publishes, without queries, plugins or actions.
+		shareSlot := shortcodes.IsShareSlot(req.Slot)
+		rendered := entity
+		if note, ok := entity.(*models.Note); ok && shareSlot {
+			rendered = template_filters.SharedTemplateNote(note)
+		}
+		metaCtx := template_filters.BuildMetaContextForEntity(rendered, ctx)
 		if metaCtx == nil {
 			http_utils.HandleError(errors.New("could not build preview context for entity"), writer, request, http.StatusInternalServerError)
 			return
 		}
+		metaCtx.Relations = template_filters.EntityRelations(ctx, metaCtx)
 
 		// HTML and CSS share one MRQL cache, query budget, render-data cache,
 		// and overall deadline.
@@ -134,10 +149,29 @@ func GetPreviewTemplateHandler(ctx TemplatePreviewContext, entityType string) fu
 		if !contentIsCSS {
 			contentCtx = shortcodes.WithInspect(reqCtx)
 		}
-		html := shortcodes.Process(contentCtx, req.Content, *metaCtx, renderer, executor)
+		// A date the template's before, after or on cannot read makes the
+		// condition false without a word on the page, so the author is told here.
+		var unreadableDates []shortcodes.LintIssue
+		observeDates := func(ctx context.Context) context.Context {
+			return shortcodes.WithUnreadableDateObserver(ctx, func(message string) {
+				issue := shortcodes.LintIssue{Severity: shortcodes.SeverityInfo, Message: message}
+				if len(unreadableDates) < previewUnreadableDates && !slices.Contains(unreadableDates, issue) {
+					unreadableDates = append(unreadableDates, issue)
+				}
+			})
+		}
+		render := func(ctx context.Context, source string) string {
+			if shareSlot {
+				// The error is the deadline passing, which leaves the pane empty.
+				out, _ := template_filters.RenderShareSlot(ctx, source, *metaCtx)
+				return out
+			}
+			return shortcodes.Process(ctx, source, *metaCtx, renderer, executor)
+		}
+		html := render(observeDates(contentCtx), req.Content)
 		css := ""
 		if req.CSS != "" {
-			css = shortcodes.Process(cssCtx, req.CSS, *metaCtx, renderer, executor)
+			css = render(observeDates(cssCtx), req.CSS)
 		}
 
 		// Piggyback lint issues so the preview pane can show them without a second
@@ -150,6 +184,8 @@ func GetPreviewTemplateHandler(ctx TemplatePreviewContext, entityType string) fu
 			// [partial] too, so the diagnostic is there whether the author is
 			// reading the editor gutter or the preview.
 			PartialExists: partialExistsFn(ctx),
+			TagExists:     tagExistsFn(ctx),
+			SavedQuery:    savedQueryTextFn(ctx),
 			ActionExists:  actionExistsFn(ctx.PluginManager(), auth.PluginActionAccessFor(request.Context(), ctx.PluginAllowsScopedPrincipals)),
 		}
 		// The slot says which document Content is, and nothing else does. An
@@ -160,6 +196,7 @@ func GetPreviewTemplateHandler(ctx TemplatePreviewContext, entityType string) fu
 		// "becomes real elements on the page" warning, which is the XSS one.
 		// Markup is the safe reading and was the endpoint's only one.
 		lintOpts.CSSMode = contentIsCSS
+		lintOpts.Carrier, lintOpts.PublicShare, lintOpts.EntityType = req.Carrier, shareSlot, entityType
 		issues := shortcodes.Lint(req.Content, lintOpts)
 		if strings.TrimSpace(req.Content) != "" {
 			live := html
@@ -193,6 +230,7 @@ func GetPreviewTemplateHandler(ctx TemplatePreviewContext, entityType string) fu
 				cssIssues = issuesNotAlreadyReported(issues, cssIssues)
 			}
 		}
+		issues = append(issues, unreadableDates...)
 		// Warn (don't fail) when previewing against an entity of a different
 		// category than the one being edited.
 		if req.CategoryID != 0 && entityCategoryID != 0 && req.CategoryID != entityCategoryID {
@@ -281,7 +319,7 @@ func loadPreviewEntity(ctx TemplatePreviewContext, entityType string, id uint) (
 }
 
 // loadPreviewCarrier fetches the carrier itself (Category / ResourceCategory /
-// NoteType) for a carrier-mode preview (CustomListHeader/CustomListFooter). entityType is the
+// NoteType) for a carrier-mode preview (shortcodes.IsCarrierSlot). entityType is the
 // member entity type the carrier governs ("group"/"resource"/"note").
 func loadPreviewCarrier(ctx TemplatePreviewContext, entityType string, id uint) (any, error) {
 	switch entityType {

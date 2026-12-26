@@ -28,6 +28,7 @@
         {% include "/partials/blockEditor.tpl" with noteId=note.ID blocks=note.Blocks note=note %}
     {% endif %}
     {% endif %}
+    {% include "/partials/entitySlot.tpl" with slot=note.NoteType.CustomDetailBody slotEntity=note slotClass="custom-detail-body mt-6" %}
     {% process_shortcodes note.NoteType.CustomDetailFooter note %}
     {% plugin_slot "note_detail_after" %}
 {% endblock %}
@@ -74,4 +75,5 @@
     {% if sc.MetaJson %}
     {% include "/partials/json.tpl" with jsonData=note.Meta %}
     {% endif %}
+    {% include "/partials/entitySlot.tpl" with slot=note.NoteType.CustomSidebarFooter slotEntity=note slotClass="sidebar-group custom-sidebar-footer" %}
 {% endblock %}

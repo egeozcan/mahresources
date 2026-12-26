@@ -4,7 +4,11 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
+	"sort"
 )
+
+var canonicalMetaQueryKey = CanonicalFoldKey("MetaQuery")
 
 // FillMetaQueryFromRequest manually parses MetaQuery values from the HTTP
 // request's URL query parameters and sets them on the target struct.
@@ -26,7 +30,33 @@ func FillMetaQueryFromRequest(request *http.Request, dst interface{}) {
 // filter as a parsed query string rather than an *http.Request — the mass-edit
 // filter target re-decodes the list page's query string away from any request.
 func FillMetaQueryFromValues(values url.Values, dst interface{}) {
-	rawValues := values["MetaQuery"]
+	var matchingKeys []string
+	for k := range values {
+		if CanonicalFoldKey(k) == canonicalMetaQueryKey {
+			matchingKeys = append(matchingKeys, k)
+		}
+	}
+	if len(matchingKeys) == 0 {
+		return
+	}
+	sort.Strings(matchingKeys)
+
+	var rawValues []string
+	allEqual := true
+	first := values[matchingKeys[0]]
+	for _, k := range matchingKeys[1:] {
+		if !slices.Equal(first, values[k]) {
+			allEqual = false
+			break
+		}
+	}
+	if allEqual {
+		rawValues = first
+	} else {
+		for _, k := range matchingKeys {
+			rawValues = append(rawValues, values[k]...)
+		}
+	}
 	if len(rawValues) == 0 {
 		return
 	}

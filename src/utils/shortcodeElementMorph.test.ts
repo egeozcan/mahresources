@@ -23,7 +23,7 @@ describe('morphOptionsWithShortcodeElements', () => {
     },
   );
 
-  it.each(['LAZY-SHORTCODE', 'DETAILS-SHORTCODE', 'META-SHORTCODE', 'SCHEMA-EDITOR', 'RELOAD-SHORTCODE', 'TABS-SHORTCODE'])(
+  it.each(['LAZY-SHORTCODE', 'DETAILS-SHORTCODE', 'META-SHORTCODE', 'SCHEMA-EDITOR', 'RELOAD-SHORTCODE', 'TABS-SHORTCODE', 'MRQL-PAGER'])(
     'refreshes %s after attributes have been patched',
     (tagName) => {
       const refreshFromMorph = vi.fn();
@@ -40,7 +40,7 @@ describe('morphOptionsWithShortcodeElements', () => {
   // <reload-shortcode> and <tabs-shortcode> own server-rendered children, so
   // morph must patch them as usual; each only wants the callback afterwards
   // (the reload button re-checks its name, the tab set re-applies its state).
-  it.each(['RELOAD-SHORTCODE', 'TABS-SHORTCODE'])('lets morph patch %s children while still notifying it', (tagName) => {
+  it.each(['RELOAD-SHORTCODE', 'TABS-SHORTCODE', 'MRQL-PAGER'])('lets morph patch %s children while still notifying it', (tagName) => {
     const skip = vi.fn();
     const skipChildren = vi.fn();
     const refreshFromMorph = vi.fn();

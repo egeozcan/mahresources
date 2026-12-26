@@ -43,9 +43,14 @@ func registerExtensions(set *pongo2.TemplateSet) {
 	must(set.RegisterFilter("sanitize_under_auth", sanitizeUnderAuthFilter))
 	must(set.RegisterFilter("sanitize_html", sanitizeHTMLFilter))
 	must(set.RegisterFilter("validReplacement", validReplacementFilter))
+	must(set.RegisterFilter("showsContent", showsContentFilter))
 	must(set.RegisterFilter("sectionConfig", sectionConfigFilter))
 	must(set.RegisterFilter("relationPanel", relationPanelFilter))
 	must(set.RegisterFilter("relationListRows", relationListRowsFilter))
+	must(set.RegisterFilter("resourceNamePath", resourceNamePathFilter))
+	must(set.RegisterFilter("resourceNamePathLink", resourceNamePathLinkFilter))
+	must(set.RegisterFilter("resourceNamePathSimpleTrigger", resourceNamePathSimpleTriggerFilter))
+	must(set.RegisterFilter("resourceNamePathSimplePopover", resourceNamePathSimplePopoverFilter))
 	must(set.ReplaceFilter("escapejs", escapeJsFilter))
 
 	must(set.RegisterTag("card_entity", cardEntityTagParser))
@@ -60,11 +65,15 @@ func registerExtensions(set *pongo2.TemplateSet) {
 // those sequences in copied text and use UTF-16 pairs for runes above U+FFFF.
 func escapeJsFilter(in *pongo2.Value, _ *pongo2.Value) (*pongo2.Value, error) {
 	var b strings.Builder
+	s := in.String()
 
-	for _, r := range in.String() {
-		switch {
-		case r == utf8.RuneError:
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		i += size
+		if r == utf8.RuneError && size == 1 {
 			continue
+		}
+		switch {
 		case (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == ' ':
 			b.WriteRune(r)
 		case r > 0xFFFF:

@@ -1,11 +1,16 @@
 package database_scopes
 
 import (
+	"context"
+	"database/sql"
 	"fmt"
 	"regexp"
+	"runtime"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
+	"weak"
 
 	"gorm.io/gorm"
 	"mahresources/models"
@@ -60,6 +65,56 @@ func ValidateSortColumn(sort string) bool {
 		return false
 	}
 	return !models.IsCredentialColumnName(match[1])
+}
+
+// resourceSortColumns enumerates the real database columns on models.Resource.
+// Keeping this explicit allowlist prevents SQL reserved words (e.g. "order",
+// "select", "group"), SQL literals (e.g. "null", "true", "false"), and
+// nonexistent column names from slipping past SortColumnMatcher into ORDER BY.
+var resourceSortColumns = map[string]struct{}{
+	"id":                   {},
+	"created_at":           {},
+	"updated_at":           {},
+	"created_by_user_id":   {},
+	"guid":                 {},
+	"name":                 {},
+	"original_name":        {},
+	"original_location":    {},
+	"hash":                 {},
+	"hash_type":            {},
+	"location":             {},
+	"storage_location":     {},
+	"description":          {},
+	"meta":                 {},
+	"width":                {},
+	"height":               {},
+	"file_size":            {},
+	"category":             {},
+	"content_type":         {},
+	"content_category":     {},
+	"resource_category_id": {},
+	"series_id":            {},
+	"own_meta":             {},
+	"owner_id":             {},
+	"current_version_id":   {},
+}
+
+// ValidateResourceSortColumn checks that sort is either a validated metadata
+// sort expression (meta->>'key' / meta->'key' with optional asc/desc) or a real
+// column on the resources table (with optional asc/desc).
+func ValidateResourceSortColumn(sort string) bool {
+	if !ValidateSortColumn(sort) {
+		return false
+	}
+	if metaSortMatcher.MatchString(sort) {
+		return true
+	}
+	match := SortColumnMatcher.FindStringSubmatch(sort)
+	if match == nil {
+		return false
+	}
+	_, ok := resourceSortColumns[match[1]]
+	return ok
 }
 
 // convertMetaSortForSQLite converts meta->>'key' to json_extract(meta, '$.key') for SQLite.
@@ -121,6 +176,301 @@ func LikePattern(term string) (pattern string, escapeClause string) {
 	escaped = strings.ReplaceAll(escaped, `%`, `\%`)
 	escaped = strings.ReplaceAll(escaped, `_`, `\_`)
 	return "%" + escaped + "%", likeEscapeClause
+}
+
+// dbBoolCache caches an immutable boolean property per *sql.DB handle without
+// retaining a strong reference to the handle. Entries are automatically
+// evicted via runtime.AddCleanup when the *sql.DB is garbage-collected.
+type dbBoolCache struct {
+	m sync.Map // map[weak.Pointer[sql.DB]]bool
+}
+
+func (c *dbBoolCache) Load(db *sql.DB) (bool, bool) {
+	if db == nil {
+		return false, false
+	}
+	v, ok := c.m.Load(weak.Make(db))
+	if !ok {
+		return false, false
+	}
+	return v.(bool), true
+}
+
+func (c *dbBoolCache) Store(db *sql.DB, val bool) {
+	if db == nil {
+		return
+	}
+	wk := weak.Make(db)
+	if _, loaded := c.m.LoadOrStore(wk, val); !loaded {
+		runtime.AddCleanup(db, func(k weak.Pointer[sql.DB]) {
+			c.m.Delete(k)
+		}, wk)
+		return
+	}
+	c.m.Store(wk, val)
+}
+
+func (c *dbBoolCache) Delete(db *sql.DB) {
+	if db == nil {
+		return
+	}
+	c.m.Delete(weak.Make(db))
+}
+
+// sqliteUTF8Cache caches PRAGMA encoding == "UTF-8" per *sql.DB handle.
+// SQLite's database encoding is immutable once any table exists, so a single
+// check per *sql.DB avoids repeated PRAGMA round trips on hot list queries.
+var sqliteUTF8Cache dbBoolCache
+
+// postgresUTF8Cache caches SHOW server_encoding == "UTF8" per *sql.DB handle.
+// A PostgreSQL database's server_encoding is immutable after CREATE DATABASE,
+// so a single check per *sql.DB avoids repeated round trips on hot list queries.
+var postgresUTF8Cache dbBoolCache
+
+func underlyingSQLDB(db *gorm.DB) *sql.DB {
+	if db == nil {
+		return nil
+	}
+	if db.Config != nil && db.Config.ConnPool != nil {
+		if sqlDB, ok := db.Config.ConnPool.(*sql.DB); ok && sqlDB != nil {
+			return sqlDB
+		}
+		if getter, ok := db.Config.ConnPool.(gorm.GetDBConnector); ok && getter != nil {
+			if sqlDB, err := getter.GetDBConn(); err == nil && sqlDB != nil {
+				return sqlDB
+			}
+		}
+	}
+	if sqlDB, err := db.DB(); err == nil && sqlDB != nil {
+		return sqlDB
+	}
+	return nil
+}
+
+// activeConnPool returns the active connection pool for probing encoding on db,
+// preferring db.Statement.ConnPool so an open *sql.Tx on a single-connection
+// pool (SetMaxOpenConns(1)) never deadlocks waiting for a second connection.
+func activeConnPool(db *gorm.DB, sqlDB *sql.DB) gorm.ConnPool {
+	if db.Statement != nil && db.Statement.ConnPool != nil {
+		return db.Statement.ConnPool
+	}
+	if db.Config != nil && db.Config.ConnPool != nil {
+		return db.Config.ConnPool
+	}
+	if sqlDB != nil {
+		return sqlDB
+	}
+	return nil
+}
+
+// SQLiteSupportsBinaryUTF8Prefix reports whether db is a SQLite database using
+// UTF-8 text encoding, where COLLATE BINARY compares strings in UTF-8 byte
+// order (matching Unicode scalar order and PrefixRangeBounds).
+//
+// On UTF-16LE / UTF-16BE SQLite databases, COLLATE BINARY compares UTF-16
+// bytes, so UTF-8 range bounds produce false positives and missed matches.
+// Returns true only for an explicit DryRun SQLite session when no live
+// connection is available to probe; on a live connection, any PRAGMA encoding
+// failure fails closed (returns false without caching) so queries fall back to
+// the encoding-independent substr(...) COLLATE BINARY = ? predicate.
+func SQLiteSupportsBinaryUTF8Prefix(db *gorm.DB) bool {
+	if db == nil || db.Config == nil || db.Config.Dialector == nil || db.Config.Dialector.Name() != "sqlite" {
+		return false
+	}
+	sqlDB := underlyingSQLDB(db)
+	if sqlDB != nil {
+		if v, ok := sqliteUTF8Cache.Load(sqlDB); ok {
+			return v
+		}
+	}
+	pool := activeConnPool(db, sqlDB)
+	if pool == nil {
+		return db.DryRun
+	}
+	ctx := context.Background()
+	if db.Statement != nil && db.Statement.Context != nil {
+		ctx = db.Statement.Context
+	}
+	var enc string
+	if err := pool.QueryRowContext(ctx, "PRAGMA encoding").Scan(&enc); err != nil {
+		return db.DryRun
+	}
+	isUTF8 := strings.EqualFold(strings.TrimSpace(enc), "UTF-8")
+	if sqlDB != nil {
+		sqliteUTF8Cache.Store(sqlDB, isUTF8)
+	}
+	return isUTF8
+}
+
+// PostgresSupportsBinaryUTF8Prefix reports whether db is a PostgreSQL database
+// using UTF-8 server_encoding, where COLLATE pg_catalog."C" compares strings in
+// UTF-8 byte order (matching Unicode scalar order and PrefixRangeBounds).
+//
+// On non-UTF-8 PostgreSQL databases (such as WIN1252, LATIN1, or SQL_ASCII),
+// COLLATE pg_catalog."C" compares server-encoded bytes, so Unicode-scalar
+// successor bounds from PrefixRangeBounds can falsely admit intermediate bytes
+// (e.g. WIN1252 0x93 between 'Ž' 0x8E and 'ž' 0x9E) or fail to encode into the
+// server encoding at all (e.g. U+0100 'Ā' as successor of U+00FF 'ÿ' on LATIN1).
+// Returns true only for an explicit DryRun PostgreSQL session when no live
+// connection is available to probe; on a live connection, any probe failure
+// fails closed (returns false without caching) so queries fall back to the
+// encoding-independent left(column, char_length(?)) COLLATE pg_catalog."C" = ?
+// predicate.
+func PostgresSupportsBinaryUTF8Prefix(db *gorm.DB) bool {
+	if db == nil || db.Config == nil || db.Config.Dialector == nil || db.Config.Dialector.Name() != "postgres" {
+		return false
+	}
+	sqlDB := underlyingSQLDB(db)
+	if sqlDB != nil {
+		if v, ok := postgresUTF8Cache.Load(sqlDB); ok {
+			return v
+		}
+	}
+	pool := activeConnPool(db, sqlDB)
+	if pool == nil {
+		return db.DryRun
+	}
+	ctx := context.Background()
+	if db.Statement != nil && db.Statement.Context != nil {
+		ctx = db.Statement.Context
+	}
+	var enc string
+	if err := pool.QueryRowContext(ctx, "SHOW server_encoding").Scan(&enc); err != nil {
+		return db.DryRun
+	}
+	trimmed := strings.TrimSpace(enc)
+	isUTF8 := strings.EqualFold(trimmed, "UTF8") || strings.EqualFold(trimmed, "UTF-8")
+	if sqlDB != nil {
+		postgresUTF8Cache.Store(sqlDB, isUTF8)
+	}
+	return isUTF8
+}
+
+// PrefixRangeBounds returns the inclusive lower bound and optional exclusive
+// upper bound for matching valid UTF-8 strings that start with prefix in
+// byte/codepoint order. Because UTF-8 preserves Unicode scalar order, a valid
+// UTF-8 string s starts with prefix iff s >= lower (and s < upper when
+// hasUpper is true) under UTF-8 SQLite COLLATE BINARY or PostgreSQL
+// COLLATE pg_catalog."C".
+//
+// Stepping at the rune level (skipping the surrogate range U+D800..U+DFFF)
+// guarantees upper is always valid UTF-8, which PostgreSQL requires of text
+// parameters.
+func PrefixRangeBounds(prefix string) (lower, upper string, hasUpper bool) {
+	lower = prefix
+	for i := len(prefix); i > 0; {
+		r, size := utf8.DecodeLastRuneInString(prefix[:i])
+		i -= size
+		if r < utf8.MaxRune {
+			next := r + 1
+			if next == 0xD800 {
+				next = 0xE000
+			}
+			return lower, prefix[:i] + string(next), true
+		}
+	}
+	return lower, "", false
+}
+
+// truncateRunes returns the first maxRunes UTF-8 runes of s and reports whether
+// s had more than maxRunes runes.
+func truncateRunes(s string, maxRunes int) (string, bool) {
+	if maxRunes <= 0 {
+		return "", len(s) > 0
+	}
+	count := 0
+	for i := range s {
+		if count == maxRunes {
+			return s[:i], true
+		}
+		count++
+	}
+	return s, false
+}
+
+// ApplyPrefixFilter restricts column to rows starting with prefix using an
+// exact, case-sensitive prefix predicate on both SQLite and PostgreSQL.
+//
+// On UTF-8 SQLite databases, explicit COLLATE BINARY with >= / < seeks the
+// BINARY B-tree index and preserves exact-case semantics even if the column
+// was declared COLLATE NOCASE. On UTF-16LE / UTF-16BE SQLite databases,
+// COLLATE BINARY orders by UTF-16 bytes rather than UTF-8 bytes, so an
+// encoding-independent substr(column, 1, runeLen) COLLATE BINARY = ? predicate
+// is used instead.
+//
+// On UTF-8 PostgreSQL databases, explicit COLLATE pg_catalog."C" with >= / <
+// seeks the (column COLLATE pg_catalog."C") index regardless of database locale
+// or search_path (immune to custom collations named "C" in another schema),
+// even when the column uses a nondeterministic ICU collation and under generic
+// prepared-statement plans. On non-UTF-8 PostgreSQL databases (e.g. WIN1252,
+// LATIN1, or SQL_ASCII), binding prefix as text fails with a server encoding
+// error when prefix contains characters unrepresentable in the server encoding
+// (such as emoji on LATIN1), so prefix is bound as UTF-8 bytea and compared
+// against substring(convert_to(column, 'UTF8') FROM 1 FOR ?) = ? instead.
+func ApplyPrefixFilter(db *gorm.DB, column, prefix string) *gorm.DB {
+	if prefix == "" {
+		return db
+	}
+	if LikeTermIsUnmatchable(prefix) {
+		return db.Where("1 = 0")
+	}
+	lower, upper, hasUpper := PrefixRangeBounds(prefix)
+	if db.Config.Dialector.Name() == "postgres" {
+		if !PostgresSupportsBinaryUTF8Prefix(db) {
+			prefixBytes := []byte(prefix)
+			return db.Where("substring(convert_to("+column+", 'UTF8') FROM 1 FOR ?) = ?", len(prefixBytes), prefixBytes)
+		}
+		if hasUpper {
+			return db.Where(column+` COLLATE pg_catalog."C" >= ? AND `+column+` COLLATE pg_catalog."C" < ?`, lower, upper)
+		}
+		return db.Where(column+` COLLATE pg_catalog."C" >= ?`, lower)
+	}
+	if db.Config.Dialector.Name() == "sqlite" && !SQLiteSupportsBinaryUTF8Prefix(db) {
+		return db.Where("substr("+column+", 1, ?) COLLATE BINARY = ?", utf8.RuneCountInString(prefix), prefix)
+	}
+	if hasUpper {
+		return db.Where(column+" COLLATE BINARY >= ? AND "+column+" COLLATE BINARY < ?", lower, upper)
+	}
+	return db.Where(column+" COLLATE BINARY >= ?", lower)
+}
+
+// ApplyOwnerPrefixFilter is ApplyPrefixFilter for resource queries that also
+// filter by owner (OwnerId, ShowWithoutOwner, or a subtree-scoped principal).
+//
+// On UTF-8 PostgreSQL databases:
+//   - For prefixes up to models.PostgresOwnerNamePrefixKeyRunes (256) runes,
+//     left(column, 256) COLLATE pg_catalog."C" >= lower [AND < upper] is
+//     mathematically equivalent to the full-column prefix predicate (because
+//     the first 256 runes fully determine any prefix of length <= 256), while
+//     seeking the bounded composite idx_resources_owner_name_prefix directly
+//     without triggering a redundant BitmapAnd against idx_resources_name_prefix
+//     under generic prepared-statement plans.
+//   - For prefixes longer than 256 runes, it emits BOTH an equality seek on
+//     left(column, 256) COLLATE pg_catalog."C" = head256 AND the full-column
+//     residual predicate on column COLLATE pg_catalog."C", guaranteeing exact
+//     prefix semantics for prefixes of any length.
+//
+// On SQLite and non-UTF-8 PostgreSQL databases, it delegates directly to
+// ApplyPrefixFilter.
+func ApplyOwnerPrefixFilter(db *gorm.DB, column, prefix string) *gorm.DB {
+	if prefix == "" {
+		return db
+	}
+	if LikeTermIsUnmatchable(prefix) {
+		return db.Where("1 = 0")
+	}
+	if db.Config.Dialector.Name() == "postgres" && PostgresSupportsBinaryUTF8Prefix(db) {
+		keyExpr := fmt.Sprintf(`left(%s, %d) COLLATE pg_catalog."C"`, column, models.PostgresOwnerNamePrefixKeyRunes)
+		if head, truncated := truncateRunes(prefix, models.PostgresOwnerNamePrefixKeyRunes); truncated {
+			return ApplyPrefixFilter(db.Where(keyExpr+" = ?", head), column, prefix)
+		}
+		lower, upper, hasUpper := PrefixRangeBounds(prefix)
+		if hasUpper {
+			return db.Where(keyExpr+" >= ? AND "+keyExpr+" < ?", lower, upper)
+		}
+		return db.Where(keyExpr+" >= ?", lower)
+	}
+	return ApplyPrefixFilter(db, column, prefix)
 }
 
 // deduplicateUints returns a new slice with duplicate values removed, preserving order.
@@ -410,6 +760,70 @@ func sqliteInstantOrderKey(column string) string {
 // sqliteJulianFormat writes a bound julianday() reads as UTC: no offset, and the
 // milliseconds it resolves.
 const sqliteJulianFormat = "2006-01-02 15:04:05.000"
+
+// The two kinds of timeline bar: rows created in a bucket, and rows edited in it.
+const (
+	TimelineCreated = "created"
+	TimelineUpdated = "updated"
+)
+
+// TimelineBucket is a scope keeping the rows one timeline bar counts: those
+// whose prefix+created_at (TimelineCreated) or prefix+updated_at
+// (TimelineUpdated) instant is in [start, end), and for an updated bar only the
+// rows edited after they were created. The chart's counts and the list a bar
+// drills down to both go through it, so the two cannot disagree (#242).
+func TimelineBucket(prefix, mode string, start, end time.Time) func(db *gorm.DB) *gorm.DB {
+	return func(db *gorm.DB) *gorm.DB {
+		if mode == TimelineUpdated {
+			db = InstantRange(prefix+"updated_at", start, end)(db)
+			return InstantAfter(prefix+"updated_at", prefix+"created_at")(db)
+		}
+		return InstantRange(prefix+"created_at", start, end)(db)
+	}
+}
+
+// ApplyTimelineBucket applies the TimelineBucket, TimelineBucketStart and
+// TimelineBucketEnd filters, the bar a timeline drill-down names. A bucket is
+// all three or none of them: a partial or malformed one is refused rather than
+// ignored, since ignoring it would list every row under the bar's heading.
+func ApplyTimelineBucket(db *gorm.DB, prefix, mode, start, end string) *gorm.DB {
+	if mode == "" && start == "" && end == "" {
+		return db
+	}
+	if mode != TimelineCreated && mode != TimelineUpdated {
+		_ = db.AddError(fmt.Errorf("%w: TimelineBucket=%q must be %q or %q", ErrInvalidDateFilter, mode, TimelineCreated, TimelineUpdated))
+		return db
+	}
+	from, ok := parseTimelineBucketBound(start)
+	if !ok {
+		_ = db.AddError(fmt.Errorf("%w: TimelineBucketStart=%q is not a valid date (expected YYYY-MM-DD or RFC 3339)", ErrInvalidDateFilter, start))
+		return db
+	}
+	to, ok := parseTimelineBucketBound(end)
+	if !ok {
+		_ = db.AddError(fmt.Errorf("%w: TimelineBucketEnd=%q is not a valid date (expected YYYY-MM-DD or RFC 3339)", ErrInvalidDateFilter, end))
+		return db
+	}
+	return TimelineBucket(prefix, mode, from, to)(db)
+}
+
+// parseTimelineBucketBound reads one end of a bucket. A bare date is its UTC
+// midnight, as bucket boundaries are. A year outside the ones both engines can
+// store is refused: Postgres rejects year zero with SQLSTATE 22008, and no
+// bucket the server generates names one. So is the last stretch of year 9999,
+// whose SQLite text window (instantWindowMargin past it) would be a five-digit
+// year that sorts below every stored timestamp and so match nothing.
+func parseTimelineBucketBound(s string) (time.Time, bool) {
+	at, _, ok := parseDateBound(s)
+	if !ok || outOfStorableRange(s) != within {
+		return time.Time{}, false
+	}
+	at = at.UTC()
+	if at.Add(instantWindowMargin).Year() > 9999 {
+		return time.Time{}, false
+	}
+	return at, true
+}
 
 // ApplyDateRange adds created_at filters for the given column prefix if provided.
 // The prefix should be empty string for simple table queries, or "tablename." for joined queries.

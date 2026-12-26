@@ -1,6 +1,7 @@
 package template_handlers
 
 import (
+	"context"
 	"net/http"
 	"sync"
 
@@ -43,6 +44,7 @@ func RenderTextBlocks(app ListCardContext, request *http.Request, note *models.N
 	}
 	c["note"], c["blocks"] = note, note.Blocks
 	c["authEnabled"] = authEnabled
+	c["_requestContext"] = template_filters.WithPageCards(c["_requestContext"].(context.Context), c)
 	tpl, err := textBlockTemplates.set.FromCache("/partials/renderedTextBlocks.tpl")
 	if err != nil {
 		return "", err

@@ -11,7 +11,9 @@ templates for detail pages and cards. These include `CustomDetailTitle`,
 `CustomDetailDescription`, `CustomCardTitle`, `CustomCardDescription`,
 `CustomHeader`, `CustomDetailFooter`, `CustomSidebar`,
 `CustomSummary`, `CustomPanelSummary`, `CustomAvatar`, `CustomHoverCard`, `CustomListHeader`,
-`CustomListFooter`, `CustomMRQLResult`, `CustomEntityPickerResult` and `CustomCSS`. It also has a `SectionConfig`
+`CustomListFooter`, `CustomListEmpty`, `CustomDetailBody`, `CustomRelatedEntities`,
+`CustomSidebarFooter`, `CustomCardFooter`, `CustomFormGuide`, `CustomShareHeader`,
+`CustomShareFooter`, `CustomMRQLResult`, `CustomEntityPickerResult` and `CustomCSS`. It also has a `SectionConfig`
 JSON toggle for which sections appear on note detail pages. Typical examples are
 "Meeting Minutes", "Code Review", or "Bug Report".
 

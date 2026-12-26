@@ -639,7 +639,7 @@ func parseSingleDraft(in TemplateGenerationInput, target string, resp TemplateDr
 	explanation, explanationIssues := templateExplanation(draft.Explanation, truncated)
 	issues = append(issues, explanationIssues...)
 	if content != "" {
-		issues = append(issues, validateTemplateContent(target, in, content, singleSlotIsCSS(in))...)
+		issues = append(issues, validateTemplateContent(target, in, in.Slot, content, singleSlotIsCSS(in))...)
 	}
 	return templateDraft{parsed: true, truncated: truncated, result: &TemplateGenerationResult{
 		Target:      target,
@@ -782,7 +782,7 @@ func parseBundleDraft(in TemplateGenerationInput, resp TemplateDraftResponse) (t
 		}
 		// One input covers every slot of a bundle, so its Mode says nothing
 		// about the slot in hand: CustomCSS and its companions are stylesheets.
-		issues = append(issues, validateTemplateContent(TemplateTargetSlot, in, content, strings.HasSuffix(slotName, "CSS"))...)
+		issues = append(issues, validateTemplateContent(TemplateTargetSlot, in, slotName, content, strings.HasSuffix(slotName, "CSS"))...)
 		if len(issues) > 0 {
 			result.SlotIssues[slotName] = issues
 		}
@@ -821,11 +821,13 @@ func singleSlotIsCSS(in TemplateGenerationInput) bool {
 // metaschema content as JSON + JSON Schema. Returned issues are never fatal —
 // they flag the draft for review.
 //
+// slot is the template field the content is for, "" when none is named.
+//
 // cssMode is a parameter rather than something read off in, because the caller
 // is the only one who knows: a CustomCSS slot is a stylesheet with no <style>
 // wrapper of its own, so nothing in the text says so, and finishBundle shares
 // one input across every slot it validates.
-func validateTemplateContent(target string, in TemplateGenerationInput, content string, cssMode bool) []shortcodes.LintIssue {
+func validateTemplateContent(target string, in TemplateGenerationInput, slot, content string, cssMode bool) []shortcodes.LintIssue {
 	var issues []shortcodes.LintIssue
 	// A Placeholder in a Draft is an error (P11), so repair runs and a draft
 	// that still has one comes back invalid and withheld.
@@ -842,6 +844,9 @@ func validateTemplateContent(target string, in TemplateGenerationInput, content 
 		Known:        in.Known,
 		ValidateMRQL: in.ValidateMRQL,
 		CSSMode:      cssMode,
+		Carrier:      shortcodes.IsCarrierSlot(slot),
+		PublicShare:  shortcodes.IsShareSlot(slot),
+		EntityType:   in.EntityType,
 	})
 	issues = append(issues, linted...)
 	if issues == nil {

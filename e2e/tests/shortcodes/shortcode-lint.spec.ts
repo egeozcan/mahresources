@@ -44,4 +44,29 @@ test.describe('Shortcode lint in category template editors', () => {
     const scope = page.locator('div', { has: page.locator('input[name="CustomHeader"]') });
     await expect(scope.locator('.cm-lint-marker-error')).toHaveCount(0);
   });
+
+  test('$this is an error in a list header, which has no current entity, and fine in the header', async ({ page }) => {
+    await page.goto('/category/new');
+    await page.waitForLoadState('load');
+    for (const [field, label, markers] of [['CustomListHeader', 'Custom List Header', 1], ['CustomHeader', 'Custom Header', 0]] as const) {
+      const editor = page.locator(`.cm-content[aria-label="${label}"]`);
+      await editor.click();
+      const linted = page.waitForResponse((r) => r.url().includes('/v1/shortcodes/lint') && (r.request().postData() || '').includes('$this.id'));
+      await page.keyboard.insertText(`[mrql query='type = note AND owner = $this.id']`);
+      expect((await (await linted).json()).issues).toHaveLength(markers);
+      const scope = page.locator('div', { has: page.locator(`input[name="${field}"]`) }).last();
+      await expect(scope.locator('.cm-lint-marker-error')).toHaveCount(markers);
+    }
+  });
+
+  test('[thumbnail] is an error for a group and fine for a resource', async ({ page }) => {
+    for (const [path, markers] of [['/category/new', 1], ['/resourceCategory/new', 0]] as const) {
+      await page.goto(path);
+      await page.waitForLoadState('load');
+      await page.locator('.cm-content[aria-label="Custom Header"]').click();
+      const linted = page.waitForResponse((r) => r.url().includes('/v1/shortcodes/lint') && (r.request().postData() || '').includes('[thumbnail]'));
+      await page.keyboard.insertText('[thumbnail]');
+      expect((await (await linted).json()).issues, path).toHaveLength(markers);
+    }
+  });
 });

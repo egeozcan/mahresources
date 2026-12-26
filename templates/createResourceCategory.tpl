@@ -42,7 +42,7 @@
         <h2 id="editor-templates-h" tabindex="-1" class="text-lg font-semibold font-mono text-stone-900 border-b border-stone-300 pb-1 mt-10 mb-4 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Templates</h2>
 
         <div class="text-sm text-stone-600">
-            <p>Each slot renders one part of a page against one <b>resource</b>, so <code class="bg-stone-100 px-1 rounded">[meta]</code> and <code class="bg-stone-100 px-1 rounded">[property]</code> read that resource (the two list slots read the category). Clear a replacement and save to restore the default. Its CSS still applies across the page until you clear it too.</p>
+            <p>Each slot renders one part of a page against one <b>resource</b>, so <code class="bg-stone-100 px-1 rounded">[meta]</code> and <code class="bg-stone-100 px-1 rounded">[property]</code> read that resource (the list and form slots and the table cell header read the category). Clear a replacement and save to restore the default. Its CSS still applies across the page until you clear it too.</p>
             <button type="button"
                     @click="showTemplateDocs = !showTemplateDocs"
                     class="mt-1 text-sm text-amber-700 hover:text-amber-900 font-mono flex items-center gap-1 cursor-pointer"
@@ -215,11 +215,28 @@
                             &middot; <b class="text-stone-500">limit</b>=20
                             &middot; <b class="text-stone-500">buckets</b>=5 (for GROUP BY)
                         </span>
+                        <br><span class="text-stone-600 ml-4">
+                            with format="table": <b class="text-stone-500">columns</b>="name, startDate, meta.status, owner, tags.count" (MRQL fields)
+                            &middot; <b class="text-stone-500">labels</b>="Task, Due" (headers by position)
+                        </span>
                         <pre class="mt-1 bg-stone-50 border border-stone-200 rounded p-2 text-[11px] leading-relaxed whitespace-pre-wrap break-words"><code>[mrql query='type = resource AND tags = "photos"']
 [mrql query='type = note AND created > -7d' format="table" limit="10"]
+[mrql query='type = note' format="table" columns="name, startDate, owner" labels="Task, Due, Client"]
 [mrql query='type = resource AND contentType ~ "image/*"' format="list" limit="5"]
 [mrql query='type = group AND category = 3 GROUP BY meta.status' buckets="10"]
-[mrql saved="recent-uploads" format="compact"]</code></pre>
+[mrql saved="recent-uploads" format="compact"]
+[mrql query='type = resource' value="total"]
+[mrql query='type = resource AND meta.client = $this.meta.client AND id != $this.id' scope="global"]</code></pre>
+                        <p class="mt-1 text-stone-600">
+                            <code class="bg-stone-100 px-1 rounded">$this.id</code>, <code class="bg-stone-100 px-1 rounded">$this.name</code>, <code class="bg-stone-100 px-1 rounded">$this.owner</code>, <code class="bg-stone-100 px-1 rounded">$this.category</code> (both IDs) and <code class="bg-stone-100 px-1 rounded">$this.meta.path</code>
+                            in a query are values of the resource this renders for. With no value the result is empty.
+                            They also work in [conditional mrql=] and [using query=].
+                        </p>
+                        <p class="mt-1 text-stone-600">
+                            <b class="text-stone-500">value</b>="total" prints the number of matches; "count" stops at <b class="text-stone-500">limit</b>.
+                            <b class="text-stone-500">limit</b> replaces a LIMIT in the query.
+                            <b class="text-stone-500">pager</b>="true" adds Previous and Next buttons, with <b class="text-stone-500">limit</b> results per page.
+                        </p>
                         <p class="mt-1 text-stone-600">
                             <b class="text-stone-500">scope</b>=entity|parent|root|global
                             &mdash; filter to a group subtree. Default: <code class="bg-stone-100 px-1 rounded">entity</code> (owning group).
@@ -229,23 +246,26 @@
                     </div>
                     <div>
                         <code class="bg-stone-100 px-1 rounded">[conditional path="..." eq="..."]…[/conditional]</code>
-                        &mdash; render the inner content only when a condition holds. Test a <b class="text-stone-500">path</b> (Meta), <b class="text-stone-500">field</b> (struct field), or <b class="text-stone-500">mrql</b> result count.
+                        &mdash; render the inner content only when a condition holds. Test a <b class="text-stone-500">path</b> (Meta), <b class="text-stone-500">field</b> (struct field), <b class="text-stone-500">mrql</b> result count or, inside [each] and [relations], the current element (<b class="text-stone-500">item</b>), with an operator, or a <b class="text-stone-500">tag</b> by name without one.
                         <br><span class="text-stone-600 ml-4">
-                            Operators: <span class="font-mono">eq neq gt lt gte lte in contains matches empty not-empty</span>
+                            Operators: <span class="font-mono">eq neq gt lt gte lte in contains matches before after on empty not-empty</span>
                             &middot; <b class="text-stone-500">combine</b>="all"|"any" (AND / OR)
                             &middot; add <b class="text-stone-500">[elseif …]</b> / <b class="text-stone-500">[else]</b> branches
                             &middot; numbered suffixes (<span class="font-mono">path2, eq2…</span>) add conditions
+                            <br><b class="text-stone-500">before</b>, <b class="text-stone-500">after</b> and <b class="text-stone-500">on</b> compare dates: <span class="font-mono">today yesterday tomorrow -7d +2w -6m +1y 2026-05-01</span>; before and after also take <span class="font-mono">now</span> and <span class="font-mono">2026-05-01T14:00</span>
                         </span>
                         <pre class="mt-1 bg-stone-50 border border-stone-200 rounded p-2 text-[11px] leading-relaxed whitespace-pre-wrap break-words"><code>[conditional path="rating" not-empty="true"]
   Rated: [meta path="rating"]
 [/conditional]
-[conditional path="tier" eq="gold"]Gold[elseif path="tier" eq="silver"]Silver[else]Basic[/conditional]</code></pre>
+[conditional path="tier" eq="gold"]Gold[elseif path="tier" eq="silver"]Silver[else]Basic[/conditional]
+[conditional tag="urgent"]Urgent[/conditional] [conditional tag="paid"][else]Open[/conditional]
+[conditional path="due" before="today"]Overdue[elseif path="due" on="today"]Due today[/conditional]</code></pre>
                     </div>
                     <div>
                         <code class="bg-stone-100 px-1 rounded">[each path="arrayPath"]…[item]…[/each]</code>
                         &mdash; iterate an array in Meta, rendering the block once per element. Reference the element with <code class="bg-stone-100 px-1 rounded">[item]</code> (<code class="bg-stone-100 px-1 rounded">[item path="field"]</code> for objects, <code class="bg-stone-100 px-1 rounded">[item index="true"]</code> for its 1-based position). An optional <code class="bg-stone-100 px-1 rounded">[else]</code> branch renders when the array is empty.
                         <pre class="mt-1 bg-stone-50 border border-stone-200 rounded p-2 text-[11px] leading-relaxed whitespace-pre-wrap break-words"><code>[each path="ingredients"]
-  &lt;li&gt;[item path="name"] &mdash; [item path="qty" default="?"]&lt;/li&gt;
+  &lt;li&gt;[item path="name"] &mdash; [item path="qty" default="?"][conditional item="optional" eq="true"] (optional)[/conditional]&lt;/li&gt;
 [else]
   &lt;li&gt;No items&lt;/li&gt;
 [/each]</code></pre>
@@ -332,6 +352,29 @@
                         </span>
                         <pre class="mt-1 bg-stone-50 border border-stone-200 rounded p-2 text-[11px] leading-relaxed whitespace-pre-wrap break-words"><code>[similar]
 [similar max-distance="2" limit="12" size="sm" label="Possible duplicates"]</code></pre>
+                    </div>
+                    <div>
+                        <code class="bg-stone-100 px-1 rounded">[thumbnail]</code>
+                        &mdash; the preview picture of the current resource, with its name as alt text. The size is a height and the width follows the picture. No link of its own: wrap it in [link]. It also works in the preview replacement slots.
+                        <br><span class="text-stone-600 ml-4">
+                            <b class="text-stone-500">size</b>="sm|md|lg" (48, 96 or 200 px high)
+                            &middot; <b class="text-stone-500">height</b>="16–1024"
+                            &middot; <b class="text-stone-500">alt</b>="alt text; empty for decoration"
+                        </span>
+                        <pre class="mt-1 bg-stone-50 border border-stone-200 rounded p-2 text-[11px] leading-relaxed whitespace-pre-wrap break-words"><code>[link][thumbnail size="lg"][/link]</code></pre>
+                    </div>
+                    <div>
+                        <code class="bg-stone-100 px-1 rounded">[gallery]</code>
+                        &mdash; the images a query finds in the owner group and everything below it, in square tiles that open in the lightbox, which steps through this gallery only. One page-query budget unit. A resource has no images of its own, so query is required here.
+                        <br><span class="text-stone-600 ml-4">
+                            <b class="text-stone-500">query</b>="MRQL finding resources"
+                            &middot; <b class="text-stone-500">scope</b>="entity|parent|root|global|id" (with query)
+                            &middot; <b class="text-stone-500">limit</b>="1–60" (12)
+                            &middot; <b class="text-stone-500">size</b>="sm|md|lg"
+                            &middot; <b class="text-stone-500">label</b>="accessible name"
+                            &middot; <b class="text-stone-500">default</b>="text when empty"
+                        </span>
+                        <pre class="mt-1 bg-stone-50 border border-stone-200 rounded p-2 text-[11px] leading-relaxed whitespace-pre-wrap break-words"><code>[gallery query="type = resource" label="From the same group"]</code></pre>
                     </div>
                     <div>
                         <code class="bg-stone-100 px-1 rounded">[calendar]</code>
@@ -454,9 +497,12 @@
             {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomHeader" label="Header" title="Custom Header" hint="Top of the detail page" description="Top of the resource detail page, above the description" group="Detail page" value=resourceCategory.CustomHeader cssValue=resourceCategory.CustomHeaderCSS %}
             {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomDetailTitle" label="Detail Title" title="Custom Detail Title" hint="Replaces the page heading" description="Replaces the page heading. The pencil still edits the saved name. Use inline text such as <code>[meta path=&quot;status&quot; inline=&quot;true&quot;]</code> without links, widgets or Alpine directives." group="Detail page" value=resourceCategory.CustomDetailTitle cssValue=resourceCategory.CustomDetailTitleCSS %}
             {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomDetailDescription" label="Detail Description" title="Custom Detail Description" hint="Replaces the description on the detail page" description="Replaces the description on the detail page. Use Edit to change the stored description." group="Detail page" value=resourceCategory.CustomDetailDescription cssValue=resourceCategory.CustomDetailDescriptionCSS %}
+            {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomDetailBody" label="Detail Body" title="Custom Detail Body" hint="In the main column, before the built-in lists" description="In the main column of the resource detail page, below the description and the schema fields and above the Metadata panel." group="Detail page" value=resourceCategory.CustomDetailBody cssValue=resourceCategory.CustomDetailBodyCSS %}
             {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomSidebar" label="Sidebar" title="Custom Sidebar" hint="The detail page sidebar" description="The resource detail page sidebar, and the lightbox panel unless Custom Lightbox is set" group="Detail page" value=resourceCategory.CustomSidebar cssValue=resourceCategory.CustomSidebarCSS %}
+            {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomSidebarFooter" label="Sidebar Footer" title="Custom Sidebar Footer" hint="The last thing in the detail page sidebar" description="At the bottom of the resource detail page sidebar, below every built-in and plugin section. Not in the lightbox." group="Detail page" value=resourceCategory.CustomSidebarFooter cssValue=resourceCategory.CustomSidebarFooterCSS %}
             {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomPreview" label="Preview" title="Custom Preview" hint="Adds content above the detail preview" description="Use this space for a PDF, audio player or embed. It stays visible when Preview Image is off. To replace the image itself, use Detail Preview." group="Detail page" value=resourceCategory.CustomPreview cssValue=resourceCategory.CustomPreviewCSS %}
             {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomDetailPreview" label="Detail Preview" title="Custom Detail Preview" hint="Replaces the image in the sidebar" description="Replaces the sidebar image when Preview Image is on. The link still opens the file or lightbox. Use static artwork or text without links, widgets or Alpine directives." group="Detail page" value=resourceCategory.CustomDetailPreview cssValue=resourceCategory.CustomDetailPreviewCSS %}
+            {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomRelatedEntities" label="Related Entities" title="Custom Related Entities" hint="Replaces the Notes and Groups panels" description="Replaces the Notes and Groups panels of the resource detail page. Series, Similar Resources and Versions stay. Add your own heading. Section Config still decides whether the panels show: the slot renders while at least one of the two is on" group="Detail page" value=resourceCategory.CustomRelatedEntities cssValue=resourceCategory.CustomRelatedEntitiesCSS %}
             {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomDetailFooter" label="Detail Footer" title="Custom Detail Footer" hint="Bottom of the detail page" description="Bottom of the resource detail page, below every built-in section" group="Detail page" value=resourceCategory.CustomDetailFooter cssValue=resourceCategory.CustomDetailFooterCSS %}
             </div>
 
@@ -468,9 +514,11 @@
             {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomAvatar" label="Avatar" title="Custom Avatar" hint="Appears next to the resource category" description="Shown next to the category name on resource cards. Use Card Preview to replace the thumbnail." group="Cards and previews" value=resourceCategory.CustomAvatar cssValue=resourceCategory.CustomAvatarCSS %}
             {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomHoverCard" label="Hover Card" title="Custom Hover Card" hint="Shown when hovering a link; falls back to Summary" description="The small card shown when a resource link is hovered. <b>Falls back to Custom Summary when empty</b>, so set it only when hover should differ from the list card" group="Cards and previews" value=resourceCategory.CustomHoverCard cssValue=resourceCategory.CustomHoverCardCSS usesSummary=true %}
             {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomPanelSummary" label="Panel Summary" title="Custom Panel Summary" hint="Cards in other pages' panels; falls back to Summary" description="Replaces Custom Summary on resource cards inside another entity's detail page panels, such as a parent group's Own Entities and Related Entities. <b>Falls back to Custom Summary when empty</b>. List pages, the dashboard, MRQL results and hover cards never use it" group="Cards and previews" value=resourceCategory.CustomPanelSummary cssValue=resourceCategory.CustomPanelSummaryCSS usesSummary=true %}
+            {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomCardFooter" label="Card Footer" title="Custom Card Footer" hint="The last thing on cards, below the tags" description="At the bottom of resource cards in lists, detail page panels and the dashboard, below the tags. It renders once per card, so keep queries out of it" group="Cards and previews" value=resourceCategory.CustomCardFooter cssValue=resourceCategory.CustomCardFooterCSS %}
             {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomCardPreview" label="Card Preview" title="Custom Card Preview" hint="Replaces the thumbnail on cards" description="Replaces the thumbnail on list and panel cards when Preview Image is on. The link still opens the file or lightbox. Use static artwork or text without links, widgets or Alpine directives." group="Cards and previews" value=resourceCategory.CustomCardPreview cssValue=resourceCategory.CustomCardPreviewCSS %}
             {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomLightbox" label="Lightbox" title="Custom Lightbox" hint="Beside the file in the lightbox" description="The lightbox details panel, which is dark and narrow. <b>Falls back to Custom Sidebar when empty</b>" group="Cards and previews" value=resourceCategory.CustomLightbox cssValue=resourceCategory.CustomLightboxCSS %}
             {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomCell" label="Table Cell" title="Custom Table Cell" hint="The cell in table views" description="One extra cell per row in the resources details table, added only when the list is filtered to exactly this category. Output the cell body, not a <code>&lt;td&gt;</code>" group="Cards and previews" value=resourceCategory.CustomCell cssValue=resourceCategory.CustomCellCSS %}
+            {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomCellHeader" label="Table Cell Header" title="Custom Table Cell Header" hint="The heading of the Table Cell column" description="The column heading above Table Cell, which otherwise reads “Custom”. Rendered against the category itself, not a resource. Use readable inline text without links, widgets or Alpine directives. Does nothing while Table Cell is empty" group="Cards and previews" value=resourceCategory.CustomCellHeader cssValue=resourceCategory.CustomCellHeaderCSS %}
             </div>
 
             <h3 id="editor-group-lists" tabindex="-1" class="text-xs font-mono font-semibold uppercase tracking-wider text-stone-700 mt-6 mb-2 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">List pages</h3>
@@ -478,6 +526,13 @@
             <div class="space-y-1">
             {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomListHeader" label="List Header" title="Custom List Header" hint="Above results filtered to this category" description="Above the results on resource list pages filtered to exactly this category" group="List pages" value=resourceCategory.CustomListHeader cssValue=resourceCategory.CustomListHeaderCSS %}
             {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomListFooter" label="List Footer" title="Custom List Footer" hint="Below those results" description="Below the results on the same pages, above the pager" group="List pages" value=resourceCategory.CustomListFooter cssValue=resourceCategory.CustomListFooterCSS %}
+            {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomListEmpty" label="List Empty" title="Custom List Empty" hint="Replaces the message when nothing matches" description="Replaces “No resources match these filters.” on the same pages when the list is empty. The Clear filters link stays" group="List pages" value=resourceCategory.CustomListEmpty cssValue=resourceCategory.CustomListEmptyCSS %}
+            </div>
+
+            <h3 id="editor-group-forms" tabindex="-1" class="text-xs font-mono font-semibold uppercase tracking-wider text-stone-700 mt-6 mb-2 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Forms</h3>
+            <p class="text-xs text-stone-600 mb-2">Rendered against the category itself, not a resource, as the list slots are.</p>
+            <div class="space-y-1">
+            {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomFormGuide" label="Form Guide" title="Custom Form Guide" hint="Above the form that creates or edits a resource" description="Instructions above the create and edit forms of a resource, shown while this category is chosen in the form" group="Forms" value=resourceCategory.CustomFormGuide cssValue=resourceCategory.CustomFormGuideCSS %}
             </div>
 
             <h3 id="editor-group-queries" tabindex="-1" class="text-xs font-mono font-semibold uppercase tracking-wider text-stone-700 mt-6 mb-2 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Query results and pickers</h3>
@@ -488,7 +543,7 @@
 
             <h3 id="editor-group-styling" tabindex="-1" class="text-xs font-mono font-semibold uppercase tracking-wider text-stone-700 mt-6 mb-2 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">Shared styling</h3>
             <div class="space-y-1">
-            {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomCSS" label="Shared CSS" title="Custom CSS" hint="Styles every slot above" description="CSS injected as a <code>&lt;style&gt;</code> block on every page that shows one of this category's templates: the detail page, its cards anywhere, hover cards, the lightbox, list headers and footers, and MRQL result cards. Styles every slot above" group="Shared styling" value=resourceCategory.CustomCSS cssOnly=true %}
+            {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomCSS" label="Shared CSS" title="Custom CSS" hint="Styles every slot above" description="CSS injected as a <code>&lt;style&gt;</code> block on every page that shows one of this category's templates: the detail page, its cards anywhere, hover cards, the lightbox, list slots, form guides, and MRQL result cards. Styles every slot above" group="Shared styling" value=resourceCategory.CustomCSS cssOnly=true %}
             </div>
         </div>
     </section>

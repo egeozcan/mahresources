@@ -72,6 +72,18 @@ mr resource-category edit
 | `--custom-entity-picker-result-file` | string | `` | Read --custom-entity-picker-result from a UTF-8 file (mutually exclusive with the inline flag) |
 | `--custom-entity-picker-result-css` | string | `` | Global CSS for CustomEntityPickerResult |
 | `--custom-entity-picker-result-css-file` | string | `` | Read --custom-entity-picker-result-css from a UTF-8 file (mutually exclusive with the inline flag) |
+| `--custom-detail-body` | string | `` | Rendered in the main column of the resource detail page, before the built-in lists |
+| `--custom-detail-body-css` | string | `` | Global CSS for CustomDetailBody |
+| `--custom-related-entities` | string | `` | Replaces the related entities on the resource detail page: the Related Entities section of a group, the Groups and Notes or Resources panels of a resource or note |
+| `--custom-related-entities-css` | string | `` | Global CSS for CustomRelatedEntities |
+| `--custom-sidebar-footer` | string | `` | Rendered at the bottom of the resource detail page sidebar |
+| `--custom-sidebar-footer-css` | string | `` | Global CSS for CustomSidebarFooter |
+| `--custom-card-footer` | string | `` | Rendered at the bottom of resource cards, below the tags |
+| `--custom-card-footer-css` | string | `` | Global CSS for CustomCardFooter |
+| `--custom-list-empty` | string | `` | Replaces the "no match" message on resource list pages filtered to exactly this resource category, against the resource category itself |
+| `--custom-list-empty-css` | string | `` | Global CSS for CustomListEmpty |
+| `--custom-form-guide` | string | `` | Rendered above the form that creates or edits a resource of this resource category, against the resource category itself |
+| `--custom-form-guide-css` | string | `` | Global CSS for CustomFormGuide |
 | `--custom-css` | string | `` | CSS injected as a &lt;style&gt; block on the resource detail page and its list pages |
 | `--custom-detail-preview` | string | `` | Replace the image inside the detail preview link with static markup |
 | `--custom-detail-preview-css` | string | `` | Global CSS for CustomDetailPreview |
@@ -83,6 +95,8 @@ mr resource-category edit
 | `--custom-lightbox-css` | string | `` | Global CSS for CustomLightbox |
 | `--custom-cell` | string | `` | Rendered as one extra cell per row in the resources details table |
 | `--custom-cell-css` | string | `` | Global CSS for CustomCell |
+| `--custom-cell-header` | string | `` | The heading of the --custom-cell column, as static inline markup, against the resource category itself |
+| `--custom-cell-header-css` | string | `` | Global CSS for CustomCellHeader |
 ### Inherited global flags
 
 | Flag | Type | Default | Description |

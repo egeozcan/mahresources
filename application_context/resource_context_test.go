@@ -30,9 +30,15 @@ func createTestContext(t *testing.T) *MahresourcesContext {
 	if err != nil {
 		t.Fatalf("Failed to open test database: %v", err)
 	}
+	return createTestContextOn(t, db)
+}
+
+// createTestContextOn is createTestContext on a database the caller opened.
+func createTestContextOn(t *testing.T, db *gorm.DB) *MahresourcesContext {
+	t.Helper()
 
 	// Run migrations
-	err = db.AutoMigrate(
+	err := db.AutoMigrate(
 		&models.Query{},
 		&models.Resource{},
 		&models.Note{},

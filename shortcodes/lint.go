@@ -45,6 +45,9 @@ type KnownShortcode struct {
 // render time: param-<name> binds $name, limit replaces any LIMIT in the
 // query, and buckets caps the buckets of a GROUP BY.
 type MRQLCheckOptions struct {
+	// This says the shortcode binds $this references (runTemplateQuery), so
+	// they are checked with stand-in values. Elsewhere they are an error.
+	This    bool
 	Params  map[string]string
 	Limit   int
 	Buckets int
@@ -58,6 +61,7 @@ type MRQLCheckOptions struct {
 // collected from attrs, shared read-only across the numbered queries.
 func mrqlCheckOptionsWith(attrs map[string]string, suffix string, params map[string]string) MRQLCheckOptions {
 	return MRQLCheckOptions{
+		This:    true,
 		Params:  params,
 		Limit:   parseIntAttr(attrs["limit"+suffix], defaultMRQLShortcodeLimit),
 		Buckets: parseIntAttr(attrs["buckets"+suffix], defaultMRQLShortcodeBuckets),
@@ -85,6 +89,16 @@ type LintOptions struct {
 	// <style> wrapper of its own — so an inline [meta] there has to be judged as
 	// landing in CSS rather than as ordinary text.
 	CSSMode bool
+	// Carrier marks content that renders for a category or type rather than for
+	// a group, resource or note (IsCarrierSlot), so $this has nothing to read.
+	Carrier bool
+	// PublicShare marks content that renders on a note's public share page only
+	// (IsShareSlot), where queries, plugins and actions render nothing.
+	PublicShare bool
+	// EntityType is the type the content renders for ("group", "resource",
+	// "note"), "" when it is not known. With it, a shortcode that works only on
+	// another type is flagged.
+	EntityType string
 	// PartialExists, when non-nil, reports whether a template partial with that
 	// name exists. A [partial] reference to a name it rejects is flagged
 	// (finding 155: a reference to a partial that does not exist rendered nothing
@@ -94,12 +108,20 @@ type LintOptions struct {
 	// missing. Lint memoizes it, so a template referencing one partial ten times
 	// asks once.
 	PartialExists func(name string) bool
+	// TagExists, when non-nil, reports whether a tag has that name, ignoring
+	// case. A [conditional tag=] it rejects is flagged as a warning. nil
+	// disables the check. Lint memoizes it.
+	TagExists func(name string) bool
 	// ActionExists, when non-nil, reports whether the caller could see an
 	// [action] button for that plugin action: the plugin is reachable for them
 	// and the action is registered. An [action] it rejects is flagged as a
 	// warning, with one wording for "missing" and "not yours", so lint cannot be
 	// used to enumerate plugins. nil disables the check. Lint memoizes it.
 	ActionExists func(plugin, name string) bool
+	// SavedQuery, when non-nil, returns the text of a saved MRQL query, or false
+	// when there is none. It lets lint see a LIMIT that [mrql saved=] replaces.
+	// nil skips that check.
+	SavedQuery func(name string) (string, bool)
 	// Context, when set, cancels the lint. A lint that is cancelled or runs past
 	// its work allowance reports one error issue instead of its findings.
 	Context context.Context
@@ -137,10 +159,10 @@ func KnownFromBuiltins() KnownShortcodes {
 // one must be present. Every operator present must pass (or any, with
 // combine="any"). Shared with the conditional handler so lint and evaluation
 // agree on the operator vocabulary.
-var conditionalOperators = []string{"eq", "neq", "gt", "lt", "gte", "lte", "in", "contains", "matches", "empty", "not-empty"}
+var conditionalOperators = []string{"eq", "neq", "gt", "lt", "gte", "lte", "in", "contains", "matches", "before", "after", "on", "empty", "not-empty"}
 
 // builtinBaseNames is used for near-miss detection of misspelled shortcodes.
-var builtinBaseNames = []string{"meta", "datetime", "pills", "property", "calc", "mrql", "conditional", "link", "each", "item", "partial", "lazy", "details", "reload", "autorefresh", "using", "similar", "calendar", "inspect", "adjacent", "excerpt", "comment", "action", "tabs", "pivot", "chart", "relations"}
+var builtinBaseNames = []string{"meta", "datetime", "pills", "property", "calc", "mrql", "conditional", "link", "each", "item", "partial", "lazy", "details", "reload", "autorefresh", "using", "similar", "thumbnail", "gallery", "calendar", "inspect", "adjacent", "excerpt", "comment", "action", "tabs", "pivot", "chart", "relations"}
 
 // looseBracketPattern finds bracket expressions that lead with an identifier,
 // used to detect shortcode-looking brackets that did not parse as real
@@ -240,6 +262,19 @@ func lintText(input string, opts LintOptions) []LintIssue {
 		}
 	}
 
+	var tagExists func(string) bool
+	if opts.TagExists != nil {
+		seen := map[string]bool{}
+		tagExists = func(name string) bool {
+			if got, ok := seen[name]; ok {
+				return got
+			}
+			got := opts.TagExists(name)
+			seen[name] = got
+			return got
+		}
+	}
+
 	// Memoized like partialExists: a list template with one [action] per row
 	// type asks once per (plugin, name).
 	var actionExists func(plugin, name string) bool
@@ -306,6 +341,7 @@ func lintText(input string, opts LintOptions) []LintIssue {
 		return nil
 	}
 	reloadSpans := namedBlockSpans(tokens, "reload")
+	linkSpans := namedBlockSpans(tokens, "link")
 
 	// --- Structural checks over the token stream ---
 	for _, tk := range tokens {
@@ -315,6 +351,9 @@ func lintText(input string, opts LintOptions) []LintIssue {
 		known, isKnown := opts.Known[tk.name]
 
 		if tk.closing {
+			if tk.name == "gallery" && tk.matched {
+				continue // lintGallery reports it on the opener
+			}
 			if isKnown && known.Block == BlockNo {
 				add(tk.start, tk.end, SeverityError,
 					"["+tk.name+"] is an inline shortcode and cannot have a closing tag")
@@ -355,21 +394,38 @@ func lintText(input string, opts LintOptions) []LintIssue {
 
 	// [meta] inside these bodies reads another entity (or a query row), whose
 	// schema is not the one being edited, so the schema check skips them.
+	// path= on a [conditional] still reads the page's entity in an [each].
+	otherEntity := otherEntitySpans(w, lm, input, tokens)
+	if !w.ok() {
+		return nil
+	}
 	var otherContext [][2]int
 	if len(opts.metaProps) > 0 {
-		for _, name := range []string{"using", "mrql", "each"} {
-			otherContext = append(otherContext, namedBlockSpans(tokens, name)...)
-		}
+		otherContext = append(append(otherContext, otherEntity...), namedBlockSpans(tokens, "each")...)
 	}
+
+	// pageProps is what a Meta path read off the entity at pos is checked
+	// against: only the page's own entity has the schema.
+	pageProps := func(pos int) []string {
+		if withinSpans(pos, otherEntity) {
+			return nil
+		}
+		return opts.metaProps
+	}
+
+	mrqlSpans := namedBlockSpans(tokens, "mrql")
 
 	// --- Attribute and semantic checks over opener tokens ---
 	zones := &zoneLookups{} // one tz= lookup allowance for the whole pass
-	for _, tk := range tokens {
+	for i, tk := range tokens {
 		if tk.closing {
 			continue
 		}
 		if !w.charge(1 + len(tk.attrs)) {
 			return nil
+		}
+		if opts.PublicShare {
+			lintPublicShare(tk, add)
 		}
 		known, isKnown := opts.Known[tk.name]
 		if !isKnown || !known.Documented {
@@ -447,6 +503,14 @@ func lintText(input string, opts LintOptions) []LintIssue {
 			lintValueFormat(tk, zones, add)
 		}
 
+		onPage := !withinSpans(tk.start, otherEntity)
+		noEntity := opts.Carrier && onPage
+		if onPage {
+			if problem := entityProblem(tk, opts.EntityType, noEntity); problem != "" {
+				add(tk.start, tk.end, SeverityError, problem)
+			}
+		}
+
 		// Name-specific semantic checks.
 		switch tk.name {
 		case "item":
@@ -464,6 +528,12 @@ func lintText(input string, opts LintOptions) []LintIssue {
 				add(tk.start, tk.end, SeverityError,
 					"[similar] cannot be used inside a [reload] button face")
 			}
+		case "thumbnail":
+			lintThumbnail(tk, add)
+		case "gallery":
+			lintGallery(w, tk, reloadSpans, linkSpans, add)
+		case "link":
+			lintLinkedThumbnail(input, tokens, i, add)
 		case "calendar":
 			lintCalendar(tk, reloadSpans, add)
 		case "chart":
@@ -579,6 +649,7 @@ func lintText(input string, opts LintOptions) []LintIssue {
 				add(tk.start, tk.end, SeverityError,
 					"[mrql] requires a \"query\" or \"saved\" attribute")
 			}
+			lintTableColumns(w, tk, mrqlItemTemplate(lm, input, tk, mrqlSpans), add)
 			// Inline scalar mode (value=) and a block body are mutually exclusive:
 			// value= renders a single value, so the body is silently ignored.
 			// The renderer's predicate: any non-empty value=, even blank.
@@ -586,16 +657,21 @@ func lintText(input string, opts LintOptions) []LintIssue {
 				add(tk.start, tk.end, SeverityError,
 					"[mrql value=…] renders a single value and cannot have a block body; the body is ignored")
 			}
+		case "property":
+			lintRelationPath(w, tk, "path", otherEntity, add)
 		case "conditional":
-			if strings.TrimSpace(tk.attrs["path"]) == "" &&
+			lintRelationPath(w, tk, "field", otherEntity, add)
+			_, isTag := tk.attrs["tag"]
+			if _, item := tk.attrs["item"]; !item && !isTag &&
+				strings.TrimSpace(tk.attrs["path"]) == "" &&
 				strings.TrimSpace(tk.attrs["field"]) == "" &&
 				strings.TrimSpace(tk.attrs["mrql"]) == "" {
 				add(tk.start, tk.end, SeverityError,
-					"[conditional] needs a \"path\", \"field\", or \"mrql\" attribute to test")
+					"[conditional] needs a \"path\", \"field\", or \"mrql\" attribute to test, or a \"tag\", or \"item\" in a loop")
 			}
-			if !hasAnyOperator(tk.attrs) {
+			if !isTag && !hasAnyOperator(tk.attrs) {
 				add(tk.start, tk.end, SeverityError,
-					"[conditional] needs a comparison operator (eq, neq, gt, lt, gte, lte, in, contains, matches, empty, not-empty)")
+					"[conditional] needs a comparison operator (eq, neq, gt, lt, gte, lte, in, contains, matches, before, after, on, empty, not-empty)")
 			}
 			// Invalid regex in any matches operator (matches, matches2, …) is an
 			// error at edit time — at render it silently evaluates to false.
@@ -620,6 +696,7 @@ func lintText(input string, opts LintOptions) []LintIssue {
 					}
 				}
 			}
+			lintConditionSets(w, lm, tk, condInner[tk.start], bindings[tk.start], noEntity, pageProps(tk.start), tagExists, add)
 			if inner, ok := condInner[tk.start]; ok && w.charge(1+len(inner)/8) && countTopLevelElseM(lm, inner) > 1 {
 				add(tk.start, tk.end, SeverityError,
 					"[conditional] has more than one [else] divider")
@@ -641,6 +718,10 @@ func lintText(input string, opts LintOptions) []LintIssue {
 				}
 				if err := opts.ValidateMRQL(query, checkOpts); err != nil {
 					add(start, end, SeverityError, "MRQL error in "+label+": "+err.Error())
+				} else if checkOpts.This {
+					lintThis(query, noEntity, pageProps(tk.start), func(severity, msg string) {
+						add(start, end, severity, msg)
+					})
 				}
 			}
 			switch tk.name {
@@ -649,9 +730,24 @@ func lintText(input string, opts LintOptions) []LintIssue {
 				// saved query alone is the only one left unchecked.
 				start, end := attrOffsetW(w, tk, "query")
 				check(tk.attrs["query"], checkOptions(tk.attrs, ""), start, end, "query")
+				text := tk.attrs["query"]
+				if saved := tk.attrs["saved"]; text == "" && saved != "" && opts.SavedQuery != nil {
+					start, end = attrOffsetW(w, tk, "saved")
+					text, _ = opts.SavedQuery(saved)
+				}
+				note := func(severity, msg string) { add(start, end, severity, msg) }
+				if strings.TrimSpace(text) != "" {
+					lintMRQLCount(tk.attrs, text, note)
+				}
+				lintMRQLPager(tk.attrs, text, insideSpans(tk.start, reloadSpans), note)
 			case "using":
 				start, end := attrOffsetW(w, tk, "query")
-				check(tk.attrs["query"], MRQLCheckOptions{Params: sharedParams, Limit: 1}, start, end, "query")
+				check(tk.attrs["query"], MRQLCheckOptions{This: true, Params: sharedParams, Limit: 1}, start, end, "query")
+			case "gallery":
+				if query, limit, ok := galleryLintQuery(tk.attrs); ok {
+					start, end := attrOffsetW(w, tk, "query")
+					check(query, MRQLCheckOptions{This: true, Limit: limit}, start, end, "query")
+				}
 			case "calendar":
 				start, end := attrOffsetW(w, tk, "mrql")
 				for _, q := range calendarLintQueries(tk.attrs) {
@@ -668,6 +764,7 @@ func lintText(input string, opts LintOptions) []LintIssue {
 				forEachConditionalQuery(tk.attrs, func(attr, suffix string) {
 					start, end := attrOffsetW(w, tk, attr)
 					check(tk.attrs[attr], checkOptions(tk.attrs, suffix), start, end, attr)
+					lintConditionCount(tk.attrs, suffix, func(severity, msg string) { add(start, end, severity, msg) })
 				})
 				// [elseif] is a divider, not a token, but its guard runs.
 				if inner, ok := condInner[tk.start]; ok {
@@ -687,6 +784,7 @@ func lintText(input string, opts LintOptions) []LintIssue {
 						forEachConditionalQuery(branch.Attrs, func(attr, suffix string) {
 							start, end := attrOffsetW(w, guard, attr)
 							check(branch.Attrs[attr], mrqlCheckOptionsWith(branch.Attrs, suffix, guardParams), start, end, "[elseif] "+attr)
+							lintConditionCount(branch.Attrs, suffix, func(severity, msg string) { add(start, end, severity, msg) })
 						})
 					}
 				}
@@ -1211,17 +1309,19 @@ func lintCalc(tk token, opts LintOptions, otherContext [][2]int, itemBound bool,
 	}
 }
 
-const elementBindingPlacement = "the top level of the item branch of [each] or [relations], before [else]"
+const elementBindingPlacement = "the top level of the item branch of [each] or [relations], before [else], and directly in a [conditional] there"
 
-// lintElementBindings uses the same branch split and top-level parser as
-// markItems. An unrelated nested block has no binding of its own, but it can
-// contain another loop that binds its own item.
+// lintElementBindings returns the start offsets of the tokens that have a loop
+// element: it uses the same branch split and top-level parser as markItems, and
+// a bound [conditional] passes its element on to its branches. An unrelated
+// nested block has no binding of its own, but it can contain another loop that
+// binds its own item.
 func lintElementBindings(w *schemaWork, lm *renderMeter, input string, tokens []token) map[int]bool {
 	hasLoop, hasItem := false, false
 	for _, tk := range tokens {
 		if !tk.closing {
 			hasLoop = hasLoop || tk.matched && (tk.name == "each" || tk.name == "relations")
-			hasItem = hasItem || tk.name == "item" || tk.name == "calc" || tk.name == "using" && strings.TrimSpace(tk.attrs["id-item"]) != ""
+			hasItem = hasItem || tk.name == "item" || tk.name == "calc" || tk.name == "conditional" || tk.name == "using" && strings.TrimSpace(tk.attrs["id-item"]) != ""
 		}
 	}
 	if !hasLoop || !hasItem {
@@ -1243,14 +1343,15 @@ func lintElementBindings(w *schemaWork, lm *renderMeter, input string, tokens []
 			if !w.step() {
 				return
 			}
-			if itemBranch && (sc.Name == "item" || sc.Name == "calc") {
-				bound[offset+sc.Start] = true
-				continue
-			}
-			if itemBranch && isElementToken(sc) {
-				// A [using id-item] block: bound itself, while its body is a
-				// nested block with no element of its own.
-				bound[offset+sc.Start] = true
+			if itemBranch {
+				switch sc.Name {
+				case "item", "calc", "conditional":
+					bound[offset+sc.Start] = true
+				case "using":
+					// A [using id-item] block is bound itself, while its body
+					// is a nested block with no element of its own.
+					bound[offset+sc.Start] = strings.TrimSpace(sc.Attrs["id-item"]) != ""
+				}
 			}
 			if !sc.IsBlock {
 				continue
@@ -1258,7 +1359,7 @@ func lintElementBindings(w *schemaWork, lm *renderMeter, input string, tokens []
 			inner := sc.InnerContent
 			start := offset + sc.End - len("[/"+sc.Name+"]") - len(inner)
 			if sc.Name != "each" && sc.Name != "relations" {
-				walk(inner, start, false)
+				walk(inner, start, itemBranch && sc.Name == "conditional")
 				continue
 			}
 			if !w.charge(1 + len(inner)/8) {

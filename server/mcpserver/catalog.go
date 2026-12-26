@@ -48,11 +48,13 @@ const (
 
 // metaQuerySchema is what a MetaQuery query parameter takes on the wire
 // (models/query_models/meta_query.go ParseMeta).
+// Omit ".*$" from the pattern so embedded newlines in multiline metadata values
+// remain valid under JSON Schema ECMA-262 regex semantics.
 var metaQuerySchema = map[string]any{
 	"type": "array",
 	"items": map[string]any{
 		"type":    "string",
-		"pattern": "^[^:]+:.*$",
+		"pattern": "^[^:]+:",
 	},
 	"description": "Meta filters, each a string key:OP:value, where OP is EQ, LI (like, the default), NE, NL (not like), GT, GE, LT or LE, " +
 		"e.g. \"status:EQ:open\" or \"rating:GE:4\". key:value is shorthand for LI. true, false, null and numbers are compared as those types.",

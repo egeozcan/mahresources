@@ -867,6 +867,8 @@ describe('visible write errors', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const older = deferred<any>();
     const newer = deferred<any>();
+    // The per-resource name queue already orders two name writes; stubbing it out pins the rule itself.
+    if (method === 'updateName') store._enqueueNameMutation = (_id: any, task: () => any) => task();
     const post = vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
     try {
       const savingA = store[method]('A');
@@ -951,6 +953,8 @@ describe('visible write errors', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const older = deferred<any>();
     const newer = deferred<any>();
+    // The per-resource name queue already orders two name writes; stubbing it out pins the rule itself.
+    store._enqueueNameMutation = (_id: any, task: () => any) => task();
     const post = vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
     try {
       const savingA = store.updateName('A');
@@ -1001,6 +1005,8 @@ describe('visible write errors', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const older = deferred<any>();
     const newer = deferred<any>();
+    // The per-resource name queue already orders two name writes; stubbing it out pins the rule itself.
+    if (method === 'updateName') store._enqueueNameMutation = (_id: any, task: () => any) => task();
     const post = vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
     try {
       const savingA = store[method]('A');
@@ -1021,6 +1027,8 @@ describe('visible write errors', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const older = deferred<any>();
     const newer = deferred<any>();
+    // The per-resource name queue already orders two name writes; stubbing it out pins the rule itself.
+    store._enqueueNameMutation = (_id: any, task: () => any) => task();
     const post = vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
     try {
       const savingA = store.updateName('A');

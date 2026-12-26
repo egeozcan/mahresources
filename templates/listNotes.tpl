@@ -8,6 +8,7 @@
 {% endblock %}
 
 {% block body %}
+    {% include "/partials/timelineBucketNotice.tpl" %}
     {% include "/partials/customListHeader.tpl" %}
     {% include "/partials/mrqlBar.tpl" with entity="note" %}
     {% plugin_slot "note_list_before" %}
@@ -24,6 +25,7 @@
 
 {% block sidebar %}
     <form class="flex gap-2 items-start flex-col w-full" aria-label="Filter notes">
+        {% include "/partials/form/timelineBucketInputs.tpl" %}
         <div class="filter-controls-scroll">
         {% if parsedQuery.MRQL %}<input type="hidden" name="mrql" value="{{ parsedQuery.MRQL }}">{% endif %}
         {% if popularTags %}
@@ -56,7 +58,9 @@
             {% include "/partials/form/dateInput.tpl" with name='StartDateAfter' label='Start Date After' value=queryValues.StartDateAfter.0 %}
             {% include "/partials/form/dateInput.tpl" with name='EndDateBefore' label='End Date Before' value=queryValues.EndDateBefore.0 %}
             {% include "/partials/form/dateInput.tpl" with name='EndDateAfter' label='End Date After' value=queryValues.EndDateAfter.0 %}
-            {% include "/partials/form/checkboxInput.tpl" with name='Shared' label='Shared Only' value=queryValues.Shared.0 id=getNextId("Shared") %}
+            {# Shared is tri-state: Shared=false lists only unshared notes, which this checkbox cannot show (#240). The MRQL bar folds the clause into its query; the input has no name, so it is never a form value. #}
+            {% if parsedQuery.Shared == false %}<input type="hidden" data-mrql-clause="shared = false">{% endif %}
+            {% include "/partials/form/checkboxInput.tpl" with name='Shared' label='Shared Only' value=parsedQuery.Shared id=getNextId("Shared") %}
         </div>
         </div>
         {% include "/partials/form/searchButton.tpl" %}

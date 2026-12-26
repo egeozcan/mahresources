@@ -10,9 +10,11 @@ import (
 	"mahresources/constants"
 	"mahresources/contracts"
 	"mahresources/models"
+	"mahresources/models/database_scopes"
 	"mahresources/models/query_models"
 	"mahresources/server/http_utils"
 	"net/http"
+	"net/url"
 	"path"
 	"strconv"
 	"strings"
@@ -24,6 +26,19 @@ import (
 type uploadErrorDetail struct {
 	Error      string `json:"error"`
 	ResourceID uint   `json:"existingResourceId,omitempty"`
+}
+
+func validateResourceSortBy(sortBy []string) error {
+	for _, rawSort := range sortBy {
+		trimmed := strings.TrimSpace(rawSort)
+		if trimmed == "" {
+			continue
+		}
+		if !database_scopes.ValidateResourceSortColumn(trimmed) {
+			return http_utils.ErrInvalidSortColumn
+		}
+	}
+	return nil
 }
 
 func GetResourcesHandler(ctx contracts.ResourceReader) func(writer http.ResponseWriter, request *http.Request) {
@@ -46,7 +61,7 @@ func GetResourcesHandler(ctx contracts.ResourceReader) func(writer http.Response
 
 		if err != nil {
 			if isMRQLFilterError(err) {
-				http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+				http_utils.HandleError(err, writer, request, mrqlFilterErrorStatus(err))
 				return
 			}
 			if http_utils.IsColumnError(err) {
@@ -124,42 +139,82 @@ func GetSuggestedTagsHandler(ctx contracts.ResourceSuggestionReader) func(writer
 	}
 }
 
+type resourceViewQuery struct {
+	query_models.EntityIdQuery
+	query_models.ResourceSearchQuery
+}
+
 func GetResourceContentHandler(ctx contracts.ResourceReader) func(writer http.ResponseWriter, request *http.Request) {
 	return func(writer http.ResponseWriter, request *http.Request) {
-		var query query_models.EntityIdQuery
-		var detailsQuery query_models.ResourceSearchQuery
+		var viewQuery resourceViewQuery
+		var jsonBody []byte
+		var urlValues url.Values
 		var resource *models.Resource
+		var err error
 
-		if err := tryFillStructValuesFromRequest(&query, request); err != nil {
-			// If an ID was explicitly provided but failed to parse, it's a Bad Request.
-			if request.URL.Query().Has("id") || formHasField(request, "id") {
-				http_utils.HandleError(fmt.Errorf("invalid value for \"id\": must be a valid number"), writer, request, http.StatusBadRequest)
-				return
+		if request.Method == http.MethodGet || request.Method == http.MethodHead {
+			jsonBody, urlValues, err = decodeGETRequest(&viewQuery, request)
+		} else {
+			err = tryFillStructValuesFromRequest(&viewQuery, request)
+			if err == nil {
+				urlValues, err = query_models.ParseQueryStrict(request.URL.RawQuery)
 			}
 		}
+		if err != nil {
+			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+			return
+		}
 
-		if query.ID == 0 {
-			if err := tryFillStructValuesFromRequest(&detailsQuery, request); err != nil {
-				http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+		if viewQuery.ID == 0 {
+			if len(jsonBody) > 0 {
+				if jsonObjectHasKeyFold(jsonBody, "id") {
+					http_utils.HandleError(fmt.Errorf("invalid value for \"id\": must be a positive number"), writer, request, http.StatusBadRequest)
+					return
+				}
+			} else if idPresent, idNonEmpty := valuesHaveParamFold(urlValues, request, "id"); idPresent && idNonEmpty {
+				http_utils.HandleError(fmt.Errorf("invalid value for \"id\": must be a positive number"), writer, request, http.StatusBadRequest)
 				return
 			}
 
+			detailsQuery := viewQuery.ResourceSearchQuery
 			if isEmptyResourceSearchQuery(&detailsQuery) {
 				http_utils.HandleError(errors.New("resource ID or search criteria required"), writer, request, http.StatusBadRequest)
 				return
 			}
 
+			if err := validateResourceSortBy(detailsQuery.SortBy); err != nil {
+				http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+				return
+			}
+
+			detailsQuery.MaxResults = 0
 			resources, err := ctx.GetResources(0, 1, &detailsQuery)
 
-			if err != nil || len(resources) != 1 {
+			if err != nil {
+				if isMRQLFilterError(err) {
+					http_utils.HandleError(err, writer, request, mrqlFilterErrorStatus(err))
+					return
+				}
+				if http_utils.IsColumnError(err) {
+					http_utils.HandleError(http_utils.ErrInvalidSortColumn, writer, request, http.StatusBadRequest)
+					return
+				}
+				if http_utils.IsDateFilterError(err) {
+					http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+					return
+				}
+				http_utils.HandleError(err, writer, request, http.StatusInternalServerError)
+				return
+			}
+
+			if len(resources) == 0 {
 				http_utils.HandleError(errors.New("no suitable resource found"), writer, request, http.StatusNotFound)
 				return
 			}
 
 			resource = &resources[0]
 		} else {
-			var err error
-			resource, err = ctx.GetResource(query.ID)
+			resource, err = ctx.GetResource(viewQuery.ID)
 
 			if err != nil {
 				http_utils.HandleError(err, writer, request, http.StatusNotFound)
@@ -185,7 +240,7 @@ func GetResourceContentHandler(ctx contracts.ResourceReader) func(writer http.Re
 		// this resource above on every later open by whoever is signed in on
 		// that browser, leaving the raw file guard, which knows a path and not
 		// a resource, as the only check.
-		if v := request.URL.Query().Get("v"); v != "" && v == resource.Hash {
+		if v := urlValues.Get("v"); v != "" && v == resource.Hash {
 			if p := auth.PrincipalFromContext(request.Context()); p != nil && p.SuperUser {
 				writer.Header().Set("Cache-Control", "private, max-age=86400")
 			}
@@ -631,10 +686,12 @@ func GetResourceEditHandler(ctx contracts.ResourceEditReader) func(writer http.R
 
 // previewETag is the entity tag of the preview row served for a resource
 // hash and requested size. The row ID changes on every custom upload, clear,
-// or regeneration. The "v2" token versions the format: a pre-fix ETag (issue
-// #152) may belong to a client's cached HTML/SVG body, so it must never match.
+// or regeneration. The "v3" token versions the format: an ETag without a token
+// (issue #152) may belong to a client's cached HTML/SVG body and a "v2" one to a
+// photo lying on its side (its EXIF orientation was ignored), so neither must
+// ever match.
 func previewETag(hash string, width, height, previewID uint) string {
-	return fmt.Sprintf(`"v2-%v-%d-%d-%d"`, hash, width, height, previewID)
+	return fmt.Sprintf(`"v3-%v-%d-%d-%d"`, hash, width, height, previewID)
 }
 
 // maxRevalidatedPreviewTags bounds the metadata lookups one request can cause.
@@ -674,7 +731,11 @@ func GetResourceThumbnailHandler(ctx contracts.ResourceThumbnailLoader) func(wri
 		var query = query_models.ResourceThumbnailQuery{}
 		err := tryFillStructValuesFromRequest(&query, request)
 		if err != nil {
-			http_utils.HandleError(err, writer, request, http.StatusInternalServerError)
+			status := http.StatusInternalServerError
+			if errors.Is(err, query_models.ErrConflictingQueryParam) || errors.Is(err, query_models.ErrInvalidQueryString) {
+				status = http.StatusBadRequest
+			}
+			http_utils.HandleError(err, writer, request, status)
 			return
 		}
 
@@ -752,9 +813,7 @@ func GetResourceThumbnailHandler(ctx contracts.ResourceThumbnailLoader) func(wri
 		// The ETag names the row this response actually serves (its preview
 		// ID changes on every custom upload, clear, or regeneration), so a
 		// replacement between lookup and load can never be revalidated as the
-		// old row. The "v2" token versions the format: a pre-fix ETag
-		// (issue #152) may belong to a client's cached HTML/SVG body, so it
-		// must never match. An unpersisted preview (ID == 0, e.g. superseded
+		// old row. An unpersisted preview (ID == 0, e.g. superseded
 		// mid-generation) must not be cached with an ETag or long max-age.
 		if thumbnail.ID != 0 {
 			e := previewETag(resource.Hash, query.Width, query.Height, thumbnail.ID)
@@ -852,7 +911,10 @@ func PostResourceCustomThumbnailHandler(
 // URL query (?id= / ?ID=) or, falling back, the form body. It does NOT consume
 // the multipart body so callers can still read file uploads afterwards.
 func resourceIDFromRequest(request *http.Request) (uint, error) {
-	q := request.URL.Query()
+	q, err := query_models.ParseQueryStrict(request.URL.RawQuery)
+	if err != nil {
+		return 0, err
+	}
 	raw := q.Get("id")
 	if raw == "" {
 		raw = q.Get("ID")
@@ -1392,6 +1454,10 @@ func GetMassEditResourcesHandler(ctx contracts.MassResourceEditor) func(writer h
 
 		result, err := effectiveCtx.MassEditResources(&query)
 		if err != nil {
+			if errors.Is(err, query_models.ErrConflictingQueryParam) || errors.Is(err, query_models.ErrInvalidQueryString) {
+				http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+				return
+			}
 			http_utils.HandleError(err, writer, request, statusCodeForError(err, http.StatusInternalServerError))
 			return
 		}

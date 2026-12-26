@@ -3,9 +3,15 @@
 package mrql
 
 import (
+	"fmt"
+	"math/rand"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"mahresources/fts"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -196,5 +202,120 @@ func TestRankEmptyTermNoOp(t *testing.T) {
 	}
 	if len(resources) != 3 {
 		t.Fatalf("empty-term should drop predicate+ordering, expected all 3 rows, got %d", len(resources))
+	}
+}
+
+// rankPerRowSQL is the rank as a lookup of each row in the FTS table: slow, but
+// plainly right.
+func rankPerRowSQL(match string, confined bool) string {
+	score, last := "bm25(resources_fts)", "1e9"
+	if confined {
+		score, last = "-resources.id", "1e18"
+	}
+	return fmt.Sprintf("COALESCE((SELECT %s FROM resources_fts WHERE rowid = resources.id AND resources_fts MATCH %s), %s)",
+		score, fts.SQLiteLiteral(match), last)
+}
+
+// The matches of a ranked search are read once, not once per row, and come in
+// the order of their scores, with rows that do not match last.
+func TestRankReadsTheIndexOnce(t *testing.T) {
+	db := setupRankTestDB(t)
+	r := rand.New(rand.NewSource(1))
+	var rows []testResource
+	for id := uint(10); id < 1010; id++ {
+		var words []string
+		for range 1 + r.Intn(12) {
+			words = append(words, []string{"plan", "plan", "planet", "garden", "river", "o'brien", "x-1"}[r.Intn(7)])
+		}
+		rows = append(rows, testResource{ID: id, Name: fmt.Sprintf("r%d", r.Intn(40)), Description: strings.Join(words, " "), Meta: `{}`})
+	}
+	if err := db.CreateInBatches(rows, 200).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`INSERT INTO resources_fts(resources_fts) VALUES('rebuild')`).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	oneRow := regexp.MustCompile(`resources_fts VIRTUAL TABLE INDEX \S*=`)
+	returned := 0
+	for _, analyzed := range []bool{false, true} {
+		if analyzed {
+			if err := db.Exec("ANALYZE").Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, search := range []string{"plan", "pla*", "plan river", "o'brien x-1", "kubernetes", "nothing"} {
+			text := `TEXT ~ "` + search + `"`
+			rank := map[bool]string{}
+			for _, confined := range []bool{false, true} {
+				rank[confined] = rankPerRowSQL(fts.ParseTextSearch(search).SQLiteMatch(), confined)
+			}
+			for _, query := range []string{
+				text + ` ORDER BY RANK`,
+				text + ` ORDER BY RANK DESC, name DESC, id LIMIT 30 OFFSET 7`,
+				text + ` AND name ~ "r1*" ORDER BY RANK, id LIMIT 20`,
+				`NOT ` + text + ` ORDER BY RANK, id`,
+				`(` + text + ` OR name = "r3") ORDER BY name, RANK, id`,
+			} {
+				for confined, perRow := range rank {
+					available := true
+					opts := TranslateOptions{FTSAvailable: &available}
+					if confined {
+						opts.VisibleRootID = 1
+					}
+					q := parseValidated(t, `type = resource AND `+query)
+					built, err := TranslateWithOptions(q, db, opts)
+					if err != nil {
+						t.Fatal(err)
+					}
+					var got, want []uint
+					if err := built.Session(&gorm.Session{}).Pluck("id", &got).Error; err != nil {
+						t.Fatalf("%s: %v", query, err)
+					}
+					// The same query with the slow rank in the place of the key.
+					tc := newTranslateContext(db, EntityResource, q, opts)
+					fast, err := tc.rankOrderExpr()
+					if err != nil {
+						t.Fatal(err)
+					}
+					sql := db.ToSQL(func(tx *gorm.DB) *gorm.DB {
+						built, _ := TranslateWithOptions(q, tx, opts)
+						return built.Select("resources.id").Find(&[]map[string]any{})
+					})
+					if strings.Count(sql, fast) != 1 {
+						t.Fatalf("the rank is not in %s", sql)
+					}
+					if err := db.Raw(strings.Replace(sql, fast, perRow, 1)).Scan(&want).Error; err != nil {
+						t.Fatal(err)
+					}
+					if !slices.Equal(got, want) {
+						t.Errorf("%s, confined=%v:\n got %v\nwant %v", query, confined, got, want)
+					}
+
+					returned += len(got)
+
+					var plan []struct{ Detail string }
+					if err := db.Raw("EXPLAIN QUERY PLAN " + sql).Scan(&plan).Error; err != nil {
+						t.Fatal(err)
+					}
+					var steps []string
+					for _, step := range plan {
+						steps = append(steps, step.Detail)
+					}
+					text := strings.Join(steps, "\n")
+					// The filter reads the matches, and the rank reads them once
+					// more. FTS5 marks a search for one row with "=".
+					if strings.Count(text, "resources_fts VIRTUAL TABLE INDEX") != 2 || oneRow.MatchString(text) {
+						t.Errorf("%s, confined=%v, reads the index more often:\n%s", query, confined, text)
+					}
+					if !confined && (!strings.Contains(text, "MATERIALIZE _mrql_rank") || !strings.Contains(text, "SEARCH _mrql_rank USING AUTOMATIC COVERING INDEX")) {
+						t.Errorf("%s: the scores are not looked up by row:\n%s", query, text)
+					}
+				}
+			}
+		}
+	}
+	if returned == 0 {
+		t.Error("no query returned a row")
 	}
 }

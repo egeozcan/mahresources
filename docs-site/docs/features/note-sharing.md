@@ -31,7 +31,7 @@ What remains private:
 
 - Tags and categories
 - The note's own group memberships (a references block, however, publishes the name, description, and category of the specific groups it references)
-- Metadata, **unless** the note's type opts into [applying templates to shares](#note-type-templates-on-shared-pages): a `[meta]` shortcode in a shared Custom Header renders the real metadata value (read-only) onto the public page
+- Metadata, **unless** the note's type opts into [applying templates to shares](#note-type-templates-on-shared-pages): a `[meta]` shortcode in a template on the share page renders the real metadata value (read-only) onto the public page
 - Calendar feed URLs and resource IDs. A calendar block's subscription address is never sent to visitors
 - Other notes and resources
 
@@ -132,18 +132,21 @@ The share server runs on a separate port and serves only these routes plus the s
 
 By default a public share page ignores the note type's [custom templates](../features/custom-templates.md) -- it renders only the note's own name, description, and blocks. A note type can opt in to applying its presentation to shared pages with the **Apply templates to public share pages** checkbox on the note type form (`ApplyTemplatesToShares`, off by default, so existing shares never change appearance without an explicit choice).
 
-When enabled, two slots apply to the `/s/<token>` page for notes of that type:
+When enabled, these slots apply to the `/s/<token>` page for notes of that type:
 
-- **Custom Header** - rendered above the note content.
-- **Custom CSS** - injected as an inline `<style>` block.
+- **Custom Share Header** - rendered above the note content. When it is empty, **Custom Header** is used instead.
+- **Custom Share Footer** - rendered below the note content.
+- **Custom CSS** - injected as an inline `<style>` block, with the CSS of the header in use and of the footer.
 
-The other slots (Custom Sidebar, Custom Summary, Custom Avatar, Custom MRQL Result) do **not** apply: a share page has no sidebar and no card/list context.
+To keep an internal Custom Header off the share page, fill in Custom Share Header. If nothing should take its place, set it to a comment such as `[comment]none[/comment]`, which renders nothing.
+
+The other slots do **not** apply: a share page has no sidebar and no card or list context. A share page of a note with an [app](./note-apps.md) shows no note type template at all.
 
 Templates run in a **restricted mode** appropriate to an anonymous, unauthenticated surface:
 
 - **No queries.** `[mrql]` and `[pivot]` shortcodes do not execute -- running queries on the public surface would leak data beyond the shared note and add unauthenticated database load. They render as an HTML comment, not as results and not as leaked shortcode text.
 - **No plugins.** Plugin shortcodes (`[plugin:...]`) do not run -- plugin code executes against the unscoped database. They also render as an HTML comment.
-- **Read-only metadata.** `[meta]` renders in display mode only: the share page never shows an edit control that would POST back to the primary server. Note that the metadata **value itself is still published** onto the public page as read-only text, so a shared Custom Header that references a `[meta]` field exposes that field's value to anyone with the URL.
+- **Read-only metadata.** `[meta]` renders in display mode only: the share page never shows an edit control that would POST back to the primary server. Note that the metadata **value itself is still published** onto the public page as read-only text, so a template on the share page that references a `[meta]` field exposes that field's value to anyone with the URL.
 - **Whole-page reload.** A `[reload]` button renders normally, but a share page renders its slots without the deferred tokens that make a single block or slot re-renderable, so there is nothing smaller for the button to refresh -- activating it reloads the whole page. For the same reason an `[autorefresh]` block renders once and never refreshes; with `[meta]` read-only there are no edits to follow anyway.
 
 `[property]`, `[conditional]`, `[each]`, `[link]`, and `[partial]` work normally -- they are pure functions over the already-shared note.

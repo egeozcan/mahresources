@@ -33,6 +33,7 @@ MRQL applies fixed safety limits before translation or execution:
 | Lexer tokens | 2,048 |
 | Nested `NOT` / boolean parentheses | 64 |
 | Values in one `IN` / `NOT IN` list | 500 |
+| Different words in one `TEXT ~` search | 64 |
 | Interactive `LIMIT` | 10,000 |
 | Interactive `OFFSET` | 10,000 |
 | Export `LIMIT` | 10,000 |
@@ -54,7 +55,7 @@ editable at runtime as `mrql_default_limit`.
 | `~` | Contains / wildcard pattern (case-insensitive) | `name ~ "project*"`, `contentType ~ "image"` |
 | `!~` | Negated pattern match | `contentType !~ "image"` |
 | `~*` / `!~*` | Case-insensitive POSIX regex match / negation (**PostgreSQL only**) | `name ~* "^IMG_[0-9]{4}"` |
-| `BETWEEN ... AND ...` | Inclusive range (also `NOT BETWEEN`) | `created BETWEEN "2024-01-01" AND "2024-06-30"`, `fileSize NOT BETWEEN 1mb AND 10mb` |
+| `BETWEEN ... AND ...` | Inclusive range (also `NOT BETWEEN`); a day, month or year as the upper bound is included to its end | `created BETWEEN "2024-01-01" AND "2024-06-30"`, `fileSize NOT BETWEEN 1mb AND 10mb` |
 | `IS EMPTY` / `IS NOT EMPTY` | Value is empty/null or has content | `description IS NOT EMPTY` |
 | `IS NULL` / `IS NOT NULL` | Meta key absent / present | `meta.rating IS NOT NULL` |
 | `IN (...)` / `NOT IN (...)` | Set membership | `contentType IN ("image/png", "image/jpeg")` |
@@ -62,19 +63,56 @@ editable at runtime as `mrql_default_limit`.
 
 ## Fields (by entity type)
 
-**Common to all types:** `id`, `name`, `description`, `created`, `updated`, `tags`, `guid` (stable UUIDv7), `meta.<key>`, `TEXT` (full-text search). `TEXT` searches one index shared by every account, so for a user confined to a group's subtree, how long a query takes can reflect content outside that subtree.
+**Common to all types:** `id`, `name`, `description`, `created`, `updated`, `tags`, `guid` (stable UUIDv7), `meta.<key>`, `TEXT` (full-text search). `TEXT` searches one index shared by every account, so for a user confined to a group's subtree, how long a query takes can reflect content outside that subtree. See [Text Search](#text-search).
 
 **Resources only:** `groups` (alias `group`), `owner`, `category`, `contentType`, `fileSize`, `width`, `height`, `originalName`, `originalLocation`, `hash`, `notes`, `similarImages`.
 
 **Notes only:** `groups` (alias `group`), `owner`, `noteType`, `startDate`, `endDate`, `shared`, `resources`.
 
-**Groups only:** `category`, `url`, `parent`, `children`, `resources`, `notes`.
+**Groups only:** `category`, `url`, `parent`, `children`, `ownResources`, `ownNotes`, `resources`, `notes`.
 
-Relation fields (`tags`, `groups`/`group`, `notes`, `resources`, `children`) match related entities by name with `=`, `!=`, `~`, `!~` and support `IS [NOT] EMPTY`. The junction-backed relations (`tags`, `groups`/`group`, `notes`, `resources`) additionally support `IN` / `NOT IN`; `children`, `owner`, and `parent` do not.
+Relation fields (`tags`, `groups`/`group`, `notes`, `resources`, `ownResources`, `ownNotes`, `children`) match related entities by name or numeric ID with `=` and `!=`, by name with `~` and `!~`, and support `IS [NOT] EMPTY`. All of them except `children` also support `IN` / `NOT IN`; `owner` and `parent` do not. A list reads each value as `=` does, and can mix both: `tags IN ("urgent", 12)` finds the tag named "urgent" and the tag with ID 12.
+
+### Items in a group and related items
+
+A group has two kinds of resources and notes. Those *in* the group have it as their `owner`. Others are only *related* to it, and usually live in another group.
+
+| Field on a group | Items | Example |
+|---|---|---|
+| `ownResources`, `ownNotes` | in the group: their owner is this group | `ownResources IS EMPTY`, `ownNotes ~ "contract"` |
+| `resources`, `notes` | related to the group, whoever owns them | `resources = "Floor plan"` |
+
+```
+type = group AND ownResources IS EMPTY AND ownNotes IS EMPTY AND children IS EMPTY
+type = group ORDER BY ownResources.count DESC LIMIT 20
+type = group AND ownNotes ~ "contract"
+```
+
+`ownResources` and `ownNotes` look at the group itself, not at its subgroups. `ownResources IN ("a.pdf", 7)` mixes names and IDs. A negated match (`ownNotes != "x"`) includes groups that own nothing. The editor shows a hint when `resources` or `notes` is tested with `IS EMPTY` or `.count` on a group, because the own field is usually the one meant.
 
 `owner` and `parent` accept either form: a number compares the foreign key, and a string matches the referenced group's **name** (`owner = 42` and `owner = "Project Alpha"` both work).
 
-`category` and `noteType` are numeric only. A name there is not an error, it simply matches nothing, so `category = "Photos"` returns an empty result rather than a complaint. Match a category by name through the group instead (`owner.category`, `SCOPE "Name"`).
+`category` and `noteType` match by ID or by name. A number is the ID, a quoted value is the name in any case. The same rules hold after `owner.`, `parent.`, `children.`, `ancestors.` and `descendants.`.
+
+| Written | Matches |
+|---|---|
+| `category = 3` | the category with ID 3 |
+| `category != 3` | every other category; rows with no category are left out |
+| `category = "Photos"` | the category named Photos |
+| `category = "3"` | the category with ID 3, or one named "3" |
+| `category != "Photos"`, `category !~ "photo*"` | everything else, rows with no category included |
+| `category ~ "photo*"` | categories by name pattern |
+| `category IN ("Photos", 7)` | either one; names and IDs can be mixed |
+| `category NOT IN (3, 7)` | every other category; rows with no category are left out |
+| `category NOT IN ("Photos", 7)` | everything else, rows with no category included, as soon as one value is a name |
+
+`>`, `>=`, `<`, `<=` and `BETWEEN` compare IDs; with a name they are an error. Several note types can share a name, and all of them match. `ORDER BY category`, `GROUP BY category` and aggregates use the ID.
+
+```
+type = resource AND category = "Photos" AND created > -30d
+type = note AND noteType IN ("Meeting", "Interview") ORDER BY startDate DESC
+type = group AND descendants.category = "Archive"
+```
 
 Two derived fields behave differently from the rest:
 
@@ -83,7 +121,7 @@ Two derived fields behave differently from the rest:
 
 ## Metadata Fields
 
-`meta.<key>` reads dynamic metadata and accepts `=`, `!=`, `>`, `>=`, `<`, `<=`, `~`, `!~`, `BETWEEN`, `IS NULL`, `IS NOT NULL`, and the PostgreSQL regex operators.
+`meta.<key>` reads dynamic metadata and accepts `=`, `!=`, `>`, `>=`, `<`, `<=`, `~`, `!~`, `BETWEEN`, `IN`, `IS NULL`, `IS NOT NULL`, and the PostgreSQL regex operators. A number in a list is compared as a number: `meta.rating IN (5)` also finds `5.0`.
 
 ```
 type = resource AND meta.rating > 4
@@ -91,34 +129,114 @@ type = resource AND meta.license IS NULL
 type = resource GROUP BY meta.camera_model LIMIT 10
 ```
 
+A metadata date is text in ISO form (`2026-12-22`, `2026-12-22T15:00`). To compare it as a date, use a [date function or a relative date](#dates-on-metadata).
+
 ## Case Sensitivity and Escaping
 
 All string comparisons and pattern matches are case-insensitive, so `name = "Report"` also matches `report` and `REPORT`.
 
-Strings are double-quoted. `\"` is a literal quote and `\\` a literal backslash: `originalName ~ "C:\\Users\\*"`.
+Strings are double-quoted. `\"` is a literal quote and `\\` a literal backslash: `originalName = "C:\\Users\\me\\a.jpg"`.
+
+In a `~` or `!~` pattern a backslash also makes the next character literal, so a literal `*`, `?` or backslash in a pattern is written `\\*`, `\\?` or `\\\\`: `name ~ "\\*"` contains a `*`, `name ~ "what\\?*"` starts with `what?`, and `originalName ~ "C:\\\\Users\\\\*"` starts with `C:\Users\`. A backslash at the end of a pattern is a literal backslash.
+
+## Unknown Names
+
+An exact name (`=`, `!=`, `IN`) of a tag, group, category, or note type that does not exist is not an error. The query runs, and its `warnings` say `No tag named "vacaton". Did you mean "vacation"?`. `POST /v1/mrql/validate` returns the same text in `hints`, with its position. `mr mrql` and `mr mrql run` print it on stderr as `Note: ...`; `mr mrql explain` and `mr mrql export` do not.
 
 ## Relation Counts
 
-Compare how many related entities exist with `<relation>.count` and a comparison operator (`=`, `!=`, `>`, `>=`, `<`, `<=`) against a non-negative integer. Valid on `tags`, `groups`/`group`, `notes`, `resources`, and `children` (groups); also valid as an `ORDER BY` key, as a `GROUP BY` key and as an aggregate argument (`GROUP BY tags.count COUNT()`, `AVG(tags.count)`). A row with no related entities counts as 0.
+Compare how many related entities exist with `<relation>.count` and a comparison operator (`=`, `!=`, `>`, `>=`, `<`, `<=`) against a non-negative integer. Valid on `tags`, `groups`/`group`, `notes`, `resources`, and on groups `children`, `ownResources` and `ownNotes`; also valid as an `ORDER BY` key, as a `GROUP BY` key and as an aggregate argument (`GROUP BY tags.count COUNT()`, `AVG(tags.count)`). A row with no related entities counts as 0.
 
 ```
 type = resource AND tags.count = 0
-type = group AND resources.count >= 100 ORDER BY resources.count DESC
+type = group AND ownResources.count >= 100 ORDER BY ownResources.count DESC
 type = resource AND notes.count >= 1 ORDER BY tags.count DESC
 ```
 
 `owner` and `parent` are single references and cannot be counted -- use `owner IS NULL` / `parent IS NULL` instead. `IN`, `IS EMPTY`, and `~` are not supported on `.count`.
 
-## Relative Dates
+## Dates
 
-| Literal | Meaning |
+These apply to the datetime fields `created` and `updated`, and `startDate` and `endDate` on notes.
+
+### Days, Months and Years
+
+A date without a time is the whole period it names.
+
+| Written | Names |
 |---|---|
-| `-7d` | 7 days ago |
-| `-2w` | 2 weeks ago |
-| `-3m` | 3 months ago |
-| `-1y` | 1 year ago |
+| `"2026-07-14"` | that day |
+| `"2026-07"` | that month |
+| `"2026"` | that year |
+| `TODAY()` `YESTERDAY()` `TOMORROW()` | that day |
+| `THIS_WEEK()` `LAST_WEEK()` `NEXT_WEEK()` | that week, Monday to Sunday |
+| `THIS_MONTH()` `LAST_MONTH()` `NEXT_MONTH()` | that calendar month |
+| `THIS_YEAR()` `LAST_YEAR()` `NEXT_YEAR()` | that calendar year |
 
-Functions: `NOW()`, `START_OF_DAY()`, `START_OF_WEEK()`, `START_OF_MONTH()`, `START_OF_YEAR()`.
+| Comparison | Matches |
+|---|---|
+| `= P` | during P |
+| `!= P` | outside P. A row without a date never matches |
+| `>= P` | since the start of P |
+| `< P` | before P |
+| `<= P` | through the end of P |
+| `> P` | after the end of P |
+| `BETWEEN P AND Q` | from the start of P through the end of Q |
+| `IN (P, Q)` | during any of them. `NOT IN` is outside all of them |
+
+```
+type = resource AND created = "2026-07"
+type = resource AND created = LAST_WEEK()
+type = note AND updated >= YESTERDAY()
+type = note AND endDate BETWEEN TODAY() AND NEXT_WEEK()
+type = resource AND created IN ("2024", "2026-07-14")
+type = resource GROUP BY owner COUNT() HAVING MAX(created) <= "2026-06-30"
+```
+
+- `created > "2026-01-01"` starts on 2 January. Use `>=` to include 1 January.
+- `created >= LAST_WEEK()` includes this week. `created = LAST_WEEK()` does not.
+- A date that does not exist, such as `"2026-13"` or `"2026-02-30"`, is an error.
+- Functions use the server's time zone and need their parentheses. All dates in one query read the clock once.
+- A typed date begins and ends at midnight. For `created` and `updated`, SQLite uses midnight in the time zone each timestamp was stored in, and PostgreSQL uses midnight in the database session's time zone.
+- `startDate` and `endDate` hold the clock time that was typed in the note form. They have no time zone. A typed date, `TODAY()`, `NOW()` and offsets such as `+7d` compare with that clock time, on both databases.
+- `created = "2026-07-14T09:30:00"` matches exactly that second, without a fraction.
+
+### Moments
+
+| Written | Names |
+|---|---|
+| `-7d` `-2w` `-3m` `-1y` | that long ago |
+| `+7d` `+2w` `+3m` `+1y` | that long from now |
+| `NOW()` | now |
+| `START_OF_DAY()` `START_OF_WEEK()` `START_OF_MONTH()` `START_OF_YEAR()` | the first instant of today, this week, month or year |
+| `"2026-07-14T10:00"` | that date and time |
+| `"2026-07-14T10:00+02:00"` | that date and time in the zone, `Z` for UTC. `startDate` and `endDate` ignore the zone |
+
+On a datetime field these are moments. `created > -7d` is the last 7 times 24 hours, while `created >= LAST_WEEK()` starts on a Monday at midnight. Hours are not supported, and `m` is months. A month offset keeps the day of the month: one month after 31 January is 3 March (2 March in a leap year).
+
+```
+type = note AND endDate >= NOW() AND endDate <= +7d
+type = resource AND created > -30d
+```
+
+### Dates on Metadata
+
+`meta.<key>` holds text. Date functions and relative dates compare only with a value that is an ISO date, alone or followed by a time. A missing key, a number and any other text never match, also with `!=`.
+
+| Written | Names |
+|---|---|
+| `TODAY()`, `LAST_WEEK()` and the other period functions | the same period as above |
+| `+7d`, `-3m` and `START_OF_MONTH()` and the like | the whole day they fall on |
+| `NOW()` | the current time for a value with a time. A value without a time is a whole day, so a task due today is not before `NOW()` |
+
+```
+type = note AND meta.due < NOW()
+type = note AND meta.due BETWEEN TODAY() AND +7d
+type = note AND meta.due = THIS_WEEK()
+```
+
+- `meta.due <= TODAY()` includes `2026-12-22T15:00` on that day. The typed string in `meta.due <= "2026-12-22"` is compared as plain text, and `2026-12-22T15:00` sorts after it.
+- A stored time is compared as written. A zone suffix such as `Z` or `+02:00` is not converted.
 
 ## File Size Units
 
@@ -155,6 +273,20 @@ type = "resource" SCOPE 7 GROUP BY contentType COUNT()
 - `SCOPE "name"` -- lookup by name (case-insensitive); errors listing all matches if multiple groups share the name.
 - Resources / notes scope by `owner_id`; groups scope by `id`.
 - Omit `SCOPE` or use `SCOPE 0` for unfiltered queries.
+
+### `scope` as a condition
+
+```
+type = resource AND scope != "Trash"
+type = note AND scope IN ("Work", "Home")
+type = resource COUNT_IF(scope = "Work") COUNT()
+```
+
+- `scope = X` matches the rows `SCOPE X` returns. `scope != X` matches all others, including rows without an owner.
+- Operators: `=`, `!=`, `IN`, `NOT IN`. Values: a group ID or name. `0` is refused.
+- An unknown group is an error, for `!=` and `NOT IN` too.
+- Allowed in list-page filters, in `COUNT_IF`/`PERCENT_IF`, without `type`, and together with the `SCOPE` clause. Not allowed in note app grants.
+- A user confined to a group's subtree gets the same error for a group outside it as for a missing one. The `SCOPE` clause is ignored for such a user; a condition is not.
 
 ## GROUP BY -- Aggregated Mode
 
@@ -258,7 +390,7 @@ type = resource GROUP BY tags.count COUNT()
 
 ### Date Buckets
 
-Group a datetime field (`created`, `updated`, and on notes `startDate`, `endDate`) by calendar period with a dotted suffix: `.day` (`YYYY-MM-DD`), `.week` (`YYYY-MM-DD`, Monday of the week), `.month` (`YYYY-MM`), `.year` (`YYYY`). Bucket labels sort chronologically. Buckets are calendar periods in **UTC** on both databases. Valid only in `GROUP BY` (both modes) and as its `ORDER BY` key. Use date ranges in the filter expression instead.
+Group a datetime field (`created`, `updated`, and on notes `startDate`, `endDate`) by calendar period with a dotted suffix: `.day` (`YYYY-MM-DD`), `.week` (`YYYY-MM-DD`, Monday of the week), `.month` (`YYYY-MM`), `.year` (`YYYY`). Bucket labels sort chronologically. Buckets are calendar periods in **UTC** on both databases. Valid only in `GROUP BY` (both modes) and as its `ORDER BY` key. In the filter expression, compare the field with the period itself: `created = "2026-07"`.
 
 ```
 type = note GROUP BY created.month COUNT() ORDER BY created.month ASC
@@ -307,6 +439,33 @@ type = note AND owner.children.name ~ "Sprint*"
 
 Valid leaf fields after traversal: group scalars (`name`, `description`, `category`, `url`, `id`, `guid`, `created`, `updated`), `tags`, and meta (`meta.<key>`). `parent`, `children` and `owner` are valid as a leaf only with `IS NULL` / `IS NOT NULL` (`owner.parent IS NULL`); comparing them is an error.
 
+### Fields of Linked Items -- `notes.`, `groups.`, `resources.`
+
+Filter by a field of the notes, groups or resources linked to a row: one link, then one field.
+
+| Query about | Links you can start with |
+|---|---|
+| resources | `notes`, `groups` (alias `group`) |
+| notes | `resources`, `groups` (alias `group`) |
+| groups | `resources`, `notes` (related items), `ownResources`, `ownNotes` (items in the group) |
+
+```
+type = resource AND notes.noteType = "Meeting"           # files attached to a meeting note
+type = note AND resources.contentType ~ "image/*"        # notes with a picture
+type = resource AND groups.category = "Projects"
+type = group AND ownNotes.tags = "todo"                  # groups holding a note tagged "todo"
+type = group AND ownResources.meta.rating >= 4
+```
+
+- The field is a plain field of the linked item, `tags`, `category`/`noteType` (by name or ID) or `meta.<key>`, with its usual operators, including `IN`. `~` and `!~` do not work on a linked number or date, such as `notes.startDate`. `shared` is not available through a link.
+- A condition is true when **at least one** linked item matches. A negated one (`!=`, `!~`, `NOT IN`) is true when **no** linked item matches, so a row without links matches it: `notes.noteType != "Meeting"` finds resources with no meeting note.
+- **Two conditions may be met by two different linked items.** `notes.noteType = "Meeting" AND notes.tags = "urgent"` finds a resource attached to an ordinary meeting note and to an urgent shopping list. It does not ask for one note that is both.
+- `BETWEEN` is one condition: `notes.startDate BETWEEN "2024" AND "2026"` asks for one note that starts in that range, and `NOT BETWEEN` for no such note. `children.`, `descendants.` and `ancestors.` work the same way.
+- `notes.startDate IS NULL` is true when some linked note has no start date, or when there is no linked note. `IS NOT NULL` is true when some linked note has one. For "no linked items at all" use `notes IS EMPTY`.
+- Only one step: `groups.owner.name` is an error. Tags have only a name, so write `tags = "x"`, not `tags.name = "x"`.
+- Filter only. To sort or group, use the number of links: `ORDER BY notes.count DESC`.
+- A user confined to a group's subtree matches only linked items they can see.
+
 ### Recursive Traversal -- `ancestors.` / `descendants.`
 
 Walk the group hierarchy transitively at any depth (no need to know how many
@@ -349,6 +508,31 @@ type = resource AND SIMILAR TO resource(1234) ORDER BY distance ASC LIMIT 20
   requires exactly one `SIMILAR TO` predicate. Rows without a stored pair
   (matched via other OR branches) sort last.
 
+## Text Search
+
+`TEXT ~` finds the words of its text in the name and description, and for resources also in the original file name:
+
+```
+type = note AND TEXT ~ "kubernetes migration"
+type = resource AND TEXT ~ "report.pdf"
+type = resource AND TEXT ~ "photogr* 2024"
+```
+
+- Every word must occur, in any order. Case does not matter.
+- A word matches a whole word. A `*` at the end of a word matches every word that starts with it: `"photogr*"` finds "photograph" and "photography". It needs at least two letters or digits before it; `"a*"` is the word "a". Anywhere else a `*` is ignored.
+- `AND`, `OR`, `NOT` and `NEAR` inside the text are ordinary words. There is no phrase or fuzzy syntax.
+- Letters and digits of every script count. Other characters, such as punctuation and emoji, only separate words. On SQLite the parts of `"covid-19"` or `"IMG_001"` must stand next to each other.
+- Text without spaces, as in Chinese or Japanese, is one word: `"東京*"` finds "東京タワー" and `"東京"` does not.
+- A text without a letter or digit (`"!!!"`, `"*"`) matches nothing. An empty text (`""`) is no condition: a query built around an empty search box then lists everything instead of nothing.
+
+The databases differ in how they compare words:
+
+- SQLite ignores accents: `"uber"` finds "über".
+- PostgreSQL compares accents, but matches English word forms: `"invoices"` finds "invoice". It ignores common English words such as "the".
+- PostgreSQL reads a file name with its extension as one word. `"IMG_001"` does not find "IMG_001.jpg" there, `"IMG_001*"` does.
+
+Without the full-text index (`-skip-fts`), `TEXT ~` looks for each word anywhere in the name or description, also inside a longer word. SQLite then folds the case of ASCII letters only.
+
 ## Cross-Entity Queries
 
 Omitting `type =` queries resources, notes, and groups at once.
@@ -360,7 +544,7 @@ TEXT ~ "quarterly review"
 ```
 
 - Only the fields common to all three types are allowed: `id`, `name`, `description`, `created`, `updated`, `tags`, `guid`, `meta.<key>`, `TEXT`.
-- `ORDER BY` accepts `name`, `created`, `updated`.
+- `ORDER BY` accepts these fields too, except `tags` and `TEXT`. Equal values are ordered by type, then by ID.
 - `GROUP BY`, aggregates and summaries are rejected (they need an explicit `type =`).
 - Results are grouped by entity type in the response: resources, then notes, then groups.
 
@@ -395,7 +579,7 @@ type = "resource" GROUP BY contentType COUNT() HAVING COUNT() > $min
 ```
 
 - Binding is value-level (bind placeholders), never string interpolation -- injection-safe.
-- A supplied string coerces like a typed literal (`-7d`, `10mb`, `NOW()`, quoted-string unwraps); otherwise a plain string. Force a string with quotes: `--param n='"42"'`.
+- A supplied string coerces like a typed literal (`-7d`, `+7d`, `10mb`, `TODAY()`, quoted-string unwraps); otherwise a plain string. `-7d` and `TODAY()` stay text next to a text field such as `name` or `tags`. Force a string with quotes: `--param n='"42"'`.
 - Every placeholder must be supplied (missing → 400); unknown params rejected. Case-sensitive.
 
 ```bash
@@ -450,9 +634,9 @@ notes IS EMPTY AND fileSize > 10mb
 descendants.category = "Archive"
 ```
 
-- Filter grammar only. No `LIMIT`, `OFFSET`, `GROUP BY`, aggregates, `SCOPE`, `$name` params, or `type`. `SIMILAR TO resource(N)` is allowed. The web bar additionally accepts a trailing `ORDER BY` and applies it as the list's sort; `ORDER BY` is rejected on `mrql=` and `--mrql`.
+- Filter grammar only. No `LIMIT`, `OFFSET`, `GROUP BY`, aggregates, `SCOPE` clause, `$name` params, or `type`. `SIMILAR TO resource(N)` and `scope = "Group"` conditions are allowed. The web bar additionally accepts a trailing `ORDER BY` and applies it as the list's sort; `ORDER BY` is rejected on `mrql=` and `--mrql`.
 - Web: type in the bar above the list; submitting sets `?mrql=<expr>`. An invalid expression fails closed (error banner, zero results). The **Edit in MRQL editor** link opens `/mrql?q=type = <entity> AND (<expr>)`.
-- API: `mrql=<expr>` on `GET /v1/resources`, `/v1/notes`, `/v1/groups`. Invalid returns HTTP 400 with a positioned error.
+- API: `mrql=<expr>` on `GET /v1/resources`, `/v1/notes`, `/v1/groups`. Invalid returns HTTP 400 with a positioned error. A filter stopped by the MRQL query timeout returns HTTP 504.
 - CLI: `--mrql "<expr>"` on `mr resources list`, `mr notes list`, `mr groups list`.
 
 ```bash

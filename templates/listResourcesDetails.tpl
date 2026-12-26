@@ -8,8 +8,10 @@
 {% endblock %}
 
 {% block body %}
+    {% include "/partials/timelineBucketNotice.tpl" %}
     {% include "/partials/customListHeader.tpl" %}
-    {% include "/partials/mrqlBar.tpl" with entity="resource" %}
+    {% if !isBodyFragment %}{% include "/partials/mrqlBar.tpl" with entity="resource" %}{% endif %}
+    {% include "/partials/namePrefixBar.tpl" %}
     {# data-list-container is the JS hook the bulk-operation refresh morphs into. #}
     {# It is an attribute and not the .list-container class, which carries a CSS #}
     {# grid this table must not inherit (finding 9). #}
@@ -31,7 +33,7 @@
                     <th scope="col">Original Name</th>
                     <th scope="col">Original Location</th>
                     {# CustomCell adds one trailing column, and only when the list is filtered to exactly one category (listHeaderCarrier) -- a mixed list has no single template to run, and a column present for some rows and absent for others is not a table. Header and cell read the same field, so the two can never disagree on the column count. #}
-                    {% if listHeaderCarrier && listHeaderCarrier.CustomCell %}<th scope="col">Custom</th>{% endif %}
+                    {% if listHeaderCarrier && listHeaderCarrier.CustomCell %}{% process_shortcodes listHeaderCarrier.CustomCellHeader listHeaderCarrier as cellHeader %}<th scope="col">{% if cellHeader|validReplacement:"title" %}{% custom_css listHeaderCarrier %}{{ cellHeader|safe }}{% else %}Custom{% endif %}</th>{% endif %}
                 </tr>
             </thead>
             <tbody>
@@ -49,7 +51,7 @@
                         {# scroller and pushed Preview/Size/Created/Updated out of view.     #}
                         {# title= keeps the whole name available now that it is truncated.   #}
                         <td class="detail-table-name">
-                            <a href="/resource?id={{ entity.ID }}" title="{{ entity.Name }}">{{ entity.Name }}</a>
+                            {{ entity.Name|resourceNamePathLink:entity.ID }}
                         </td>
                         <td class="detail-table-preview">
                             <a href="/v1/resource/view?id={{ entity.ID }}&v={{ entity.Hash }}#{{ entity.ContentType }}"

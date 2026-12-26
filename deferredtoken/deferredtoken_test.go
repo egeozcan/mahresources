@@ -95,7 +95,7 @@ func TestOpenMalformedTokenFails(t *testing.T) {
 
 func TestSealWithContextRoundTripsTheRestrictions(t *testing.T) {
 	for _, want := range []RenderContext{
-		{}, {Untrusted: true}, {WithinTooltip: true}, {Untrusted: true, WithinTooltip: true},
+		{}, {Untrusted: true}, {WithinTooltip: true}, {Untrusted: true, WithinTooltip: true}, {WithinLightbox: true},
 	} {
 		_, _, body, got, ok := OpenWithContext(testKey, SealWithContext(testKey, "note", 1, "b", want))
 		if !ok || body != "b" || got != want {

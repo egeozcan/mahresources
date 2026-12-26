@@ -90,8 +90,9 @@ func GetPreviewDescriptionHandler(ctx TemplatePreviewContext, entityType string,
 					metaCtx.ForceReadOnly = metaCtx.ForceReadOnly || !principal.CanWrite()
 				}
 				metaCtx.UntrustedSource = authEnabled
+				metaCtx.Relations = template_filters.EntityRelations(ctx, metaCtx)
 				executor := cappedQueryExecutor(template_filters.BuildQueryExecutor(ctx), previewMRQLLimitCap)
-				html = shortcodes.Process(reqCtx, html, *metaCtx, previewPluginRenderer(reqCtx, ctx), executor)
+				html = shortcodes.Process(reqCtx, shortcodes.FreeBlockShortcodes(html), *metaCtx, previewPluginRenderer(reqCtx, ctx), executor)
 			}
 		}
 

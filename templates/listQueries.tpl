@@ -5,6 +5,7 @@
 {% endblock %}
 
 {% block body %}
+    {% include "/partials/timelineBucketNotice.tpl" %}
     {% include "/partials/savedSQLWarning.tpl" %}
     <div class="flex flex-col gap-4 items-container">
         {% for entity in queries %}
@@ -18,6 +19,7 @@
 
 {% block sidebar %}
     <form class="flex gap-2 items-start flex-col w-full" aria-label="Filter queries">
+        {% include "/partials/form/timelineBucketInputs.tpl" %}
         <div class="filter-controls-scroll">
         <div class="sidebar-group">
             {% include "/partials/sideTitle.tpl" with title="Sort" %}

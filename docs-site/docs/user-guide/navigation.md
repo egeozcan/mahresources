@@ -59,7 +59,7 @@ On smaller screens, the navigation collapses into a hamburger menu. Tap the menu
 The gear icon in the top-right corner opens a settings dropdown with display preferences:
 
 - **Show Descriptions** - Toggle whether entity descriptions appear in list views
-- **Show Hover Previews** - Toggle the popover preview shown when you hover or focus a group, resource, or note link. On by default. The preview reuses the entity type's Custom Avatar, and its Custom Hover Card template when set, falling back to Custom Summary. The preview is dismissible (Escape), hoverable, and keyboard-accessible.
+- **Show Hover Previews** - Toggle the popover preview shown when you hover or focus a group, resource, or note link. On by default. The preview reuses the entity type's Custom Avatar, and its Custom Hover Card template when set, falling back to Custom Summary. The preview is dismissible (Escape), hoverable, and keyboard-accessible. A tap on a touch screen opens the link and no preview. After a click or a key press, no preview opens until the mouse moves again.
 
 - **Single-key viewer shortcuts** - On by default. When off, the image viewer ignores every shortcut that is a single letter, digit, comma, period, angle bracket or Space: E, H, T, S, U, P, `,` `.` `<` `>`, 1-9, the quick-tag keys and Space for the next item. Arrow keys, Page Up/Down, Enter (fullscreen), F2, Escape, Ctrl/Cmd + Z (undo) and every on-screen button keep working. Use it if a speech-input or screen-reader key conflicts with the letter shortcuts. See [Lightbox](#lightbox).
 

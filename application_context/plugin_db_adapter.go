@@ -587,6 +587,9 @@ func buildResourceQuery(filter map[string]any) *query_models.ResourceSearchQuery
 	if name, ok := filter["name"].(string); ok {
 		query.Name = name
 	}
+	if namePrefix, ok := filter["name_prefix"].(string); ok {
+		query.NamePrefix = namePrefix
+	}
 	if ct, ok := filter["content_type"].(string); ok {
 		query.ContentType = ct
 	}
@@ -1288,6 +1291,18 @@ func categoryToMap(c *models.Category) map[string]any {
 		"custom_hover_card_css":           c.CustomHoverCardCSS,
 		"custom_panel_summary":            c.CustomPanelSummary,
 		"custom_panel_summary_css":        c.CustomPanelSummaryCSS,
+		"custom_detail_body":              c.CustomDetailBody,
+		"custom_detail_body_css":          c.CustomDetailBodyCSS,
+		"custom_related_entities":         c.CustomRelatedEntities,
+		"custom_related_entities_css":     c.CustomRelatedEntitiesCSS,
+		"custom_sidebar_footer":           c.CustomSidebarFooter,
+		"custom_sidebar_footer_css":       c.CustomSidebarFooterCSS,
+		"custom_card_footer":              c.CustomCardFooter,
+		"custom_card_footer_css":          c.CustomCardFooterCSS,
+		"custom_list_empty":               c.CustomListEmpty,
+		"custom_list_empty_css":           c.CustomListEmptyCSS,
+		"custom_form_guide":               c.CustomFormGuide,
+		"custom_form_guide_css":           c.CustomFormGuideCSS,
 		"custom_detail_title":             c.CustomDetailTitle,
 		"custom_detail_title_css":         c.CustomDetailTitleCSS,
 		"custom_detail_description":       c.CustomDetailDescription,
@@ -1331,6 +1346,18 @@ func resourceCategoryToMap(rc *models.ResourceCategory) map[string]any {
 		"custom_hover_card_css":           rc.CustomHoverCardCSS,
 		"custom_panel_summary":            rc.CustomPanelSummary,
 		"custom_panel_summary_css":        rc.CustomPanelSummaryCSS,
+		"custom_detail_body":              rc.CustomDetailBody,
+		"custom_detail_body_css":          rc.CustomDetailBodyCSS,
+		"custom_related_entities":         rc.CustomRelatedEntities,
+		"custom_related_entities_css":     rc.CustomRelatedEntitiesCSS,
+		"custom_sidebar_footer":           rc.CustomSidebarFooter,
+		"custom_sidebar_footer_css":       rc.CustomSidebarFooterCSS,
+		"custom_card_footer":              rc.CustomCardFooter,
+		"custom_card_footer_css":          rc.CustomCardFooterCSS,
+		"custom_list_empty":               rc.CustomListEmpty,
+		"custom_list_empty_css":           rc.CustomListEmptyCSS,
+		"custom_form_guide":               rc.CustomFormGuide,
+		"custom_form_guide_css":           rc.CustomFormGuideCSS,
 		"custom_detail_title":             rc.CustomDetailTitle,
 		"custom_detail_title_css":         rc.CustomDetailTitleCSS,
 		"custom_detail_description":       rc.CustomDetailDescription,
@@ -1349,6 +1376,8 @@ func resourceCategoryToMap(rc *models.ResourceCategory) map[string]any {
 		"custom_lightbox_css":             rc.CustomLightboxCSS,
 		"custom_cell":                     rc.CustomCell,
 		"custom_cell_css":                 rc.CustomCellCSS,
+		"custom_cell_header":              rc.CustomCellHeader,
+		"custom_cell_header_css":          rc.CustomCellHeaderCSS,
 		"custom_mrql_result":              rc.CustomMRQLResult,
 		"custom_mrql_result_css":          rc.CustomMRQLResultCSS,
 		"custom_entity_picker_result":     rc.CustomEntityPickerResult,
@@ -1383,6 +1412,22 @@ func noteTypeToMap(nt *models.NoteType) map[string]any {
 		"custom_hover_card_css":           nt.CustomHoverCardCSS,
 		"custom_panel_summary":            nt.CustomPanelSummary,
 		"custom_panel_summary_css":        nt.CustomPanelSummaryCSS,
+		"custom_detail_body":              nt.CustomDetailBody,
+		"custom_detail_body_css":          nt.CustomDetailBodyCSS,
+		"custom_related_entities":         nt.CustomRelatedEntities,
+		"custom_related_entities_css":     nt.CustomRelatedEntitiesCSS,
+		"custom_sidebar_footer":           nt.CustomSidebarFooter,
+		"custom_sidebar_footer_css":       nt.CustomSidebarFooterCSS,
+		"custom_card_footer":              nt.CustomCardFooter,
+		"custom_card_footer_css":          nt.CustomCardFooterCSS,
+		"custom_list_empty":               nt.CustomListEmpty,
+		"custom_list_empty_css":           nt.CustomListEmptyCSS,
+		"custom_form_guide":               nt.CustomFormGuide,
+		"custom_form_guide_css":           nt.CustomFormGuideCSS,
+		"custom_share_header":             nt.CustomShareHeader,
+		"custom_share_header_css":         nt.CustomShareHeaderCSS,
+		"custom_share_footer":             nt.CustomShareFooter,
+		"custom_share_footer_css":         nt.CustomShareFooterCSS,
 		"custom_detail_title":             nt.CustomDetailTitle,
 		"custom_detail_title_css":         nt.CustomDetailTitleCSS,
 		"custom_detail_description":       nt.CustomDetailDescription,
@@ -1634,6 +1679,113 @@ func (a *pluginDBAdapter) PatchNote(id uint, opts map[string]any) (map[string]an
 	return noteToMap(result), nil
 }
 
+// --- EntityWriter: Note block CRUD ---
+
+// blockJSONOpt encodes a block's content or state option. It returns nil when
+// the caller left the key out.
+func blockJSONOpt(opts map[string]any, key string) (json.RawMessage, error) {
+	value, given := opts[key]
+	if !given {
+		return nil, nil
+	}
+	switch value.(type) {
+	case map[string]any, []any:
+	default:
+		return nil, errBlockInvalid(fmt.Sprintf("block %s must be a table", key))
+	}
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil, errBlockInvalid(fmt.Sprintf("block %s cannot be stored as JSON: %v", key, err))
+	}
+	return raw, nil
+}
+
+func blockJSONOpts(opts map[string]any) (content, state json.RawMessage, err error) {
+	if content, err = blockJSONOpt(opts, "content"); err != nil {
+		return nil, nil, err
+	}
+	state, err = blockJSONOpt(opts, "state")
+	return content, state, err
+}
+
+func writtenBlock(block *models.NoteBlock) map[string]any {
+	result := pluginBlock(block)
+	result["note_id"] = float64(block.NoteID)
+	return result
+}
+
+func (a *pluginDBAdapter) CreateNoteBlock(noteID uint, opts map[string]any) (map[string]any, error) {
+	if err := a.ctx.requireWriteRole("create note block"); err != nil {
+		return nil, err
+	}
+	content, state, err := blockJSONOpts(opts)
+	if err != nil {
+		return nil, err
+	}
+	editor := &query_models.NoteBlockEditor{NoteID: noteID, Type: getStringOpt(opts, "type"), Content: content}
+	if editor.Type == "" {
+		return nil, errBlockInvalid("block type is required")
+	}
+	var block *models.NoteBlock
+	if state == nil {
+		block, err = a.ctx.CreateBlock(editor)
+	} else {
+		// CreateBlock stores the type's default state, so a caller's state is a
+		// second write: one transaction, or a refused state leaves the block.
+		err = a.ctx.WithTransaction(func(txCtx *MahresourcesContext) error {
+			created, txErr := txCtx.CreateBlock(editor)
+			if txErr != nil {
+				return txErr
+			}
+			block, txErr = txCtx.UpdateBlockState(created.ID, state)
+			return txErr
+		})
+	}
+	if err != nil {
+		return nil, err
+	}
+	return writtenBlock(block), nil
+}
+
+func (a *pluginDBAdapter) UpdateNoteBlock(id uint, opts map[string]any) (map[string]any, error) {
+	if err := a.ctx.requireWriteRole("update note block"); err != nil {
+		return nil, err
+	}
+	content, state, err := blockJSONOpts(opts)
+	if err != nil {
+		return nil, err
+	}
+	var block *models.NoteBlock
+	switch {
+	case content == nil && state == nil:
+		return nil, errBlockInvalid("give content, state or both to update a block")
+	case state == nil:
+		block, err = a.ctx.UpdateBlockContent(id, content)
+	case content == nil:
+		block, err = a.ctx.UpdateBlockState(id, state)
+	default:
+		err = a.ctx.WithTransaction(func(txCtx *MahresourcesContext) error {
+			if _, txErr := txCtx.UpdateBlockContent(id, content); txErr != nil {
+				return txErr
+			}
+			var txErr error
+			block, txErr = txCtx.UpdateBlockState(id, state)
+			return txErr
+		})
+	}
+	if err != nil {
+		return nil, err
+	}
+	return writtenBlock(block), nil
+}
+
+func (a *pluginDBAdapter) DeleteNoteBlock(id uint) error {
+	if err := a.ctx.requireWriteRole("delete note block"); err != nil {
+		return err
+	}
+	return a.ctx.DeleteBlock(id)
+}
+
 // --- EntityWriter: Tag CRUD ---
 
 func (a *pluginDBAdapter) CreateTag(opts map[string]any) (map[string]any, error) {
@@ -1723,6 +1875,18 @@ func (a *pluginDBAdapter) CreateCategory(opts map[string]any) (map[string]any, e
 		CustomHoverCardCSS:          getStringOpt(opts, "custom_hover_card_css"),
 		CustomPanelSummary:          getStringOpt(opts, "custom_panel_summary"),
 		CustomPanelSummaryCSS:       getStringOpt(opts, "custom_panel_summary_css"),
+		CustomDetailBody:            getStringOpt(opts, "custom_detail_body"),
+		CustomDetailBodyCSS:         getStringOpt(opts, "custom_detail_body_css"),
+		CustomRelatedEntities:       getStringOpt(opts, "custom_related_entities"),
+		CustomRelatedEntitiesCSS:    getStringOpt(opts, "custom_related_entities_css"),
+		CustomSidebarFooter:         getStringOpt(opts, "custom_sidebar_footer"),
+		CustomSidebarFooterCSS:      getStringOpt(opts, "custom_sidebar_footer_css"),
+		CustomCardFooter:            getStringOpt(opts, "custom_card_footer"),
+		CustomCardFooterCSS:         getStringOpt(opts, "custom_card_footer_css"),
+		CustomListEmpty:             getStringOpt(opts, "custom_list_empty"),
+		CustomListEmptyCSS:          getStringOpt(opts, "custom_list_empty_css"),
+		CustomFormGuide:             getStringOpt(opts, "custom_form_guide"),
+		CustomFormGuideCSS:          getStringOpt(opts, "custom_form_guide_css"),
 		CustomDetailTitle:           getStringOpt(opts, "custom_detail_title"),
 		CustomDetailTitleCSS:        getStringOpt(opts, "custom_detail_title_css"),
 		CustomDetailDescription:     getStringOpt(opts, "custom_detail_description"),
@@ -1774,6 +1938,18 @@ func (a *pluginDBAdapter) UpdateCategory(id uint, opts map[string]any) (map[stri
 			CustomHoverCardCSS:          getStringOpt(opts, "custom_hover_card_css"),
 			CustomPanelSummary:          getStringOpt(opts, "custom_panel_summary"),
 			CustomPanelSummaryCSS:       getStringOpt(opts, "custom_panel_summary_css"),
+			CustomDetailBody:            getStringOpt(opts, "custom_detail_body"),
+			CustomDetailBodyCSS:         getStringOpt(opts, "custom_detail_body_css"),
+			CustomRelatedEntities:       getStringOpt(opts, "custom_related_entities"),
+			CustomRelatedEntitiesCSS:    getStringOpt(opts, "custom_related_entities_css"),
+			CustomSidebarFooter:         getStringOpt(opts, "custom_sidebar_footer"),
+			CustomSidebarFooterCSS:      getStringOpt(opts, "custom_sidebar_footer_css"),
+			CustomCardFooter:            getStringOpt(opts, "custom_card_footer"),
+			CustomCardFooterCSS:         getStringOpt(opts, "custom_card_footer_css"),
+			CustomListEmpty:             getStringOpt(opts, "custom_list_empty"),
+			CustomListEmptyCSS:          getStringOpt(opts, "custom_list_empty_css"),
+			CustomFormGuide:             getStringOpt(opts, "custom_form_guide"),
+			CustomFormGuideCSS:          getStringOpt(opts, "custom_form_guide_css"),
 			CustomDetailTitle:           getStringOpt(opts, "custom_detail_title"),
 			CustomDetailTitleCSS:        getStringOpt(opts, "custom_detail_title_css"),
 			CustomDetailDescription:     getStringOpt(opts, "custom_detail_description"),
@@ -1836,6 +2012,18 @@ func (a *pluginDBAdapter) PatchCategory(id uint, opts map[string]any) (map[strin
 			CustomHoverCardCSS:          patchString(opts, "custom_hover_card_css", cat.CustomHoverCardCSS),
 			CustomPanelSummary:          patchString(opts, "custom_panel_summary", cat.CustomPanelSummary),
 			CustomPanelSummaryCSS:       patchString(opts, "custom_panel_summary_css", cat.CustomPanelSummaryCSS),
+			CustomDetailBody:            patchString(opts, "custom_detail_body", cat.CustomDetailBody),
+			CustomDetailBodyCSS:         patchString(opts, "custom_detail_body_css", cat.CustomDetailBodyCSS),
+			CustomRelatedEntities:       patchString(opts, "custom_related_entities", cat.CustomRelatedEntities),
+			CustomRelatedEntitiesCSS:    patchString(opts, "custom_related_entities_css", cat.CustomRelatedEntitiesCSS),
+			CustomSidebarFooter:         patchString(opts, "custom_sidebar_footer", cat.CustomSidebarFooter),
+			CustomSidebarFooterCSS:      patchString(opts, "custom_sidebar_footer_css", cat.CustomSidebarFooterCSS),
+			CustomCardFooter:            patchString(opts, "custom_card_footer", cat.CustomCardFooter),
+			CustomCardFooterCSS:         patchString(opts, "custom_card_footer_css", cat.CustomCardFooterCSS),
+			CustomListEmpty:             patchString(opts, "custom_list_empty", cat.CustomListEmpty),
+			CustomListEmptyCSS:          patchString(opts, "custom_list_empty_css", cat.CustomListEmptyCSS),
+			CustomFormGuide:             patchString(opts, "custom_form_guide", cat.CustomFormGuide),
+			CustomFormGuideCSS:          patchString(opts, "custom_form_guide_css", cat.CustomFormGuideCSS),
 			CustomDetailTitle:           patchString(opts, "custom_detail_title", cat.CustomDetailTitle),
 			CustomDetailTitleCSS:        patchString(opts, "custom_detail_title_css", cat.CustomDetailTitleCSS),
 			CustomDetailDescription:     patchString(opts, "custom_detail_description", cat.CustomDetailDescription),
@@ -1892,6 +2080,18 @@ func (a *pluginDBAdapter) CreateResourceCategory(opts map[string]any) (map[strin
 		CustomHoverCardCSS:          getStringOpt(opts, "custom_hover_card_css"),
 		CustomPanelSummary:          getStringOpt(opts, "custom_panel_summary"),
 		CustomPanelSummaryCSS:       getStringOpt(opts, "custom_panel_summary_css"),
+		CustomDetailBody:            getStringOpt(opts, "custom_detail_body"),
+		CustomDetailBodyCSS:         getStringOpt(opts, "custom_detail_body_css"),
+		CustomRelatedEntities:       getStringOpt(opts, "custom_related_entities"),
+		CustomRelatedEntitiesCSS:    getStringOpt(opts, "custom_related_entities_css"),
+		CustomSidebarFooter:         getStringOpt(opts, "custom_sidebar_footer"),
+		CustomSidebarFooterCSS:      getStringOpt(opts, "custom_sidebar_footer_css"),
+		CustomCardFooter:            getStringOpt(opts, "custom_card_footer"),
+		CustomCardFooterCSS:         getStringOpt(opts, "custom_card_footer_css"),
+		CustomListEmpty:             getStringOpt(opts, "custom_list_empty"),
+		CustomListEmptyCSS:          getStringOpt(opts, "custom_list_empty_css"),
+		CustomFormGuide:             getStringOpt(opts, "custom_form_guide"),
+		CustomFormGuideCSS:          getStringOpt(opts, "custom_form_guide_css"),
 		CustomDetailTitle:           getStringOpt(opts, "custom_detail_title"),
 		CustomDetailTitleCSS:        getStringOpt(opts, "custom_detail_title_css"),
 		CustomDetailDescription:     getStringOpt(opts, "custom_detail_description"),
@@ -1910,6 +2110,8 @@ func (a *pluginDBAdapter) CreateResourceCategory(opts map[string]any) (map[strin
 		CustomLightboxCSS:           getStringOpt(opts, "custom_lightbox_css"),
 		CustomCell:                  getStringOpt(opts, "custom_cell"),
 		CustomCellCSS:               getStringOpt(opts, "custom_cell_css"),
+		CustomCellHeader:            getStringOpt(opts, "custom_cell_header"),
+		CustomCellHeaderCSS:         getStringOpt(opts, "custom_cell_header_css"),
 		CustomMRQLResult:            getStringOpt(opts, "custom_mrql_result"),
 		CustomMRQLResultCSS:         getStringOpt(opts, "custom_mrql_result_css"),
 		CustomCSS:                   getStringOpt(opts, "custom_css"),
@@ -1952,6 +2154,18 @@ func (a *pluginDBAdapter) UpdateResourceCategory(id uint, opts map[string]any) (
 			CustomHoverCardCSS:          getStringOpt(opts, "custom_hover_card_css"),
 			CustomPanelSummary:          getStringOpt(opts, "custom_panel_summary"),
 			CustomPanelSummaryCSS:       getStringOpt(opts, "custom_panel_summary_css"),
+			CustomDetailBody:            getStringOpt(opts, "custom_detail_body"),
+			CustomDetailBodyCSS:         getStringOpt(opts, "custom_detail_body_css"),
+			CustomRelatedEntities:       getStringOpt(opts, "custom_related_entities"),
+			CustomRelatedEntitiesCSS:    getStringOpt(opts, "custom_related_entities_css"),
+			CustomSidebarFooter:         getStringOpt(opts, "custom_sidebar_footer"),
+			CustomSidebarFooterCSS:      getStringOpt(opts, "custom_sidebar_footer_css"),
+			CustomCardFooter:            getStringOpt(opts, "custom_card_footer"),
+			CustomCardFooterCSS:         getStringOpt(opts, "custom_card_footer_css"),
+			CustomListEmpty:             getStringOpt(opts, "custom_list_empty"),
+			CustomListEmptyCSS:          getStringOpt(opts, "custom_list_empty_css"),
+			CustomFormGuide:             getStringOpt(opts, "custom_form_guide"),
+			CustomFormGuideCSS:          getStringOpt(opts, "custom_form_guide_css"),
 			CustomDetailTitle:           getStringOpt(opts, "custom_detail_title"),
 			CustomDetailTitleCSS:        getStringOpt(opts, "custom_detail_title_css"),
 			CustomDetailDescription:     getStringOpt(opts, "custom_detail_description"),
@@ -1970,6 +2184,8 @@ func (a *pluginDBAdapter) UpdateResourceCategory(id uint, opts map[string]any) (
 			CustomLightboxCSS:           getStringOpt(opts, "custom_lightbox_css"),
 			CustomCell:                  getStringOpt(opts, "custom_cell"),
 			CustomCellCSS:               getStringOpt(opts, "custom_cell_css"),
+			CustomCellHeader:            getStringOpt(opts, "custom_cell_header"),
+			CustomCellHeaderCSS:         getStringOpt(opts, "custom_cell_header_css"),
 			CustomMRQLResult:            getStringOpt(opts, "custom_mrql_result"),
 			CustomMRQLResultCSS:         getStringOpt(opts, "custom_mrql_result_css"),
 			CustomCSS:                   getStringOpt(opts, "custom_css"),
@@ -2023,6 +2239,18 @@ func (a *pluginDBAdapter) PatchResourceCategory(id uint, opts map[string]any) (m
 			CustomHoverCardCSS:          patchString(opts, "custom_hover_card_css", rc.CustomHoverCardCSS),
 			CustomPanelSummary:          patchString(opts, "custom_panel_summary", rc.CustomPanelSummary),
 			CustomPanelSummaryCSS:       patchString(opts, "custom_panel_summary_css", rc.CustomPanelSummaryCSS),
+			CustomDetailBody:            patchString(opts, "custom_detail_body", rc.CustomDetailBody),
+			CustomDetailBodyCSS:         patchString(opts, "custom_detail_body_css", rc.CustomDetailBodyCSS),
+			CustomRelatedEntities:       patchString(opts, "custom_related_entities", rc.CustomRelatedEntities),
+			CustomRelatedEntitiesCSS:    patchString(opts, "custom_related_entities_css", rc.CustomRelatedEntitiesCSS),
+			CustomSidebarFooter:         patchString(opts, "custom_sidebar_footer", rc.CustomSidebarFooter),
+			CustomSidebarFooterCSS:      patchString(opts, "custom_sidebar_footer_css", rc.CustomSidebarFooterCSS),
+			CustomCardFooter:            patchString(opts, "custom_card_footer", rc.CustomCardFooter),
+			CustomCardFooterCSS:         patchString(opts, "custom_card_footer_css", rc.CustomCardFooterCSS),
+			CustomListEmpty:             patchString(opts, "custom_list_empty", rc.CustomListEmpty),
+			CustomListEmptyCSS:          patchString(opts, "custom_list_empty_css", rc.CustomListEmptyCSS),
+			CustomFormGuide:             patchString(opts, "custom_form_guide", rc.CustomFormGuide),
+			CustomFormGuideCSS:          patchString(opts, "custom_form_guide_css", rc.CustomFormGuideCSS),
 			CustomDetailTitle:           patchString(opts, "custom_detail_title", rc.CustomDetailTitle),
 			CustomDetailTitleCSS:        patchString(opts, "custom_detail_title_css", rc.CustomDetailTitleCSS),
 			CustomDetailDescription:     patchString(opts, "custom_detail_description", rc.CustomDetailDescription),
@@ -2041,6 +2269,8 @@ func (a *pluginDBAdapter) PatchResourceCategory(id uint, opts map[string]any) (m
 			CustomLightboxCSS:           patchString(opts, "custom_lightbox_css", rc.CustomLightboxCSS),
 			CustomCell:                  patchString(opts, "custom_cell", rc.CustomCell),
 			CustomCellCSS:               patchString(opts, "custom_cell_css", rc.CustomCellCSS),
+			CustomCellHeader:            patchString(opts, "custom_cell_header", rc.CustomCellHeader),
+			CustomCellHeaderCSS:         patchString(opts, "custom_cell_header_css", rc.CustomCellHeaderCSS),
 			CustomMRQLResult:            patchString(opts, "custom_mrql_result", rc.CustomMRQLResult),
 			CustomMRQLResultCSS:         patchString(opts, "custom_mrql_result_css", rc.CustomMRQLResultCSS),
 			CustomEntityPickerResult:    patchString(opts, "custom_entity_picker_result", rc.CustomEntityPickerResult),
@@ -2089,6 +2319,22 @@ func (a *pluginDBAdapter) CreateNoteType(opts map[string]any) (map[string]any, e
 		CustomHoverCardCSS:          getStringOpt(opts, "custom_hover_card_css"),
 		CustomPanelSummary:          getStringOpt(opts, "custom_panel_summary"),
 		CustomPanelSummaryCSS:       getStringOpt(opts, "custom_panel_summary_css"),
+		CustomDetailBody:            getStringOpt(opts, "custom_detail_body"),
+		CustomDetailBodyCSS:         getStringOpt(opts, "custom_detail_body_css"),
+		CustomRelatedEntities:       getStringOpt(opts, "custom_related_entities"),
+		CustomRelatedEntitiesCSS:    getStringOpt(opts, "custom_related_entities_css"),
+		CustomSidebarFooter:         getStringOpt(opts, "custom_sidebar_footer"),
+		CustomSidebarFooterCSS:      getStringOpt(opts, "custom_sidebar_footer_css"),
+		CustomCardFooter:            getStringOpt(opts, "custom_card_footer"),
+		CustomCardFooterCSS:         getStringOpt(opts, "custom_card_footer_css"),
+		CustomListEmpty:             getStringOpt(opts, "custom_list_empty"),
+		CustomListEmptyCSS:          getStringOpt(opts, "custom_list_empty_css"),
+		CustomFormGuide:             getStringOpt(opts, "custom_form_guide"),
+		CustomFormGuideCSS:          getStringOpt(opts, "custom_form_guide_css"),
+		CustomShareHeader:           getStringOpt(opts, "custom_share_header"),
+		CustomShareHeaderCSS:        getStringOpt(opts, "custom_share_header_css"),
+		CustomShareFooter:           getStringOpt(opts, "custom_share_footer"),
+		CustomShareFooterCSS:        getStringOpt(opts, "custom_share_footer_css"),
 		CustomDetailTitle:           getStringOpt(opts, "custom_detail_title"),
 		CustomDetailTitleCSS:        getStringOpt(opts, "custom_detail_title_css"),
 		CustomDetailDescription:     getStringOpt(opts, "custom_detail_description"),
@@ -2139,6 +2385,22 @@ func (a *pluginDBAdapter) UpdateNoteType(id uint, opts map[string]any) (map[stri
 		CustomHoverCardCSS:          getStringOpt(opts, "custom_hover_card_css"),
 		CustomPanelSummary:          getStringOpt(opts, "custom_panel_summary"),
 		CustomPanelSummaryCSS:       getStringOpt(opts, "custom_panel_summary_css"),
+		CustomDetailBody:            getStringOpt(opts, "custom_detail_body"),
+		CustomDetailBodyCSS:         getStringOpt(opts, "custom_detail_body_css"),
+		CustomRelatedEntities:       getStringOpt(opts, "custom_related_entities"),
+		CustomRelatedEntitiesCSS:    getStringOpt(opts, "custom_related_entities_css"),
+		CustomSidebarFooter:         getStringOpt(opts, "custom_sidebar_footer"),
+		CustomSidebarFooterCSS:      getStringOpt(opts, "custom_sidebar_footer_css"),
+		CustomCardFooter:            getStringOpt(opts, "custom_card_footer"),
+		CustomCardFooterCSS:         getStringOpt(opts, "custom_card_footer_css"),
+		CustomListEmpty:             getStringOpt(opts, "custom_list_empty"),
+		CustomListEmptyCSS:          getStringOpt(opts, "custom_list_empty_css"),
+		CustomFormGuide:             getStringOpt(opts, "custom_form_guide"),
+		CustomFormGuideCSS:          getStringOpt(opts, "custom_form_guide_css"),
+		CustomShareHeader:           getStringOpt(opts, "custom_share_header"),
+		CustomShareHeaderCSS:        getStringOpt(opts, "custom_share_header_css"),
+		CustomShareFooter:           getStringOpt(opts, "custom_share_footer"),
+		CustomShareFooterCSS:        getStringOpt(opts, "custom_share_footer_css"),
 		CustomDetailTitle:           getStringOpt(opts, "custom_detail_title"),
 		CustomDetailTitleCSS:        getStringOpt(opts, "custom_detail_title_css"),
 		CustomDetailDescription:     getStringOpt(opts, "custom_detail_description"),
@@ -2198,6 +2460,22 @@ func (a *pluginDBAdapter) PatchNoteType(id uint, opts map[string]any) (map[strin
 		CustomHoverCardCSS:          patchString(opts, "custom_hover_card_css", nt.CustomHoverCardCSS),
 		CustomPanelSummary:          patchString(opts, "custom_panel_summary", nt.CustomPanelSummary),
 		CustomPanelSummaryCSS:       patchString(opts, "custom_panel_summary_css", nt.CustomPanelSummaryCSS),
+		CustomDetailBody:            patchString(opts, "custom_detail_body", nt.CustomDetailBody),
+		CustomDetailBodyCSS:         patchString(opts, "custom_detail_body_css", nt.CustomDetailBodyCSS),
+		CustomRelatedEntities:       patchString(opts, "custom_related_entities", nt.CustomRelatedEntities),
+		CustomRelatedEntitiesCSS:    patchString(opts, "custom_related_entities_css", nt.CustomRelatedEntitiesCSS),
+		CustomSidebarFooter:         patchString(opts, "custom_sidebar_footer", nt.CustomSidebarFooter),
+		CustomSidebarFooterCSS:      patchString(opts, "custom_sidebar_footer_css", nt.CustomSidebarFooterCSS),
+		CustomCardFooter:            patchString(opts, "custom_card_footer", nt.CustomCardFooter),
+		CustomCardFooterCSS:         patchString(opts, "custom_card_footer_css", nt.CustomCardFooterCSS),
+		CustomListEmpty:             patchString(opts, "custom_list_empty", nt.CustomListEmpty),
+		CustomListEmptyCSS:          patchString(opts, "custom_list_empty_css", nt.CustomListEmptyCSS),
+		CustomFormGuide:             patchString(opts, "custom_form_guide", nt.CustomFormGuide),
+		CustomFormGuideCSS:          patchString(opts, "custom_form_guide_css", nt.CustomFormGuideCSS),
+		CustomShareHeader:           patchString(opts, "custom_share_header", nt.CustomShareHeader),
+		CustomShareHeaderCSS:        patchString(opts, "custom_share_header_css", nt.CustomShareHeaderCSS),
+		CustomShareFooter:           patchString(opts, "custom_share_footer", nt.CustomShareFooter),
+		CustomShareFooterCSS:        patchString(opts, "custom_share_footer_css", nt.CustomShareFooterCSS),
 		CustomDetailTitle:           patchString(opts, "custom_detail_title", nt.CustomDetailTitle),
 		CustomDetailTitleCSS:        patchString(opts, "custom_detail_title_css", nt.CustomDetailTitleCSS),
 		CustomDetailDescription:     patchString(opts, "custom_detail_description", nt.CustomDetailDescription),
@@ -2818,10 +3096,16 @@ func addNoteContext(result map[string]any, note *models.Note) {
 func pluginBlocks(blocks []*models.NoteBlock) []any {
 	result := make([]any, 0, len(blocks))
 	for _, block := range blocks {
-		var content, state any
-		_ = json.Unmarshal(block.Content, &content)
-		_ = json.Unmarshal(block.State, &state)
-		result = append(result, map[string]any{"id": float64(block.ID), "type": block.Type, "content": content, "state": state})
+		result = append(result, pluginBlock(block))
 	}
 	return result
+}
+
+func pluginBlock(block *models.NoteBlock) map[string]any {
+	return map[string]any{
+		"id":      float64(block.ID),
+		"type":    block.Type,
+		"content": plugin_system.DecodeJSONForLua(block.Content),
+		"state":   plugin_system.DecodeJSONForLua(block.State),
+	}
 }

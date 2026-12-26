@@ -265,8 +265,16 @@ func TestChildrenBeforeParentProbeSeesALeftBehindChild(t *testing.T) {
 	ctx := newReductionSQLiteContext(t)
 	probe := installChildrenBeforeParentProbe(t, ctx.db, "test:probe_control")
 	r := deleteFixture(t, ctx, "ctl", 3, 2)
-	require.NoError(t, ctx.db.Exec("PRAGMA foreign_keys = OFF").Error)
-	require.NoError(t, ctx.db.Where("id IN ?", []uint{r.ID}).Delete(&models.Resource{}).Error)
+	// The fixture's driver enforces foreign keys on every pooled connection, so the
+	// switch and the delete share one.
+	require.NoError(t, ctx.db.Connection(func(conn *gorm.DB) error {
+		if err := conn.Exec("PRAGMA foreign_keys = OFF").Error; err != nil {
+			return err
+		}
+		// A fresh session: a failed Delete leaves its error on conn's statement.
+		defer func() { _ = conn.Session(&gorm.Session{NewDB: true}).Exec("PRAGMA foreign_keys = ON").Error }()
+		return conn.Where("id IN ?", []uint{r.ID}).Delete(&models.Resource{}).Error
+	}))
 	assert.Greater(t, probe.leftBehind(), int64(0), "the probe did not see the children left for the cascade")
 	assert.Empty(t, probe.errs)
 }

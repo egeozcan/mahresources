@@ -165,17 +165,23 @@ merges resource, note and group IDs into one undifferentiated list. Use `--json`
 - **Filtering an existing list command** is often simpler than a full query:
   `mr resources list --mrql 'tags = "vacation" AND created > -30d'`. That grammar is the
   filter expression *only*: `ORDER BY`, `LIMIT`, `OFFSET`, `GROUP BY`, `SCOPE`, `$name`
-  parameters and an explicit `type` are all rejected there.
+  parameters and an explicit `type` are all rejected there. A `scope` condition
+  (`scope != "Trash"`) is part of the filter, so it is accepted.
 
 ## Pitfalls
 
-- **`category` and `noteType` are numeric IDs, and a name there fails silently.**
-  `category = "Photos"` is accepted and matches nothing, so it looks like "no results"
-  rather than a mistake. Write `category = 3`, or go through the group
-  (`owner.category = 3`, `SCOPE "Photos"`). `owner` and `parent` are the exception: they
-  take an ID *or* a group name, so `owner = "Project Alpha"` works.
+- **`category` and `noteType` match by ID or by name, and `!=` differs.** `category = 3` is
+  the ID, `category = "Photos"` the name. `category != "Photos"` includes rows without a
+  category; `category != 3` leaves them out. `owner` and `parent` take an ID or a group
+  name too.
+- **On a group, `resources` and `notes` are related items, not its contents.** What the
+  group holds is `ownResources` and `ownNotes`: an empty group is
+  `ownResources IS EMPTY AND ownNotes IS EMPTY AND children IS EMPTY`.
+- **Linked fields match per condition, not per item.** `notes.noteType = "Meeting" AND
+  notes.tags = "urgent"` is also true when one linked note is a meeting and another one is
+  urgent. `!=` means that no linked item matches.
 - **`~` is not a regex.** It is a case-insensitive substring/wildcard match (`*`, `?`),
-  auto-wrapped in `*…*` when the value contains no wildcard. Real POSIX regex is
+  auto-wrapped in `*…*` when the value contains no unescaped wildcard (`name ~ "\\*"` contains a literal `*`). Real POSIX regex is
   `~*` / `!~*`, and those are **PostgreSQL-only**: they error on SQLite.
 - **`ancestors.` / `descendants.` exclude the base entity.** A resource sitting directly
   in "Archive" does *not* match `ancestors.name = "Archive"`. Write
@@ -184,6 +190,9 @@ merges resource, note and group IDs into one undifferentiated list. Use `--json`
   `--buckets` / `--offset`, and items within a bucket with the query's own `LIMIT`.
 - **`mr mrql delete` takes only a numeric ID.** Resolve a name first:
   `mr mrql list --json | jq -r '.[] | select(.name == "my-query") | .id'`.
+- **`TEXT ~` matches whole words.** Every word must occur, in any order. End a word with
+  `*` for the start of a word: `TEXT ~ "photogr*"`. Unlike in `name ~`, a `*` anywhere else is
+  ignored. On PostgreSQL a file name is one word, so write `"IMG_001*"` to find `IMG_001.jpg`.
 - **`ORDER BY RANK` needs full-text search.** Exactly one `TEXT ~` predicate, a single
   entity type, no `GROUP BY`, and a server not started with `-skip-fts`.
 - **Saved MRQL queries are not saved SQL queries.** `mr mrql run` executes MRQL;

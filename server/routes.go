@@ -414,6 +414,10 @@ func renderLightboxSlots(rc *models.ResourceCategory, metaCtx shortcodes.MetaSho
 	rc.CustomDetailFooter = ""
 	rc.CustomHoverCard = ""
 	rc.CustomPanelSummary = ""
+	rc.CustomDetailBody = ""
+	rc.CustomRelatedEntities = ""
+	rc.CustomSidebarFooter = ""
+	rc.CustomCardFooter = ""
 	rc.CustomPreview = ""
 	rc.CustomDetailTitle = ""
 	rc.CustomDetailDescription = ""
@@ -440,7 +444,11 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 		// them each query shortcode here would run unbudgeted and uncached.
 		reqCtx = application_context.WithMRQLRenderDataCache(reqCtx)
 		reqCtx = shortcodes.WithQueryBudget(reqCtx, appCtx.MRQLPageQueryBudget())
-		reqCtx = shortcodes.WithRelationLister(reqCtx, template_filters.BuildRelationLister(appCtx))
+		reqCtx = template_filters.WithEntityListers(reqCtx, appCtx)
+		if slots == jsonSlotsLightbox {
+			// Before the signer, which seals it into deferred bodies.
+			reqCtx = shortcodes.WithinLightbox(reqCtx)
+		}
 		seal := template_filters.BuildDeferredSigner(reqCtx, appCtx.DeferredSigningKey())
 		reqCtx = shortcodes.WithRefreshSigner(reqCtx, seal)
 		if slots == jsonSlotsLightbox {
@@ -484,6 +492,9 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 		slotCtx = shortcodes.WithActionResolver(reqCtx, template_filters.BuildActionResolver(pm, auth.PluginActionAccessFor(reqCtx, appCtx.PluginAllowsScopedPrincipals)))
 	}
 	processSlot := func(raw string, metaCtx shortcodes.MetaShortcodeContext) string {
+		if principal := auth.PrincipalFromContext(slotCtx); principal != nil {
+			metaCtx.ForceReadOnly = metaCtx.ForceReadOnly || !principal.CanWrite()
+		}
 		rendered := shortcodes.Process(slotCtx, raw, metaCtx, pluginRenderer, executor)
 		return template_filters.WrapReloadableRegion(slotCtx, rendered, raw, metaCtx, appCtx)
 	}
@@ -522,6 +533,9 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 				RootGroupID:   rootID,
 			}
 			template_filters.EnrichMetaContextPresentation(&metaCtx, r)
+			if appCtx != nil {
+				metaCtx.Relations = template_filters.EntityRelations(appCtx, &metaCtx)
+			}
 			if slots == jsonSlotsLightbox {
 				renderLightboxSlots(r.ResourceCategory, metaCtx, processSlot)
 				r.ResourceCategory.CustomCSS = shortcodes.Process(cssCtx, shortcodes.JoinCSS(r.ResourceCategory.TemplateCSSParts()...), metaCtx, pluginRenderer, executor)
@@ -539,6 +553,10 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 			r.ResourceCategory.CustomDetailFooter = processSlot(r.ResourceCategory.CustomDetailFooter, metaCtx)
 			r.ResourceCategory.CustomHoverCard = processSlot(r.ResourceCategory.CustomHoverCard, metaCtx)
 			r.ResourceCategory.CustomPanelSummary = processSlot(r.ResourceCategory.CustomPanelSummary, metaCtx)
+			r.ResourceCategory.CustomDetailBody = processSlot(r.ResourceCategory.CustomDetailBody, metaCtx)
+			r.ResourceCategory.CustomRelatedEntities = processSlot(r.ResourceCategory.CustomRelatedEntities, metaCtx)
+			r.ResourceCategory.CustomSidebarFooter = processSlot(r.ResourceCategory.CustomSidebarFooter, metaCtx)
+			r.ResourceCategory.CustomCardFooter = processSlot(r.ResourceCategory.CustomCardFooter, metaCtx)
 			r.ResourceCategory.CustomPreview = processSlot(r.ResourceCategory.CustomPreview, metaCtx)
 			r.ResourceCategory.CustomLightbox = processSlot(r.ResourceCategory.CustomLightbox, metaCtx)
 			r.ResourceCategory.CustomDetailTitle = processReplacement("CustomDetailTitle", r.ResourceCategory.CustomDetailTitle, metaCtx)
@@ -564,6 +582,9 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 				RootGroupID:   appCtx.ResolveRootScopeID(g.ID),
 			}
 			template_filters.EnrichMetaContextPresentation(&metaCtx, g)
+			if appCtx != nil {
+				metaCtx.Relations = template_filters.EntityRelations(appCtx, &metaCtx)
+			}
 			g.Category.CustomHeader = processSlot(g.Category.CustomHeader, metaCtx)
 			g.Category.CustomSidebar = processSlot(g.Category.CustomSidebar, metaCtx)
 			g.Category.CustomSummary = processSlot(g.Category.CustomSummary, metaCtx)
@@ -571,6 +592,10 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 			g.Category.CustomDetailFooter = processSlot(g.Category.CustomDetailFooter, metaCtx)
 			g.Category.CustomHoverCard = processSlot(g.Category.CustomHoverCard, metaCtx)
 			g.Category.CustomPanelSummary = processSlot(g.Category.CustomPanelSummary, metaCtx)
+			g.Category.CustomDetailBody = processSlot(g.Category.CustomDetailBody, metaCtx)
+			g.Category.CustomRelatedEntities = processSlot(g.Category.CustomRelatedEntities, metaCtx)
+			g.Category.CustomSidebarFooter = processSlot(g.Category.CustomSidebarFooter, metaCtx)
+			g.Category.CustomCardFooter = processSlot(g.Category.CustomCardFooter, metaCtx)
 			g.Category.CustomOwnEntities = processSlot(g.Category.CustomOwnEntities, metaCtx)
 			g.Category.CustomDetailTitle = processReplacement("CustomDetailTitle", g.Category.CustomDetailTitle, metaCtx)
 			g.Category.CustomDetailDescription = processReplacement("CustomDetailDescription", g.Category.CustomDetailDescription, metaCtx)
@@ -591,6 +616,9 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 				RootGroupID:   rootID,
 			}
 			template_filters.EnrichMetaContextPresentation(&metaCtx, n)
+			if appCtx != nil {
+				metaCtx.Relations = template_filters.EntityRelations(appCtx, &metaCtx)
+			}
 			n.NoteType.CustomHeader = processSlot(n.NoteType.CustomHeader, metaCtx)
 			n.NoteType.CustomSidebar = processSlot(n.NoteType.CustomSidebar, metaCtx)
 			n.NoteType.CustomSummary = processSlot(n.NoteType.CustomSummary, metaCtx)
@@ -598,6 +626,10 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 			n.NoteType.CustomDetailFooter = processSlot(n.NoteType.CustomDetailFooter, metaCtx)
 			n.NoteType.CustomHoverCard = processSlot(n.NoteType.CustomHoverCard, metaCtx)
 			n.NoteType.CustomPanelSummary = processSlot(n.NoteType.CustomPanelSummary, metaCtx)
+			n.NoteType.CustomDetailBody = processSlot(n.NoteType.CustomDetailBody, metaCtx)
+			n.NoteType.CustomRelatedEntities = processSlot(n.NoteType.CustomRelatedEntities, metaCtx)
+			n.NoteType.CustomSidebarFooter = processSlot(n.NoteType.CustomSidebarFooter, metaCtx)
+			n.NoteType.CustomCardFooter = processSlot(n.NoteType.CustomCardFooter, metaCtx)
 			metaCtx.MetaSchema = n.NoteType.MetaSchema
 			n.NoteType.CustomDetailTitle = processReplacement("CustomDetailTitle", n.NoteType.CustomDetailTitle, metaCtx)
 			n.NoteType.CustomDetailDescription = processReplacement("CustomDetailDescription", n.NoteType.CustomDetailDescription, metaCtx)
@@ -674,6 +706,15 @@ func registerRoutes(router *mux.Router, appContext *application_context.Mahresou
 		HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 			hoverCard(w, request.WithContext(shortcodes.WithinTooltip(request.Context())))
 		})
+
+	// The CustomFormGuide of the category just chosen in a create or edit form.
+	// Principal-scoped like the hover card, since the guide may hold queries.
+	router.Methods(http.MethodGet).
+		Path("/formGuide").
+		HandlerFunc(template_handlers.RenderTemplate("partials/formGuide.tpl", func(request *http.Request) pongo2.Context {
+			sc := scopedCtx(appContext, request)
+			return wrapContextWithPlugins(sc, template_context_providers.FormGuideContextProvider(sc))(request)
+		}))
 
 	router.Methods(http.MethodGet).Path("/").HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		http.Redirect(writer, request, "/dashboard", http.StatusMovedPermanently)
@@ -998,8 +1039,8 @@ func registerRoutes(router *mux.Router, appContext *application_context.Mahresou
 	router.Methods(http.MethodPost).Path("/v1/mrql").HandlerFunc(scopedMRQLAPI(appContext, api_handlers.GetExecuteMRQLHandler))
 	router.Methods(http.MethodPost).Path("/v1/mrql/explain").HandlerFunc(scopedMRQLAPI(appContext, api_handlers.GetExplainMRQLHandler))
 	router.Methods(http.MethodGet, http.MethodPost).Path("/v1/mrql/export").HandlerFunc(scopedMRQLAPI(appContext, api_handlers.GetExportMRQLHandler))
-	router.Methods(http.MethodPost).Path("/v1/mrql/validate").HandlerFunc(api_handlers.GetValidateMRQLHandler(appContext))
-	router.Methods(http.MethodPost).Path("/v1/mrql/complete").HandlerFunc(api_handlers.GetCompleteMRQLHandler(appContext))
+	router.Methods(http.MethodPost).Path("/v1/mrql/validate").HandlerFunc(scopedMRQLAPI(appContext, api_handlers.GetValidateMRQLHandler))
+	router.Methods(http.MethodPost).Path("/v1/mrql/complete").HandlerFunc(scopedMRQLAPI(appContext, api_handlers.GetCompleteMRQLHandler))
 	router.Methods(http.MethodPost).Path("/v1/mrql/generate").HandlerFunc(api_handlers.GetGenerateMRQLHandler(appContext))
 	router.Methods(http.MethodGet).Path("/v1/mrql/saved").HandlerFunc(api_handlers.GetSavedMRQLQueriesHandler(appContext))
 	router.Methods(http.MethodPost).Path("/v1/mrql/saved").HandlerFunc(api_handlers.GetCreateSavedMRQLQueryHandler(appContext))

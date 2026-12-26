@@ -15,7 +15,7 @@ Shortcodes are bracket-delimited expressions embedded in the custom template slo
 
 The parser recognizes these patterns:
 
-- **Built-in inline:** `[meta ...]`, `[datetime ...]`, `[pills ...]`, `[property ...]`, `[item ...]`, `[partial ...]`, `[calendar ...]`, `[chart ...]`, `[calc ...]`, `[similar ...]`, `[adjacent ...]`, `[inspect ...]`
+- **Built-in inline:** `[meta ...]`, `[datetime ...]`, `[pills ...]`, `[property ...]`, `[item ...]`, `[partial ...]`, `[calendar ...]`, `[chart ...]`, `[calc ...]`, `[similar ...]`, `[thumbnail ...]`, `[gallery ...]`, `[adjacent ...]`, `[inspect ...]`
 - **Built-in block:** `[conditional ...]...[/conditional]`, `[each ...]...[/each]`, `[lazy]...[/lazy]`, `[details ...]...[/details]`, `[autorefresh ...]...[/autorefresh]`, `[using ...]...[/using]`, `[comment]...[/comment]`
 - **Built-in inline or block:** `[mrql ...]` or `[mrql ...]...[/mrql]`, `[link ...]` or `[link ...]...[/link]`, `[reload ...]` or `[reload ...]...[/reload]`
 - **Plugin:** `[plugin:plugin-name:shortcode-name ...]`, inline or as a block closed by `[/plugin:plugin-name:shortcode-name]`
@@ -46,7 +46,7 @@ Attribute values can be double-quoted, single-quoted, or unquoted. When a key ap
 | `[excerpt]` | Inline | Plain-text, length-bounded preview of a Description, string field or Meta string |
 | `[calc]` | Inline | Compute a number from Meta, entity fields or [each] elements |
 | `[mrql]` | Inline or block | Run an MRQL query and render results, a scalar value, or a custom item template |
-| `[conditional]` | Block | Render the first matching branch from a meta, field, or MRQL condition |
+| `[conditional]` | Block | Render the first matching branch from a meta, field, tag, or MRQL condition |
 | `[link]` | Inline or block | Resolve a detail-page URL or wrap content in a link |
 | `[each]` | Block | Iterate an array in Meta |
 | `[item]` | Inline | Render the current element inside an `[each]` or `[relations]` block |
@@ -61,6 +61,8 @@ Attribute values can be double-quoted, single-quoted, or unquoted. When a key ap
 | `[using]` | Block | Render the body with another group, resource or note as the entity |
 | `[adjacent]` | Inline | Previous/next links to the entity's siblings or Series |
 | `[similar]` | Inline | Thumbnails of perceptually similar resources, with tier, distance and a compare link |
+| `[thumbnail]` | Inline | The preview picture of the current resource |
+| `[gallery]` | Inline | Square tiles of a group's or note's images, or of a query's, that open in the lightbox |
 | `[calendar]` | Inline | Month grid of entities by a date field, with titles, day links and month navigation |
 | `[pivot]` | Inline | Cross-tab of two fields with a count or sum per cell, totals and count links |
 | `[chart]` | Inline | Plot grouped MRQL results as [bars, a time series or a histogram](#chart----interactive-charts), with a data table |
@@ -86,6 +88,23 @@ Shortcodes are processed via the `process_shortcodes` Pongo2 template tag. Every
 A `CustomCSS` slot is expanded once per category per page. Its shortcodes resolve against the first entity of that category that the page renders: the entity being viewed on a detail page, or the first matching entity in a list. A stylesheet therefore cannot vary per card on a list page, so keep shortcodes in CSS for values that are the same across the category.
 
 In stylesheets, a bare built-in opener immediately after an ASCII letter, digit, `-`, `_`, `*`, `]`, or `|` is kept as a CSS attribute selector: `form[action]` and `.w[tabs]` work as written. Attributed shortcodes still expand normally. This rule does not apply to `[comment]`, which is stripped before shortcodes are parsed.
+
+### In Descriptions and text blocks
+
+Descriptions and text blocks are Markdown, and Markdown puts text into paragraphs. A shortcode that renders a block, such as `[tabs]`, `[calendar]` or a query with `pager="true"`, is placed outside its paragraph. Text before and after it keeps paragraphs of its own, so the shortcode may stand alone, inside a sentence, or around several paragraphs.
+
+Leave an empty line between a list or table and a closing tag such as `[/tab]` or `[/autorefresh]`. Without it, Markdown puts the tag into the last list item or table row:
+
+```
+[tabs]
+[tab label="To do"]
+
+- Call Bob
+- Pay rent
+
+[/tab]
+[/tabs]
+```
 
 ### Failure markers
 
@@ -320,7 +339,21 @@ Renders a struct field value from the entity object itself (not metadata). Uses 
 - `Tags.0.Name` indexes into a slice (a purely numeric segment); an out-of-range index renders empty.
 - A `nil` pointer, missing field, or out-of-range index anywhere along the path renders empty (or the `default`).
 
-The shortcode never triggers database loads by design (list pages render many cards). Related structs resolve only where the page already preloaded them -- detail pages preload `Owner`; card contexts may not. When a related struct is not loaded, the path renders empty.
+What the page has already loaded costs nothing. That is an entity's `Owner` with its `Category`, and its `Tags`, on its own page and on the cards of a list page.
+
+Everything else loads on demand. The first `Owner`, `Tags` or (for resources) `Series` path loads that relation in one step for **all** cards of the page, such as the cards a detail page shows for sub-groups, notes and related resources. In an `[mrql]` body, a Custom MRQL Result and a `[using]` body it loads for all results in one step:
+
+```
+[mrql query='type = note AND tags = "todo"']
+  <li>[property path="Name"]: [property path="Owner.Name" default="no owner"], [property path="Tags" format="list"]</li>
+[/mrql]
+```
+
+- These steps exist: `Owner`, `Owner.Category`, `Owner.Owner`, `Owner.Owner.Category`, `Tags` and `Series`. Each takes one unit of the [per-page query budget](#per-page-query-budget) for all cards or for the whole result, however many there are. Templates that name none of them cost nothing extra, and a repeated query reuses what was loaded.
+- `Groups`, `Notes` and `Resources` can be long lists and are never loaded in a query result or `[using]`. Use [`[relations]`](#relations----relations-and-links) there. The linter points this out.
+- An owner the viewer may not see looks like no owner, so `default` renders.
+- When a relation could not be loaded (the page's query budget is used up, a timeout, a database error), the path renders a visible error element and never `default`. Keep such paths out of HTML attributes.
+- Any other related struct the page did not load renders empty. On public share pages nothing is loaded on demand.
 
 ### Formatting
 
@@ -629,7 +662,7 @@ At the top level of the item branch of `[each]` or `[relations]`, `item` is the 
 [/each]
 ```
 
-The same rules as for `[item]` apply. In `[else]` or inside a nested block (such as `[conditional]`, `[tabs]`, or `[using]`), `item` operands have no value, though `coalesce` can supply one. `meta.` and `property.` still read the entity. A nested `[each]` or `[relations]` binds its own item. The linter warns when the expression uses `item` where it has no value.
+The same rules as for `[item]` apply. A `[conditional]` in the item branch passes the element on. In `[else]` or inside any other nested block (such as `[tabs]` or `[using]`), `item` operands have no value, though `coalesce` can supply one. `meta.` and `property.` still read the entity. A nested `[each]` or `[relations]` binds its own item. The linter warns when the expression uses `item` where it has no value.
 
 ### Limits
 
@@ -684,13 +717,17 @@ Embeds MRQL query results inline. Executes a query and renders the results in on
 |-----------|----------|---------|-------------|
 | `query` | Yes* | -- | MRQL query expression (e.g., `type = resource AND tags = "photos"`) |
 | `saved` | Yes* | -- | Name of a saved MRQL query to execute |
-| `value` | No | -- | [Inline scalar mode](#inline-scalar-value): renders a single escaped value with no wrapper. `count` for the result count, or a column name from an aggregated result. Conflicts with a block body |
+| `value` | No | -- | [Inline scalar mode](#inline-scalar-value): renders a single escaped value with no wrapper. `total` for the number of matches, `count` for the number of returned rows (at most `limit`), or a column name from an aggregated result. Conflicts with a block body |
 | `format` | No | auto | Render format: `table`, `list`, `compact`, `custom`, or empty for auto. With `value=`, one of the [value formats](#value-formats) for the scalar |
 | `layout` | No | -- | Custom Go time layout for a `value=` time scalar (e.g., `Jan 2, 2006`). Wins over `date`/`datetime`/`time` and reshapes `unix` |
+| `columns` | No | -- | With `format="table"`: the columns to show, separated by commas. See [Table columns](#table-columns) |
+| `labels` | No | -- | With `columns`: the column headers, separated by commas, by position. An empty one keeps the default header |
 | `limit` | No | `20` | Maximum number of results |
 | `buckets` | No | `5` | Number of buckets for bucketed GROUP BY queries |
 | `scope` | No | `"entity"` | Scope filter: `entity` (default), `parent`, `root`, `global`, or a numeric group ID |
 | `link-all` | No | `false` | Appends a default "View all →" link to the `/mrql` page for this query (see [Totals and the view-all link](#totals-and-the-view-all-link)) |
+| `pager` | No | `false` | `true` shows one page of `limit` results with [Previous and Next buttons](#pages) |
+| `page` | No | `1` | The page `pager="true"` shows first |
 | `param-*` | No | -- | Wildcard family that binds an MRQL `$name` placeholder, e.g. `param-tag="x"` fills `$tag`, `param-since="-7d"` fills `$since` |
 
 *Either `query` or `saved` is required.
@@ -700,7 +737,8 @@ Embeds MRQL query results inline. Executes a query and renders the results in on
 `value=` turns `[mrql]` into an inline scalar: it renders a single escaped text value with **no wrapper `<div>`**, usable mid-sentence.
 
 ```html
-<p>Uploads this week: <strong>[mrql query="type = resource AND created > -7d" value="count" limit="100"]</strong> (at most 100 are counted)</p>
+<p>Uploads this week: <strong>[mrql query="type = resource AND created > -7d" value="total"]</strong></p>
+<p>[mrql query="type = resource" value="total" format="plural" one="file" other="files"] in this project</p>
 ```
 
 Pick the row a scalar reads with `ORDER BY` on an aggregated query: `value=` reads the first row. A `LIMIT` in the query text is replaced by the shortcode's `limit` attribute, so leave it out. This gives the largest file size across all resources, in bytes:
@@ -709,6 +747,7 @@ Pick the row a scalar reads with `ORDER BY` on an aggregated query: `value=` rea
 <p>Largest file: [mrql query="type = resource GROUP BY contentType MAX(fileSize) ORDER BY max_fileSize DESC" value="max_fileSize"] bytes</p>
 ```
 
+- `value="total"` -- every match the viewer may see. `limit`, and a `LIMIT` or `OFFSET` in the query, do not change it. It needs a query that lists entities. On an aggregated query `total` is a column name like any other, so without a column of that name it is an error, and so it is on a bucketed query.
 - `value="count"` -- the flat item count, the bucket count (bucketed), or the row count (aggregated; a summary has one row, so this is 1, or 0 when `HAVING` or `LIMIT 0` removed it). It is never read as a column, so a summary's `COUNT()` needs an `AS` name (see the caution below).
 - `value="<column>"` -- `Rows[0][<column>]` from an aggregated result (the same contract as `aggregate=` on `[conditional]`). A column has no meaning on a non-aggregated result and renders empty.
 - `format=` / `layout=` post-process the value with the [value formats](#value-formats) (e.g. `format="filesize"` on a byte count, `format="date"` on a timestamp column, `format="compact"` on a count).
@@ -716,7 +755,7 @@ Pick the row a scalar reads with `ORDER BY` on an aggregated query: `value=` rea
 - A `value=` shortcode with a block body is a lint error; the body is ignored at render time.
 
 :::caution `value="count"` is capped by `limit`
-`value="count"` counts the **returned** rows, so it is bounded by `limit` (default 20). For a true total, use the `{total}` placeholder in a [block slot](#totals-and-the-view-all-link). Do not try an aggregated `COUNT()` with `value=`: its output key is `count`, and `value="count"` reads the number of rows, so you get the number of groups (for a summary, 1) instead of the count. Name the column, `COUNT() AS n`, and read `value="n"`.
+`value="count"` counts the **returned** rows, so it is bounded by `limit` (default 20). For a true total, write `value="total"`, or use the `{total}` placeholder in a [block slot](#totals-and-the-view-all-link). Do not try an aggregated `COUNT()` with `value=`: its output key is `count`, and `value="count"` reads the number of rows, so you get the number of groups (for a summary, 1) instead of the count. Name the column, `COUNT() AS n`, and read `value="n"`.
 :::
 
 ### Render Formats
@@ -726,7 +765,7 @@ Pick the row a scalar reads with `ORDER BY` on an aggregated query: `value=` rea
 | Format | Description |
 |--------|-------------|
 | (empty/auto) | Tries custom templates first (if any entity has CustomMRQLResult), falls back to card layout |
-| `table` | HTML table with columns for name (linked), entity type, and description |
+| `table` | HTML table with columns for name (linked), entity type, and description, or the ones [`columns`](#table-columns) names |
 | `list` | Vertical list of linked entity names, each followed by its description when present |
 | `compact` | Inline comma-separated links |
 | `custom` | Uses each entity's CustomMRQLResult template for rendering |
@@ -734,6 +773,36 @@ Pick the row a scalar reads with `ORDER BY` on an aggregated query: `value=` rea
 **For aggregated queries (`GROUP BY` with aggregates, or a summary):** Always renders as an HTML table of aggregated rows (column headers from the GROUP BY fields and aggregate output keys), with an empty cell for NULL. To plot a result grouped by one field, use [`[chart]`](#chart----interactive-charts).
 
 **For bucketed GROUP BY queries:** Renders bucket groups, each with a header bar showing the key values and item count, followed by the items rendered using the specified format.
+
+### Table columns
+
+`columns` picks the columns of a `format="table"` result, in the order written, up to 12:
+
+```
+[mrql query='type = note' format="table" columns="name, startDate, meta.status, owner"]
+[mrql query='type = resource' format="table" columns="name, contentType, fileSize, tags" labels="File, Kind, Size, Tags"]
+```
+
+Every [MRQL field](./mrql-reference.md) of the entity is a column, spelled as in the query. These also work:
+
+| Column | Shows |
+|--------|-------|
+| `type` | `resource`, `note` or `group` |
+| `meta.<path>` | A Meta value. An enum value shows its title from the schema, `true` and `false` show Yes and No |
+| `<relation>.count` | How many entities a relation has, e.g. `tags.count`, `children.count` |
+
+`similarImages` and `shared` can only be tested in a query, so they are not columns.
+
+- `name` links to the entity. Dates show the day (`2026-08-22`), `fileSize` a readable size (`1.5 MB`).
+- `owner`, `parent`, `category` and `noteType` show names. A relation such as `tags`, `groups` or `children` shows up to 5 names and then `+3 more`. A missing value is an empty cell.
+- `owner`, `parent`, each relation and each count loads once for all rows, and takes one unit of the [per-page query budget](#per-page-query-budget). Only entities the viewer may see are named or counted. A column that could not be loaded shows an error in its cells.
+- A query without `type =` returns mixed types. A field that one type lacks is an empty cell there.
+- Headers: a Meta column uses the title from the schema when all rows have the same category. Otherwise the field name is written as words ("Start date"). `labels` replaces them.
+- With `GROUP BY` and aggregates, `columns` picks and orders the output columns, e.g. `columns="count, contentType"`. With `GROUP BY` alone, every bucket gets the same columns.
+- `[header]`, `[footer]` and `[else]` work. A template for each row does not.
+- A mistake renders an error marker, and the linter reports the same one: an unknown column, more labels than columns, `labels` without `columns`, or `columns` without `format="table"`, with a row template or with `value=`.
+
+In every result table the headers are marked as column headers and the linked name as the row's header. The table sits in a scroll area named "Results" that is in the tab order, so a wide table scrolls with the arrow keys.
 
 ### Scope
 
@@ -744,7 +813,44 @@ The `scope` attribute limits query results to a group's subtree. By default, it 
 - `root` -- the root group's subtree (everything in the hierarchy)
 - `global` -- no scope filter
 
-An explicit `SCOPE` clause in the MRQL query takes precedence over the attribute.
+An explicit `SCOPE` clause in the MRQL query takes precedence over the attribute. A [`scope` condition](./mrql.md#scope-as-a-condition) such as `scope != "Trash"` does not: it narrows the results further, within the attribute's group.
+
+### The current entity: `$this`
+
+A query can use values of the entity the shortcode is rendered for:
+
+| Name | Value |
+|------|-------|
+| `$this.id` | The entity's ID |
+| `$this.name` | Its name |
+| `$this.owner` | The ID of the group that owns it |
+| `$this.category` | The ID of its category, resource category or note type |
+| `$this.meta.<path>` | One text, number or true/false value from its Meta, with a dot path for nested keys |
+
+`$this.owner` and `$this.category` are IDs, not names. Compare them with `owner`, `category`, `noteType` or `id`.
+
+The notes a group owns:
+
+```
+[mrql query='type = note AND owner = $this.id' format="list"]
+```
+
+Every other group with the same client. The default scope is the current group and what it owns, so a query that looks beyond it needs `scope="global"`:
+
+```
+[mrql query='type = group AND meta.client = $this.meta.client AND id != $this.id' scope="global"]
+```
+
+`$this` works in `query=` of `[mrql]`, `[using]` and `[gallery]`, and in `mrql=` (also `mrql2=` and so on) of `[conditional]` and `[elseif]`. It works wherever a `$name` parameter works: on the right of a comparison, in an `IN` list, and in `HAVING`.
+
+- **Which entity.** Inside an `[mrql]` or `[using]` body, `$this` is the row or target the body renders for. Inside `[each]` it is still the page's entity.
+- **Text stays text.** A group named `-7d` is compared as that name, not as a date, and quotes in a value cannot change the query. Numbers are compared as numbers. Text such as `"12"` counts as a number only next to a field that holds numbers, such as `id`, `fileSize` or `tags.count`.
+- **Dates.** A Meta date or date-time can be compared with `created`, `updated`, `startDate` and `endDate` as [in any query](./mrql.md#days-months-and-years). Text that is no date is an error there.
+- **No value.** When the entity has no such Meta key, an empty value, or no owner the viewer can see, the query does not run and the result is empty. `[else]` renders, also when the comparison is `!=`. A query with only aggregates gives what it gives for no matches: 0 for a count, nothing for the rest.
+- **A list or an object** in Meta is an error: use a path to one value.
+- **The view-all link** has the values written into the query. A negative number cannot be written in MRQL, so a query that reads one has no link.
+
+`$this` does not work in `[chart]`, `[pivot]`, `[calendar]` or the slots that render a category (`CustomListHeader`, `CustomListFooter`, `CustomListEmpty`, `CustomFormGuide` and `CustomCellHeader`), which have no current entity. A saved query, the `/mrql` page and the `mr` CLI have none either: use a `$name` parameter there.
 
 ### Per-page query budget
 
@@ -858,12 +964,33 @@ Set `link-all="true"` to append a default **"View all →"** link after the resu
 [/mrql]
 ```
 
-The link points at the `/mrql` page and always reproduces the same result set, scope included:
+The link points at the `/mrql` page and shows every result of the block's query, scope included. It leaves out a `LIMIT` in the query, which the shortcode's `limit` replaces. When the shortcode counts every match (`{total}` or `pager="true"`), it leaves out the `OFFSET` too, so it shows as many results as were counted:
 
-- **Unscoped saved queries** link by ID (`/mrql?saved=<id>`), preserving the saved-query identity (the name→ID lookup is resolved server-side).
+- **Unscoped saved queries** link by ID (`/mrql?saved=<id>`) unless a `LIMIT` or `OFFSET` was left out, preserving the saved-query identity (the name→ID lookup is resolved server-side).
 - **Inline queries** link by their text (`/mrql?q=<query>`). When the shortcode applied a scope (via `scope=` or the default entity scope) and the query has no explicit `SCOPE` clause, a `SCOPE <id>` clause is spliced in at the correct position (before the first of `GROUP BY` / `HAVING` / `ORDER BY` / `LIMIT` / `OFFSET`) so the query stays valid.
 - **Scoped saved queries** link by text as well (`/mrql?q=…`), because `/mrql?saved=<id>` would open the query globally and lose the scope. The saved-query identity is traded for a correct, scoped result set.
 - Parameterized (`param-*`) queries link with their `$placeholders` unbound; the `/mrql` page renders inputs for the user to fill.
+
+#### Pages
+
+`pager="true"` shows one page of results and, when there are more, a bar under them with "Showing 21-40 of 143" and Previous and Next buttons:
+
+```
+[mrql query='type = note ORDER BY created DESC' pager="true"]
+[mrql query='type = resource' limit="12" pager="true"]
+  <li>[link][property path="Name"][/link]</li>
+[/mrql]
+```
+
+- A page has `limit` results (default 20). A `LIMIT` in the query does not cap the number of pages, and an `OFFSET` is ignored: page 1 starts at the first match. A page can start at result 10,001 at the latest. Past that the bar links to the full list.
+- A button replaces the whole block, header and footer included, without reloading the page. Changes not yet saved inside the old page are lost. The page address does not change, so the browser's Back button leaves the page.
+- Keyboard focus stays on the button, or moves to the bar when there is no further page. The new range is announced to screen readers.
+- Results that share a sort value are ordered by ID, so no result is skipped or shown twice while the data stays the same.
+- It costs one unit of the [per-page query budget](#per-page-query-budget) and runs one more `COUNT` query. Each button press is a request with its own budget, checked against what the viewer may see.
+- It needs a query that lists entities. `value=`, `GROUP BY`, aggregates and `ORDER BY RANDOM()` are errors, and so is a pager inside a `[reload]` button.
+- An `[autorefresh]` or `[reload]` around a pager, or a `[lazy]` it sits in, shows the first page again when it renders again. Saving an inline edit does that inside an `[autorefresh]`.
+- List headers and footers, the live preview and the results of `/v1/mrql?render=1` have no buttons. They show "Showing 20 of 143" with a link to the full list. Hover cards show the text without the link.
+- Without JavaScript a link to the full list is shown.
 
 #### Combining with other attributes
 
@@ -908,7 +1035,7 @@ A query without a `type` filter can return mixed entity types (resources, notes,
 ```
 [mrql query='tags = "featured"' limit="12"]
   [conditional field="ContentType" not-empty="true"]
-    <figure><img src="/v1/resource/preview?id=[property path='ID']&amp;height=200" alt="[property path='Name']"></figure>
+    <figure>[thumbnail size="lg"]</figure>
   [else]
     <p class="font-medium">[property path="Name"]</p>
   [/conditional]
@@ -917,17 +1044,18 @@ A query without a `type` filter can return mixed entity types (resources, notes,
 
 #### More examples
 
-Photo gallery from a query:
+Pictures from a query, each linked to its resource page and captioned with its size:
 
 ```html
 [mrql query='type = resource AND contentType ~ "image/*"' limit="12" scope="entity"]
-  <a href="/resource?id=[property path='ID']" class="block">
-    <img src="/v1/resource/preview?id=[property path='ID']&amp;height=128"
-         alt="[property path='Name']"
-         class="w-full h-32 object-cover rounded-md" />
-  </a>
+  <figure>
+    [link][thumbnail height="128"][/link]
+    <figcaption>[property path="FileSize" format="filesize"]</figcaption>
+  </figure>
 [/mrql]
 ```
+
+For plain tiles that open in the lightbox, use [`[gallery]`](#gallery----image-tiles-with-the-lightbox).
 
 Bucketed by owner, each item rendered as a custom card:
 
@@ -964,10 +1092,12 @@ Conditionally renders content based on a metadata value, entity field, or query 
 | Attribute | Required | Default | Description |
 |-----------|----------|---------|-------------|
 | `path` | No* | -- | Dot-notation path into the entity's Meta JSON |
-| `field` | No* | -- | Entity struct field name (e.g., `Name`, `CreatedAt`) |
+| `field` | No* | -- | Entity struct field name or dot path (e.g., `Name`, `Owner.Name`) |
+| `tag` | No* | -- | Name of a tag. True when the entity has it. Takes no operator, see [Testing a tag](#testing-a-tag) |
 | `mrql` | No* | -- | MRQL query expression; result is used as the condition value |
+| `item` | No* | -- | Inside `[each]` or `[relations]`: dot-path into the current element, e.g. `done`; `.` is the element itself. See [Testing a loop's element](#testing-a-loops-element) |
 | `scope` | No | `entity` | Scope for MRQL queries: `entity`, `parent`, `root`, `global`, or a numeric group ID |
-| `aggregate` | No* | -- | Column name for aggregated MRQL results. *Required when the `mrql` source returns aggregated rows; the block renders an error if it is unset |
+| `aggregate` | No* | -- | Column name for aggregated MRQL results. `total` on a query that lists entities compares the number of matches. *Required when the `mrql` source returns aggregated rows; the block renders an error if it is unset |
 | `limit` | No | `20` | Result limit for the `mrql` condition source |
 | `buckets` | No | `5` | Bucket count for a grouped `mrql` condition source |
 | `param-*` | No | -- | Wildcard family that binds an MRQL `$name` placeholder for the `mrql` condition source (e.g. `param-tag="x"`) |
@@ -980,11 +1110,14 @@ Conditionally renders content based on a metadata value, entity field, or query 
 | `in` | No | -- | True when value equals one of a comma-separated list (e.g. `in="a,b,c"`) |
 | `contains` | No | -- | True when value contains this substring |
 | `matches` | No | -- | True when value matches this Go regular expression. An invalid pattern, or one past the regular expression allowance, evaluates to false |
+| `before` | No | -- | True when the value is a date before this one: `today`, `yesterday`, `tomorrow`, a signed offset, a date, `now` or a time. See [Dates](#dates) |
+| `after` | No | -- | True when the value is a date after this one. Takes what `before` takes |
+| `on` | No | -- | True when the value falls on this day. Takes what `before` takes, except `now` and a time |
 | `empty` | No | -- | True when value is nil or empty string. Write `empty="true"`; the value is ignored, so `empty="false"` does not negate it |
 | `not-empty` | No | -- | True when value is non-nil and non-empty. Write `not-empty="true"`; the value is ignored. An empty array counts as non-empty, so use `[each]`'s `[else]` for an empty list |
 | `combine` | No | `all` | How to fold multiple operators and numbered-suffix conditions: `all` (AND) or `any` (OR) |
 
-*One of `path`, `field`, or `mrql` is required as the condition source.
+*One of `path`, `field`, `tag`, `mrql` or `item` is required as the condition source.
 
 ### Multiple Operators and Conditions
 
@@ -996,7 +1129,7 @@ When more than one operator is present on the same tag, **every operator must pa
 
 Set `combine="any"` to OR across the present operators instead.
 
-For conditions on *different* values, add numbered-suffix sources and operators (`path2`, `field2`, `mrql2`, `eq2`, `gte2`, …). Each numbered group is an additional condition, folded with the same `combine` mode (default AND). The loop stops at the first suffix with no source:
+For conditions on *different* values, add numbered-suffix sources and operators (`path2`, `field2`, `mrql2`, `item2`, `eq2`, `gte2`, …). Each numbered group is an additional condition, folded with the same `combine` mode (default AND). The loop stops at the first suffix with no source:
 
 ```
 [conditional path="status" eq="active" path2="score" gte2="5"]
@@ -1010,9 +1143,94 @@ Nesting `[conditional]` blocks remains the readable way to AND several condition
 
 **Path** (default): reads from the entity's meta JSON using dot-notation.
 
-**Field**: reads a struct field from the entity object using reflection. Unlike `[property]`, this resolves a single top-level struct field only (`Name`, `ContentType`, `CreatedAt`, ...); it does not follow dot-paths or slice indices (`Owner.Name`, `Tags.0.Name`).
+**Field**: reads a struct field from the entity object using reflection. It follows the same [dot paths](#dot-path-traversal) as `[property]` (`Owner.Name`, `Tags.0.Name`), and loads the owner and tags of query results the same way. When they could not be loaded, no branch renders, not even `[else]`: the whole block becomes the error.
+
+**Tag**: tests one tag by name. See below.
 
 **MRQL**: runs a query and extracts a scalar value. For flat results, the value is the item count. For aggregated results, use the `aggregate` attribute to name the column. For bucketed results, the value is the number of groups.
+
+**Item**: inside a loop, reads the current element. See below.
+
+### Testing a tag
+
+`tag` is a complete test: the entity has a tag with exactly this name. Upper and lower case do not matter.
+
+```
+[conditional tag="urgent"]<strong>Urgent</strong>[/conditional]
+[conditional tag="archived"]Archived[elseif tag="draft"]Draft[else]Live[/conditional]
+```
+
+To say "not tagged", leave the first branch empty:
+
+```
+[conditional tag="paid"][else]Open[/conditional]
+```
+
+- One name per attribute. A comma is part of the name. Write a second name as `tag2="paid"`: both must match, or either one with `combine="any"`.
+- It mixes with other numbered conditions: `tag="urgent" path2="status" eq2="open"`.
+- `tag` takes no operator and no second source with the same number. That, and an empty name, render an error marker. The linter reports both, and warns about a tag that does not exist.
+- Where the tags are not loaded yet (cards on a detail page, query results, `[using]`), they load once for all cards or results, for one unit of the [per-page query budget](#per-page-query-budget). When they could not be loaded, no branch renders, not even `[else]`: the whole block becomes the error.
+- On public share pages the block renders a comment and no branch, because tags are not shared.
+- MRQL on SQLite ignores case only for the letters A to Z. There, `tags = "über"` in a query does not match a tag named `Über`, and `tag="über"` does.
+
+Do not test `field="Tags"` with `contains` or `eq`. That value is the tags as JSON, so `contains="urgent"` also matches a tag named `non-urgent`.
+
+### Testing a loop's element
+
+Inside `[each]` and `[relations]`, `item=` tests the current element. It takes the path `[item path=]` takes, and `item="."` is the element itself, for a list of plain values:
+
+```
+[each path="tasks"]
+  <li>[conditional item="done" eq="true"]&#10003; [/conditional][item path="title"]</li>
+[/each]
+
+[each path="phones"]
+  [item path="number"][conditional item="label" not-empty="true"] ([item path="label"])[/conditional]
+[/each]
+
+[each path="colors"]
+  [conditional item="." eq="red"]<strong>[item]</strong>[else][item][/conditional]
+[/each]
+
+[relations]
+  [conditional item="EntityMeta.status" eq="blocked"]Blocked: [/conditional][item path="EntityName"]
+[/relations]
+```
+
+- Every operator, `[elseif item=…]`, `item2` and `combine` work as for the other sources, and the sources can be mixed.
+- `path=` reads the page's Meta inside a loop too, so `path="done"` does not test the element. When the MetaSchema shows that the page has no such property, the editor suggests `item=`.
+- In every branch, `[item]`, `[calc]` with `item`, `[using id-item=…]` and a nested `[conditional]` read the same element.
+- It works where `[item]` does: directly in the loop's item branch, before the loop's `[else]`, and in a `[conditional]` there. Anywhere else, a `[partial]` in the loop included, and with an empty `item=""`, the block renders an error marker. The editor reports it, except for a `[partial]`: it checks a partial's text on its own, not in the places that include it.
+- A missing key counts as empty. For a list or an object use only `empty`, `not-empty` and `contains`.
+- `item=` runs no query and works on share pages. An `mrql=` condition inside a loop runs once per element.
+
+### Dates
+
+`before`, `after` and `on` read the value and the operand as dates. The other operators do not: `gt` and `lt` compare numbers, so with a date they are always false, and `eq="today"` looks for the word. The editor points out both.
+
+```
+[conditional path="due" before="today"]Overdue[elseif path="due" on="today"]Due today[/conditional]
+
+[conditional path="warranty_until" after="yesterday" before="+30d"]Warranty ends soon[/conditional]
+
+[conditional field="CreatedAt" after="-7d"]New[/conditional]
+
+[conditional path="start" on="today" after="now"]Later today[/conditional]
+```
+
+| Operand | Means |
+|---|---|
+| `today`, `yesterday`, `tomorrow` | That day |
+| `-7d`, `+2w`, `-6m`, `+1y` | The day that far from today. `m` is months. The sign is required. A day the month does not have runs into the next month, as in MRQL: on 31 March, `-1m` is 3 March |
+| `2026-05-01` | That day |
+| `now` | This moment. Not with `on` |
+| `2026-05-01T14:00` | That moment. Seconds and a zone (`2026-05-01T14:00:00Z`) are optional. Not with `on` |
+
+- **Days compare calendar days**, for a date and a timestamp alike. `before="today"` is false for anything today, `on="today"` is true for a timestamp at 10:00 today, and `after="today"` is false for it. This also holds for `field="CreatedAt"`: `after="-7d"` starts the day after the one seven days ago. In MRQL, `created > -7d` is the instant seven days ago instead.
+- **`now` and a time compare moments.** A value with only a date is then the whole day: it is before `now` once the day is over, and after `now` until the day begins. So `before="now"` does not call something due today overdue.
+- **Values** may be a date (`2026-12-22`) or a date with a time, separated by `T` or a space, with or without seconds and a zone. A time without a zone is on the server's clock. A time with a zone is moved to the server's clock first, and then its day is taken.
+- A missing or empty value matches none of the three, and neither does text in another form such as `31.12.2026`. The page says nothing about it; the template editor's live preview names the value.
+- The answer is fixed when the page renders.
 
 ### Else and Elseif Branches
 
@@ -1103,7 +1321,15 @@ More operators, one per use:
 [/conditional]
 ```
 
-The condition counts at most `limit` results (default 20). A threshold test is exact only when `limit` is above the threshold: to test for more than 100, set `limit="101"`, because a count of 101 means "more than 100". Each `mrql=` condition runs a query when the page renders, so wrap it in `[lazy]` on list pages.
+The condition counts at most `limit` results (default 20), so `gt="20"` is never true. The linter reports a threshold the limit makes unreachable. Add `aggregate="total"` to compare the number of matches instead:
+
+```
+[conditional mrql='type = note AND tags = "todo"' aggregate="total" gt="100"]
+  <p>Time to tidy up</p>
+[/conditional]
+```
+
+Each `mrql=` condition runs a query when the page renders, so wrap it in `[lazy]` on list pages.
 
 ## `[link]` -- Detail-page URLs
 
@@ -1163,11 +1389,11 @@ Renders its inner content once per element of an array meta value.
 
 ### How It Works
 
-`[each]` is a block shortcode. Reference the current element with `[item]` directly in the item branch, before `[else]`. A non-array or empty value renders the `[else]` branch, or nothing when there is no `[else]`. `[else]` is a divider with no closing tag; end the block with `[/each]`. Inner `[meta]`, `[conditional]`, `[mrql]`, and `[property]` shortcodes run against the **parent entity**, not the element -- use `[item]` for element data.
+`[each]` is a block shortcode. Reference the current element with `[item]` directly in the item branch, before `[else]`. A non-array or empty value renders the `[else]` branch, or nothing when there is no `[else]`. `[else]` is a divider with no closing tag; end the block with `[/each]`. Inner `[meta]`, `[mrql]`, `[property]` and `[conditional path=…]` read the **parent entity**, not the element. Use `[item]` for element data, and [`[conditional item=…]`](#testing-a-loops-element) to test it.
 
 ### `[item]`
 
-`[item]` renders the current `[each]` element or [`[relations]`](#relations----relations-and-links) entry. It uses the same `format`, `layout`, and `default` helpers as `[property]`, and is HTML-escaped unless `raw="true"`. It binds only at the top level of the item branch (before `[else]`). In `[else]`, in another nested block (including eager and lazy tabs), or outside a loop, it renders nothing. A nested loop binds its own item.
+`[item]` renders the current `[each]` element or [`[relations]`](#relations----relations-and-links) entry. It uses the same `format`, `layout`, and `default` helpers as `[property]`, and is HTML-escaped unless `raw="true"`. It binds at the top level of the item branch (before `[else]`) and directly in a `[conditional]` there. In the loop's `[else]`, in any other nested block (including eager and lazy tabs), or outside a loop, it renders nothing. A nested loop binds its own item.
 
 | Attribute | Required | Default | Description |
 |-----------|----------|---------|-------------|
@@ -1200,7 +1426,7 @@ A list of plain values, numbered, with no path needed:
 [/each]
 ```
 
-For an array of objects, `[item path="..."]` reads a field of each element. Inner `[meta]`, `[conditional]` and `[property]` still read the parent entity, so use `[item]` for element values. This example puts a value in an `href`, so the value gets a relative prefix and no scheme:
+For an array of objects, `[item path="..."]` reads a field of each element. Inner `[meta]` and `[property]` still read the parent entity, so use `[item]` for element values. This example puts a value in an `href`, so the value gets a relative prefix and no scheme:
 
 ```
 [each path="links"]
@@ -1216,7 +1442,7 @@ For an array of objects, `[item path="..."]` reads a field of each element. Inne
 - on a **note**: the groups it is in and the resources linked to it;
 - on a **group**: its typed [relations](../concepts/relationships.md) to other groups, or, with `kind="links"`, its related groups, resources and notes (the Related Groups, Resources and Notes sections of its page).
 
-Use it to list the entities linked to this one. `[mrql]` is the wrong tool for that: its relation fields match by name, and a template cannot put this entity's ID into a query. Ownership is not a link: read the owner with [`[using rel="owner"]`](#using----switch-to-another-entity), and list what a group owns with `[mrql]`.
+Use it to list the entities linked to this one. It is the short form of an `[mrql]` query on the relation field, such as `type = note AND groups = $this.id` on a group. Write the query when you need a filter, an order or another layout, and compare with the ID: `groups = $this.name` also finds other groups of the same name. Ownership is not a link: read the owner with [`[using rel="owner"]`](#using----switch-to-another-entity), and list what a group owns with `[mrql]` and [`$this.id`](#the-current-entity-this).
 
 ```
 [relations]
@@ -1287,7 +1513,7 @@ A group's related groups are directed too: `out` lists the groups this group nam
 
 ### Block form
 
-As a block, each entry renders the body instead of the default entry, inside its own list item. `[item]` reads the entry directly in the item branch, not inside a nested shortcode block or `[else]`:
+As a block, each entry renders the body instead of the default entry, inside its own list item. `[item]` reads the entry directly in the item branch and in a `[conditional]` there, not inside another nested block or `[else]`:
 
 | `[item path=…]` | Value |
 |---|---|
@@ -1340,7 +1566,7 @@ The visibility filter uses the same group scope as other reads on the page and i
 
 ### Cost
 
-- One query per kind listed, each one unit of the [per-page query budget](#per-page-query-budget): `links` costs two units on a resource or note and three on a group, and a single kind costs one. For typed relations, if there are visible relations, a top-level `[item]` value path or a `[calc]` `item` operand referring to `EntityDescription`, `EntityMeta`, `GroupDescription` or `GroupMeta` adds a second, small query by primary key and counts a second unit. Mentioning those names in fallback text or in a reference to the current entity's Meta does not trigger that query. A link reads the far entity's description and Meta in its own query, at no extra cost. An identical `[relations]` repeated on the same page is free. Unavailable lookups and group carriers the viewer may not see do not spend budget; a resource or note the viewer may not see is checked inside the query, so it spends a unit per kind and lists nothing. Past the budget it renders an error marker.
+- One query per kind listed, each one unit of the [per-page query budget](#per-page-query-budget): `links` costs two units on a resource or note and three on a group, and a single kind costs one. For typed relations, if there are visible relations, an `[item]`, a `[calc]` `item` operand, a `[conditional item=]` or an `id-item` that reads `EntityDescription`, `EntityMeta`, `GroupDescription` or `GroupMeta` adds a second, small query by primary key and counts a second unit. Mentioning those names in fallback text or in a reference to the current entity's Meta does not trigger that query. A link reads the far entity's description and Meta in its own query, at no extra cost. An identical `[relations]` repeated on the same page is free. Unavailable lookups and group carriers the viewer may not see do not spend budget; a resource or note the viewer may not see is checked inside the query, so it spends a unit per kind and lists nothing. Past the budget it renders an error marker.
 - In a per-card slot it runs once per card. A list page shows 50 cards by default (the resources simple view 200, and `?pageSize=` up to 200), so on a default resource list an inline `[relations]` in the resource category's `CustomSummary` spends 100 of the default 200 units (two kinds per card), leaving 100 for `[mrql]` and the rest. Use one `kind`, or raise `-mrql-page-query-budget`, if a dense page needs more.
 - Each lookup is bounded by the MRQL query timeout (`-mrql-query-timeout`), and one that runs out of time renders "lookup timed out".
 - Every lookup reads its table by an index. Typed `direction="out"` reads the relation table's unique index, typed `direction="in"` uses `idx__group_relations__to_group_id`, and a group's incoming related groups use `idx__group_related_groups__related_group_id`. PostgreSQL builds those two concurrently on a dedicated connection and serves correct (possibly slower) results while they build; SQLite builds them before serving, under the writer lock on first build.
@@ -1367,7 +1593,7 @@ Expands a reusable template partial by name. Partials are managed under **Templa
 
 ### How It Works
 
-The partial's content is rendered with the **current entity context**, so its own `[meta]`, `[conditional]`, `[mrql]`, and `[each]` shortcodes resolve against the entity that includes it. An unknown name renders an HTML comment (`<!-- partial "x" not found -->`) rather than leaking the raw shortcode. Self- and mutually-referential partials terminate at the recursion depth limit.
+The partial's content is rendered with the **current entity context**, so its own `[meta]`, `[conditional]`, `[mrql]`, and `[each]` shortcodes resolve against the entity that includes it. It does not see the element of a loop around it: in a `[partial]` inside `[each]` or `[relations]`, `[item]` renders empty and `item=` renders an error marker. Put markup that reads the element directly in the loop. An unknown name renders an HTML comment (`<!-- partial "x" not found -->`) rather than leaking the raw shortcode. Self- and mutually-referential partials terminate at the recursion depth limit.
 
 ### Example
 
@@ -1430,7 +1656,7 @@ The load-on-open mechanism is the same signed round-trip as `[lazy]`.
 
 ### Where deferral applies
 
-`[lazy]` and `[details]` defer across the **standard authenticated template pipeline**, wherever a `Custom*` slot renders a member entity (Group, Resource, or Note). That includes the entity detail pages, list-page `CustomSummary` cards, the dashboard, hovercards, and the lightbox's info panel (`CustomLightbox`, or the `CustomSidebar` it falls back to). Everywhere else the body renders **inline** as a graceful fallback -- the content still appears, and `[details]` remains a plain collapsible `<details>` -- either because no deferred signer is installed (public share pages, the live authoring preview, JSON API responses other than the lightbox's) or because the context is a carrier rather than a member entity (carrier list slots (`CustomListHeader`, `CustomListFooter`), whose `category` / `resource_category` / `note_type` context cannot be reloaded by the deferred endpoint). A `lazy="true"` tab of a [`[tabs]`](#tabs----tabbed-sections) block is a `[lazy]` block and follows the same rules. When a page re-render (a paste upload, or a list refreshed after a bulk edit) reaches a lazy tab the reader had opened and then left, it is not fetched again in the background: it loads fresh the next time its tab is opened. Only the lazy tab on screen re-fetches at once.
+`[lazy]` and `[details]` defer across the **standard authenticated template pipeline**, wherever a `Custom*` slot renders a member entity (Group, Resource, or Note). That includes the entity detail pages, list-page `CustomSummary` cards, the dashboard, hovercards, and the lightbox's info panel (`CustomLightbox`, or the `CustomSidebar` it falls back to). Everywhere else the body renders **inline** as a graceful fallback -- the content still appears, and `[details]` remains a plain collapsible `<details>` -- either because no deferred signer is installed (public share pages, the live authoring preview, JSON API responses other than the lightbox's) or because the context is a carrier rather than a member entity (the carrier slots `CustomListHeader`, `CustomListFooter`, `CustomListEmpty`, `CustomFormGuide` and `CustomCellHeader`, whose `category` / `resource_category` / `note_type` context cannot be reloaded by the deferred endpoint). A `lazy="true"` tab of a [`[tabs]`](#tabs----tabbed-sections) block is a `[lazy]` block and follows the same rules. When a page re-render (a paste upload, or a list refreshed after a bulk edit) reaches a lazy tab the reader had opened and then left, it is not fetched again in the background: it loads fresh the next time its tab is opened. Only the lazy tab on screen re-fetches at once.
 
 ### Limitations
 
@@ -1471,7 +1697,7 @@ On each `[tab]`:
 
 A tab without `lazy="true"` renders with the page, whether it is open or not, so its queries run on every page view. Put `lazy="true"` on every tab after the first that holds an `[mrql]`, a gallery or a plugin data view. A lazy tab costs nothing until a reader opens it, and then one request to the same endpoint `[lazy]` uses, under the same scope checks. A lazy first tab is open on load, so it loads right after the page does.
 
-Neither eager nor lazy tabs can read `[item]` from an enclosing `[each]` or `[relations]`: only the direct item branch of a loop binds it. On share pages, in the live preview and in list headers, lazy tabs render inline. See [Where deferral applies](#where-deferral-applies).
+Neither eager nor lazy tabs can read `[item]` from an enclosing `[each]` or `[relations]`: only the direct item branch of a loop, and a `[conditional]` there, binds it. On share pages, in the live preview and in list headers, lazy tabs render inline. See [Where deferral applies](#where-deferral-applies).
 
 A lazy tab inside `[using]` renders its shortcodes against the target entity. Loading it does not change the surrounding Alpine `entity` bindings if they refer to a different entity, even when their numeric IDs match.
 
@@ -1530,8 +1756,8 @@ To refresh only one part of a slot, put the button inside a `[lazy]` block with 
 Walking up from the button, the first of these wins:
 
 1. **The innermost enclosing `[lazy]`, `[details]` or `[autorefresh]` block.** It already carries a sealed token for its own body, so only that block is re-rendered.
-2. **Otherwise the whole custom-content slot the button was written in**, which is any slot the `process_shortcodes` tag renders against a group, resource, or note: CustomHeader, CustomDetailFooter, CustomSidebar, CustomPreview, CustomOwnEntities, CustomSummary, CustomAvatar, CustomHoverCard, CustomCell, or a description. The JSON rendering of the `Custom*` slots does the same for every slot but the CSS, which is how `CustomLightbox` (or the `CustomSidebar` the lightbox falls back to) gets one in the lightbox's info panel. Both wrap such a slot in `<div class="shortcode-region" data-shortcode-region="TOKEN">`, where the token seals the whole raw slot body the same way `[lazy]` seals its own. The wrapper is emitted only when the rendered slot actually contains a reload button and the slot is rendering against a group, resource, or note, so slots without a `[reload]` are byte-for-byte unchanged. It is `display: contents`, so it adds no layout box.
-3. **Otherwise the page** (`window.location.reload()`). Anywhere the walk finds neither a deferred block nor a region, the button falls straight through to a page reload without attempting a request. That covers every surface whose slots are rendered without a signing key: the public share server, the category-template live preview, and `CustomMRQLResult` cards on `/mrql`. It also covers the `CustomListHeader` and `CustomListFooter` carrier slots, whose `category` / `resource_category` / `note_type` context the deferred endpoint cannot load by id.
+2. **Otherwise the whole custom-content slot the button was written in**, which is any slot the `process_shortcodes` tag renders against a group, resource, or note: CustomHeader, CustomDetailBody, CustomDetailFooter, CustomSidebar, CustomSidebarFooter, CustomPreview, CustomOwnEntities, CustomRelatedEntities, CustomSummary, CustomCardFooter, CustomAvatar, CustomHoverCard, CustomCell, or a description. The JSON rendering of the `Custom*` slots does the same for every slot but the CSS, which is how `CustomLightbox` (or the `CustomSidebar` the lightbox falls back to) gets one in the lightbox's info panel. Both wrap such a slot in `<div class="shortcode-region" data-shortcode-region="TOKEN">`, where the token seals the whole raw slot body the same way `[lazy]` seals its own. The wrapper is emitted only when the rendered slot actually contains a reload button and the slot is rendering against a group, resource, or note, so slots without a `[reload]` are byte-for-byte unchanged. It is `display: contents`, so it adds no layout box.
+3. **Otherwise the page** (`window.location.reload()`). Anywhere the walk finds neither a deferred block nor a region, the button falls straight through to a page reload without attempting a request. That covers every surface whose slots are rendered without a signing key: the public share server, the category-template live preview, and `CustomMRQLResult` cards on `/mrql`. It also covers the carrier slots `CustomListHeader`, `CustomListFooter`, `CustomListEmpty`, `CustomFormGuide` and `CustomCellHeader`, whose `category` / `resource_category` / `note_type` context the deferred endpoint cannot load by id.
 
 Cases 1 and 2 fetch `POST /v1/shortcodes/deferred`, the endpoint `[lazy]` and `[details]` use. `TEMPLATE_SIGNING_KEY` applies to region tokens exactly as it does to `[lazy]`/`[details]` tokens.
 
@@ -1597,7 +1823,7 @@ Saves made any other way do not trigger it: the metadata panel, the lightbox edi
 
 The server wraps the rendered body in `<autorefresh-shortcode data-token="TOKEN" data-entity-type="…" data-entity-id="…">`. The token seals the block's **raw** body the same way `[lazy]` seals its own, so a refresh re-evaluates every shortcode in it against the current entity. The element is `display: contents` and adds no layout box. A refresh fetches `POST /v1/shortcodes/deferred`, the endpoint `[lazy]`, `[details]` and `[reload]` use, and behaves like a `[reload]` of a deferred block: the current content stays on screen dimmed while the request is in flight, a matching Alpine `entity` scope is refreshed along with the markup, and a newer refresh or reload of an overlapping area wins over an older one.
 
-The host is emitted on full pages, in content those pages load through `[lazy]` and `[details]`, and in the lightbox's info panel. Everywhere else the body renders with no wrapper and never refreshes: the public share server, the category-template live preview, `CustomMRQLResult` cards on `/mrql`, and the `CustomListHeader` and `CustomListFooter` carrier slots.
+The host is emitted on full pages, in content those pages load through `[lazy]` and `[details]`, and in the lightbox's info panel. Everywhere else the body renders with no wrapper and never refreshes: the public share server, the category-template live preview, `CustomMRQLResult` cards on `/mrql`, and the carrier slots `CustomListHeader`, `CustomListFooter`, `CustomListEmpty`, `CustomFormGuide` and `CustomCellHeader`.
 
 A `[reload]` inside an `[autorefresh]` reloads that block, not the slot around it.
 
@@ -1658,7 +1884,7 @@ The button is drawn only where the click could succeed. Every other case renders
 - **An entity the action does not apply to:** the action's `entity` is a different type, its `filters` (content types, categories, note types) exclude this entity, or the filters of a visible `entity_ref` exclude the trigger it would receive. In an `[mrql]` result, only matching rows get a button.
 - **A missing or disabled plugin or action.**
 - **A Description or note text block when login is on.** That text may be written by a user-role account, and a button there would run with the rights of whoever clicks it, behind a confirmation text its author chose. Category, Resource Category and Note Type templates are written by admins and editors and are not affected.
-- **Surfaces that cannot run it:** share pages, the live template preview, the description preview, hover cards, `CustomListHeader` and `CustomListFooter` (they render a category, not an entity), the direct MRQL API render (`render=1`), the entity picker, and template generation tools.
+- **Surfaces that cannot run it:** share pages, the live template preview, the description preview, hover cards, `CustomListHeader`, `CustomListFooter`, `CustomListEmpty`, `CustomFormGuide` and `CustomCellHeader` (they render a category, not an entity), the direct MRQL API render (`render=1`), the entity picker, and template generation tools.
 
 The button works on display pages, list cards (including `CustomMRQLResult` cards on `/mrql`, which use `render=list`), `[mrql]` and `[using]` results, `[lazy]`, `[details]` and `[autorefresh]` bodies, and the lightbox. The run endpoint checks everything again on the click: a button for an entity outside a group-limited account's subtree gets the endpoint's 403, as a hand-made request would.
 
@@ -1755,7 +1981,7 @@ A lookup by `id`, `id-path`, `id-prop` or `rel` searches globally: the `[mrql]` 
 [/each]
 ```
 
-- It binds where `[item]` binds: at the top level of the loop's item branch, before `[else]`. Anywhere else, including inside another block in the loop body, there is no element and the block renders its `[else]` branch. The linter warns about it.
+- It binds where `[item]` binds: at the top level of the loop's item branch, before `[else]`, and directly in a `[conditional]` there. Anywhere else, including inside another block in the loop body, there is no element and the block renders its `[else]` branch. The linter warns about it.
 - Each element runs its own lookup, one unit of the [per-page query budget](#per-page-query-budget), so a loop over 20 different entities costs 20. Identical lookups on one page are cached and cost one.
 - Inside the block `[item]` reads nothing, as in any nested block.
 
@@ -1784,7 +2010,7 @@ A lookup by `id`, `id-path`, `id-prop` or `rel` searches globally: the `[mrql]` 
 [/using]
 
 [using type="resource" id="42"]
-  <img src="/v1/resource/preview?id=[property path='ID']" alt="[property path='Name']">
+  [thumbnail size="lg"]
 [/using]
 
 [using query='type = note AND name = $name ORDER BY created DESC' param-name="Index"]
@@ -1826,7 +2052,7 @@ The summary names the entity in context, for example `Inspect: group #42`. It ad
 
 Inside an `[mrql]` block body, a `CustomMRQLResult` template or a `[using]` block, the panel describes the result item or target entity, because that is what the context has switched to.
 
-An `[inspect]` nested in another block inside a loop (for example in a `[conditional]` within an `[each]`) is not at the loop's top level. It shows the entity only, just as an `[item]` there renders empty.
+An `[inspect]` nested in another block inside a loop (for example in a `[conditional]` within an `[each]`) is not at the loop's top level. It shows the entity only.
 
 ### Copying a snippet
 
@@ -1991,6 +2217,105 @@ The lightbox renders `CustomLightbox` (or, when that is empty, `CustomSidebar`) 
 `[similar]` cannot be used inside a `[reload]` button face.
 
 `similar` is now a reserved shortcode name: text written as `[similar …]` in an existing template renders the strip (or an error marker on a group or note) instead of showing as text.
+
+## `[thumbnail]` -- The Resource's Picture
+
+`[thumbnail]` shows the preview picture of the current resource. It works on a resource, inside an `[mrql]` body whose query finds resources, and inside `[using type="resource" ...]`.
+
+```
+[thumbnail]
+[mrql query='type = resource AND contentType ~ "image/*"' limit="12"][link][thumbnail size="sm"][/link][/mrql]
+[using type="resource" id-path="cover_id"][thumbnail size="lg" alt="Cover"][/using]
+```
+
+### Attributes
+
+| Attribute | Required | Default | Description |
+|-----------|----------|---------|-------------|
+| `size` | No | `md` | The height: `sm` is 48 px, `md` 96 px, `lg` 200 px. |
+| `height` | No | | An exact height in pixels, a whole number from 16 to 1024. Not together with `size`. |
+| `alt` | No | the resource's name | The alt text. `alt=""` marks the picture as decoration, for one that sits next to the name. |
+
+An invalid `size` or `height` renders an error marker, and the linter reports the same message.
+
+### Output
+
+```html
+<img class="mr-thumbnail" src="/v1/resource/preview?id=7&amp;height=96&amp;v=..." alt="Beach"
+     height="96" width="128" loading="lazy" decoding="async" style="height:96px">
+```
+
+- The size is a height, and the width follows the picture. `[similar]` and `[gallery]` crop to a square of the same edge instead. The `width` attribute is there only when the resource's dimensions are known.
+- It has no link. Wrap it in `[link]` for one. The linter warns when a `[link]` holds nothing but a `[thumbnail alt=""]`, because that link has no accessible name.
+- A resource with a blank name gets the alt text "Resource 7". A file with no preview shows the placeholder picture.
+- The server makes previews of at most 600 by 600 px, so a taller `height` scales that picture up.
+- It looks nothing up and does not count toward the [per-page query budget](#per-page-query-budget).
+
+On a group, a note or a list header it renders an error marker. In an `[mrql]` body, add `type = resource` to the query, or test `[conditional field="ContentType" not-empty="true"]` first. Hover cards show it. On share pages it renders `<!-- mr:thumbnail unavailable in this context -->`.
+
+`thumbnail` is now a reserved shortcode name: text written as `[thumbnail ...]` in an existing template renders the picture, or an error marker, instead of showing as text.
+
+## `[gallery]` -- Image Tiles with the Lightbox
+
+`[gallery]` shows a group's or a note's images as square tiles. Clicking a tile opens it in the lightbox, which steps through the images of this gallery only. Closing the lightbox puts focus back on the tile.
+
+```
+[gallery]
+[gallery limit="24" size="lg" default="No photos yet"]
+[gallery query="type = resource" scope="global" label="Latest images"]
+```
+
+### Attributes
+
+| Attribute | Required | Default | Description |
+|-----------|----------|---------|-------------|
+| `query` | On a resource, and in the slots that render a category | | An MRQL query whose images are shown instead of the entity's own. |
+| `scope` | No | `entity` | With `query` only: `entity`, `parent`, `root`, `global` or a group ID, as on `[mrql]`. |
+| `limit` | No | `12` | The most images shown, a whole number from 1 to 60. |
+| `size` | No | `md` | The edge of each square tile: `sm` is 48 px, `md` 96 px, `lg` 200 px. |
+| `label` | No | `Gallery` | The accessible name of the list of tiles. |
+| `default` | No | | Text shown when there is no image. Unset, an empty gallery renders nothing. |
+
+`[gallery]` has no body, and cannot stand inside `[link]` or a `[reload]` button, because its tiles are links. For a layout of your own, use `[mrql]` with [`[thumbnail]`](#thumbnail----the-resources-picture). To list linked files as text, use `[relations kind="resources"]`.
+
+### Which images
+
+- On a **group**: the images it owns and the images linked to it, each once. Images of its subgroups are not included.
+- On a **note**: the images linked to it.
+- On a **resource**, and in the slots that render a category (`CustomListHeader`, `CustomListFooter`, `CustomListEmpty`, `CustomFormGuide` and `CustomCellHeader`), there are none, so `query` is required. For the lookalikes of a resource use `[similar]`.
+
+The newest come first.
+
+### With `query=`
+
+The query replaces the entity's own images. Images are always the only results kept, and `type = resource` may be left out. With `query=`, the default scope is the group and everything below it, not only its own images. On a resource or a note, that group is its owner.
+
+`SCOPE` and `ORDER BY` are allowed. `GROUP BY`, aggregates, `LIMIT`, `OFFSET` and `$name` parameters are not; use the `limit` attribute. Without an `ORDER BY` the newest come first.
+
+[`$this`](#the-current-entity-this) works, for example to show the other images of a photo's group:
+
+```
+[gallery query="owner = $this.owner AND id != $this.id" label="More from this group"]
+```
+
+### More images than the limit
+
+A line under the tiles says "Showing 12 of 87". With `query=` it also has a "View all" link to the full result on the MRQL page. For an entity's own images the count stops at 1000 and the line says "more than 1000".
+
+### Where it renders
+
+- On display pages and cards, in list headers, `CustomMRQLResult`, `[lazy]` and `[details]` bodies and the template previews the tiles open the lightbox. Without JavaScript a tile's link opens the file.
+- In the lightbox's own info panel the tiles link to the resource pages, because the lightbox is already open.
+- In a hover card the pictures have no links.
+- On share pages it renders `<!-- mr:gallery unavailable in this context -->`. Without `query=` it renders the same comment in the entity picker and, for a group-confined viewer, in the output of `POST /v1/mrql?render=1`.
+- It cannot be used inside a `[reload]` button face.
+
+### Scoping and cost
+
+- Images are read as the viewer. A group-confined user or guest only sees images inside their subtree, and the count leaves hidden ones out.
+- Each `[gallery]` counts one unit of the [per-page query budget](#per-page-query-budget) and runs under the MRQL query timeout. A lookup that was refused, timed out or failed renders an error, never the empty state.
+
+`gallery` is now a reserved shortcode name: text written as `[gallery ...]` in an existing template renders the tiles, or an error marker, instead of showing as text.
 
 ## `[calendar]` -- Month grid of dated entities
 
@@ -2395,8 +2720,11 @@ Owned by [using rel="owner"]<a href="[link]">[property path="Name"]</a>[else]no 
 - **Closing a divider.** `[/else]` and `[/elseif]` are not closers. They render as literal text. Only `[/conditional]`, `[/each]` and the other block closers take a `[/name]` tag.
 - **Unquoted values with spaces.** The value stops at the first space and the rest is dropped without an error. Quote it (see [Quoting](#quoting)).
 - **`value=` with a block body.** The body is ignored at render time, and the linter reports it as an error.
-- **`[item]` outside its item branch.** `[item]` renders only directly in the item branch of `[each]` or `[relations]`. It renders nothing in `[else]` or inside another block shortcode such as `[conditional]`, `[mrql]`, `[using]`, `[tabs]`, `[lazy]` or `[details]`.
-- **Counting with `value="count"`.** It counts returned rows, capped by `limit`. Use `{total}` for the real number.
+- **`path=` for a loop's element.** Inside `[each]` or `[relations]`, `[conditional path="done"]` reads the page's Meta. Write [`item="done"`](#testing-a-loops-element) to test the current element.
+- **`gt` or `lt` with a date.** They compare numbers, so with a date they are always false. Use [`before`, `after` and `on`](#dates).
+- **`[item]` outside its item branch.** `[item]` renders only directly in the item branch of `[each]` or `[relations]`, or in a `[conditional]` there. It renders nothing in the loop's `[else]` or inside another block shortcode such as `[mrql]`, `[using]`, `[tabs]`, `[lazy]` or `[details]`.
+- **Counting with `value="count"`.** It counts returned rows, capped by `limit`. Use `value="total"`, or `{total}` in a slot, for the real number.
+- **`LIMIT` in an `[mrql]` query.** The shortcode's `limit` attribute (default 20) replaces it. Write `limit="5"`, not `LIMIT 5`. The linter warns about it.
 - **Per-card queries on a list page.** Every card runs an entity-scoped `[mrql]` in `CustomSummary`. Wrap it in `[lazy]` so the query runs only for cards on screen.
 - **Per-card values in CSS.** A `CustomCSS` slot is rendered once per category per page, so on a list page its `[meta]` values come from the first entity of that category in the list.
 - **Meta in a script, style or unquoted attribute.** Escaping does not protect these contexts. See [Inline values inside HTML attributes](#inline-values-inside-html-attributes) for the list.

@@ -1,5 +1,5 @@
 ---
-outputShape: Created Category object with ID (uint), Name (string), Description (string), MetaSchema, sectionConfig, CustomDetailTitle/DetailDescription/CardTitle/CardDescription/Header/DetailFooter/Sidebar/Summary/Avatar/HoverCard/PanelSummary/OwnEntities/ListHeader/ListFooter/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, CreatedAt, UpdatedAt
+outputShape: Created Category object with ID (uint), Name (string), Description (string), MetaSchema, sectionConfig, CustomDetailTitle/DetailDescription/DetailBody/CardTitle/CardDescription/Header/DetailFooter/Sidebar/SidebarFooter/Summary/Avatar/HoverCard/PanelSummary/CardFooter/OwnEntities/RelatedEntities/ListHeader/ListFooter/ListEmpty/FormGuide/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, CreatedAt, UpdatedAt
 exitCodes: 0 on success; 1 on any error
 relatedCmds: category get, category edit-name, categories list
 ---
@@ -8,9 +8,11 @@ relatedCmds: category get, category edit-name, categories list
 
 Create a new Category. `--name` is required; `--description` is optional
 free-form text. A `--custom-*` flag exists for every category template
-slot -- the detail page header, sidebar and footer, the list card summary,
-the summary on cards inside other detail pages' panels, avatar and hover card, the list page header and footer, the Own Entities
-section body, MRQL result cards, entity picker results, and the CSS that styles them.
+slot -- the detail page header, body, sidebar and footers, the list card summary
+and footer,
+the summary on cards inside other detail pages' panels, avatar and hover card, the list page header, footer and empty message, the guide
+above the create and edit forms, the Own Entities and Related Entities
+section bodies, MRQL result cards, entity picker results, and the CSS that styles them.
 `--custom-entity-picker-result` sets picker result content and
 `--custom-entity-picker-result-css` sets its companion stylesheet; the host keeps
 ownership of selection controls. Each takes

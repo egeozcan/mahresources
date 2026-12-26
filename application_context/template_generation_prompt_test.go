@@ -9,9 +9,9 @@ import (
 // templatePromptSlots are the HTML slots each carrier can generate, mirroring
 // the handler's slot lists (server/api_handlers/template_generation_api_handlers.go).
 var templatePromptSlots = map[string][]string{
-	"group":    {"CustomDetailTitle", "CustomDetailDescription", "CustomCardTitle", "CustomCardDescription", "CustomHeader", "CustomDetailFooter", "CustomSidebar", "CustomSummary", "CustomAvatar", "CustomHoverCard", "CustomPanelSummary", "CustomListHeader", "CustomListFooter", "CustomMRQLResult", "CustomEntityPickerResult", "CustomOwnEntities"},
-	"resource": {"CustomDetailTitle", "CustomDetailDescription", "CustomCardTitle", "CustomCardDescription", "CustomHeader", "CustomDetailFooter", "CustomSidebar", "CustomSummary", "CustomAvatar", "CustomHoverCard", "CustomPanelSummary", "CustomListHeader", "CustomListFooter", "CustomMRQLResult", "CustomEntityPickerResult", "CustomPreview", "CustomLightbox", "CustomCell", "CustomDetailPreview", "CustomCardPreview"},
-	"note":     {"CustomDetailTitle", "CustomDetailDescription", "CustomCardTitle", "CustomCardDescription", "CustomHeader", "CustomDetailFooter", "CustomSidebar", "CustomSummary", "CustomAvatar", "CustomHoverCard", "CustomPanelSummary", "CustomListHeader", "CustomListFooter", "CustomMRQLResult", "CustomEntityPickerResult"},
+	"group":    {"CustomDetailTitle", "CustomDetailDescription", "CustomCardTitle", "CustomCardDescription", "CustomHeader", "CustomDetailFooter", "CustomSidebar", "CustomSummary", "CustomAvatar", "CustomHoverCard", "CustomPanelSummary", "CustomListHeader", "CustomListFooter", "CustomMRQLResult", "CustomEntityPickerResult", "CustomOwnEntities", "CustomDetailBody", "CustomRelatedEntities", "CustomSidebarFooter", "CustomCardFooter", "CustomListEmpty", "CustomFormGuide"},
+	"resource": {"CustomDetailTitle", "CustomDetailDescription", "CustomCardTitle", "CustomCardDescription", "CustomHeader", "CustomDetailFooter", "CustomSidebar", "CustomSummary", "CustomAvatar", "CustomHoverCard", "CustomPanelSummary", "CustomListHeader", "CustomListFooter", "CustomMRQLResult", "CustomEntityPickerResult", "CustomPreview", "CustomLightbox", "CustomCell", "CustomDetailPreview", "CustomCardPreview", "CustomDetailBody", "CustomRelatedEntities", "CustomSidebarFooter", "CustomCardFooter", "CustomListEmpty", "CustomFormGuide", "CustomCellHeader"},
+	"note":     {"CustomDetailTitle", "CustomDetailDescription", "CustomCardTitle", "CustomCardDescription", "CustomHeader", "CustomDetailFooter", "CustomSidebar", "CustomSummary", "CustomAvatar", "CustomHoverCard", "CustomPanelSummary", "CustomListHeader", "CustomListFooter", "CustomMRQLResult", "CustomEntityPickerResult", "CustomDetailBody", "CustomRelatedEntities", "CustomSidebarFooter", "CustomCardFooter", "CustomListEmpty", "CustomFormGuide", "CustomShareHeader", "CustomShareFooter"},
 }
 
 const promptSentinel = "SENTINEL-7f3a"
@@ -237,7 +237,7 @@ func TestTemplatePrefixCarriesTheMRQLReference(t *testing.T) {
 		in.Postgres = postgres
 		addTemplateReferencePrefix(&p, in)
 		got := len(sectionText(p, "mrql"))
-		if want := map[bool]int{false: 9979, true: 10181}[postgres]; got != want {
+		if want := map[bool]int{false: 12446, true: 12648}[postgres]; got != want {
 			t.Errorf("postgres=%t: the MRQL reference is %d bytes, pinned at %d", postgres, got, want)
 		}
 	}
@@ -276,6 +276,42 @@ func TestReplacementSlotPromptsPreserveHostControls(t *testing.T) {
 			if !strings.Contains(user, want) {
 				t.Errorf("%s instructions omit %q", slot, want)
 			}
+		}
+	}
+}
+
+// A whole-template request must not replace a built-in part of a page or
+// publish to visitors by itself; sections the user ticked are asked for.
+func TestWholeTemplateLeavesSomeSlotsAloneUnlessAsked(t *testing.T) {
+	const rule = "Leave these alone unless the request asks for that part"
+	for entityType, slots := range templatePromptSlots {
+		in := sentinelPromptInput(entityType)
+		in.Target, in.Slot = TemplateTargetBundle, ""
+		for _, slot := range slots {
+			in.BundleSlots = append(in.BundleSlots, slot, slot+"CSS")
+		}
+		_, user := buildTemplateGenerationPrompt(in, "make it")
+		harness := strings.Join(harnessTaskLines(in, slots, false, false), "\n")
+		for name, text := range map[string]string{"plan": user, "run": harness} {
+			line := text[max(strings.Index(text, rule), 0):]
+			line, _, _ = strings.Cut(line, "\n")
+			for _, slot := range slots {
+				if _, want := askedOnlySlots[slot]; strings.Contains(line, slot+" (") != want {
+					t.Errorf("%s %s: %s in the rule = %v, want %v: %s", entityType, name, slot, !want, want, line)
+				}
+			}
+		}
+		in.SlotsSelected = true
+		if _, user := buildTemplateGenerationPrompt(in, "make it"); strings.Contains(user, rule) {
+			t.Errorf("%s: the rule reaches a request whose sections the user chose", entityType)
+		}
+		if strings.Contains(strings.Join(harnessTaskLines(in, slots, true, false), "\n"), rule) {
+			t.Errorf("%s: the rule reaches a run that must fill every field", entityType)
+		}
+	}
+	for slot := range askedOnlySlots {
+		if slotRoleLine(slot, "note") == slotRoleLine("CustomNoSuchSlot", "note") {
+			t.Errorf("%s has no role line of its own", slot)
 		}
 	}
 }

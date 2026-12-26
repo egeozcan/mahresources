@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import type { Locator, Page } from '@playwright/test';
-import { test, expect, createEntriesGroup, RSVP_HTML, type NoteAppServer } from '../fixtures/note-app.fixture';
+import { test, expect, appFramesDrawn, createEntriesGroup, RSVP_HTML, type NoteAppServer } from '../fixtures/note-app.fixture';
 import { WCAG_AA_TAGS } from '../helpers/accessibility/axe-helper';
 import { blockAction } from '../helpers/block-actions';
 import { editBlock } from '../helpers/block-actions';
@@ -9,6 +9,9 @@ import { editBlock } from '../helpers/block-actions';
 // an app from the block picker, the code editor with its lint errors, the grants editor with its
 // dry-run review, the diff-first Approve dialog and the widening form. Sign-in is off, so the
 // browser is the implicit administrator.
+
+// The whole note is on screen, so no click has to scroll first: see appFramesDrawn.
+test.use({ viewport: { width: 1280, height: 3600 } });
 
 const LABELLED = '<h2>Notes app</h2><label for="n">Your name</label><input id="n"><p role="status" id="s"></p>';
 const UNLABELLED = '<h2>Notes app</h2><input id="n"><p role="status" id="s"></p>';
@@ -69,6 +72,7 @@ const grantRow = (page: Page, label: string) => panel(page).getByTestId('app-gra
 async function openNote(page: Page, app: EditorApp, edit = false) {
   await page.goto(`/note?id=${app.noteId}`);
   await expect(panel(page)).toBeVisible();
+  await appFramesDrawn(page);
   if (edit) {
     await page.getByRole('button', { name: 'Edit Blocks' }).click();
     await editBlock(page, page.locator('.block-card[data-block-type="app"]').first());
@@ -77,6 +81,8 @@ async function openNote(page: Page, app: EditorApp, edit = false) {
 }
 
 async function press(locator: Locator) {
+  // A hidden button takes no focus, and the dialog shows its buttons a moment after its heading.
+  await expect(locator).toBeVisible();
   await locator.focus();
   await expect(locator).toBeFocused();
   await locator.press('Enter');
@@ -283,6 +289,7 @@ test.describe('the code editor', () => {
 
     await press(dialog.getByTestId('app-approve-confirm'));
     await expect(dialog).toContainText('The app changed while you were reviewing it');
+    await expect(dialog.getByRole('heading', { name: 'Approve Notes app' })).toBeFocused();
     // Back on the diff step, showing the draft as it is now.
     await expect(dialog.getByTestId('app-diff')).toBeVisible();
     await expect(dialog.locator('[data-diff-type="add"]')).toContainText('Swapped in v3');
@@ -337,6 +344,7 @@ test.describe('the code editor', () => {
 
     await press(dialog.getByTestId('app-approve-confirm'));
     await expect(dialog).toContainText('The app changed while you were reviewing it');
+    await expect(dialog.getByRole('heading', { name: 'Approve Notes app' })).toBeFocused();
     await press(dialog.getByTestId('app-approve-continue'));
     await expect(dialog.getByRole('heading', { name: 'Approve Notes app' })).toBeFocused();
     await expect(dialog.getByRole('checkbox', { name: 'Party RSVPs' })).not.toBeChecked();
@@ -362,6 +370,7 @@ test.describe('the code editor', () => {
 
     await press(dialog.getByTestId('app-approve-confirm'));
     await expect(dialog).toContainText('The app changed while you were reviewing it');
+    await expect(dialog.getByRole('heading', { name: 'Approve Notes app' })).toBeFocused();
     await press(dialog.getByTestId('app-approve-continue'));
     await expect(box).not.toBeChecked();
     // The deep link ticks Also share, so the button says the note becomes public too.

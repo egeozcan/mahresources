@@ -22,6 +22,18 @@ type CategoryCreator struct {
 	CustomHoverCardCSS          string
 	CustomPanelSummary          string
 	CustomPanelSummaryCSS       string
+	CustomDetailBody            string
+	CustomDetailBodyCSS         string
+	CustomRelatedEntities       string
+	CustomRelatedEntitiesCSS    string
+	CustomSidebarFooter         string
+	CustomSidebarFooterCSS      string
+	CustomCardFooter            string
+	CustomCardFooterCSS         string
+	CustomListEmpty             string
+	CustomListEmptyCSS          string
+	CustomFormGuide             string
+	CustomFormGuideCSS          string
 	CustomOwnEntities           string
 	CustomOwnEntitiesCSS        string
 	CustomMRQLResult            string
@@ -59,4 +71,11 @@ type CategoryQuery struct {
 	UpdatedBefore string
 	UpdatedAfter  string
 	SortBy        []string
+
+	// TimelineBucket ("created" or "updated"), TimelineBucketStart and
+	// TimelineBucketEnd (instants, end exclusive) name one timeline bar, so the
+	// list a bar drills down to holds exactly the rows the bar counts.
+	TimelineBucket      string
+	TimelineBucketStart string
+	TimelineBucketEnd   string
 }

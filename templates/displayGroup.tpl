@@ -24,6 +24,8 @@
     {% endif %}
     {% endif %}
 
+    {% include "/partials/entitySlot.tpl" with slot=group.Category.CustomDetailBody slotEntity=group slotClass="custom-detail-body mb-6" %}
+
     {# CustomOwnEntities counts as own content: it is what the section will render, so it drives the auto-open here and suppresses Related Entities' auto-open below, exactly as real owned entities do. #}
     {% with hasOwn=(group.OwnNotes || group.OwnGroups || group.OwnResources || group.Category.CustomOwnEntities) %}
 
@@ -52,9 +54,13 @@
     {% endif %}
 
     {% if sc.RelatedEntities.State != "off" %}
-    <details class="detail-collapsible mb-6" {% if sc.RelatedEntities.State == "open" %}open{% elif sc.RelatedEntities.State == "collapsed" %}{% elif !hasOwn %}open{% endif %}>
+    {# A set CustomRelatedEntities is content of its own, so in the default state the section opens for it as Own Entities does for CustomOwnEntities. #}
+    <details class="detail-collapsible mb-6" {% if sc.RelatedEntities.State == "open" %}open{% elif sc.RelatedEntities.State == "collapsed" %}{% elif !hasOwn || group.Category.CustomRelatedEntities|wordcount %}open{% endif %}>
         <summary>Related Entities</summary>
         <div class="detail-panel-body">
+            {% if group.Category.CustomRelatedEntities|wordcount %}
+            {% include "/partials/entitySlot.tpl" with slot=group.Category.CustomRelatedEntities slotEntity=group slotClass="custom-related-entities" %}
+            {% else %}
             {% if sc.RelatedEntities.RelatedGroups %}
             {% include "/partials/seeAll.tpl" with entities=group.RelatedGroups subtitle="Related Groups" formAction="/groups" addAction="/group/new" formID=group.ID formParamName="groups" templateName="group" %}
             {% endif %}
@@ -63,6 +69,7 @@
             {% endif %}
             {% if sc.RelatedEntities.RelatedNotes %}
             {% include "/partials/seeAll.tpl" with entities=group.RelatedNotes subtitle="Related Notes" formAction="/notes" addAction="/note/new" formID=group.ID formParamName="groups" templateName="note" %}
+            {% endif %}
             {% endif %}
         </div>
     </details>
@@ -152,4 +159,5 @@
         </button>
     </div>
     {% endif %}
+    {% include "/partials/entitySlot.tpl" with slot=group.Category.CustomSidebarFooter slotEntity=group slotClass="sidebar-group custom-sidebar-footer" %}
 {% endblock %}

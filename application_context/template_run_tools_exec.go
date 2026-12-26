@@ -538,6 +538,8 @@ type TemplateRunValidation struct {
 	// MetaSchema is the carrier's metadata schema; [meta] paths outside it are
 	// flagged.
 	MetaSchema string
+	// EntityType is the type the carrier's templates render for.
+	EntityType string
 }
 
 // ValidateTemplateRunContent lints one field's content. A field ending in CSS
@@ -562,6 +564,9 @@ func ValidateTemplateRunContent(ctx context.Context, v TemplateRunValidation, fi
 		Known:        v.Known,
 		ValidateMRQL: v.ValidateMRQL,
 		CSSMode:      strings.HasSuffix(field, "CSS"),
+		Carrier:      shortcodes.IsCarrierSlot(field),
+		PublicShare:  shortcodes.IsShareSlot(field),
+		EntityType:   v.EntityType,
 		Context:      ctx,
 		MetaSchema:   v.MetaSchema,
 		// A template slot is rendered into a page, so an element left open

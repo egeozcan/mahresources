@@ -135,3 +135,38 @@ func TestResourceJSON_LightboxSlotsRenderOnlyWhatTheLightboxShows(t *testing.T) 
 		t.Errorf("CustomDetailFooter should be empty, got %q", v)
 	}
 }
+
+// The lightbox shows a guest the custom slots without edit controls, as the
+// page does.
+func TestLightboxSlotsAreReadOnlyForGuests(t *testing.T) {
+	tc := setupAuthEnv(t)
+	root := &models.Group{Name: "lb-guest-root"}
+	mkSim(t, tc, root)
+	const slot = `[meta path="due" editable="true"]`
+	rc := &models.ResourceCategory{Name: "lb-guest", CustomLightbox: slot, CustomSidebar: slot}
+	mkSim(t, tc, rc)
+	r := &models.Resource{Name: "lb-guest-res", ResourceCategoryId: rc.ID, OwnerId: &root.ID, Hash: "h-lbguest", Location: "lbguest.jpg"}
+	mkSim(t, tc, r)
+	guest := &models.User{Username: "lb-guest", Role: models.RoleGuest, ScopeGroupId: &root.ID}
+	mkSim(t, tc, guest)
+	raw, _, err := tc.AppCtx.CreateApiToken(guest.ID, "t", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for bearer, editable := range map[string]bool{"Bearer " + raw: false, roleBearer(t, tc, models.RoleAdmin): true} {
+		for path, field := range map[string]string{"&slots=lightbox": "CustomLightbox", "": "CustomSidebar"} {
+			rr := doReq(tc, http.MethodGet, fmt.Sprintf("/resource.json?id=%d%s", r.ID, path), map[string]string{"Authorization": bearer}, nil, nil)
+			if rr.Code != http.StatusOK {
+				t.Fatalf("%d %s", rr.Code, rr.Body.String())
+			}
+			var body map[string]any
+			if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			got, _ := resourceCategoryOf(t, body)[field].(string)
+			if !strings.Contains(got, "<meta-shortcode") || strings.Contains(got, `data-editable="true"`) != editable {
+				t.Errorf("%s for editable %t: %s", field, editable, got)
+			}
+		}
+	}
+}

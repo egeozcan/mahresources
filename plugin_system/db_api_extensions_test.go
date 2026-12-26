@@ -69,7 +69,14 @@ func (stubWriter) UpdateNote(uint, map[string]any) (map[string]any, error) {
 func (stubWriter) PatchNote(uint, map[string]any) (map[string]any, error) {
 	return nil, errStubWriter
 }
-func (stubWriter) DeleteNote(uint) error                            { return errStubWriter }
+func (stubWriter) DeleteNote(uint) error { return errStubWriter }
+func (stubWriter) CreateNoteBlock(uint, map[string]any) (map[string]any, error) {
+	return nil, errStubWriter
+}
+func (stubWriter) UpdateNoteBlock(uint, map[string]any) (map[string]any, error) {
+	return nil, errStubWriter
+}
+func (stubWriter) DeleteNoteBlock(uint) error                       { return errStubWriter }
 func (stubWriter) CreateTag(map[string]any) (map[string]any, error) { return nil, errStubWriter }
 func (stubWriter) UpdateTag(uint, map[string]any) (map[string]any, error) {
 	return nil, errStubWriter

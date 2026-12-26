@@ -3,10 +3,9 @@ import { test, expect } from '../../fixtures/base.fixture';
 import path from 'path';
 
 // Enter accepts the highlighted suggestion while the bar's suggestion list is open,
-// and the list opens on its own once a completion request answers: after a whole
-// expression it offers AND and OR with the first highlighted. A test that submits
-// with Enter therefore answers completion with nothing, or its Enter would accept
-// AND instead of submitting whenever the answer arrived first.
+// and the list opens on its own once a completion request answers. Nothing is
+// highlighted after a finished condition, but these tests are about submitting, so
+// completion answers with nothing.
 async function withoutSuggestions(page: Page) {
   await page.route('**/v1/mrql/complete', route => route.fulfill({
     status: 200, contentType: 'application/json', body: JSON.stringify({ suggestions: [] }),
@@ -23,6 +22,8 @@ test.describe('MRQL list-page filter bar', () => {
   let alternateGroupCategoryId: number;
   let vacName: string;
   let workName: string;
+  let vacId: number;
+  let workId: number;
 
   test.beforeAll(async ({ apiClient }) => {
     runId = `${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
@@ -49,6 +50,8 @@ test.describe('MRQL list-page filter bar', () => {
       name: workName,
       ownerId: groupId,
     });
+    vacId = vacRes.ID;
+    workId = workRes.ID;
     // createResource ignores `tags`; associate them explicitly.
     await apiClient.addTagsToResources([vacRes.ID], [vacTag]);
     await apiClient.addTagsToResources([workRes.ID], [workTag]);
@@ -80,6 +83,39 @@ test.describe('MRQL list-page filter bar', () => {
 
     await name.fill('autumn');
     await expect(bar).toHaveValue('name ~ "*autumn*" AND width >= 900');
+  });
+
+  // Issue #239: the sidebar Name filter is a literal substring match, so an
+  // unchanged bar submit must keep `*` literal and keep edge whitespace.
+  test('an unchanged bar submit keeps literal Name filters literal', async ({ page, apiClient }) => {
+    await withoutSuggestions(page);
+    const names = {
+      star: `lit-${runId}*.png`,
+      notStar: `lit-${runId}X.png`,
+      space: `ws-${runId} x.png`,
+      noSpace: `ws-${runId}x.png`,
+    };
+    const assets = ['sample-image-12.png', 'sample-image-13.png', 'sample-image-14.png', 'sample-image-15.png'];
+    for (const [i, name] of Object.values(names).entries()) {
+      await apiClient.createResource({ filePath: path.join(__dirname, '../../test-assets', assets[i]), name });
+    }
+    const bar = page.locator('.mrql-bar input[role="combobox"]');
+    const nameInput = page.locator('form[aria-label="Filter resources"] input[name="Name"]');
+
+    for (const { filter, match, other } of [
+      { filter: `${runId}*`, match: names.star, other: names.notStar },
+      { filter: `${runId} `, match: names.space, other: names.noSpace },
+    ]) {
+      await page.goto('/resources?Name=' + encodeURIComponent(filter));
+      await expect(page.locator(`a[title="${match}"]`)).toBeVisible();
+      await expect(page.locator(`a[title="${other}"]`)).toHaveCount(0);
+
+      await expect(bar).not.toHaveValue('');
+      await Promise.all([page.waitForURL(/mrql=/), bar.press('Enter')]);
+      await expect(page.locator(`a[title="${match}"]`)).toBeVisible();
+      await expect(page.locator(`a[title="${other}"]`)).toHaveCount(0);
+      await expect(nameInput).toHaveValue(filter);
+    }
   });
 
   test('immediate MRQL submit replaces a stale schema bootstrap category', async ({ page }) => {
@@ -125,11 +161,11 @@ test.describe('MRQL list-page filter bar', () => {
     await form.locator('input[name="EndDateBefore"]').fill('2026-08-31');
     await form.locator('input[name="Shared"]').check();
     await expect(bar).toHaveValue(
-      'startDate >= "2026-07-01" AND endDate <= "2026-08-31" AND shared = true',
+      'startDate >= "2026-07-01" AND endDate < "2026-08-31" AND shared = true',
     );
 
     await bar.fill(
-      'startDate <= "2026-07-31" AND endDate >= "2026-08-01" AND shared = true ' +
+      'startDate < "2026-07-31" AND endDate >= "2026-08-01" AND shared = true ' +
       'ORDER BY meta.rating DESC, name ASC',
     );
     await expect(form.locator('input[name="StartDateBefore"]')).toHaveValue('2026-07-31');
@@ -138,6 +174,73 @@ test.describe('MRQL list-page filter bar', () => {
     await expect(form.getByLabel('Sort column 1')).toHaveValue('__meta__');
     await expect(form.getByLabel('Custom property name for sort 1')).toHaveValue('rating');
     await expect(form.getByLabel('Sort column 2')).toHaveValue('name');
+  });
+
+  // Issue #240: an explicit false boolean filter rendered its checkbox checked,
+  // so the bar read the predicate back and an unchanged submit inverted it.
+  test('explicit false boolean filters stay off in the form and the bar', async ({ page }) => {
+    await withoutSuggestions(page);
+    await page.goto(
+      `/resources?ShowWithSimilar=false&Untagged=0&IncludeSubgroups=false&mrql=${encodeURIComponent(`name = "${vacName}"`)}`,
+    );
+    const sidebar = page.locator('form[aria-label="Filter resources"]');
+    const bar = page.locator('.mrql-bar input[role="combobox"]');
+
+    for (const name of ['ShowWithSimilar', 'Untagged', 'IncludeSubgroups']) {
+      await expect(sidebar.locator(`input[name="${name}"]`)).not.toBeChecked();
+    }
+    await expect(bar).toHaveValue(`name = "${vacName}"`);
+    // The resource is tagged: an inverted Untagged would hide it.
+    await expect(page.locator(`a[title="${vacName}"]`)).toBeVisible();
+
+    await Promise.all([
+      page.waitForURL((url) => !url.searchParams.has('Untagged')),
+      bar.press('Enter'),
+    ]);
+    await expect(bar).toHaveValue(`name = "${vacName}"`);
+    await expect(page.locator(`a[title="${vacName}"]`)).toBeVisible();
+  });
+
+  // Shared=false lists only unshared notes, a state the "Shared Only" checkbox
+  // cannot show. The bar carries it as `shared = false`; resetting to the form
+  // values drops it, and it never sticks to the checkbox.
+  test('keeps an unshared-only Shared=false filter in the bar', async ({ page, apiClient }) => {
+    await withoutSuggestions(page);
+    const sharedName = `bar-shared-${runId}`;
+    const plainName = `bar-plain-${runId}`;
+    const shared = await apiClient.createNote({ name: sharedName });
+    await apiClient.createNote({ name: plainName });
+    await apiClient.shareNote(shared.ID);
+    const names = `name = "${sharedName}" OR name = "${plainName}"`;
+    const expected = `(${names}) AND shared = false`;
+
+    await page.goto(`/notes?Shared=false&mrql=${encodeURIComponent(names)}`);
+    const sidebar = page.locator('form[aria-label="Filter notes"]');
+    const bar = page.locator('.mrql-bar input[role="combobox"]');
+    const box = sidebar.locator('input[name="Shared"]');
+    await expect(bar).toHaveValue(expected);
+    await expect(page.locator('.note-card', { hasText: plainName })).toBeVisible();
+    await expect(page.locator('.note-card', { hasText: sharedName })).toHaveCount(0);
+
+    await Promise.all([
+      page.waitForURL((url) => url.searchParams.get('mrql') === expected && !url.searchParams.has('Shared')),
+      bar.press('Enter'),
+    ]);
+    await expect(page.locator('.note-card', { hasText: plainName })).toBeVisible();
+    await expect(page.locator('.note-card', { hasText: sharedName })).toHaveCount(0);
+
+    await page.goto('/notes?Shared=0');
+    await expect(bar).toHaveValue('shared = false');
+    await expect(sidebar).toHaveAttribute('aria-disabled', 'true');
+    await page.locator('.mrql-bar button', { hasText: 'Use form values' }).click();
+    await expect(bar).toHaveValue('');
+    await expect(box).toBeEnabled();
+    await expect(box).not.toBeChecked();
+
+    await bar.fill('shared = true');
+    await expect(box).toBeChecked();
+    await box.uncheck();
+    await expect(bar).toHaveValue('');
   });
 
   test('preserves null metadata when another metadata row changes', async ({ page }) => {
@@ -261,6 +364,48 @@ test.describe('MRQL list-page filter bar', () => {
 
     await expect(form).toHaveAttribute('aria-disabled', 'true');
     await expect(page.locator('.mrql-bar [role="status"]')).toContainText('cannot represent');
+  });
+
+  // #245: MRQL's AND binds tighter than OR, so the bar must keep a top-level
+  // OR from the URL grouped when it adds the sidebar's filters, or submitting
+  // the bar unchanged would apply a broader query than the page showed.
+  test('a top-level OR URL filter stays grouped with sidebar filters', async ({ page }) => {
+    await withoutSuggestions(page);
+    const expr = `tags = "barvac-${runId}" OR tags = "barwork-${runId}"`;
+    await page.goto(`/resources?mrql=${encodeURIComponent(expr)}&Name=${encodeURIComponent(workName)}`);
+    const bar = page.locator('.mrql-bar input[role="combobox"]');
+
+    // The server applies (vac OR work) AND name ~ work: only the work resource.
+    await expect(page.locator(`a[title="${workName}"]`)).toBeVisible();
+    await expect(page.locator(`a[title="${vacName}"]`)).toHaveCount(0);
+    await expect(bar).toHaveValue(`(${expr}) AND name ~ "*${workName}*"`);
+
+    // Submitting the bar unchanged applies the same query, now from MRQL alone.
+    await bar.press('Enter');
+    await page.waitForURL((url) => !url.searchParams.has('Name') && url.searchParams.has('mrql'));
+    await expect(page.locator(`a[title="${workName}"]`)).toBeVisible();
+    await expect(page.locator(`a[title="${vacName}"]`)).toHaveCount(0);
+  });
+
+  // #256: the AND inside `x BETWEEN lo AND hi` joins the bounds. Split there,
+  // the two shared upper bounds deduplicated into one and the bar's query no
+  // longer parsed.
+  test('BETWEEN URL filters stay whole with sidebar filters', async ({ page }) => {
+    await withoutSuggestions(page);
+    const [lo, hi] = [Math.min(vacId, workId), Math.max(vacId, workId)];
+    const expr = `id BETWEEN ${lo} AND ${hi} AND id NOT BETWEEN ${workId} AND ${workId}`;
+    await page.goto(`/resources?mrql=${encodeURIComponent(expr)}&Name=${encodeURIComponent('bar-')}`);
+    const bar = page.locator('.mrql-bar input[role="combobox"]');
+
+    await expect(page.locator(`a[title="${vacName}"]`)).toBeVisible();
+    await expect(page.locator(`a[title="${workName}"]`)).toHaveCount(0);
+    await expect(bar).toHaveValue(`${expr} AND name ~ "*bar-*"`);
+
+    await bar.press('Enter');
+    await page.waitForURL((url) => !url.searchParams.has('Name') && url.searchParams.has('mrql'));
+    await expect(page.locator('.mrql-bar [role="alert"]')).toBeHidden();
+    await expect(page.locator(`a[title="${vacName}"]`)).toBeVisible();
+    await expect(page.locator(`a[title="${workName}"]`)).toHaveCount(0);
   });
 
   test('display-option and sidebar links preserve the mrql parameter', async ({ page }) => {

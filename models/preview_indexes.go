@@ -41,10 +41,16 @@ func EnsurePreviewIndexes(db *gorm.DB) error {
 				return fmt.Errorf("lock preview indexes: %w", err)
 			}
 			defer conn.Exec("SELECT pg_advisory_unlock(?)", previewIndexLockKey)
+			plannedNames := make(map[string]bool, len(previewIndexes))
 			for _, index := range previewIndexes {
-				if err := ensurePostgresPlannedIndex(conn, index); err != nil {
+				plannedNames[index.name] = true
+			}
+			verified := make(map[string]bool, len(previewIndexes))
+			for _, index := range previewIndexes {
+				if err := ensurePostgresPlannedIndex(conn, plannedIndexSpec{plannedIndex: index}, plannedNames, verified); err != nil {
 					return err
 				}
+				verified[index.name] = true
 			}
 			return dropObsoletePostgresPreviewIndex(conn)
 		})

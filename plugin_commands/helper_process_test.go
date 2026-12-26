@@ -38,6 +38,11 @@ func runPluginCommandHelper(args []string) int {
 		return 2
 	}
 	switch args[0] {
+	case "exit-main-thread":
+		// init locked this goroutine to the main thread; the other threads run on.
+		go func() { time.Sleep(time.Minute); os.Exit(0) }()
+		exitThread()
+		return 4
 	case "record":
 		if len(args) < 2 {
 			return 2

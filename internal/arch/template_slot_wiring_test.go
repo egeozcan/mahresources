@@ -8,7 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"mahresources/internal/templateeval"
 	"mahresources/models"
+	"mahresources/shortcodes"
 )
 
 // A Custom* field on a carrier is only worth anything once four separate places
@@ -120,7 +122,8 @@ func TestEveryCustomSlotIsInTheFrontEndSlotMaps(t *testing.T) {
 
 // TestEveryCustomSlotIsRendered is the one that proves a slot is not a dead
 // column. A slot is rendered either by a template ({% process_shortcodes %} or
-// an x-html read in the lightbox) or by the JSON pre-render in server/routes.go.
+// an x-html read in the lightbox), by the JSON pre-render in server/routes.go, or
+// by the share server through NoteType.ShareHeader and ShareFooter.
 func TestEveryCustomSlotIsRendered(t *testing.T) {
 	var sources []string
 	root := filepath.Join("..", "..", "templates")
@@ -141,6 +144,9 @@ func TestEveryCustomSlotIsRendered(t *testing.T) {
 		t.Fatalf("walk templates: %v", err)
 	}
 	sources = append(sources, readRepoFile(t, "server/routes.go"), readRepoFile(t, "models/template_css.go"))
+	if share := readRepoFile(t, "server/share_server.go"); strings.Contains(share, ".ShareHeader()") && strings.Contains(share, ".ShareFooter()") {
+		sources = append(sources, readRepoFile(t, "models/note_type_model.go"))
+	}
 	all := strings.Join(sources, "\n")
 
 	for _, c := range slotCarriers {
@@ -183,6 +189,58 @@ func TestEveryCustomSlotSurvivesExportImport(t *testing.T) {
 			if !read.MatchString(imprt) {
 				t.Errorf("groupio/apply_import.go never reads %s back out of the manifest", field)
 			}
+		}
+	}
+}
+
+// TestCarrierSlotListsAgree compares the three lists of slots that render
+// against the category itself: the server's (lint, $this and the run tools), the
+// editor preview's, and the evaluation harness's.
+func TestCarrierSlotListsAgree(t *testing.T) {
+	preview := readRepoFile(t, "src/components/templatePreviewRender.js")
+	m := regexp.MustCompile(`const CARRIER_SLOTS = new Set\(\[([^\]]*)\]\)`).FindStringSubmatch(preview)
+	if m == nil {
+		t.Fatal("templatePreviewRender.js declares no CARRIER_SLOTS")
+	}
+	for _, c := range slotCarriers {
+		for _, field := range customSlotFields(c.model) {
+			base := strings.TrimSuffix(field, "CSS")
+			if base == "Custom" || base != field {
+				continue
+			}
+			want := shortcodes.IsCarrierSlot(field)
+			if got := strings.Contains(m[1], "'"+field+"'"); got != want {
+				t.Errorf("%s: CARRIER_SLOTS lists it = %v, shortcodes.IsCarrierSlot = %v", field, got, want)
+			}
+			if got := templateeval.RendersAgainstCarrier(field); got != want {
+				t.Errorf("%s: templateeval.RendersAgainstCarrier = %v, shortcodes.IsCarrierSlot = %v", field, got, want)
+			}
+		}
+	}
+}
+
+// TestPreviewCSSCascadeMatchesTheServer compares the order in which the editor
+// preview joins the companion stylesheets with TemplateCSSParts. With another
+// order, two slots that style the same selector preview differently than they
+// render. The picker and share companions are outside both cascades.
+func TestPreviewCSSCascadeMatchesTheServer(t *testing.T) {
+	preview := readRepoFile(t, "src/components/templatePreviewRender.js")
+	entry := regexp.MustCompile(`\{ name: '(Custom\w+CSS)'[^}]*\}`)
+	for _, c := range slotCarriers {
+		carrier := reflect.New(reflect.TypeOf(c.model))
+		for _, field := range customSlotFields(c.model) {
+			carrier.Elem().FieldByName(field).SetString(field)
+		}
+		want := carrier.Interface().(interface{ TemplateCSSParts() []string }).TemplateCSSParts()
+		got := []string{"CustomCSS"}
+		for _, m := range entry.FindAllStringSubmatch(preview, -1) {
+			if name := m[1]; name != "CustomCSS" && name != "CustomEntityPickerResultCSS" && !shortcodes.IsShareSlot(name) &&
+				(!strings.Contains(m[0], "only: '") || strings.Contains(m[0], "only: '"+c.entityType+"'")) {
+				got = append(got, name)
+			}
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: preview order\n%v\nserver order\n%v", c.entityType, got, want)
 		}
 	}
 }

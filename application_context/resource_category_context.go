@@ -95,6 +95,18 @@ func (ctx *MahresourcesContext) CreateResourceCategory(query *query_models.Resou
 		CustomHoverCardCSS:          query.CustomHoverCardCSS,
 		CustomPanelSummary:          query.CustomPanelSummary,
 		CustomPanelSummaryCSS:       query.CustomPanelSummaryCSS,
+		CustomDetailBody:            query.CustomDetailBody,
+		CustomDetailBodyCSS:         query.CustomDetailBodyCSS,
+		CustomRelatedEntities:       query.CustomRelatedEntities,
+		CustomRelatedEntitiesCSS:    query.CustomRelatedEntitiesCSS,
+		CustomSidebarFooter:         query.CustomSidebarFooter,
+		CustomSidebarFooterCSS:      query.CustomSidebarFooterCSS,
+		CustomCardFooter:            query.CustomCardFooter,
+		CustomCardFooterCSS:         query.CustomCardFooterCSS,
+		CustomListEmpty:             query.CustomListEmpty,
+		CustomListEmptyCSS:          query.CustomListEmptyCSS,
+		CustomFormGuide:             query.CustomFormGuide,
+		CustomFormGuideCSS:          query.CustomFormGuideCSS,
 		CustomDetailTitle:           query.CustomDetailTitle,
 		CustomDetailTitleCSS:        query.CustomDetailTitleCSS,
 		CustomDetailDescription:     query.CustomDetailDescription,
@@ -113,6 +125,8 @@ func (ctx *MahresourcesContext) CreateResourceCategory(query *query_models.Resou
 		CustomLightboxCSS:           query.CustomLightboxCSS,
 		CustomCell:                  query.CustomCell,
 		CustomCellCSS:               query.CustomCellCSS,
+		CustomCellHeader:            query.CustomCellHeader,
+		CustomCellHeaderCSS:         query.CustomCellHeaderCSS,
 		CustomMRQLResult:            query.CustomMRQLResult,
 		CustomMRQLResultCSS:         query.CustomMRQLResultCSS,
 		CustomEntityPickerResult:    query.CustomEntityPickerResult,
@@ -214,6 +228,18 @@ func applyResourceCategoryEditor(resourceCategory *models.ResourceCategory, quer
 	resourceCategory.CustomHoverCardCSS = query.CustomHoverCardCSS
 	resourceCategory.CustomPanelSummary = query.CustomPanelSummary
 	resourceCategory.CustomPanelSummaryCSS = query.CustomPanelSummaryCSS
+	resourceCategory.CustomDetailBody = query.CustomDetailBody
+	resourceCategory.CustomDetailBodyCSS = query.CustomDetailBodyCSS
+	resourceCategory.CustomRelatedEntities = query.CustomRelatedEntities
+	resourceCategory.CustomRelatedEntitiesCSS = query.CustomRelatedEntitiesCSS
+	resourceCategory.CustomSidebarFooter = query.CustomSidebarFooter
+	resourceCategory.CustomSidebarFooterCSS = query.CustomSidebarFooterCSS
+	resourceCategory.CustomCardFooter = query.CustomCardFooter
+	resourceCategory.CustomCardFooterCSS = query.CustomCardFooterCSS
+	resourceCategory.CustomListEmpty = query.CustomListEmpty
+	resourceCategory.CustomListEmptyCSS = query.CustomListEmptyCSS
+	resourceCategory.CustomFormGuide = query.CustomFormGuide
+	resourceCategory.CustomFormGuideCSS = query.CustomFormGuideCSS
 	resourceCategory.CustomDetailTitle = query.CustomDetailTitle
 	resourceCategory.CustomDetailTitleCSS = query.CustomDetailTitleCSS
 	resourceCategory.CustomDetailDescription = query.CustomDetailDescription
@@ -232,6 +258,8 @@ func applyResourceCategoryEditor(resourceCategory *models.ResourceCategory, quer
 	resourceCategory.CustomLightboxCSS = query.CustomLightboxCSS
 	resourceCategory.CustomCell = query.CustomCell
 	resourceCategory.CustomCellCSS = query.CustomCellCSS
+	resourceCategory.CustomCellHeader = query.CustomCellHeader
+	resourceCategory.CustomCellHeaderCSS = query.CustomCellHeaderCSS
 	resourceCategory.CustomMRQLResult = query.CustomMRQLResult
 	resourceCategory.CustomMRQLResultCSS = query.CustomMRQLResultCSS
 	resourceCategory.CustomEntityPickerResult = query.CustomEntityPickerResult

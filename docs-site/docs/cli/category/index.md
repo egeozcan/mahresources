@@ -11,8 +11,10 @@ which labels Resources). A Category has a name, optional description, and
 optional presentation fields (CustomDetailTitle, CustomDetailDescription,
 CustomCardTitle, CustomCardDescription, CustomHeader, CustomDetailFooter,
 CustomSidebar, CustomSummary, CustomPanelSummary, CustomAvatar,
-CustomHoverCard, CustomOwnEntities, CustomListHeader, CustomListFooter, CustomMRQLResult,
-CustomEntityPickerResult and CustomCSS). Groups inherit the category's
+CustomHoverCard, CustomCardFooter, CustomDetailBody, CustomSidebarFooter,
+CustomOwnEntities, CustomRelatedEntities, CustomListHeader, CustomListFooter,
+CustomListEmpty, CustomFormGuide, CustomMRQLResult, CustomEntityPickerResult and
+CustomCSS). Groups inherit the category's
 MetaSchema for structured metadata. SectionConfig controls which sections
 render on their detail pages.
 

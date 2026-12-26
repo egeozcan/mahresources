@@ -9,6 +9,9 @@ const (
 	MaxExpressionDepth = 64
 	// MaxINListValues keeps generated bind lists portable and bounded.
 	MaxINListValues = 500
+	// MaxTextSearchWords bounds the distinct words of one TEXT ~ search. Each is
+	// a condition of its own in the SQL, or an index cursor in SQLite.
+	MaxTextSearchWords = 64
 )
 
 func querySizeError() *ParseError {
@@ -25,4 +28,8 @@ func depthLimitError(tok Token) *ParseError {
 
 func inListLimitError(tok Token) *ParseError {
 	return &ParseError{Message: "IN list exceeds maximum of 500 values", Pos: tok.Pos, Length: tok.Length}
+}
+
+func textSearchLimitError(tok Token) *ParseError {
+	return &ParseError{Message: "TEXT search exceeds maximum of 64 different words", Pos: tok.Pos, Length: tok.Length}
 }

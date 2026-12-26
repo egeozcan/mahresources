@@ -203,6 +203,7 @@ func TestTemplateGeneratorBundlePromptDoesNotDependOnAppStyles(t *testing.T) {
 		"Do not rely on Tailwind utility classes or app-owned CSS classes",
 		"style those names in the requested companion CSS slot or CustomCSS",
 		"They do not run in these slots: CustomMRQLResult, CustomEntityPickerResult, CustomCell, CustomListHeader, CustomListFooter",
+		"In CustomFormGuide Alpine.js directives run, but there is no `entity`.",
 		"data-lightbox-item",
 	} {
 		if !strings.Contains(provider.seenUser, want) {

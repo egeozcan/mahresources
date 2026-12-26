@@ -18,6 +18,11 @@ type Preview struct {
 	Width       uint
 	Height      uint
 	ContentType string
+	// Orientation is the EXIF orientation (1 to 8) of the image file this preview
+	// was made from, already applied to Data. 0 or NULL: not known, because the row
+	// has another source (a custom thumbnail, a video frame), was imported, or
+	// is older than the column and may lie on its side.
+	Orientation int       `json:"-"`
 	Resource    *Resource `gorm:"constraint:OnUpdate:CASCADE,OnDelete:CASCADE;"`
 	ResourceId  *uint
 }

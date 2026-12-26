@@ -1567,9 +1567,28 @@ func registerRelationRoutes(r *openapi.Registry) {
 		WithRequest(query_models.BasicEntityQuery{}))
 }
 
+func structTypeWithoutFields(t reflect.Type, omit ...string) reflect.Type {
+	omitSet := make(map[string]bool, len(omit))
+	for _, name := range omit {
+		omitSet[name] = true
+	}
+	fields := make([]reflect.StructField, 0, t.NumField())
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		if !f.IsExported() || omitSet[f.Name] {
+			continue
+		}
+		f.Offset = 0
+		f.Index = nil
+		fields = append(fields, f)
+	}
+	return reflect.StructOf(fields)
+}
+
 func registerResourceRoutes(r *openapi.Registry) {
 	resourceType := reflect.TypeOf(models.Resource{})
 	resourceQueryType := reflect.TypeOf(query_models.ResourceSearchQuery{})
+	resourceViewQueryType := structTypeWithoutFields(resourceQueryType, "MaxResults")
 	resourceEditorType := reflect.TypeOf(query_models.ResourceEditor{})
 	resourceCreatorType := reflect.TypeOf(query_models.ResourceFromRemoteCreator{})
 	resourceLocalCreatorType := reflect.TypeOf(query_models.ResourceFromLocalCreator{})
@@ -1694,13 +1713,27 @@ func registerResourceRoutes(r *openapi.Registry) {
 	})
 
 	r.Register(openapi.RouteInfo{
-		Method:       http.MethodGet,
-		Path:         "/v1/resource/view",
-		OperationID:  "viewResource",
-		Summary:      "View a resource's content",
-		Tags:         []string{"resources"},
-		IDQueryParam: "id",
-		IDRequired:   false,
+		Method:        http.MethodGet,
+		Path:          "/v1/resource/view",
+		OperationID:   "viewResource",
+		Summary:       "View a resource's content",
+		Description:   "Redirects (302 Found) to the stored file for the resource selected by `id`. When `id` is omitted, decodes the resource search query parameters (`NamePrefix`, `Name`, `Tags`, `OwnerId`, `SortBy`, etc.) and selects the first matching resource (HTTP 400 if neither `id` nor any search criterion is supplied, or if a search parameter such as `MRQL`, `SortBy`, or a date filter is invalid; HTTP 404 if no resource matches or it is outside the caller's scope). When `v` matches the resource's hash and authentication is off, the redirect response is cached for a day (`private, max-age=86400`).",
+		Tags:          []string{"resources"},
+		QueryType:     resourceViewQueryType,
+		IDQueryParam:  "id",
+		IDRequired:    false,
+		SuccessStatus: http.StatusFound,
+		SuccessResponseHeaders: map[string]string{
+			"Location": "Redirect URL to the matched resource's stored file.",
+		},
+		ExtraQueryParams: []openapi.QueryParam{
+			{Name: "v", Type: "string", Description: "Expected file hash. When it matches the resource's current hash and authentication is off, the redirect is cached for a day."},
+		},
+		ErrorResponses: map[int]string{
+			http.StatusBadRequest:          "Invalid id, invalid query parameters, or neither id nor search criteria were supplied",
+			http.StatusNotFound:            "No matching resource found or outside the caller's group scope",
+			http.StatusInternalServerError: "Internal server error",
+		},
 	})
 
 	r.Register(openapi.RouteInfo{
@@ -2435,6 +2468,9 @@ Query parameter:
     pass both continuation offsets back to reach every item. An inline query
     budget warning asks readers to reduce displaySize if card content is omitted.
 
+"warnings" lists what the reader should know about a result: rows that a limit
+or a timeout cut off, or a name in the query that does not exist.
+
 An aggregated GROUP BY response carries "columns": the result's column names in
 the order the query wrote them (group-by fields first, then aggregates), matching
 the header /v1/mrql/export?format=csv emits. "rows" is unchanged — each row is
@@ -2476,8 +2512,14 @@ row; a summary never sets it.`,
 
 Request body fields:
   - query (string, required)
+  - filter (boolean) and entityType (string): check a list page's filter
+    expression for that entity instead of a full query
 
-Response: {"valid": bool, "errors": [...]}`,
+Response: {"valid": bool, "errors": [...], "params": [...], "hints": [...]}
+
+"hints" is advice about a valid query, such as a tag name that does not exist:
+{"message", "pos", "length"}. A hint never makes a query invalid. "pos" and
+"length" of an error or a hint are bytes in the query as it was sent.`,
 		Tags:                 mrqlTag,
 		RequestContentTypes:  []openapi.ContentType{openapi.ContentTypeJSON, openapi.ContentTypeForm},
 		ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeJSON},
@@ -2567,8 +2609,15 @@ reported via the X-MRQL-Default-Limit-Applied response header.`,
 		Description: `Returns completion suggestions for the MRQL token at the given cursor offset.
 
 Request body fields:
-  - query  (string, required)
-  - cursor (integer)          — byte offset in the query`,
+  - query      (string, required)
+  - cursor     (integer) — cursor position in the query, in UTF-16 units (a JavaScript string index)
+  - entityType (string)  — resource, note or group, with filter
+  - filter     (boolean) — the query is a bare filter for entityType, as in the list pages
+
+Where a tag, group, category, note type, content type, Meta key or Meta value can stand,
+the suggestions are the real names the caller may see, at most 20. Each of these carries
+from and to, the UTF-16 range in the query that its value replaces. A suggestion without
+them replaces the word before the cursor.`,
 		Tags:                 mrqlTag,
 		RequestContentTypes:  []openapi.ContentType{openapi.ContentTypeJSON, openapi.ContentTypeForm},
 		ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeJSON},
@@ -2702,6 +2751,11 @@ syntax-check query attributes).
 
 Request body fields:
   - content (string) — the template text to lint
+  - mode (string) — the language of the text: html or css
+  - slot (string) — the template field it is for, e.g. CustomListHeader, which
+    has no current entity for $this
+  - entityType (string) — what the template renders for: group, resource or
+    note; reports shortcodes that work only on another type
 
 Response: {"issues": [{"start", "end", "severity" ("error"|"warning"|"info"),
 "message"}]}. Offsets are byte positions into content.`,
@@ -2770,8 +2824,9 @@ Request body fields:
   - categoryId (integer) — the category being edited (for a mismatch warning;
     required when carrier is set)
   - carrier    (boolean) — render against the category/type itself rather than a
-    member entity (used for the CustomListHeader slot). entityId is then ignored
-    and categoryId identifies the carrier.
+    member entity (used for CustomListHeader, CustomListFooter, CustomListEmpty,
+    CustomFormGuide and CustomCellHeader). entityId is then ignored and categoryId
+    identifies the carrier.
 
 Response: {"html", "css", "entity", "issues": [...], "cssIssues": [...]}.
 "issues" holds the content buffer's lint findings and warnings about a category
@@ -2810,10 +2865,12 @@ Request body fields:
     carrier declares, which is CustomHeader, CustomDetailFooter, CustomSidebar,
     CustomSummary, CustomPanelSummary, CustomAvatar, CustomHoverCard, CustomListHeader,
     CustomListFooter, CustomMRQLResult, CustomEntityPickerResult, CustomDetailTitle,
-    CustomDetailDescription, CustomCardTitle, CustomCardDescription and CustomCSS on all
-    three carriers, plus CustomOwnEntities on a category and CustomPreview,
-    CustomDetailPreview, CustomCardPreview, CustomLightbox and CustomCell on a resource
-    category. Each HTML field also has a CSS companion, e.g. CustomCardTitleCSS.
+    CustomDetailDescription, CustomCardTitle, CustomCardDescription, CustomDetailBody,
+    CustomRelatedEntities, CustomSidebarFooter, CustomCardFooter, CustomListEmpty,
+    CustomFormGuide and CustomCSS on all three carriers, plus CustomOwnEntities on a
+    category, CustomPreview, CustomDetailPreview, CustomCardPreview, CustomLightbox,
+    CustomCell and CustomCellHeader on a resource category, and CustomShareHeader and
+    CustomShareFooter on a note type. Each HTML field also has a CSS companion, e.g. CustomCardTitleCSS.
     A slot the carrier does not declare is rejected with 400 "unknown template slot",
     so the accepted set differs per endpoint.
   - mode       (string) — "html", "css" or "json". Ignored wherever the target

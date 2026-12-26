@@ -440,7 +440,7 @@ as absent clears an owner or widens a filter. This applies to a positional ID
 | `note_type` | string | Note Type name (if set) |
 | `note_type_id` | number | Note Type ID, or zero |
 | `start_date`, `end_date` | string | RFC3339 timestamps, or empty strings |
-| `blocks` | table | Ordered `{id,type,content,state}` records on `get_note`; content/state are decoded tables |
+| `blocks` | table | Ordered `{id,type,content,state}` records on `get_note`; content/state are decoded tables, which the [note block writers](#note-block-crud) accept back |
 | `owner_id` | number | Owner Group ID (if set) |
 | `tags` | table | Array of `{ id, name }` |
 
@@ -493,7 +493,8 @@ editor role, matching the HTTP series surface.
 `custom_detail_title`, `custom_detail_description`, `custom_card_title`,
 `custom_card_description`, `custom_detail_footer`, `custom_sidebar`, `custom_summary`, `custom_avatar`,
 `custom_hover_card`, `custom_panel_summary`, `custom_own_entities`, `custom_list_header`,
-`custom_list_footer`, `custom_mrql_result`, `custom_css`, `meta_schema` and
+`custom_list_footer`, `custom_detail_body`, `custom_related_entities`, `custom_sidebar_footer`,
+`custom_card_footer`, `custom_list_empty`, `custom_form_guide`, `custom_mrql_result`, `custom_css`, `meta_schema` and
 `section_config` (all strings; `section_config` is JSON-encoded). Section
 configuration round-trips through create, update and patch for both Category
 and Resource Category.
@@ -501,6 +502,7 @@ and Resource Category.
 #### Note Type Fields
 
 The Category fields above except `custom_own_entities`, plus
+`custom_share_header`, `custom_share_footer` and
 `apply_templates_to_shares` (boolean). The latter
 opts the note type's safe template subset into public shares.
 
@@ -523,8 +525,8 @@ JSON (`createdAt`, `updatedAt`).
 #### Resource Category Fields
 
 The Category fields above except `custom_own_entities`, plus `custom_preview`,
-`custom_detail_preview`, `custom_card_preview`, `custom_lightbox`, `custom_cell`
-and `auto_detect_rules` (all strings). Each replacement accepts a companion
+`custom_detail_preview`, `custom_card_preview`, `custom_lightbox`, `custom_cell`,
+`custom_cell_header` and `auto_detect_rules` (all strings). Each replacement accepts a companion
 stylesheet field ending in `_css`, such as `custom_card_preview_css`.
 
 ### Taxonomy Listing
@@ -581,7 +583,7 @@ created with a reverse name accounts for two rows.
 | Function | Filter Fields | Result Fields |
 |----------|--------------|---------------|
 | `mah.db.query_notes(filter)` | `name`, `owner_id`, `note_type_id`, `tags`, `groups`, `mrql`, `include_blocks`, `sort_by`, `limit`, `offset` | `id`, `name`, `description`, `meta`, `owner_id`, `note_type_id`, `start_date`, `end_date`, `tags`, `created_at`, `updated_at`; `blocks` when requested (loaded in a batch) |
-| `mah.db.query_resources(filter)` | `name`, `content_type`, `owner_id`, `resource_category_id`, `tags`, `groups`, `sort_by`, `limit`, `offset` | `id`, `name`, `description`, `content_type`, `original_filename`, `hash`, `meta`, `owner_id`, `created_at`, `updated_at` |
+| `mah.db.query_resources(filter)` | `name`, `name_prefix`, `content_type`, `owner_id`, `resource_category_id`, `tags`, `groups`, `sort_by`, `limit`, `offset` | `id`, `name`, `description`, `content_type`, `original_filename`, `hash`, `meta`, `owner_id`, `created_at`, `updated_at` |
 | `mah.db.query_groups(filter)` | `name`, `owner_id`, `category_id`, `tags`, `mrql`, `sort_by`, `limit`, `offset` | `id`, `name`, `description`, `meta`, `owner_id`, `category_id`, `created_at`, `updated_at` |
 
 **Limits**: Default 20, maximum 100. **Offset**: Default 0, maximum 10,000.
@@ -589,6 +591,8 @@ created with a reverse name accounts for two rows.
 Filter field types: `tags` and `groups` accept arrays of numeric IDs. `sort_by` accepts an array of sort strings (e.g., `{"created_at desc", "name"}`).
 
 `name` and `content_type` are substring matches, and `%` and `_` are escaped before the query runs, so a SQL wildcard written into one matches as a literal character: `content_type = "image/%"` finds nothing, while `content_type = "image/"` finds every image.
+
+`name_prefix` (supported by `query_resources` and `count_resources`) restricts results to resources whose `name` starts with the given string using an exact-case prefix match backed by the name prefix index. SQL wildcards (`%` and `_`) are matched as literal characters rather than wildcards: `name_prefix = "/foo/100%_a/"` matches `"/foo/100%_a/file.jpg"` and excludes `"/foo/1000Xa/file.jpg"` as well as `"/FOO/100%_a/file.jpg"`. Indexed prefix-range seeks require UTF-8 encoding on both SQLite and PostgreSQL (UTF-16 SQLite databases and non-UTF-8 PostgreSQL encodings such as `LATIN1`, `WIN1252`, or `SQL_ASCII` fall back to exact non-indexed substring matching; UTF-8 is recommended for large libraries).
 
 `limit` takes effect only when it is positive. `limit = 0` selects the default of 20 rather than lifting the cap, and there is no way to ask for an unbounded result: use the count functions when you need a total.
 
@@ -619,6 +623,7 @@ Return the total number of matching entities as a number, or `nil, error_string`
 
 ```lua
 local total = mah.db.count_resources({ owner_id = 5, content_type = "image/" })
+local in_dir = mah.db.count_resources({ name_prefix = "/photos/2026/" })
 local tagged = mah.db.count_notes({ tags = {1} })
 ```
 
@@ -1008,6 +1013,58 @@ local note, err = mah.db.patch_note(note.id, { description = "Revised" })
 local ok, err = mah.db.delete_note(note.id)
 ```
 
+### Note Block CRUD
+
+```lua
+local block, err = mah.db.create_note_block(note.id, {
+    type = "todos",                                          -- required
+    content = { items = { { id = "milk", label = "Buy milk" } } }, -- optional
+    state = { checked = mah.json.array({}) },                -- optional
+})
+local block, err = mah.db.update_note_block(block.id, { state = { checked = { "milk" } } })
+local ok, err = mah.db.delete_note_block(block.id)
+```
+
+`create_note_block(note_id, opts)` adds the block after the note's existing
+ones. Without `content` or `state` the block type's default is stored.
+`update_note_block(block_id, opts)` is a partial update: the one of `content`
+and `state` you leave out keeps its stored value, and giving neither is an
+error. The one you give replaces the stored document whole; its keys are not
+merged. When both are given, both are stored or neither is. There is no separate
+`patch_` function.
+
+Create and update return `{ id, note_id, type, content, state }`, the record
+`get_note(id).blocks` holds plus `note_id`. To read a block, read its note.
+
+The same rules as the `/v1/note/block` routes apply. The block type checks the
+shape of `content` and `state`, and a wrong one returns `nil, error_string` with
+nothing stored. A group-limited user can write only blocks of notes in their
+subtree, and any other note or block answers `nil, "...record not found"`. Their
+blocks cannot reference items outside the subtree either. Text blocks keep the
+note's description in sync, and deleting a shared note's last `app` block stops
+sharing the note. The writers need `db:write`.
+
+`content` and `state` are Lua tables, not JSON strings, so a value read from a
+block can be changed and handed back:
+
+```lua
+local block = mah.db.get_note(note_id).blocks[1]
+table.insert(block.state.checked, "milk")
+local block, err = mah.db.update_note_block(block.id, { state = block.state })
+```
+
+Two details of the Lua and JSON types matter here:
+
+- **Empty arrays.** An array that came from a block stays an array, even once
+  you empty it. A new empty table of your own is an object, so write
+  `mah.json.array({})` where the block type expects a list. `{ checked = {} }`
+  on a `todos` block is refused, but a block type without a schema for that key
+  stores it as an object. See [`mah.json.array`](#mahjsonarraytable).
+- **Nulls.** A JSON `null` reads as `nil`, so a key holding one is dropped, and
+  an array with a `null` between other values comes back as an object. Pass only
+  the one of `content` and `state` you changed, and do not write back a document
+  that can hold nulls, such as the rows of a `table` block.
+
 ### Tag CRUD
 
 ```lua
@@ -1111,7 +1168,9 @@ Most entity types follow the `(id, opts)` pattern for update/patch:
 
 `saved_mrql_query` has `create`, `update` (partial, as described above) and `delete`, and no `patch`.
 
-Supported entity types: `series`, `group`, `note`, `tag`, `category`, `resource_category`, `note_type`, `group_relation`, `relation_type`, `saved_mrql_query`, `resource` (no `create_resource`; use `create_resource_from_url` or `create_resource_from_data`).
+`note_block` has the same three. Its create takes the note's id first: `mah.db.create_note_block(note_id, opts)`.
+
+Supported entity types: `series`, `group`, `note`, `note_block`, `tag`, `category`, `resource_category`, `note_type`, `group_relation`, `relation_type`, `saved_mrql_query`, `resource` (no `create_resource`; use `create_resource_from_url` or `create_resource_from_data`).
 
 Create, update and patch return a compact table rather than the getter shape: a resource comes back as `id`, `name`, `description`, `content_type`, `original_filename`, `hash`, `owner_id`; a group as `id`, `name`, `description`, `meta`, `owner_id`, `category_id`; a note as `id`, `name`, `description`, `meta`, `owner_id`, `note_type_id`. None of them carries tags, and the group and note carry a numeric id where the getter returns the category or note type name. Re-fetch with the getter when you need associations.
 

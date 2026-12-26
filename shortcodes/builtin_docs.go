@@ -45,7 +45,7 @@ type DocExample struct {
 // BuiltinDoc documents one built-in shortcode (meta, datetime, pills,
 // property, excerpt, calc, mrql, conditional, link, each, item, partial, lazy,
 // details, tabs, reload, autorefresh, action, using, inspect, adjacent,
-// similar, calendar, pivot, chart, relations, comment).
+// similar, thumbnail, gallery, calendar, pivot, chart, relations, comment).
 type BuiltinDoc struct {
 	Name        string          `json:"name"`
 	Syntax      string          `json:"syntax"`
@@ -150,7 +150,7 @@ func builtinDocsBase() []BuiltinDoc {
 		{
 			Name:        "property",
 			Syntax:      `[property path="..."]`,
-			Description: "Renders a scalar property of the entity itself (a struct field such as Name or Description), HTML-escaped by default. The path may traverse preloaded related structs and slices with dot notation (e.g. Owner.Name, Tags.0.Name); it never triggers DB loads, so related structs render only where the page already loaded them.",
+			Description: "Renders a scalar property of the entity itself (a struct field such as Name or Description), HTML-escaped by default. The path may traverse related structs and slices with dot notation (e.g. Owner.Name, Tags.0.Name). An Owner, Tags or (for resources) Series path that the page has not loaded loads that relation in one step for all cards of the page, or in [mrql] and [using] for all results, for one unit of the page query budget; Groups, Notes and Resources are never loaded there, use [relations]. A relation that could not be loaded renders a visible error, never the default.",
 			IsBlock:     BlockNo,
 			Attrs: []DocAttr{
 				{Name: "path", Type: "string", Required: true, Description: "Entity field name or dot path, e.g. Name, Owner.Name, or Tags.0.Name."},
@@ -163,6 +163,7 @@ func builtinDocsBase() []BuiltinDoc {
 				{Title: "Entity name", Code: `[property path="Name"]`},
 				{Title: "Related field", Code: `[property path="Owner.Name" default="Unassigned"]`},
 				{Title: "Formatted date", Code: `[property path="CreatedAt" format="date"]`},
+				{Title: "Tag names in query results", Code: `[mrql query="type = note"]<li>[property path="Name"]: [property path="Tags" format="list" default="no tags"]</li>[/mrql]`},
 			},
 		},
 		{
@@ -188,7 +189,7 @@ func builtinDocsBase() []BuiltinDoc {
 		{
 			Name:        "calc",
 			Syntax:      `[calc expr="..."]`,
-			Description: "Computes a number from this entity's Meta (meta.<path>), its numeric fields (property.<Path>) and, at the top level of the item branch of [each] or [relations], the current element (item or item.<path>), with + - * / % and parentheses and the functions min, max, abs, round(x[, digits]) and coalesce(a, b, …). It renders the bare number by default, so it works in text, table cells and quoted attributes such as <meter value=\"…\">; another format can add text (1h 30m, a currency symbol, plural words, separators), HTML-escaped, so quote the attribute. A Meta string counts only when it is wholly a decimal number of at most 64 bytes; a missing or non-numeric operand, division by zero or overflow gives no value, which renders the default unless coalesce catches it. A syntax error, an unknown name, a bad format or a bad decimals with number, grouped, percent or no format renders an error marker. It never runs a query. Only Meta keys of ASCII letters, digits and _ that do not start with a digit can be referenced. Limits: 512 bytes, 128 tokens, 32 levels of nesting, 32 references.",
+			Description: "Computes a number from this entity's Meta (meta.<path>), its numeric fields (property.<Path>) and, at the top level of the item branch of [each] or [relations] or in a [conditional] there, the current element (item or item.<path>), with + - * / % and parentheses and the functions min, max, abs, round(x[, digits]) and coalesce(a, b, …). It renders the bare number by default, so it works in text, table cells and quoted attributes such as <meter value=\"…\">; another format can add text (1h 30m, a currency symbol, plural words, separators), HTML-escaped, so quote the attribute. A Meta string counts only when it is wholly a decimal number of at most 64 bytes; a missing or non-numeric operand, division by zero or overflow gives no value, which renders the default unless coalesce catches it. A syntax error, an unknown name, a bad format or a bad decimals with number, grouped, percent or no format renders an error marker. It never runs a query. Only Meta keys of ASCII letters, digits and _ that do not start with a digit can be referenced. Limits: 512 bytes, 128 tokens, 32 levels of nesting, 32 references.",
 			IsBlock:     BlockNo,
 			Attrs: []DocAttr{
 				{Name: "expr", Type: "string", Required: true, Description: "The expression, e.g. meta.qty * meta.unit_price. Names are case-sensitive; numbers are plain decimals with no exponent. An item operand has no value outside the top-level item branch of [each] or [relations], including inside another block or in [else]."},
@@ -209,34 +210,44 @@ func builtinDocsBase() []BuiltinDoc {
 			Description: "Runs an MRQL query and renders the results. Provide either an inline query or a saved query name. Set value= for a single inline scalar, or wrap a block body for a custom item template with optional [header]/[footer]/[else] slots. [else] is a divider with no closing tag: write [else]…[/mrql], never [else]…[/else].",
 			IsBlock:     BlockOptional,
 			Attrs: []DocAttr{
-				{Name: "query", Type: "string", Required: false, Description: "Inline MRQL expression. Required unless saved is set."},
+				{Name: "query", Type: "string", Required: false, Description: "Inline MRQL expression. Required unless saved is set. $this.id, $this.name, $this.owner, $this.category and $this.meta.<path> are values of the entity the tag renders for. $this.owner and $this.category are IDs. With no value (no such key, no owner) the query does not run and the result is empty. $this does not work in CustomListHeader, CustomListFooter, CustomListEmpty, CustomFormGuide or CustomCellHeader, which have no current entity."},
 				{Name: "saved", Type: "string", Required: false, Description: "Name of a saved MRQL query. Required unless query is set."},
-				{Name: "value", Type: "string", Required: false, Description: "Inline scalar mode: renders a single escaped value with no wrapper. Use \"count\" for the result count (returned rows, capped by limit) or a column name from an aggregated result. Conflicts with a block body."},
+				{Name: "value", Type: "string", Required: false, Description: "Inline scalar mode: renders a single escaped value with no wrapper. Use \"total\" for the number of matches (limit, and LIMIT or OFFSET in the query, do not change it), \"count\" for the number of returned rows (capped by limit), or a column name from an aggregated result. Conflicts with a block body."},
 				{Name: "format", Type: "enum", Default: "auto", Description: "Result layout, or (with value=) the scalar's format like [property]: date/datetime/time/filesize. Auto-resolves to custom templates when available.", Enum: []string{"table", "list", "compact", "custom"}},
 				{Name: "layout", Type: "string", Required: false, Description: "Custom Go time layout for a value= time scalar (e.g. Jan 2, 2006). Wins over date/datetime/time and reshapes unix; the other new value formats ignore it, while filesize, an unknown format and no format keep the older rule that it applies to any time value."},
-				{Name: "limit", Type: "number", Default: "20", Description: "Maximum number of results."},
+				{Name: "columns", Type: "string", Required: false, Description: "With format=\"table\": up to 12 comma-separated columns. Every MRQL field of the entity, spelled as in the query, plus type, meta.<path> and <relation>.count. For an aggregated query, its output columns. Each owner, relation or count column loads once for all rows, for one unit of the page query budget."},
+				{Name: "labels", Type: "string", Required: false, Description: "With columns: comma-separated headers by position. An empty one keeps the default header."},
+				{Name: "limit", Type: "number", Default: "20", Description: "Maximum number of results. It replaces a LIMIT in the query."},
 				{Name: "buckets", Type: "number", Default: "5", Description: "Bucket count for grouped (GROUP BY) results."},
 				{Name: "scope", Type: "enum", Default: "entity", Description: "Group subtree to scope results to: entity (the current entity's group), parent, root, global, or a numeric group ID.", Enum: []string{"entity", "parent", "root", "global"}},
 				{Name: "link-all", Type: "boolean", Default: "false", Description: "Appends a default \"View all →\" link (after results, before a custom [footer]) to the /mrql page for this query. In [header]/[footer]/[else] slots, the {link-all} placeholder expands to the bare URL.", Enum: []string{"true", "false"}},
+				{Name: "pager", Type: "boolean", Default: "false", Description: "Shows one page of limit results and, when there are more, \"Showing 21-40 of 143\" with Previous and Next buttons that swap in another page. LIMIT in the query does not cap the pages. Not with value=, GROUP BY, aggregates or ORDER BY RANDOM().", Enum: []string{"true", "false"}},
+				{Name: "page", Type: "number", Default: "1", Description: "The page pager=\"true\" shows first."},
 				{Name: "param-", Type: "string", Wildcard: true, Description: "Binds an MRQL $name placeholder, e.g. param-tag=\"x\" fills $tag."},
 			},
 			Examples: []DocExample{
 				{Title: "Inline query", Code: `[mrql query='type = resource AND tags = "draft"' format="list"]`},
-				{Title: "Inline count value", Code: `[mrql query='type = resource' value="count"]`, Notes: "Counts returned rows, capped by limit. For a true total use an aggregated count() query or the {total} slot placeholder."},
+				{Title: "Table with chosen columns", Code: `[mrql query='type = note' format="table" columns="name, startDate, meta.status, owner" labels="Task, Due, Status, Client"]`},
+				{Title: "Notes this group owns", Code: `[mrql query='type = note AND owner = $this.id' format="list"]`},
+				{Title: "Others with the same Meta value", Code: `[mrql query='type = group AND meta.client = $this.meta.client AND id != $this.id' scope="global"]`, Notes: "scope=\"global\" looks everywhere; the default scope is this entity's own group and what it owns."},
+				{Title: "Inline total", Code: `[mrql query='type = resource' value="total" format="plural" one="file" other="files"]`, Notes: "Every match. value=\"count\" counts returned rows only, so it never passes limit."},
 				{Title: "Saved query with params", Code: `[mrql saved="recent" param-since="-7d"]`},
-				{Title: "Custom item template (block)", Code: "[mrql query='type = resource LIMIT 3']\n  <div>[property path=\"Name\"]</div>\n[/mrql]"},
+				{Title: "Custom item template (block)", Code: "[mrql query='type = resource' limit=\"3\"]\n  <div>[property path=\"Name\"]</div>\n[/mrql]"},
+				{Title: "Page through results", Code: "[mrql query='type = note ORDER BY created DESC' limit=\"12\" pager=\"true\"]\n  <div>[link][property path=\"Name\"][/link]</div>\n[/mrql]"},
 				{Title: "Header / footer / empty slots", Code: "[mrql query='type = note AND tags = \"todo\"' link-all=\"true\"]\n  [header]<h4>TODO ({count} of {total})</h4>[/header]\n  <li>[property path=\"Name\"]</li>\n[else]\n  <p>Nothing to do 🎉</p>\n[/mrql]", Notes: "[header]/[footer] render once around results; [else] is the whole empty-state output. {count} = returned rows, {total} = true total (its presence triggers the count query)."},
 			},
 		},
 		{
 			Name:        "conditional",
 			Syntax:      `[conditional path="..." eq="..."]...[/conditional]`,
-			Description: "Renders its inner content only when a condition holds. Test a meta path, an entity field, or an MRQL result count against one or more operators. Every operator present must pass (use combine=\"any\" for OR). Add numbered-suffix sources (path2, eq2, …) for extra conditions. Supports [elseif …] and [else] dividers inside the block; the first matching branch renders. [elseif] and [else] are dividers with no closing tag: never write [/elseif] or [/else], they render as literal text.",
+			Description: "Renders its inner content only when a condition holds. Test a meta path, an entity field, an MRQL result count or, inside [each] and [relations], the current element (item) against one or more operators, or test for a tag with tag=, which takes no operator. Every operator present must pass (use combine=\"any\" for OR). Add numbered-suffix sources (path2, eq2, …) for extra conditions. Supports [elseif …] and [else] dividers inside the block; the first matching branch renders. [elseif] and [else] are dividers with no closing tag: never write [/elseif] or [/else], they render as literal text.",
 			IsBlock:     BlockRequired,
 			Attrs: []DocAttr{
-				{Name: "path", Type: "string", Required: false, Description: "Meta path to test. Provide one of path / field / mrql."},
-				{Name: "field", Type: "string", Required: false, Description: "Entity field name to test. Provide one of path / field / mrql."},
-				{Name: "mrql", Type: "string", Required: false, Description: "MRQL query whose result count (or aggregate) is tested. Provide one of path / field / mrql."},
+				{Name: "path", Type: "string", Required: false, Description: "Meta path to test. Provide one of path / field / tag / mrql / item."},
+				{Name: "field", Type: "string", Required: false, Description: "Entity field name or dot path to test, e.g. Name or Owner.Name. Provide one of path / field / tag / mrql / item."},
+				{Name: "tag", Type: "string", Required: false, Description: "Tag name: true when the entity has a tag with exactly this name, ignoring case. A complete test, so no operator. One name per attribute; add a second as tag2."},
+				{Name: "mrql", Type: "string", Required: false, Description: "MRQL query whose result count (or aggregate) is tested. Provide one of path / field / tag / mrql / item. $this.id and the other $this values work as in [mrql query=]."},
+				{Name: "item", Type: "string", Required: false, Description: `Dot-path into the current [each] element or [relations] entry to test, as [item path=] reads it; item="." is the element itself. path reads the page's Meta even inside a loop. Works directly in the item branch, before the loop's [else], and in a [conditional] there; elsewhere it is an error.`},
 				{Name: "eq", Type: "string", Required: false, Description: "Condition: value equals this."},
 				{Name: "neq", Type: "string", Required: false, Description: "Condition: value does not equal this."},
 				{Name: "gt", Type: "number", Required: false, Description: "Condition: value is greater than this."},
@@ -246,12 +257,15 @@ func builtinDocsBase() []BuiltinDoc {
 				{Name: "in", Type: "string", Required: false, Description: `Condition: value equals one of a comma-separated list, e.g. in="a,b,c".`},
 				{Name: "contains", Type: "string", Required: false, Description: "Condition: value contains this substring."},
 				{Name: "matches", Type: "string", Required: false, Description: "Condition: value matches this Go regular expression. An invalid pattern, or one past the regular expression allowance, evaluates to false."},
+				{Name: "before", Type: "string", Required: false, Description: `Condition: value is a date before this one: today, yesterday, tomorrow, a signed offset (-7d, +2w, -6m, +1y; m is months), a date (2026-05-01), now, or a time (2026-05-01T14:00). All but now and a time are whole days, compared as calendar days on the server's clock.`},
+				{Name: "after", Type: "string", Required: false, Description: `Condition: value is a date after this one. Takes what before takes; after="today" is false for any time today.`},
+				{Name: "on", Type: "string", Required: false, Description: `Condition: value is on this day, whatever its time. Takes what before takes, except now and a time.`},
 				{Name: "empty", Type: "boolean", Required: false, Description: `Condition: value is empty or missing. Write empty="true".`, Enum: []string{"true"}},
 				{Name: "not-empty", Type: "boolean", Required: false, Description: `Condition: value is present and non-empty. Write not-empty="true".`, Enum: []string{"true"}},
 				{Name: "combine", Type: "enum", Default: "all", Description: "How to fold multiple operators and numbered-suffix conditions: all (AND) or any (OR).", Enum: []string{"all", "any"}},
-				{Name: "aggregate", Type: "string", Required: false, Description: "Column name to read from an aggregated MRQL result."},
+				{Name: "aggregate", Type: "string", Required: false, Description: "Column name to read from an aggregated MRQL result, or \"total\" to compare the number of matches of a query that lists entities; without it at most limit rows are counted."},
 				{Name: "scope", Type: "enum", Default: "entity", Description: "Group subtree for the mrql condition: entity (the current entity's group), parent, root, global, or a numeric group ID.", Enum: []string{"entity", "parent", "root", "global"}},
-				{Name: "limit", Type: "number", Default: "20", Description: "Result limit for the mrql condition."},
+				{Name: "limit", Type: "number", Default: "20", Description: "Result limit for the mrql condition: at most this many rows are counted."},
 				{Name: "buckets", Type: "number", Default: "5", Description: "Bucket count for a grouped mrql condition."},
 				{Name: "param-", Type: "string", Wildcard: true, Description: "Binds an MRQL $name placeholder for the mrql condition."},
 			},
@@ -259,7 +273,11 @@ func builtinDocsBase() []BuiltinDoc {
 				{Title: "Show when field set", Code: "[conditional path=\"rating\" not-empty=\"true\"]\n  Rated: [meta path=\"rating\"]\n[/conditional]"},
 				{Title: "Numeric range (AND)", Code: "[conditional path=\"score\" gte=\"1\" lte=\"10\"]\n  In range\n[/conditional]"},
 				{Title: "elseif chain", Code: "[conditional path=\"tier\" eq=\"gold\"]\n  Gold\n[elseif path=\"tier\" eq=\"silver\"]\n  Silver\n[else]\n  Basic\n[/conditional]"},
+				{Title: "Tagged or not", Code: "[conditional tag=\"urgent\"]\n  <strong>Urgent</strong>\n[/conditional]\n[conditional tag=\"paid\"][else]Open[/conditional]"},
 				{Title: "With else branch", Code: "[conditional field=\"Name\" eq=\"Draft\"]\n  Draft\n[else]\n  Published\n[/conditional]"},
+				{Title: "Overdue and due today", Code: "[conditional path=\"due\" before=\"today\"]Overdue[elseif path=\"due\" on=\"today\"]Due today[/conditional]", Notes: "A missing value or text that is not a date matches neither."},
+				{Title: "Test each element of a loop", Code: "[each path=\"tasks\"]<li>[conditional item=\"done\" eq=\"true\"]&#10003; [/conditional][item path=\"title\"]</li>[/each]"},
+				{Title: "Due within 30 days", Code: "[conditional path=\"warranty_until\" after=\"yesterday\" before=\"+30d\"]Warranty ends soon[/conditional]"},
 			},
 		},
 		{
@@ -279,7 +297,7 @@ func builtinDocsBase() []BuiltinDoc {
 		{
 			Name:        "each",
 			Syntax:      `[each path="..."]...[item ...]...[/each]`,
-			Description: "Iterates an array value from the entity's Meta JSON, rendering its inner content once per element. Reference the current element with [item] directly in the item branch, before [else]. A non-array or empty value renders the [else] branch (nothing when there is no [else]); [else] is a divider with no closing tag, so end the block with [/each], never [/else]. Inner [meta]/[conditional]/[mrql] shortcodes run against the parent entity, not the element.",
+			Description: "Iterates an array value from the entity's Meta JSON, rendering its inner content once per element. Reference the current element with [item] directly in the item branch, before [else]. A non-array or empty value renders the [else] branch (nothing when there is no [else]); [else] is a divider with no closing tag, so end the block with [/each], never [/else]. Inner [meta], [mrql] and [conditional path=] read the parent entity, not the element: test the element with [conditional item=\"…\"], which can also hold [item].",
 			IsBlock:     BlockRequired,
 			Attrs: []DocAttr{
 				{Name: "path", Type: "string", Required: true, Description: "Dot-notation path to an array in the entity Meta, e.g. ingredients."},
@@ -294,7 +312,7 @@ func builtinDocsBase() []BuiltinDoc {
 		{
 			Name:        "item",
 			Syntax:      `[item path="..."]`,
-			Description: "Renders the current [each] element or [relations] entry: the element itself (scalar) or a dot-path into it (object). Uses the same format/layout/default helpers as [property] and is HTML-escaped unless raw is set. It binds only at the top level of the item branch, before [else], and renders nothing in a nested block (including eager and lazy tabs). A nested loop binds its own item.",
+			Description: "Renders the current [each] element or [relations] entry: the element itself (scalar) or a dot-path into it (object). Uses the same format/layout/default helpers as [property] and is HTML-escaped unless raw is set. It binds only at the top level of the item branch, before [else], and directly in a [conditional] there. It renders nothing in any other nested block (including eager and lazy tabs). A nested loop binds its own item.",
 			IsBlock:     BlockNo,
 			Attrs: []DocAttr{
 				{Name: "path", Type: "string", Required: false, Description: "Dot-path into the current element when it is an object, e.g. name. Omit to render a scalar element directly."},
@@ -313,7 +331,7 @@ func builtinDocsBase() []BuiltinDoc {
 		{
 			Name:        "relations",
 			Syntax:      `[relations kind="typed|links|groups|resources|notes" type="..." direction="out|in" limit="20"]`,
-			Description: "Lists what this entity is linked to: a resource's groups and notes, a note's groups and resources, or a group's typed relations and its related groups, resources and notes. Use it, not [mrql], to list the entities linked to this one; [mrql] runs a search and cannot name this entity by ID. Ownership is not a link: read the owner with [using rel=\"owner\"] and list what a group owns with [mrql]. The output is nested lists with one run per relation type or link kind, each entry a link to the entity at the far end followed by its category, resource category or note type. kind picks what is listed. The default on a group is typed: its typed relations to other groups, one run per relation type in type-name order. The default on a resource or note is links: every link kind it has, labelled Groups, Resources and Notes, in that order. kind=\"links\" on a group lists its related groups, resources and notes (the Related Groups, Resources and Notes of its page), and groups, resources or notes lists one kind. A kind the entity does not have (typed on a resource or note, resources on a resource, notes on a note) renders a comment. Links are listed in the order the far entities were created. direction applies to typed relations and to a group's related groups: out (the default) lists the edges from this group, in the edges to it, labelled \"Incoming: <label>\". Every other link has no direction, and in lists the same entries as out. A relation type with a back relation stores its reverse edge too, so out already shows both halves of such a pair from this group's side; use in for types without one. With a block body each entry renders the body instead, against this entity's context, with a top-level [item] reading the entry: Kind (typed, groups, resources or notes); Type (the relation type, or the link label Groups, Resources or Notes); Name and Description (a typed relation's own, empty on a link); Direction (empty on a link without one); EntityType (group, resource or note); EntityID; EntityName; EntityCategory; EntityURL; and the far entity's EntityDescription and EntityMeta (its Meta, e.g. [item path=\"EntityMeta.status\"]). An entry whose far end is a group also has GroupID, GroupName, GroupCategory, GroupURL, GroupDescription and GroupMeta, with the same values. Shortcodes in the body read this entity, not the far one. To read the far entity, wrap them in [using type-item=\"EntityType\" id-item=\"EntityID\"]; a [relations] inside that block lists the far entity's relations. A block whose item branch is empty renders the default list and keeps its [else], so nest the default list inside another [relations] body as [relations kind=\"notes\"][/relations]: an inline [relations] there takes the outer block's closing tag. With no visible relations, it renders the [else] branch or nothing. Setting raw on [item] emits unsanitized values, including the far entity's description and Meta. An entry is listed only when the viewer may see the entity at the far end (for a typed relation, both groups), and hidden entries do not count toward limit, which caps all runs together. Each kind listed costs one page-query budget unit, so links costs two on a resource or note and three on a group. For typed relations, when there are visible relations, a top-level [item] value path or [calc] item operand referring to GroupDescription, GroupMeta, EntityDescription or EntityMeta adds one more unit; fallback text and references to the current entity do not trigger that query. A link reads the far entity's Description and Meta in its own query. Unavailable lookups spend no budget. The incoming indexes are built concurrently on PostgreSQL and before serving on SQLite. It renders on display pages and their cards, the lightbox, deferred bodies, MRQL results and the template and description previews; elsewhere (share pages, the entity picker, generation-run tools) it renders an \"unavailable\" comment. Confined viewers can use MRQL render=list but not render=1.",
+			Description: "Lists what this entity is linked to: a resource's groups and notes, a note's groups and resources, or a group's typed relations and its related groups, resources and notes. Use it, not [mrql], to list the entities linked to this one; [mrql] matches a linked entity by name, and names are not unique. Ownership is not a link: read the owner with [using rel=\"owner\"] and list what a group owns with [mrql query='type = note AND owner = $this.id']. The output is nested lists with one run per relation type or link kind, each entry a link to the entity at the far end followed by its category, resource category or note type. kind picks what is listed. The default on a group is typed: its typed relations to other groups, one run per relation type in type-name order. The default on a resource or note is links: every link kind it has, labelled Groups, Resources and Notes, in that order. kind=\"links\" on a group lists its related groups, resources and notes (the Related Groups, Resources and Notes of its page), and groups, resources or notes lists one kind. A kind the entity does not have (typed on a resource or note, resources on a resource, notes on a note) renders a comment. Links are listed in the order the far entities were created. direction applies to typed relations and to a group's related groups: out (the default) lists the edges from this group, in the edges to it, labelled \"Incoming: <label>\". Every other link has no direction, and in lists the same entries as out. A relation type with a back relation stores its reverse edge too, so out already shows both halves of such a pair from this group's side; use in for types without one. With a block body each entry renders the body instead, against this entity's context, with a top-level [item] reading the entry: Kind (typed, groups, resources or notes); Type (the relation type, or the link label Groups, Resources or Notes); Name and Description (a typed relation's own, empty on a link); Direction (empty on a link without one); EntityType (group, resource or note); EntityID; EntityName; EntityCategory; EntityURL; and the far entity's EntityDescription and EntityMeta (its Meta, e.g. [item path=\"EntityMeta.status\"]). An entry whose far end is a group also has GroupID, GroupName, GroupCategory, GroupURL, GroupDescription and GroupMeta, with the same values. Shortcodes in the body read this entity, not the far one. To read the far entity, wrap them in [using type-item=\"EntityType\" id-item=\"EntityID\"]; a [relations] inside that block lists the far entity's relations. A block whose item branch is empty renders the default list and keeps its [else], so nest the default list inside another [relations] body as [relations kind=\"notes\"][/relations]: an inline [relations] there takes the outer block's closing tag. With no visible relations, it renders the [else] branch or nothing. Setting raw on [item] emits unsanitized values, including the far entity's description and Meta. An entry is listed only when the viewer may see the entity at the far end (for a typed relation, both groups), and hidden entries do not count toward limit, which caps all runs together. Each kind listed costs one page-query budget unit, so links costs two on a resource or note and three on a group. For typed relations, when there are visible relations, an [item], [calc] item operand, [conditional item=] or id-item that reads GroupDescription, GroupMeta, EntityDescription or EntityMeta adds one more unit; fallback text and references to the current entity do not trigger that query. A link reads the far entity's Description and Meta in its own query. Unavailable lookups spend no budget. The incoming indexes are built concurrently on PostgreSQL and before serving on SQLite. It renders on display pages and their cards, the lightbox, deferred bodies, MRQL results and the template and description previews; elsewhere (share pages, the entity picker, generation-run tools) it renders an \"unavailable\" comment. Confined viewers can use MRQL render=list but not render=1.",
 			IsBlock:     BlockOptional,
 			Attrs: []DocAttr{
 				{Name: "kind", Type: "enum", Default: "typed on a group, links on a resource or note", Description: "What to list. typed: a group's typed relations. links: every link kind the entity has (a group's related groups, resources and notes; a resource's groups and notes; a note's groups and resources). groups, resources or notes: one link kind.", Enum: []string{"typed", "links", "groups", "resources", "notes"}},
@@ -427,7 +445,7 @@ func builtinDocsBase() []BuiltinDoc {
 		{
 			Name:        "using",
 			Syntax:      `[using type="..." id="..."]...[else]...[/using]`,
-			Description: "Renders its body with another group, resource or note as the entity, so every shortcode inside ([property], [meta], [conditional], [each], [link], [relations], [mrql scope=…]) reads that entity instead of this one. Name the target with exactly one of id, id-path, id-prop, id-item, rel or query. id-item reads the target's ID from the current [each] element or [relations] entry, so it works only at the top level of their item branch, before [else]; anywhere else it renders the [else] branch. In a [relations] body, [using type-item=\"EntityType\" id-item=\"EntityID\"] switches to the entity at the far end. When there is no target, or it is one you cannot see, the [else] branch renders against this entity (nothing when there is no [else]); [else] is a divider with no closing tag, so end the block with [/using]. Each block runs one query per render. Inside the block, [item] reads nothing from an enclosing [each] or [relations], and the target's category CustomCSS is not added to the page.",
+			Description: "Renders its body with another group, resource or note as the entity, so every shortcode inside ([property], [meta], [conditional], [each], [link], [relations], [mrql scope=…]) reads that entity instead of this one. Name the target with exactly one of id, id-path, id-prop, id-item, rel or query. id-item reads the target's ID from the current [each] element or [relations] entry, so it works only at the top level of their item branch, before [else], and directly in a [conditional] there; anywhere else it renders the [else] branch. In a [relations] body, [using type-item=\"EntityType\" id-item=\"EntityID\"] switches to the entity at the far end. When there is no target, or it is one you cannot see, the [else] branch renders against this entity (nothing when there is no [else]); [else] is a divider with no closing tag, so end the block with [/using]. Each block runs one query per render. Inside the block, [item] reads nothing from an enclosing [each] or [relations], and the target's category CustomCSS is not added to the page.",
 			IsBlock:     BlockRequired,
 			Attrs: []DocAttr{
 				{Name: "type", Type: "enum", Required: false, Description: "Entity type of the target. Required with id, id-path and id-prop, and with id-item unless type-item is set; not used with rel (always a group) or query (the query names its type).", Enum: []string{"group", "resource", "note"}},
@@ -437,7 +455,7 @@ func builtinDocsBase() []BuiltinDoc {
 				{Name: "id-item", Type: "string", Required: false, Description: "Dot-path into the current [each] element or [relations] entry holding the target's ID (a number or a numeric string), e.g. EntityID in a [relations] body; \".\" is the element itself, for an [each] over a list of IDs."},
 				{Name: "type-item", Type: "string", Required: false, Description: "With id-item only, in place of type: dot-path into the element holding the target's type, e.g. EntityType in a [relations] body. A value other than group, resource or note renders the [else] branch."},
 				{Name: "rel", Type: "enum", Required: false, Description: "A group related to this entity: owner (the group that owns it) or root (the top of its ownership chain). Same meaning as [link to=].", Enum: []string{"owner", "root"}},
-				{Name: "query", Type: "string", Required: false, Description: "MRQL query whose first result is the target. Name the entity type, and add ORDER BY so the first result is a stable one. GROUP BY is not allowed."},
+				{Name: "query", Type: "string", Required: false, Description: "MRQL query whose first result is the target. Name the entity type, and add ORDER BY so the first result is a stable one. GROUP BY is not allowed. $this.id and the other $this values work as in [mrql query=]."},
 				{Name: "scope", Type: "enum", Default: "entity", Description: "With query only: group subtree to scope the query to, as on [mrql]: entity, parent, root, global, or a numeric group ID. Lookups by ID ignore it.", Enum: []string{"entity", "parent", "root", "global"}},
 				{Name: "param-", Type: "string", Wildcard: true, Description: "With query only: binds an MRQL $name placeholder, e.g. param-name=\"Index\" binds $name."},
 			},
@@ -459,7 +477,7 @@ func builtinDocsBase() []BuiltinDoc {
 			Examples: []DocExample{
 				{Title: "Everything in context", Code: `[inspect]`},
 				{Title: "One Meta subtree", Code: `[inspect path="project"]`},
-				{Title: "Inside a loop", Code: "[each path=\"steps\"]\n  [inspect]\n  [item path=\"title\"]\n[/each]", Notes: "Only the first element gets a panel. An [inspect] nested in another block inside the loop shows the entity, as [item] renders empty there."},
+				{Title: "Inside a loop", Code: "[each path=\"steps\"]\n  [inspect]\n  [item path=\"title\"]\n[/each]", Notes: "Only the first element gets a panel. An [inspect] nested in another block inside the loop, a [conditional] included, shows the entity."},
 			},
 		},
 		{
@@ -491,6 +509,42 @@ func builtinDocsBase() []BuiltinDoc {
 				{Title: "Lookalikes of this resource", Code: `[similar]`},
 				{Title: "Only near-certain duplicates", Code: `[similar max-distance="2" limit="12" size="sm" label="Possible duplicates"]`},
 				{Title: "A group's cover image", Code: `[using type="resource" id-path="cover"][similar label="Lookalikes of the cover"][/using]`, Notes: "The strip belongs to the cover resource; a cover the viewer cannot see renders nothing."},
+			},
+		},
+		{
+			Name:        "thumbnail",
+			Syntax:      `[thumbnail size="sm|md|lg"]`,
+			Description: "The preview picture of the current resource, as one image with its name as alt text. The size is a height and the width follows the picture; [similar] and [gallery] crop to a square of the same edge instead. It adds no link: wrap it in [link] for one. It works on a resource, inside an [mrql] body over resources, and inside [using type=\"resource\" …]; on anything else it renders an error. It looks nothing up and costs no query budget. A file with no preview shows the placeholder picture. The server makes previews of at most 600 by 600 px, so a taller height scales that picture up. On share pages it renders an \"unavailable\" comment.",
+			IsBlock:     BlockNo,
+			Attrs: []DocAttr{
+				{Name: "size", Type: "enum", Default: "md", Description: "The height: sm is 48 px, md 96 px, lg 200 px.", Enum: []string{"sm", "md", "lg"}},
+				{Name: "height", Type: "number", Description: "An exact height in pixels, a whole number from 16 to 1024. Not together with size."},
+				{Name: "alt", Type: "string", Description: "The alt text. Unset, it is the resource's name. alt=\"\" marks the picture as decoration, for one that sits next to the name."},
+			},
+			Examples: []DocExample{
+				{Title: "This resource's picture", Code: `[thumbnail]`},
+				{Title: "A row of linked pictures", Code: `[mrql query='type = resource AND contentType ~ "image/*"' limit="12"][link][thumbnail size="sm"][/link][/mrql]`},
+				{Title: "The cover of a group", Code: `[using type="resource" id-path="cover_id"][thumbnail size="lg" alt="Cover"][/using]`, Notes: "cover_id is a Meta field holding a resource ID."},
+			},
+		},
+		{
+			Name:        "gallery",
+			Syntax:      `[gallery]`,
+			Description: "Square tiles of images. Clicking a tile opens it in the lightbox, which steps through the images of this gallery only and gives focus back to the tile when it closes. On a group it shows the images the group owns and the ones linked to it, each once; on a note, the ones linked to the note; newest first. Images of subgroups are not included. query shows the images an MRQL query finds instead; with query=, the default scope is the group and everything below it, not only its own images. When there are more images than limit, a line below says \"Showing 12 of 87\", and with query it links to the full list. Use it for images; [relations kind=\"resources\"] lists linked files as text, and [mrql] with [thumbnail] makes a layout of your own. It costs one unit of the page query budget. Images are read as the viewer, so a group-confined user only sees resources inside their subtree. In a hover card the pictures have no links, and in the lightbox's own info panel they link to their resource pages. On share pages it renders an \"unavailable\" comment, and without query= also in the entity picker, generation-run tools and, for confined viewers, MRQL render=1.",
+			IsBlock:     BlockNo,
+			Attrs: []DocAttr{
+				{Name: "query", Type: "string", Description: "An MRQL query whose images are shown instead of the entity's own. Images are always the only results kept, and type = resource may be left out. SCOPE and ORDER BY are allowed; GROUP BY, LIMIT, OFFSET and $name parameters are not. $this.id and the other $this values work as in [mrql query=]. Without ORDER BY the newest come first. Required on a resource and in the slots that render a category, such as CustomListHeader and CustomFormGuide, which have no images of their own."},
+				{Name: "scope", Type: "enum", Default: "entity", Description: "With query only: group subtree to search, as on [mrql]: entity (the current entity's group), parent, root, global, or a numeric group ID.", Enum: []string{"entity", "parent", "root", "global"}},
+				{Name: "limit", Type: "number", Default: "12", Description: "The most images shown, a whole number from 1 to 60."},
+				{Name: "size", Type: "enum", Default: "md", Description: "The edge of each square tile: sm is 48 px, md 96 px, lg 200 px.", Enum: []string{"sm", "md", "lg"}},
+				{Name: "label", Type: "string", Default: "Gallery", Description: "The accessible name of the list of tiles."},
+				{Name: "default", Type: "string", Description: "Text shown when there is no image. Unset, an empty gallery renders nothing."},
+			},
+			Examples: []DocExample{
+				{Title: "The images of this group or note", Code: `[gallery]`},
+				{Title: "Large tiles with a text for an empty group", Code: `[gallery limit="24" size="lg" default="No photos yet"]`},
+				{Title: "On a resource: the other images of its group", Code: `[gallery query="owner = $this.owner AND id != $this.id" label="More from this group"]`},
+				{Title: "The newest images everywhere, in a list header", Code: `[gallery query="type = resource" scope="global" label="Latest images"]`},
 			},
 		},
 		{

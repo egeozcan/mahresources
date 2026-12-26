@@ -48,7 +48,8 @@ func BucketKeyColumns(q *Query) []string {
 // '$'. Placeholders are only valid in value positions (comparison RHS, IN list
 // items, HAVING comparison RHS, and the same positions inside COUNT_IF /
 // PERCENT_IF conditions), so those are the only positions walked. PERCENTILE's
-// p and BIN's width are structural literals, not parameters.
+// p and BIN's width are structural literals, not parameters. A $this.<name>
+// reference is not a parameter anyone can supply, so it is left out (ThisRefs).
 func ListParams(q *Query) []string {
 	if q == nil {
 		return nil
@@ -56,7 +57,7 @@ func ListParams(q *Query) []string {
 	var names []string
 	seen := map[string]bool{}
 	walkValueNodes(q, func(np *Node) {
-		if pr, ok := (*np).(*ParamRef); ok {
+		if pr, ok := (*np).(*ParamRef); ok && !isThisRef(pr.Name) {
 			if !seen[pr.Name] {
 				seen[pr.Name] = true
 				names = append(names, pr.Name)
@@ -152,7 +153,7 @@ func BindParamsContext(ctx context.Context, q *Query, params map[string]any) err
 		if bindErr != nil {
 			return
 		}
-		if pr, ok := (*np).(*ParamRef); ok {
+		if pr, ok := (*np).(*ParamRef); ok && !isThisRef(pr.Name) {
 			if steps++; steps&0x3f == 0 {
 				if cerr := ctx.Err(); cerr != nil {
 					bindErr = cerr
@@ -204,6 +205,9 @@ func literalWithToken(n Node, tok Token) Node {
 
 func missingParamMessage(names []string) string {
 	if len(names) == 1 {
+		if names[0] == thisName {
+			return "missing parameter $this; for the current entity write one of " + thisNamesText
+		}
 		return "missing parameter $" + names[0]
 	}
 	return "missing parameters: " + strings.Join(dollarize(names), ", ")
@@ -309,6 +313,8 @@ func coerceStringParam(s string, tok Token) Node {
 	lex := NewLexer(s)
 	first := lex.Next()
 	second := lex.Next()
+	// An error about the value belongs at the placeholder.
+	first.Pos, first.Length = tok.Pos, tok.Length
 	if second.Type == TokenEOF {
 		switch first.Type {
 		case TokenString:
@@ -316,14 +322,16 @@ func coerceStringParam(s string, tok Token) Node {
 			return &StringLiteral{Token: tok, Value: first.Value}
 		case TokenNumber:
 			if nl, err := parseNumberLiteral(first); err == nil {
+				nl.Text = s
 				return nl
 			}
 		case TokenRelDate:
 			if rd, err := parseRelDateLiteral(first); err == nil {
+				rd.Text = s
 				return rd
 			}
 		case TokenFunc:
-			return &FuncCall{Token: first, Name: first.Value}
+			return &FuncCall{Token: first, Name: first.Value, Text: s}
 		}
 	}
 	return &StringLiteral{Token: tok, Value: s}
@@ -352,6 +360,10 @@ func walkExprValues(node Node, visit func(*Node)) {
 	case *ComparisonExpr:
 		visit(&n.Value)
 	case *InExpr:
+		for i := range n.Values {
+			visit(&n.Values[i])
+		}
+	case *ScopeCondition:
 		for i := range n.Values {
 			visit(&n.Values[i])
 		}

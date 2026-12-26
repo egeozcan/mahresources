@@ -1,5 +1,5 @@
 ---
-outputShape: Array of ResourceCategory objects with ID, Name, Description, MetaSchema, AutoDetectRules, sectionConfig, CustomDetailTitle/DetailDescription/CardTitle/CardDescription/Header/DetailFooter/Sidebar/Preview/DetailPreview/CardPreview/Lightbox/Summary/Avatar/HoverCard/PanelSummary/Cell/ListHeader/ListFooter/MRQLResult/CSS, CreatedAt, UpdatedAt
+outputShape: Array of ResourceCategory objects with ID, Name, Description, MetaSchema, AutoDetectRules, sectionConfig, CustomDetailTitle/DetailDescription/DetailBody/CardTitle/CardDescription/Header/DetailFooter/Sidebar/SidebarFooter/Preview/DetailPreview/CardPreview/Lightbox/Summary/Avatar/HoverCard/PanelSummary/CardFooter/Cell/CellHeader/RelatedEntities/ListHeader/ListFooter/ListEmpty/FormGuide/MRQLResult/CSS, CreatedAt, UpdatedAt
 exitCodes: 0 on success; 1 on any error
 relatedCmds: resource-category get, resource-category create, resources list
 ---

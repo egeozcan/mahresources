@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
-import { test, expect, createEntriesGroup, RSVP_HTML, type NoteAppServer } from '../fixtures/note-app.fixture';
+import { test, expect, appFramesDrawn, createEntriesGroup, RSVP_HTML, type NoteAppServer } from '../fixtures/note-app.fixture';
 import { WCAG_AA_TAGS } from '../helpers/accessibility/axe-helper';
 import { editBlock } from '../helpers/block-actions';
 
@@ -9,6 +9,9 @@ import { editBlock } from '../helpers/block-actions';
 // "Note page UI", milestone 5a). Each test builds its own app, so none depends on
 // another. The suite runs with sign-in off, where the browser is the implicit
 // administrator; the read-only viewer card is in tests/auth.
+
+// The whole note is on screen, so no click has to scroll first: see appFramesDrawn.
+test.use({ viewport: { width: 1280, height: 3600 } });
 
 interface OwnerApp { noteId: number; blockId: number; groupId: number; }
 
@@ -53,6 +56,7 @@ const grantRow = (page: Page, label: string) => panel(page).getByTestId('app-gra
 async function openNote(page: Page, app: OwnerApp) {
   await page.goto(`/note?id=${app.noteId}`);
   await expect(panel(page)).toBeVisible();
+  await appFramesDrawn(page);
 }
 
 /** Press a button with the keyboard only: focus it, then Enter. */
@@ -266,6 +270,9 @@ test.describe('Exposure panel: narrowing and controls', () => {
   test('a save that races with another editor reloads the panel instead of overwriting', async ({ page, appServer }) => {
     const app = await proposedApp(appServer);
     await approveAll(appServer, app);
+    // The first open runs the draft's check, and the panel reads the app again once that is
+    // stored: a read landing after the other editor's save would leave nothing to conflict.
+    await page.route('**/v1/note/app/check', (route) => route.abort());
     await openNote(page, app);
     const row = grantRow(page, 'Party RSVPs');
     await row.getByText('Narrow this grant').click();
@@ -667,6 +674,7 @@ test.describe('two apps on one note', () => {
     const panels = page.getByTestId('app-exposure');
     await expect(panels).toHaveCount(2);
     await expect(panels.nth(1).getByRole('button', { name: 'Share', exact: true })).toBeVisible();
+    await appFramesDrawn(page);
 
     await panels.nth(0).getByRole('button', { name: 'Share', exact: true }).click();
     await expect(panels.nth(0).getByRole('button', { name: 'Stop sharing' })).toBeVisible();
@@ -704,8 +712,11 @@ test.describe('two apps on one note', () => {
     await page.goto(`/note?id=${first.noteId}`);
     await expect(page.getByTestId('app-exposure')).toHaveCount(2);
     // Show both drafts, and open the editors, so every landmark of both apps is on the page.
+    await appFramesDrawn(page);
     await page.getByRole('button', { name: 'Show draft preview' }).first().click();
+    await appFramesDrawn(page);
     await page.getByRole('button', { name: 'Show draft preview' }).first().click();
+    await appFramesDrawn(page);
     await page.getByRole('button', { name: 'Edit Blocks' }).click();
     for (const app of await page.locator('.block-card[data-block-type="app"]').all()) await editBlock(page, app);
     await expect(page.getByTestId('app-editors')).toHaveCount(2);
@@ -767,7 +778,9 @@ test.describe('grants panel: a failed save leaves no false state', () => {
       if (route.request().method() === 'PUT') await route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"internal error"}' });
       else await route.continue();
     });
-    await box.check();
+    // click, not check: the failed save can untick the box before check reads it back.
+    await box.click();
+    await expect(page.getByTestId('app-message')).toContainText('internal error');
     await expect(box).not.toBeChecked();
     await expect(box).toBeEnabled();
   });

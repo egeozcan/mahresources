@@ -4,6 +4,7 @@ import { selectionForElement } from '../bulkSelection.js';
 import { findListContainer, listRendering } from '../../utils/listContainer.js';
 import { displayedUrl, isViewerType, mediaKind } from './mediaKind.js';
 import { animKindOf } from './mediaPlayback.js';
+import { closeOpenResourceNamePathPopovers } from '../../webcomponents/resourceNamePath.js';
 
 /**
  * Navigation and pagination state/methods for the lightbox store.
@@ -11,6 +12,15 @@ import { animKindOf } from './mediaPlayback.js';
  */
 /** How long a transient audio-cover failure keeps the placeholder before the cover is asked for again. */
 const AUDIO_COVER_RETRY_MS = 30000;
+
+// A container's own gallery links. A self-contained gallery nested in it, such as a [gallery]
+// on a card, keeps its links to itself.
+function ownLightboxLinks(container) {
+  return Array.from(container.querySelectorAll('[data-lightbox-item]')).filter(link => {
+    const scope = link.closest('[data-lightbox-scope]');
+    return !scope || scope.contains(container);
+  });
+}
 
 export const navigationState = {
   // Core state
@@ -128,8 +138,7 @@ export const navigationMethods = {
 
     const allItems = [];
     containers.forEach(container => {
-      const links = container.querySelectorAll('[data-lightbox-item]');
-      allItems.push(...this._extractItemsFromLinks(links));
+      allItems.push(...this._extractItemsFromLinks(ownLightboxLinks(container)));
     });
 
     // A background refresh must not take the gallery away from a viewer that is already
@@ -366,7 +375,7 @@ export const navigationMethods = {
   },
 
   _openFromSourceContainer(container, resourceId) {
-    const links = container.querySelectorAll('[data-lightbox-item]');
+    const links = ownLightboxLinks(container);
     const containerItems = this._extractItemsFromLinks(links);
     if (containerItems.length === 0) return;
 
@@ -407,6 +416,10 @@ export const navigationMethods = {
     // clicked thumbnail index does not map 1:1 onto the filtered media list — BH: L1).
     if (!this.items || this.items.length === 0) return;
     const safeIndex = Math.max(0, Math.min(index | 0, this.items.length - 1));
+
+    // Dismiss any open contact-sheet path popover so native top-layer popovers
+    // can never remain visible above the lightbox dialog.
+    closeOpenResourceNamePathPopovers();
 
     this._savedScrollY = window.scrollY;
     document.body.style.position = 'fixed';
@@ -630,7 +643,10 @@ export const navigationMethods = {
     // The gallery the session was opened from first: a resource listed twice (a Group's own
     // and related resources) would otherwise reopen among the other gallery's neighbours.
     const gallery = this._historyGallery?.isConnected ? this._historyGallery : null;
-    return gallery?.querySelector(selector) ?? findListContainer(document)?.querySelector(selector) ?? document.querySelector(selector);
+    const list = findListContainer(document);
+    // The list's own image before one in a card's [gallery], which has other neighbours.
+    const own = list && ownLightboxLinks(list).find(link => link.dataset.resourceId === String(id));
+    return gallery?.querySelector(selector) ?? own ?? document.querySelector(selector);
   },
 
   // Back (or Forward) moved off our entry while the viewer is open: close without touching

@@ -30,7 +30,7 @@ func TestVersionThumbnail(t *testing.T) {
 	require.LessOrEqual(t, cfg.Width, 600)
 	require.LessOrEqual(t, cfg.Height, 600)
 	require.Equal(t, "max-age=31536000, immutable", rr.Header().Get("Cache-Control"))
-	require.Equal(t, fmt.Sprintf(`"%s-600-600"`, v.Hash), rr.Header().Get("ETag"))
+	require.Equal(t, fmt.Sprintf(`"v2-%s-600-600"`, v.Hash), rr.Header().Get("ETag"))
 	cached := doReq(tc, http.MethodGet, url, map[string]string{"If-None-Match": rr.Header().Get("ETag")}, nil, nil)
 	require.Equal(t, http.StatusNotModified, cached.Code)
 	var count int64

@@ -105,6 +105,12 @@ the code wins. For how the system is actually put together see
 - [2026-12-17-note-editing-ux-gate.md](2026-12-17-note-editing-ux-gate.md)
 - [2026-12-17-note-editing-ux.md](2026-12-17-note-editing-ux.md)
 - [2026-12-17-note-resource-owner-tree-lock.md](2026-12-17-note-resource-owner-tree-lock.md)
+- [2026-12-22-hover-preview-touch.md](2026-12-22-hover-preview-touch.md)
+- [2026-12-22-image-preview-orientation.md](2026-12-22-image-preview-orientation.md)
+- [2026-12-22-mrql-shortcode-twenty-features.md](2026-12-22-mrql-shortcode-twenty-features.md)
+- [2026-12-22-plugin-note-block-writers.md](2026-12-22-plugin-note-block-writers.md)
+- [2026-12-23-more-template-slots.md](2026-12-23-more-template-slots.md)
+- [2026-12-23-template-slot-follow-ups.md](2026-12-23-template-slot-follow-ups.md)
 
 ## Archive
 

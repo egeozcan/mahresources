@@ -45,6 +45,13 @@ type NoteQuery struct {
 	// MRQL is an optional MRQL filter expression (package 5 list-page bar),
 	// parsed with mrql.ParseFilter (type = "note" implied). Empty = no filter.
 	MRQL string
+
+	// TimelineBucket ("created" or "updated"), TimelineBucketStart and
+	// TimelineBucketEnd (instants, end exclusive) name one timeline bar, so the
+	// list a bar drills down to holds exactly the rows the bar counts.
+	TimelineBucket      string
+	TimelineBucketStart string
+	TimelineBucketEnd   string
 }
 
 type NoteTypeEditor struct {
@@ -69,6 +76,22 @@ type NoteTypeEditor struct {
 	CustomHoverCardCSS          string
 	CustomPanelSummary          string
 	CustomPanelSummaryCSS       string
+	CustomDetailBody            string
+	CustomDetailBodyCSS         string
+	CustomRelatedEntities       string
+	CustomRelatedEntitiesCSS    string
+	CustomSidebarFooter         string
+	CustomSidebarFooterCSS      string
+	CustomCardFooter            string
+	CustomCardFooterCSS         string
+	CustomListEmpty             string
+	CustomListEmptyCSS          string
+	CustomFormGuide             string
+	CustomFormGuideCSS          string
+	CustomShareHeader           string
+	CustomShareHeaderCSS        string
+	CustomShareFooter           string
+	CustomShareFooterCSS        string
 	ApplyTemplatesToShares      bool
 	CustomMRQLResult            string
 	CustomMRQLResultCSS         string

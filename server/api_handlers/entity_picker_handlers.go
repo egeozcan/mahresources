@@ -87,6 +87,8 @@ func pickerHTTPError(w http.ResponseWriter, err error) {
 	status := http.StatusInternalServerError
 	if errors.Is(err, query_models.ErrEntityPickerInput) {
 		status = http.StatusBadRequest
+	} else if isMRQLFilterError(err) {
+		status = mrqlFilterErrorStatus(err)
 	}
 	http.Error(w, http.StatusText(status), status)
 }
@@ -118,9 +120,9 @@ func GetEntityPickerHandler(app EntityPickerAPIContext) func(http.ResponseWriter
 		reqCtx, cancel := buildMRQLAPIRenderContext(r.Context(), app, false)
 		defer cancel()
 		// Picker results render per keystroke, up to a page of cards, inside
-		// options the keyboard selects: no [relations] lookups, and no links
-		// nested in an option.
-		reqCtx = shortcodes.WithRelationLister(reqCtx, nil)
+		// options the keyboard selects: no [relations] or [gallery] lookups, and
+		// no links nested in an option.
+		reqCtx = template_filters.WithoutEntityListers(reqCtx)
 		app := withRequestContext(app, r.WithContext(reqCtx)).(EntityPickerAPIContext)
 		var query query_models.EntityPickerQuery
 		if err := decoder.Decode(&query, r.URL.Query()); err != nil {
@@ -162,6 +164,11 @@ func GetEntityPickerHandler(app EntityPickerAPIContext) func(http.ResponseWriter
 			response.Warnings = append(response.Warnings, message)
 			app.Logger().Warning("entity_picker_render", "template", nil, "", message, map[string]interface{}{"carrier": key})
 		}
+		raws := make([]any, len(page.Items))
+		for i, row := range page.Items {
+			raws[i] = row.Raw
+		}
+		relations := template_filters.CardRelations(app, raws)
 		for _, row := range page.Items {
 			if reqCtx.Err() != nil {
 				pickerHTTPError(w, reqCtx.Err())
@@ -172,6 +179,7 @@ func GetEntityPickerHandler(app EntityPickerAPIContext) func(http.ResponseWriter
 			if meta := template_filters.BuildMetaContextForEntity(row.Raw, nil); meta != nil {
 				meta.ScopeGroupID, meta.ParentGroupID, meta.RootGroupID = resolveAPIScopeFields(data, query.Entity, owner, row.ID)
 				applyAPIPresentationContext(meta, data, query.Entity, owner, row.ID)
+				meta.Relations = relations
 				if strings.TrimSpace(body) != "" {
 					result := shortcodes.ProcessWithDiagnostics(reqCtx, body, *meta, renderer, executor)
 					if len(result.Errors) > 0 {

@@ -20,6 +20,13 @@ type QueryQuery struct {
 	UpdatedBefore string
 	UpdatedAfter  string
 	SortBy        []string
+
+	// TimelineBucket ("created" or "updated"), TimelineBucketStart and
+	// TimelineBucketEnd (instants, end exclusive) name one timeline bar, so the
+	// list a bar drills down to holds exactly the rows the bar counts.
+	TimelineBucket      string
+	TimelineBucketStart string
+	TimelineBucketEnd   string
 }
 
 type QueryParameters = map[string]any

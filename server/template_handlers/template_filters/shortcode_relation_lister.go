@@ -82,8 +82,8 @@ func BuildRelationLister(appCtx RelationListerContext) shortcodes.RelationLister
 	}
 }
 
-// chargeRelationStatement takes one unit of the page budget for one statement.
-func chargeRelationStatement(reqCtx context.Context, appCtx RelationListerContext) error {
+// chargeLookupStatement takes one unit of the page budget for one statement.
+func chargeLookupStatement(reqCtx context.Context, appCtx budgetLogger) error {
 	budget := shortcodes.QueryBudgetFrom(reqCtx)
 	if budget == nil || budget.Allow() {
 		return nil
@@ -99,7 +99,7 @@ func chargeRelationStatement(reqCtx context.Context, appCtx RelationListerContex
 // asked, the details statement, each charged to the page budget, under one
 // MRQL timeout.
 func lookupRelations(reqCtx context.Context, appCtx RelationListerContext, req shortcodes.RelationsRequest) ([]shortcodes.RelationEntry, error) {
-	if err := chargeRelationStatement(reqCtx, appCtx); err != nil {
+	if err := chargeLookupStatement(reqCtx, appCtx); err != nil {
 		return nil, err
 	}
 	// WithTimeout keeps an earlier parent deadline, such as the deferred
@@ -112,7 +112,7 @@ func lookupRelations(reqCtx context.Context, appCtx RelationListerContext, req s
 	}
 	entries, err := listing(bounded, req)
 	if err == nil && req.Kind == shortcodes.RelationsKindTyped && req.Details && len(entries) > 0 {
-		if err := chargeRelationStatement(reqCtx, appCtx); err != nil {
+		if err := chargeLookupStatement(reqCtx, appCtx); err != nil {
 			return nil, err
 		}
 		err = mergeRelatedGroupDetails(bounded, appCtx, entries)

@@ -191,8 +191,8 @@ func templateAuthoringRuleLines() []string {
 		"HTML slots are raw HTML processed for Mahresources shortcodes, not Pongo2 templates. Never output {{ ... }} or {% ... %} expressions.",
 		"Every slot ending in CSS is a stylesheet (no <style> wrapper); the other slots are HTML with shortcodes. Each HTML slot has a matching global CSS companion: for example CustomMRQLResult and CustomMRQLResultCSS. Generate or modify both together with matching, distinctive class names. Put slot-specific styles in its companion and reserve CustomCSS for shared rules. If neither the companion nor CustomCSS is requested, use inline styles; never return unrequested slots. CSS is emitted once per category, so never depend on per-item values for styling.",
 		"Do not rely on Tailwind utility classes or app-owned CSS classes. Use semantic HTML and distinctive, shared, template-owned class names, and style those names in the requested companion CSS slot or CustomCSS; otherwise use inline styles.",
-		"CustomListHeader and CustomListFooter bind the category/type itself. The other HTML slots bind the current member entity.",
-		"CustomCSS is static and is emitted once per category on every page that renders one of the category's slots: detail and list pages, cards anywhere (dashboard, tag, owner and related panels), hover cards, the lightbox, and list headers and footers. Its shortcodes may resolve against only one representative entity, so do not use them for per-item styling.",
+		"CustomListHeader, CustomListFooter, CustomListEmpty, CustomFormGuide and CustomCellHeader bind the category/type itself. The other HTML slots bind the current member entity.",
+		"CustomCSS is static and is emitted once per category on every page that renders one of the category's slots: detail and list pages, cards anywhere (dashboard, tag, owner and related panels), hover cards, the lightbox, the list slots, form guides and share pages. Its shortcodes may resolve against only one representative entity, so do not use them for per-item styling.",
 	}
 	lines = append(lines, templateLayoutLines()...)
 	return append(lines, "Use only the built-in and enabled-plugin shortcodes and attributes documented below; never invent shortcode names or attributes.")
@@ -225,12 +225,13 @@ func templateMRQLRuleLines() []string {
 		"MRQL in templates: a query sits in a shortcode attribute, and MRQL strings are double-quoted, so write the attribute in single quotes: [mrql query='type = note AND tags = \"todo\"'].",
 		"The limit= attribute (default 20) replaces any LIMIT in the query, and buckets= (default 5) caps the buckets of a GROUP BY.",
 		"For one number from an aggregate query, [mrql query='...' value=\"<output key>\"] prints that column of the first row (value=\"median_fileSize\"). value=\"count\" is reserved for the number of rows returned, so a summary's COUNT() must be named with AS: [mrql query='type = resource COUNT() AS n' value=\"n\"].",
-		"Relate results to the current entity with the scope= attribute, never with a variable: scope=\"entity\" (the default) keeps results inside the current entity's group subtree (a group's own subtree, or the owner group of a resource or note), and \"parent\", \"root\", \"global\" or a numeric group ID choose another. A SCOPE clause in the query overrides scope=. There is no $self, $this or $id variable: parent = $self is invalid; [mrql query='type = group' scope=\"entity\"] lists the groups under the current one.",
-		"Attribute values are not shortcode-expanded, so [property] or [meta] inside query= stays literal text. Never hard-code an ID to mean \"this entity\"; use scope=.",
-		"Every $name in a query needs a literal param-name attribute on the same shortcode: [mrql query='type = note AND tags = $tag' param-tag=\"todo\"]. A $name without one, or a param- attribute the query does not use, is an error.",
+		"Relate results to the current entity with the scope= attribute or with $this. scope=\"entity\" (the default) keeps results inside the current entity's group subtree (a group's own subtree, or the owner group of a resource or note), and \"parent\", \"root\", \"global\" or a numeric group ID choose another. A SCOPE clause in the query overrides scope=. [mrql query='type = group' scope=\"entity\"] lists the groups under the current one.",
+		"$this is the current entity inside a query: $this.id, $this.name, $this.owner and $this.category (both IDs) and $this.meta.<path>, as in [mrql query='type = note AND owner = $this.id']. To find entities outside the current group's subtree add scope=\"global\". There is no $self or $id. $this does not work in [chart], [pivot], [calendar], or CustomListHeader, CustomListFooter, CustomListEmpty, CustomFormGuide and CustomCellHeader, which have no current entity.",
+		"Attribute values are not shortcode-expanded, so [property] or [meta] inside query= stays literal text. Never hard-code an ID to mean \"this entity\"; use scope= or $this.id.",
+		"Every other $name in a query needs a literal param-name attribute on the same shortcode: [mrql query='type = note AND tags = $tag' param-tag=\"todo\"]. A $name without one, or a param- attribute the query does not use, is an error.",
 		"type takes only resource, note or group. A category, resource category or note type name is never a type: type = \"book\" is invalid. Narrow by the fields above, such as tags, name or meta.<key>.",
 		"Use meta.<key> only with a key from the metadata schema.",
-		"A query in a slot that renders once per card (CustomSummary, CustomPanelSummary, CustomAvatar, CustomHoverCard, CustomMRQLResult, CustomEntityPickerResult, CustomCell) runs once per card; wrap it in [lazy]...[/lazy] so a list page does not run it for every card up front.",
+		"A query in a slot that renders once per card (CustomSummary, CustomPanelSummary, CustomAvatar, CustomHoverCard, CustomMRQLResult, CustomEntityPickerResult, CustomCell, CustomCardFooter) runs once per card; wrap it in [lazy]...[/lazy] so a list page does not run it for every card up front.",
 	}
 }
 
@@ -255,6 +256,8 @@ func slotRoleLine(slot, entityType string) string {
 		return slot + " is the global CSS companion of " + strings.TrimSuffix(slot, "CSS") + ". Use distinctive template-owned selectors; no <style> wrapper. It shares the page-wide cascade with CustomCSS and other companion styles."
 	}
 	const staticContent = ` Use static markup. For values use shortcodes such as [property path="Name"] or [meta path="artist" inline="true"]. Include no links, controls, widgets, event handlers or tabindex and no Alpine directives. Empty or interactive output restores the default.`
+	const relatedScope = ` Linked entities can be anywhere, so give an [mrql] that lists them scope="global".`
+	const shareContent = ` It shows only when the note type applies templates to share pages. Queries, plugin shortcodes, [relations] and [action] render nothing there, [meta] is read-only, and links must not point at pages of this app. Include nothing private.`
 	switch slot {
 	case "CustomDetailTitle":
 		return "CustomDetailTitle replaces the text inside the detail heading. Include visible text and inline formatting only. The app supplies the heading and rename button." + staticContent
@@ -300,6 +303,30 @@ func slotRoleLine(slot, entityType string) string {
 		return "CustomListHeader renders once at the top of a list page filtered to exactly this one category/type, against the category itself: [property path=\"Name\"] is the category's own name, [meta] renders its empty state because a category carries no Meta, and [mrql] runs at global scope."
 	case "CustomListFooter":
 		return "CustomListFooter renders once below the results on a list page filtered to exactly this one category/type, against the category itself — same binding as CustomListHeader: [property path=\"Name\"] is the category's own name, [meta] renders its empty state, and [mrql] runs at global scope."
+	case "CustomDetailBody":
+		return "CustomDetailBody renders in the main column of the entity's detail page, after the description and the schema fields and before the built-in lists of owned and related entities. Use it for the main content of the page; CustomHeader is the short part at the top."
+	case "CustomRelatedEntities":
+		switch entityType {
+		case "group":
+			return "CustomRelatedEntities replaces the body of the group detail page's \"Related Entities\" section, which otherwise lists related groups, notes and resources as card grids. It does not enable a section disabled by Section Config." + relatedScope
+		case "resource":
+			return "CustomRelatedEntities replaces the Notes and Groups panels of the resource detail page. It has no heading of its own, so start with an <h2>. It does not enable panels disabled by Section Config." + relatedScope
+		}
+		return "CustomRelatedEntities replaces the Groups and Resources panels of the note detail page. It has no heading of its own, so start with an <h2>. It does not enable panels disabled by Section Config." + relatedScope
+	case "CustomSidebarFooter":
+		return "CustomSidebarFooter renders at the very bottom of the sidebar of the entity's detail page, below every built-in and plugin section, against the entity itself. The sidebar is narrow."
+	case "CustomCardFooter":
+		return "CustomCardFooter renders at the bottom of entity cards in list views, detail page panels and the dashboard, below the tags; keep it to one line, such as a status or an [action] button."
+	case "CustomListEmpty":
+		return "CustomListEmpty replaces the message on a list page filtered to exactly this one category/type when nothing matches, against the category itself, the same binding as CustomListHeader. Say in visible text that nothing was found and what to do next. The app adds the Clear filters link. Empty output restores the built-in message."
+	case "CustomFormGuide":
+		return "CustomFormGuide renders above the form that creates or edits an entity of this category, against the category itself, the same binding as CustomListHeader: there is no current entity. Write short instructions for the person filling in the form. It is outside the form, so it cannot hold form fields."
+	case "CustomCellHeader":
+		return "CustomCellHeader is the text of the column heading above CustomCell in the resources details table, against the category itself. One or two words. It does nothing while CustomCell is empty." + staticContent
+	case "CustomShareHeader":
+		return "CustomShareHeader renders above a note on its public share page, where anonymous visitors read it, instead of CustomHeader. When empty the page uses CustomHeader." + shareContent
+	case "CustomShareFooter":
+		return "CustomShareFooter renders below a note on its public share page, where anonymous visitors read it." + shareContent
 	case "CustomMRQLResult":
 		return "CustomMRQLResult renders once per item in MRQL result cards; Alpine directives are unavailable, so keep it self-contained HTML plus shortcodes."
 	case "CustomEntityPickerResult":
@@ -309,6 +336,32 @@ func slotRoleLine(slot, entityType string) string {
 	default:
 		return "This slot renders against the entity."
 	}
+}
+
+// askedOnlySlots replace a built-in part of a page or publish to visitors, so a
+// request for a whole template leaves them empty unless it names their surface.
+var askedOnlySlots = map[string]string{
+	"CustomRelatedEntities": "the related entities",
+	"CustomListEmpty":       "the empty list",
+	"CustomFormGuide":       "the create or edit form",
+	"CustomCellHeader":      "the table column heading",
+	"CustomShareHeader":     "the share page",
+	"CustomShareFooter":     "the share page",
+}
+
+// askedOnlyLine names the askedOnlySlots among slots for a request whose
+// sections the user did not choose.
+func askedOnlyLine(slots []string) string {
+	var named []string
+	for _, slot := range slots {
+		if surface, ok := askedOnlySlots[slot]; ok {
+			named = append(named, slot+" ("+surface+")")
+		}
+	}
+	if len(named) == 0 {
+		return ""
+	}
+	return "Leave these alone unless the request asks for that part: " + strings.Join(named, ", ") + "."
 }
 
 func modeRuleLine(mode string) string {
@@ -327,7 +380,7 @@ func modeRuleLine(mode string) string {
 // contract. The edit form and user guide explain these to a human, but the
 // generation provider sees neither of them.
 func carrierRuntimeLines(entityType string) []string {
-	alpineSlots := []string{"CustomHeader", "CustomSidebar", "CustomSummary", "CustomPanelSummary", "CustomAvatar", "CustomDetailFooter", "CustomHoverCard", "CustomDetailDescription", "CustomCardDescription"}
+	alpineSlots := []string{"CustomHeader", "CustomSidebar", "CustomSummary", "CustomPanelSummary", "CustomAvatar", "CustomDetailFooter", "CustomHoverCard", "CustomDetailDescription", "CustomCardDescription", "CustomDetailBody", "CustomRelatedEntities", "CustomSidebarFooter", "CustomCardFooter"}
 	serverOnlySlots := []string{"CustomMRQLResult", "CustomEntityPickerResult"}
 	switch entityType {
 	case "resource":
@@ -336,13 +389,16 @@ func carrierRuntimeLines(entityType string) []string {
 	case "group":
 		alpineSlots = append(alpineSlots, "CustomOwnEntities")
 	}
-	serverOnlySlots = append(serverOnlySlots, "CustomListHeader", "CustomListFooter", "CustomDetailTitle", "CustomCardTitle")
-	if entityType == "resource" {
-		serverOnlySlots = append(serverOnlySlots, "CustomDetailPreview", "CustomCardPreview")
+	serverOnlySlots = append(serverOnlySlots, "CustomListHeader", "CustomListFooter", "CustomListEmpty", "CustomDetailTitle", "CustomCardTitle")
+	switch entityType {
+	case "resource":
+		serverOnlySlots = append(serverOnlySlots, "CustomCellHeader", "CustomDetailPreview", "CustomCardPreview")
+	case "note":
+		serverOnlySlots = append(serverOnlySlots, "CustomShareHeader", "CustomShareFooter")
 	}
 	lines := []string{
 		"This request is for a " + entityType + " template.",
-		"Alpine.js directives and the outer `entity` variable work in these slots: " + strings.Join(alpineSlots, ", ") + ". They do not run in these slots: " + strings.Join(serverOnlySlots, ", ") + "; use shortcodes there.",
+		"Alpine.js directives and the outer `entity` variable work in these slots: " + strings.Join(alpineSlots, ", ") + ". They do not run in these slots: " + strings.Join(serverOnlySlots, ", ") + "; use shortcodes there. In CustomFormGuide Alpine.js directives run, but there is no `entity`.",
 		entityPropertyLine(entityType),
 	}
 	if entityType == "resource" {

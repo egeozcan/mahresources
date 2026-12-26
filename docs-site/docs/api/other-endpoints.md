@@ -313,6 +313,12 @@ POST /v1/category
 | `CustomHoverCard` | string | Hover-card template; falls back to `CustomSummary` when empty |
 | `CustomPanelSummary` | string | Replaces `CustomSummary` on cards inside another entity's detail page panels; falls back to `CustomSummary` when empty |
 | `CustomOwnEntities` | string | Replaces the body of the group detail page's Own Entities section |
+| `CustomDetailBody` | string | Template in the main column of the detail page, before the built-in lists |
+| `CustomRelatedEntities` | string | Replaces the body of the group detail page's Related Entities section |
+| `CustomSidebarFooter` | string | Template at the bottom of the detail page sidebar |
+| `CustomCardFooter` | string | Template at the bottom of cards, below the tags |
+| `CustomListEmpty` | string | Replaces the "no match" message of a filtered list (carrier-bound, like `CustomListHeader`) |
+| `CustomFormGuide` | string | Instructions above the create and edit forms (carrier-bound, like `CustomListHeader`) |
 | `CustomMRQLResult` | string | Custom MRQL result-card template |
 | `CustomCSS` | string | Custom CSS injected on category pages |
 | `SectionConfig` | string | JSON section layout configuration |
@@ -419,6 +425,13 @@ POST /v1/resourceCategory
 | `CustomPreview` | string | Template rendered above the linked detail preview |
 | `CustomLightbox` | string | Lightbox details-panel template; falls back to `CustomSidebar` when empty |
 | `CustomCell` | string | Extra table-cell template for the resources details table |
+| `CustomCellHeader` | string | Heading of that column, static inline content; "Custom" when empty |
+| `CustomDetailBody` | string | Template in the main column of the detail page, before the built-in lists |
+| `CustomRelatedEntities` | string | Replaces the Notes and Groups panels of the detail page |
+| `CustomSidebarFooter` | string | Template at the bottom of the detail page sidebar |
+| `CustomCardFooter` | string | Template at the bottom of cards, below the tags |
+| `CustomListEmpty` | string | Replaces the "no match" message of a filtered list (carrier-bound, like `CustomListHeader`) |
+| `CustomFormGuide` | string | Instructions above the create and edit forms (carrier-bound, like `CustomListHeader`) |
 | `CustomMRQLResult` | string | Custom MRQL result-card template |
 | `CustomCSS` | string | Custom CSS injected on resource category pages |
 | `SectionConfig` | string | JSON section layout configuration |
@@ -1207,17 +1220,29 @@ POST /v1/mrql/validate
 | Field | Type | Description |
 |-------|------|-------------|
 | `query` | string | MRQL query expression |
+| `entityType` | string | `resource`, `note` or `group`, with `filter` |
+| `filter` | boolean | The query is a bare filter for `entityType`, as in the list pages |
 
 #### Response
 
 ```json
 {
   "valid": true,
-  "errors": []
+  "params": ["tag"],
+  "hints": [
+    { "message": "No group named \"Vacaton\". Did you mean \"Vacation\"?", "pos": 8, "length": 9 }
+  ]
 }
 ```
 
-When invalid, `errors` contains objects with position and message details.
+| Field | Type | Description |
+|-------|------|-------------|
+| `valid` | boolean | Whether the query can run |
+| `errors` | array | For an invalid query: objects with `message`, `pos` and `length` |
+| `params` | array | Names of the [`$name` parameters](../features/mrql.md#parameterized-queries) in the query, without the `$` |
+| `hints` | array | Advice about a valid query, such as a name that does not exist. It changes neither the rows nor `valid` |
+
+Empty lists are left out. `pos` and `length` count bytes of the query.
 
 ### Autocomplete
 
@@ -1230,9 +1255,21 @@ POST /v1/mrql/complete
 | Field | Type | Description |
 |-------|------|-------------|
 | `query` | string | Partial MRQL query |
-| `cursor` | integer | Cursor position in the query string |
+| `cursor` | integer | Cursor position in the query, in UTF-16 units (a JavaScript string index) |
+| `entityType` | string | `resource`, `note` or `group`, with `filter` |
+| `filter` | boolean | The query is a bare filter for `entityType`, as in the list pages |
 
-Returns context-aware completion suggestions for the cursor position.
+Returns context-aware completion suggestions for the cursor position. Where a name from the library fits, such as a tag or a Meta key, the suggestions are the names the caller may see, at most 20:
+
+```json
+{
+  "suggestions": [
+    { "value": "\"vacation\"", "type": "value", "from": 7, "to": 11 }
+  ]
+}
+```
+
+`from` and `to` are the range in the query, in UTF-16 units, that `value` replaces. It covers the quotes. A suggestion without them replaces the word before the cursor. See [Autocompletion](/features/mrql#autocompletion).
 
 ### Explain Query
 

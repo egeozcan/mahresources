@@ -37,18 +37,25 @@ Important mismatch with older prose docs:
 These are stored on the category/type record itself:
 
 - `CustomHeader`
+- `CustomDetailBody`
 - `CustomSidebar`
+- `CustomSidebarFooter`
+- `CustomRelatedEntities`
 - `CustomDetailFooter`
 - `CustomSummary`
 - `CustomAvatar`
 - `CustomHoverCard`
 - `CustomPanelSummary`
+- `CustomCardFooter`
 - `CustomListHeader`
 - `CustomListFooter`
+- `CustomListEmpty`
+- `CustomFormGuide`
 - `CustomMRQLResult`
 - `CustomCSS`
 - `CustomOwnEntities` (`Category` only)
-- `CustomPreview`, `CustomLightbox`, `CustomCell` (`ResourceCategory` only)
+- `CustomPreview`, `CustomLightbox`, `CustomCell`, `CustomCellHeader` (`ResourceCategory` only)
+- `CustomShareHeader`, `CustomShareFooter` (`NoteType` only)
 
 ### Current render wiring
 
@@ -60,12 +67,24 @@ Slots present on all three carriers:
 | `ResourceCategory` | resource detail page body top | resource detail sidebar, and the lightbox panel unless `CustomLightbox` is set | resource detail page bottom | resource list cards | resource cards | resource hover card (falls back to `CustomSummary`) | resource cards inside another entity's detail page panels, in place of `CustomSummary` (falls back to it) | used by `[mrql]` |
 | `NoteType` | note detail page body top | note detail sidebar | note detail page bottom | note list cards | note cards | note hover card (falls back to `CustomSummary`) | note cards inside another entity's detail page panels, in place of `CustomSummary` (falls back to it) | used by `[mrql]` |
 
+More slots on all three carriers, bound to the entity:
+
+| Slot | Location |
+| --- | --- |
+| `CustomDetailBody` | main column of the detail page, after the description and the schema display, before Own Entities (group), the Metadata panel (resource) or the Groups panel (note) |
+| `CustomSidebarFooter` | bottom of the detail page sidebar; not in the lightbox |
+| `CustomRelatedEntities` | replaces the body of the group's Related Entities section, a resource's Notes and Groups panels, or a note's Groups and Resources panels; still gated by `SectionConfig`. Start with an `<h2>` on resources and notes, and give an `[mrql]` that lists linked entities `scope="global"` |
+| `CustomCardFooter` | bottom of cards, below the tags and plugin actions |
+
 List slots, on all three carriers, but bound to the **carrier** rather than a member entity, and rendered only when the list is filtered to exactly that one carrier:
 
 | Slot | Location |
 | --- | --- |
 | `CustomListHeader` | above the results |
 | `CustomListFooter` | below the results, above the pager |
+| `CustomListEmpty` | replaces "No … match these filters"; the app adds "Clear filters". Output without visible text or an image with `alt` restores the built-in line |
+
+`CustomFormGuide`, also on all three and bound to the carrier, renders above the form that creates or edits an entity while that carrier is chosen. It is outside the `<form>`.
 
 Carrier-specific slots:
 
@@ -75,6 +94,9 @@ Carrier-specific slots:
 | `CustomPreview` | `ResourceCategory` | resource detail sidebar, above the built-in preview image; adds to it rather than replacing it |
 | `CustomLightbox` | `ResourceCategory` | the lightbox details panel; falls back to `CustomSidebar` |
 | `CustomCell` | `ResourceCategory` | one extra cell per row in the resources details table (`/resources/details`), only on a list filtered to exactly that category. Emit the cell body, not a `<td>` |
+| `CustomCellHeader` | `ResourceCategory` | heading of that column, static inline markup, bound to the carrier; "Custom" when empty |
+| `CustomShareHeader` | `NoteType` | top of the public share page, in place of `CustomHeader`; needs `ApplyTemplatesToShares` |
+| `CustomShareFooter` | `NoteType` | bottom of the public share page; needs `ApplyTemplatesToShares` |
 
 `CustomCSS` holds raw CSS rather than markup and is emitted as a page-level `<style>` block on every page that renders any of the slots above.
 
@@ -83,6 +105,7 @@ Carrier-specific slots:
 For the standard rendered custom fields:
 
 - `CustomHeader` -- yes
+- `CustomDetailBody`, `CustomSidebarFooter`, `CustomRelatedEntities`, `CustomCardFooter` -- yes
 - `CustomSidebar` -- yes
 - `CustomPreview` -- yes (`ResourceCategory`)
 - `CustomOwnEntities` -- yes (`Category`)
@@ -92,7 +115,8 @@ For the standard rendered custom fields:
 - `CustomHoverCard` -- yes; the fragment is initialised with `Alpine.initTree` after injection
 - `CustomPanelSummary` -- yes, like `CustomSummary`
 - `CustomLightbox` -- yes (`ResourceCategory`)
-- `CustomListHeader`, `CustomListFooter` -- no member entity at all; they bind the carrier
+- `CustomListHeader`, `CustomListFooter`, `CustomListEmpty`, `CustomFormGuide`, `CustomCellHeader` -- no member entity at all; they bind the carrier
+- `CustomShareHeader`, `CustomShareFooter` -- no `entity` on the share page; use shortcodes
 - `CustomCell` -- no automatic Alpine `entity` wrapper
 - `CustomMRQLResult` -- no automatic Alpine `entity` wrapper
 

@@ -18,7 +18,7 @@ Only an admin can author the templates of Categories and Resource Categories, an
 
 ## Template Locations
 
-Each Category (for Groups), Resource Category (for Resources), and Note Type (for Notes) defines a set of HTML template slots plus a raw CSS slot. Most slots exist on all three carriers. The tables mark the ones specific to groups or resources.
+Each Category (for Groups), Resource Category (for Resources), and Note Type (for Notes) defines a set of HTML template slots plus a raw CSS slot. Most slots exist on all three carriers. The tables mark the ones specific to one carrier.
 
 **Detail page**
 
@@ -28,9 +28,12 @@ Each Category (for Groups), Resource Category (for Resources), and Note Type (fo
 | **CustomDetailDescription** | Replaces the description on the detail page, including the wide note view |
 | **CustomDetailPreview** | *Resource Categories only.* Replaces the image inside the sidebar preview link |
 | **CustomHeader** | Top of the entity detail page, above the description |
+| **CustomDetailBody** | Main column of the entity detail page, after the description and the metadata and before the built-in lists of linked entities (see [CustomDetailBody](#customdetailbody)) |
 | **CustomSidebar** | Sidebar of the entity detail page |
+| **CustomSidebarFooter** | Bottom of the same sidebar, below every built-in and plugin section |
 | **CustomPreview** | *Resource Categories only.* Sidebar, above the built-in preview image (see [CustomPreview](#custompreview)) |
 | **CustomOwnEntities** | *Categories only.* Replaces the body of the group detail page's Own Entities section (see [CustomOwnEntities](#customownentities)) |
+| **CustomRelatedEntities** | Replaces the related entities on the detail page (see [CustomRelatedEntities](#customrelatedentities)) |
 | **CustomDetailFooter** | Bottom of the entity detail page, below every built-in section |
 
 **Cards and previews**
@@ -44,24 +47,30 @@ Each Category (for Groups), Resource Category (for Resources), and Note Type (fo
 | **CustomAvatar** | Avatar/icon when linking to the entity |
 | **CustomHoverCard** | The hover card for a link to the entity. Falls back to `CustomSummary` when empty (see [CustomHoverCard](#customhovercard)) |
 | **CustomPanelSummary** | Entity cards inside another entity's detail page panels, in place of `CustomSummary`. Falls back to `CustomSummary` when empty (see [CustomPanelSummary](#custompanelsummary)) |
+| **CustomCardFooter** | Bottom of the same cards, below the tags and plugin actions (see [CustomCardFooter](#customcardfooter)) |
 | **CustomLightbox** | *Resource Categories only.* The lightbox details panel. Falls back to `CustomSidebar` when empty (see [CustomLightbox](#customlightbox)) |
 | **CustomCell** | *Resource Categories only.* One extra cell per row in the resources details table (see [CustomCell](#customcell)) |
+| **CustomCellHeader** | *Resource Categories only.* The heading of that column. "Custom" when empty |
 
-**List pages, query results, styling**
+**List pages, forms, share pages, query results, styling**
 
 | Slot | Display Location |
 |----------|-----------------|
 | **CustomListHeader** | Above the results on a list page, only when it is filtered to exactly this one category/type (see [List page slots](#list-page-slots)) |
 | **CustomListFooter** | Below the results on the same pages, above the pager |
+| **CustomListEmpty** | Replaces "No … match these filters" on the same pages when nothing matches (see [CustomListEmpty](#customlistempty)) |
+| **CustomFormGuide** | Above the form that creates or edits an entity of this category/type (see [CustomFormGuide](#customformguide)) |
+| **CustomShareHeader** | *Note Types only.* Top of the public share page, in place of `CustomHeader` (see [Share page slots](#share-page-slots)) |
+| **CustomShareFooter** | *Note Types only.* Bottom of the public share page |
 | **CustomMRQLResult** | Result cards in `[mrql]` queries (see [Custom MRQL Result](#custom-mrql-result-templates)) |
 | **CustomEntityPickerResult** | Content inside an entity picker result; selection controls remain host-owned |
 | **CustomCSS** | Raw CSS injected as a page-level `<style>` block (see [CustomCSS](#customcss)) |
 
 Every slot above holds HTML markup except `CustomCSS`, which holds raw CSS and exists so the others can be styled globally without inlining `<style>` tags in each.
 
-Leaving a slot empty keeps the built-in appearance. See [Replacing titles, descriptions and previews](#replacing-titles-descriptions-and-previews) for how replacements work. Four other slots have their own **fallbacks**. `CustomHoverCard` and `CustomPanelSummary` fall back to `CustomSummary`, `CustomLightbox` falls back to `CustomSidebar`, and `CustomOwnEntities` falls back to the built-in card grids. Setting one of those is only worthwhile when that surface should differ from the slot it borrows from.
+Leaving a slot empty keeps the built-in appearance. See [Replacing titles, descriptions and previews](#replacing-titles-descriptions-and-previews) for how replacements work. Some other slots have their own **fallbacks**. `CustomHoverCard` and `CustomPanelSummary` fall back to `CustomSummary`, `CustomLightbox` falls back to `CustomSidebar`, `CustomShareHeader` falls back to `CustomHeader`, and `CustomOwnEntities`, `CustomRelatedEntities` and `CustomListEmpty` fall back to the built-in content. Setting one of those is only worthwhile when that surface should differ from the slot it borrows from.
 
-"Empty" means **unset** for the hover card, the panel summary and the Own Entities body, which are chosen server-side from the stored template. It means **renders nothing** for the lightbox, whose content arrives pre-rendered in the JSON detail response, where an unset slot and a slot whose shortcodes produced no output are the same empty string. The two only diverge for a slot that is set to something which renders nothing -- `[conditional]` with no matching branch, an `[mrql]` with no results, `[meta … inline="true" hide-empty="true"]` on an absent value. In that case the lightbox shows `CustomSidebar`, and the hover card and the panel card show nothing.
+"Empty" means **unset** for the hover card, the panel summary, the share header and the Own and Related Entities bodies, which are chosen server-side from the stored template. It means **renders nothing** for the empty-list message, which must tell the reader something, and for the lightbox, whose content arrives pre-rendered in the JSON detail response, where an unset slot and a slot whose shortcodes produced no output are the same empty string. The two only diverge for a slot that is set to something which renders nothing -- `[conditional]` with no matching branch, an `[mrql]` with no results, `[meta … inline="true" hide-empty="true"]` on an absent value. In that case the lightbox shows `CustomSidebar`, and the hover card and the panel card show nothing.
 
 For the same reason, the Own Entities section auto-opens whenever `CustomOwnEntities` is *set*, not when it renders something: a slot that resolves to nothing still opens the section (and still suppresses the Related Entities auto-open that would otherwise take its place).
 
@@ -106,7 +115,7 @@ Keep **Preview Image** enabled. Use **Detail Preview** for the sidebar and **Car
 
 ```html
 <figure class="recording-still">
-  <img src="/v1/resource/preview?id=[property path='ID']&amp;height=300" loading="lazy" alt="">
+  [thumbnail height="300" alt=""]
   <figcaption>[meta path="duration" inline="true" default="Play recording"]</figcaption>
 </figure>
 ```
@@ -120,7 +129,7 @@ The app keeps the link that opens the lightbox or original file. To add an inter
 Custom template content is processed in two ways:
 
 - **Shortcodes** (`[meta]`, `[property]`, `[mrql]`, `[conditional]`, `[link]`, `[each]`, `[partial]`, `[using]`, and plugin shortcodes) are expanded server-side.
-- **Alpine.js directives** (`x-text`, `x-if`, `:class`, `@click`, etc.) work in the slots the outer page template wraps in an `x-data` scope, including CustomDetailDescription, CustomCardDescription, CustomHeader, CustomSidebar, CustomPreview, CustomOwnEntities, CustomDetailFooter, CustomSummary, CustomPanelSummary, CustomAvatar, CustomHoverCard and CustomLightbox. The full entity is available there as `entity`. Title and preview replacements accept static markup only. Alpine directives also do **not** work in `CustomMRQLResult`, `CustomEntityPickerResult`, `CustomCell`, `CustomListHeader` or `CustomListFooter`. The first three the shortcode engine renders server-side into a table cell or card; the list slots have no `x-data` wrapper and bind the carrier rather than a member entity, so there is no `entity` object to read. Use shortcodes instead: `[meta]`, `[property]` and `[conditional]` in the first three, `[property]` and `[conditional]` in the list slots, where `[meta]` renders its empty state.
+- **Alpine.js directives** (`x-text`, `x-if`, `:class`, `@click`, etc.) work in the slots the outer page template wraps in an `x-data` scope, including CustomDetailDescription, CustomCardDescription, CustomHeader, CustomDetailBody, CustomSidebar, CustomSidebarFooter, CustomPreview, CustomOwnEntities, CustomRelatedEntities, CustomDetailFooter, CustomSummary, CustomPanelSummary, CustomCardFooter, CustomAvatar, CustomHoverCard and CustomLightbox. The full entity is available there as `entity`. Title and preview replacements accept static markup only. Alpine directives also do **not** work in `CustomMRQLResult`, `CustomEntityPickerResult`, `CustomCell`, the share page slots, or the slots that bind the carrier: `CustomListHeader`, `CustomListFooter`, `CustomListEmpty` and `CustomCellHeader`. The first three the shortcode engine renders server-side into a table cell or card, and a share page has no `entity` object. The carrier slots have no `x-data` wrapper and bind the category or type rather than a member entity, so there is no `entity` to read either. `CustomFormGuide` binds the category or type too, but Alpine directives do work in it, without an `entity`. Use shortcodes instead: `[meta]`, `[property]` and `[conditional]` in the first three and on share pages, `[property]` and `[conditional]` in the carrier slots, where `[meta]` renders its empty state.
 
 :::caution Pongo2 expressions do not work
 
@@ -349,6 +358,24 @@ This is intentional, not an inconsistency; avatar-replacement on resource cards 
 </template>
 ```
 
+## CustomDetailBody
+
+`CustomDetailBody` renders in the main column of the detail page, after the description and the schema-driven metadata and before the built-in lists: Own Entities on a group, the Metadata panel on a resource, the Groups panel on a note. `CustomHeader` is the short part at the top. This is the place for the main content of the page, such as a gallery, a table of measurements or a record laid out your way. The wide note view shows it too, after the note's content.
+
+It combines with [Section Config](#section-configuration). Hide a built-in panel there and put your own version of it here, and the replacement appears where the reader expects the original.
+
+```html
+<section class="spec-sheet">
+  <h2>Specification</h2>
+  <dl>
+    <dt>Material</dt><dd>[meta path="material" default="—"]</dd>
+    <dt>Weight</dt><dd>[meta path="weight" default="—"]</dd>
+  </dl>
+</section>
+```
+
+`CustomSidebarFooter` is its counterpart in the sidebar. It renders below every built-in and plugin section there, for links and small tools that should not push the built-in ones down. Neither appears in the lightbox.
+
 ## CustomDetailFooter
 
 `CustomDetailFooter` renders at the very bottom of the entity detail page, below every built-in section and below the `CustomOwnEntities`/Related Entities/Relations panels. It is the counterpart of `CustomHeader`: same entity binding, same Alpine scope, opposite end of the page.
@@ -407,13 +434,45 @@ The slot renders against the card's own entity, not the page it appears on: on a
 The usual reason to set it is to present children as data rather than as cards -- an `[mrql]` table sorted by a metadata field, say, instead of three grids ordered by creation date.
 
 ```html
-[mrql query='type = resource AND owner = entity' format="table" limit="50"]
+[mrql query='type = resource AND owner = $this.id' format="table" limit="50"]
 ```
 
 Two rules to keep in mind:
 
 - **The section's visibility is still governed by Section Config.** Setting this slot while Own Entities is switched off renders nothing -- the slot replaces the section body, it does not re-enable the section.
 - **The section auto-opens when it has content**, and a `CustomOwnEntities` body counts as content. A group that owns nothing but whose category sets this slot still opens the section, and Related Entities no longer auto-opens in its place.
+
+## CustomRelatedEntities
+
+Replaces the part of the detail page that lists entities linked to this one:
+
+- **Group:** the body of the **Related Entities** section (related groups, resources and notes). The section keeps its heading.
+- **Resource:** the **Notes** and **Groups** panels. Series, Similar Resources and Versions stay.
+- **Note:** the **Groups** and **Resources** panels. The wide note view has no such panels, so the slot does not render there.
+
+Resource and note pages have no shared heading for these panels, so start the template with an `<h2>` there.
+
+```html
+<h2>People in this photo</h2>
+[mrql query='type = group AND resources = $this.id' scope="global" format="table" limit="50"]
+```
+
+Add `scope="global"`, as here: linked entities can be anywhere, and without it an `[mrql]` query stays inside the entity's own group and misses the rest.
+
+The rules are those of [CustomOwnEntities](#customownentities). Section Config still decides: with Related Entities off on a category, or both panels off on a resource category or note type, the slot renders nothing. On a group, a set slot opens the section unless Section Config says otherwise.
+
+## CustomCardFooter
+
+`CustomCardFooter` is the last thing inside an entity's card, below its tags and plugin actions. It renders on every surface that shows the card: list pages, detail page panels, the dashboard and the owner card in a sidebar. The hover card, the picker and `[mrql]` result cards do not show it.
+
+It suits what belongs at the end of a card, such as a status line or an [`[action]`](./shortcodes.md#action----run-a-plugin-action) button:
+
+```html
+<span>[meta path="status" default="new"]</span>
+[action plugin="fal-ai" name="upscale" label="Upscale"]
+```
+
+It runs once per card, like `CustomSummary`, so keep it short and avoid queries.
 
 ## CustomPreview
 
@@ -444,9 +503,11 @@ Both slots are expanded **server-side before the JSON response is serialized**, 
 
 For photo libraries, [`[similar]`](./shortcodes.md#similar----lookalike-thumbnails) in `CustomLightbox` or `CustomSidebar` puts the image's stored lookalikes, each with a Duplicate or Similar badge and a Compare link, next to the image being reviewed.
 
+On a group or a note, [`[gallery]`](./shortcodes.md#gallery----image-tiles-with-the-lightbox) shows its images as tiles that open in the lightbox.
+
 ## CustomCell
 
-*Resource Categories only.* The resources list has a table view (`/resources/details`) with fixed columns: ID, Name, Preview, Size, Created, Updated, Original Name, Original Location. `CustomCell` adds one more column, headed **Custom**, rendered once per row.
+*Resource Categories only.* The resources list has a table view (`/resources/details`) with fixed columns: ID, Name, Preview, Size, Created, Updated, Original Name, Original Location. `CustomCell` adds one more column, rendered once per row. `CustomCellHeader` is its heading, **Custom** when empty.
 
 The column appears **only when the list is filtered to exactly this one category** -- the same rule the list header and footer use. A mixed list has no single template to run, and a column present for some rows and absent for others is not a table.
 
@@ -460,6 +521,8 @@ Two constraints:
 ```
 
 Shortcodes are processed against **the row's resource**, so `[meta]` and `[property]` read that resource. Alpine directives do not apply.
+
+`CustomCellHeader` renders against the category itself, once per table. It accepts the static inline markup titles accept; anything else shows **Custom**. It does nothing while `CustomCell` is empty.
 
 ## List page slots
 
@@ -476,13 +539,45 @@ Unlike the other slots, both are processed with **the category/type itself as th
 <div class="cat-dashboard">
   <h2>[property path="Name"]</h2>
   <p>[property path="Description"]</p>
-  <p><strong>[mrql query="type = group" value="count"]</strong> groups in this instance</p>
+  <p><strong>[mrql query="type = group" value="total"]</strong> groups in this instance</p>
 </div>
 ```
 
 Style them from the same `CustomCSS` field: the markup ships inside a `custom-list-header` or `custom-list-footer` wrapper. Their previews on the edit form render against the category itself, so they work only once the category has been saved.
 
 The footer sits below the results and above the pager, so it reads as the end of the content rather than as page chrome.
+
+### CustomListEmpty
+
+When a list filtered to exactly this one category/type matches nothing, the page says "No groups match these filters." `CustomListEmpty` replaces that sentence, against the category itself like the two slots above. The app adds the **Clear filters** link after it.
+
+```html
+<p>No books yet. <a href="/group/new?categoryId=[property path='ID']">Add the first one</a>.</p>
+```
+
+The built-in sentence returns when the slot renders nothing a reader can see: no text, and no image with alternative text. Timeline views do not use it.
+
+## CustomFormGuide
+
+`CustomFormGuide` renders above the form that creates or edits an entity of this category/type: which fields matter, how to name things, where to look something up. It renders against the category itself, so `[property path="Name"]` is the category's name and `[meta]` is empty.
+
+```html
+<h2>Adding a book</h2>
+<p>Use the title on the cover as the name. The ISBN goes into the metadata, without dashes.</p>
+```
+
+The guide follows the form's category picker: choosing another category shows that category's guide, or none. The app announces the change to screen readers and wraps the guide in a region named "Guide for" and the category's name. On the note and resource forms, where the picker is far below the guide, a link under the picker leads to it. It sits outside the form, so a field placed in it is not submitted. Use Alpine for behavior in a guide: a `<script>` runs only when the page opens with the category already chosen.
+
+Everyone who can open the form sees the guide, including users who cannot edit the category.
+
+## Share page slots
+
+*Note Types only.* A note's public share page uses the note type's templates only when **Apply templates to public share pages** is on. Two slots exist for that page alone:
+
+- `CustomShareHeader` renders above the note **in place of** `CustomHeader`. Leave it empty to share `CustomHeader`. Set it when the header on the note page holds something visitors should not see. A template that is only a comment (`[comment]none[/comment]`) renders nothing, which keeps `CustomHeader` off the share page without showing anything instead.
+- `CustomShareFooter` renders below the note, for a credit line, a license or contact details.
+
+Both run in the share page's restricted mode, in previews and generation too: queries, plugin shortcodes, `[relations]`, `[action]` and `[conditional tag=...]` render nothing, the owner, groups and tags are not loaded, so `[property path="Owner.Name"]` is empty, and `[meta]` is read-only. The editor warns about those shortcodes. A share page loads `CustomCSS`, the CSS of the header it shows and the CSS of the footer. See [Note Sharing](./note-sharing.md#note-type-templates-on-shared-pages).
 
 ## CustomCSS
 
@@ -507,8 +602,9 @@ A category's `CustomCSS` is emitted on every page that renders one of its slots:
 - any card of the category, wherever it appears: list pages, the dashboard, the category, tag, note and resource pages, and a group's owned, related and relation panels,
 - `[mrql]` result cards,
 - the hover card,
-- the lightbox details panel, and
-- `CustomListHeader` and `CustomListFooter`, including on timeline views and on a filtered list with no results.
+- the lightbox details panel,
+- `CustomListHeader` and `CustomListFooter`, including on timeline views and on a filtered list with no results, and `CustomListEmpty`, and
+- the create and edit forms, with `CustomFormGuide`.
 
 Each distinct category emits its block at most once per page render, so a page with many cards gets one `<style>` block per category rather than one per card. In the browser each block is moved into the page head as soon as it arrives, so it stays when the content it came with is replaced: a card list refreshed in the background, a `[reload]` region, an `[autorefresh]` body, a note text block or the hover card. The lightbox details panel always carries its own copy of its category's CSS.
 
@@ -527,14 +623,18 @@ Shortcodes (`[meta]`, `[property]`, `[mrql]`) inside `CustomCSS` are processed s
    - **Detail Title** / **Detail Description** - replace the heading text and description independently
    - **Card Title** / **Card Description** - replace the linked name and description on cards
    - **Custom Header** - top of the group detail page
-   - **Custom Sidebar** - the group detail page sidebar
+   - **Custom Detail Body** - main column, before the built-in lists
+   - **Custom Sidebar** / **Custom Sidebar Footer** - top and bottom of the group detail page sidebar
    - **Custom Detail Footer** - bottom of the detail page, below every built-in section
    - **Custom Summary** - group cards in list views
    - **Custom Avatar** - replaces the initials avatar on group cards
    - **Custom Hover Card** - the hover card for a group link; falls back to Custom Summary
    - **Custom Panel Summary** - group cards inside another entity's detail page panels; falls back to Custom Summary
-   - **Custom Own Entities** - replaces the body of the Own Entities section
+   - **Custom Card Footer** - bottom of group cards
+   - **Custom Own Entities** / **Custom Related Entities** - replace the bodies of those two sections
    - **Custom List Header** / **Custom List Footer** - above and below a list filtered to exactly this category
+   - **Custom List Empty** - what that list says when nothing matches
+   - **Custom Form Guide** - instructions above the create and edit forms
    - **Custom MRQL Result** - result cards in `[mrql]` queries
    - **Custom CSS** - one CSS block styling all of the above
 5. Save the form.
@@ -550,7 +650,9 @@ Every field has a **Generate** button (natural-language drafting) and a live **P
    - **Detail Title** / **Detail Description** - replace the heading text and description independently
    - **Card Title** / **Card Description** - replace the linked name and description on cards
    - **Custom Header** - top of the resource detail page
+   - **Custom Detail Body** - main column, before the built-in panels
    - **Custom Sidebar** - the resource detail page sidebar, and the lightbox panel unless Custom Lightbox is set
+   - **Custom Sidebar Footer** - bottom of that sidebar
    - **Detail Preview** / **Card Preview** - replace the linked images in the sidebar and on cards
    - **Custom Preview** - sidebar, above the linked preview
    - **Custom Detail Footer** - bottom of the detail page, below every built-in section
@@ -558,9 +660,13 @@ Every field has a **Generate** button (natural-language drafting) and a live **P
    - **Custom Avatar** - shown next to the category name on resource cards
    - **Custom Hover Card** - the hover card for a resource link; falls back to Custom Summary
    - **Custom Panel Summary** - resource cards inside another entity's detail page panels; falls back to Custom Summary
+   - **Custom Card Footer** - bottom of resource cards
+   - **Custom Related Entities** - replaces the Notes and Groups panels
    - **Custom Lightbox** - the lightbox details panel; falls back to Custom Sidebar
-   - **Custom Table Cell** - one extra column in the resources details table
+   - **Custom Table Cell** / **Custom Table Cell Header** - one extra column in the resources details table, and its heading
    - **Custom List Header** / **Custom List Footer** - above and below a list filtered to exactly this category
+   - **Custom List Empty** - what that list says when nothing matches
+   - **Custom Form Guide** - instructions above the create and edit forms
    - **Custom MRQL Result** - result cards in `[mrql]` queries
    - **Custom CSS** - one CSS block styling all of the above
 5. Optionally define a **MetaSchema** (JSON Schema for metadata validation)
@@ -575,19 +681,26 @@ Every field has a **Generate** button (natural-language drafting) and a live **P
    - **Detail Title** / **Detail Description** - replace the heading text and description independently
    - **Card Title** / **Card Description** - replace the linked name and description on cards
    - **Custom Header** - top of the note detail page
+   - **Custom Detail Body** - main column, after the content
    - **Custom Sidebar** - the note detail page sidebar (both default and wide layouts)
+   - **Custom Sidebar Footer** - bottom of that sidebar
    - **Custom Detail Footer** - bottom of the detail page, below every built-in section
    - **Custom Summary** - note cards in list views
    - **Custom Avatar** - replaces the initials avatar on note cards
    - **Custom Hover Card** - the hover card for a note link; falls back to Custom Summary
    - **Custom Panel Summary** - note cards inside another entity's detail page panels; falls back to Custom Summary
+   - **Custom Card Footer** - bottom of note cards
+   - **Custom Related Entities** - replaces the Groups and Resources panels
    - **Custom List Header** / **Custom List Footer** - above and below a list filtered to exactly this note type
+   - **Custom List Empty** - what that list says when nothing matches
+   - **Custom Form Guide** - instructions above the create and edit forms
+   - **Custom Share Header** / **Custom Share Footer** - top and bottom of the public share page
    - **Custom MRQL Result** - result cards in `[mrql]` queries
    - **Custom CSS** - one CSS block styling all of the above
-   - **Apply templates to public share pages** - opts Custom Header and Custom CSS into the public `/s/<token>` page. Off by default, and on that surface the templates run restricted: `[mrql]` and plugin shortcodes do not run, and `[meta]` is read-only. See [Note Sharing](./note-sharing.md)
+   - **Apply templates to public share pages** - opts Custom Share Header (or Custom Header when it is empty), Custom Share Footer and Custom CSS into the public `/s/<token>` page. Off by default, and on that surface the templates run restricted: `[mrql]` and plugin shortcodes do not run, and `[meta]` is read-only. See [Note Sharing](./note-sharing.md)
 5. Save the form.
 
-Note Types carry the shared slots only. The new title and description replacements and their companion styles stay off public note shares even when sharing templates is enabled.
+Note Types carry the shared slots and the two share page slots. The title and description replacements and their companion styles stay off public note shares even when sharing templates is enabled.
 
 ## Shortcodes
 
@@ -597,7 +710,7 @@ Shortcodes let you embed dynamic content in custom templates without writing Alp
 - **`[pills]`** -- Pill selector using enum or manual choices, e.g. `[pills path="priority" editable="true"]`
 - **`[property]`** -- Entity field values (Name, CreatedAt, etc.)
 - **`[mrql]`** -- Inline MRQL query results in various formats
-- **`[conditional]`** -- Show or hide content based on a field, property, or MRQL result
+- **`[conditional]`** -- Show or hide content based on a field, a Meta value, a tag, a date, an MRQL result or the current element of a loop
 - **`[link]`** -- The detail-page URL of the current entity
 - **`[each]`** / **`[item]`** -- Iterate over an array in the entity's metadata
 - **`[partial]`** -- Include a reusable shared snippet by name
@@ -970,8 +1083,9 @@ Each template slot and its CSS companion sit in one collapsible section, titled 
 Every template slot's section ends with its own preview, which renders that slot against a real entity without saving:
 
 - Pick the entity to render against once, in **Preview against** at the top of the template fields. Every slot preview uses it. When editing an existing category or note type, the search and the default pick are restricted to entities of that category (the choice is remembered per category in the browser). On the create form, where no entity can belong to the new category yet, the pick falls back to all entities and defaults to the most recent one. When the category has no members yet, the previews borrow an entity from elsewhere and say so.
-- The List Header and List Footer previews render against the category itself, so they work only once the category has been saved.
-- Each preview renders its slot with the full CSS cascade from the form: `CustomCSS` first, then every slot's CSS companion (the Entity Picker Result preview uses only `CustomCSS` and its own companion, as the picker does). `CustomCSS` has no preview of its own, since the shared stylesheet adds no markup; editing it re-renders the slot previews.
+- The list and form slots (List Header, List Footer, List Empty, Form Guide, Table Cell Header) preview against the category itself, so they work only once the category has been saved.
+- The Share Header and Share Footer previews show what a visitor sees: queries and plugin shortcodes render nothing, and only the CSS of a share page applies.
+- Each preview renders its slot with the full CSS cascade from the form: `CustomCSS` first, then every slot's CSS companion except those of the share slots (the Entity Picker Result preview uses only `CustomCSS` and its own companion, as the picker does). `CustomCSS` has no preview of its own, since the shared stylesheet adds no markup; editing it re-renders the slot previews.
 - A preview renders the first time it scrolls into view, so a preview in a closed section waits until the section is opened. Editing its slot, or any CSS field, re-renders it after a short pause if it is in view; a preview out of view renders when it is next seen. **Refresh** re-renders one preview and **Refresh all previews** re-renders every visible one.
 - The result renders in a sandboxed `<iframe>` that includes the app's CSS and JS bundle, so `[meta]` web components and Alpine widgets hydrate. The sandbox is origin-isolated, so widgets that need API calls are non-functional in preview; the note under **Preview against** states this.
 - The preview provides an `entity` variable for slots that support Alpine. For titles and resource preview replacements, check for a fallback warning below the preview before saving.
@@ -992,7 +1106,7 @@ To see what a template can read at a given point, add `[inspect]` there. The pre
 
 ### Linting
 
-The template editors underline problems as you type -- unclosed `[conditional]` blocks, closing tags on inline shortcodes, unknown attributes, missing required attributes, `[mrql]` without a `query`/`saved`, MRQL that rendering would reject, likely shortcode typos, and bracketed words that are not shortcodes at all, such as `[draft]`, which render as literal text (an info note; slot dividers like `[header]` and `[else]`, and index-like text such as `items[0]`, are not noted). MRQL is checked in every query a template runs: `[mrql query]`, `[conditional mrql]` with its numbered `mrql2`, `mrql3`, … sources, and `[elseif]` guards. Each query is checked with its shortcode's `param-*`, `limit` and `buckets` attributes applied as rendering applies them, so an unbound `$name`, an unused `param-`, a field the entity does not have, a regex match on SQLite or a `limit` above 10,000 is underlined. The check never touches the database: whether a `SCOPE` group or a saved query exists is only known when the template renders. Diagnostics are colored by severity (error, warning, info). Lint reads at most 1 MiB of a slot or schema; a larger one gets a single error saying it is too large to check, and is still saved and rendered as usual. A `matches` pattern past the [regular expression allowance](./shortcodes.md) is underlined as an error, since it never matches. Linting never blocks saving: if a slot still has errors when you submit, a confirmation asks whether to save anyway. This preserves the trust model, which allows arbitrary HTML and must tolerate false positives.
+The template editors underline problems as you type -- unclosed `[conditional]` blocks, closing tags on inline shortcodes, unknown attributes, missing required attributes, `[mrql]` without a `query`/`saved`, MRQL that rendering would reject, an unknown table column, a `[conditional tag]` naming a tag that does not exist, a shortcode that needs another entity than the slot has (`[thumbnail]` on a group, `[gallery]` without `query` in a list header), a shortcode that renders nothing on a share page in a share slot, likely shortcode typos, and bracketed words that are not shortcodes at all, such as `[draft]`, which render as literal text (an info note; slot dividers like `[header]` and `[else]`, and index-like text such as `items[0]`, are not noted). MRQL is checked in every query a template runs: `[mrql query]`, `[conditional mrql]` with its numbered `mrql2`, `mrql3`, … sources, and `[elseif]` guards. Each query is checked with its shortcode's `param-*`, `limit` and `buckets` attributes applied as rendering applies them, so an unbound `$name`, an unused `param-`, a field the entity does not have, a regex match on SQLite or a `limit` above 10,000 is underlined. The check never touches the database: whether a `SCOPE` group or a saved query exists is only known when the template renders. Diagnostics are colored by severity (error, warning, info). Lint reads at most 1 MiB of a slot or schema; a larger one gets a single error saying it is too large to check, and is still saved and rendered as usual. A `matches` pattern past the [regular expression allowance](./shortcodes.md) is underlined as an error, since it never matches. Linting never blocks saving: if a slot still has errors when you submit, a confirmation asks whether to save anyway. This preserves the trust model, which allows arbitrary HTML and must tolerate false positives.
 
 ### Autocomplete and hover docs
 

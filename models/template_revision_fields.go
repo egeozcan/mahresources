@@ -63,9 +63,9 @@ func loneSlot(name string, kind TemplateFieldKind) TemplateSlot {
 // field is added to a carrier model and not listed here.
 var (
 	categoryTemplateSlots = []TemplateSlot{
-		templateSlot("CustomHeader"), templateSlot("CustomDetailFooter"), templateSlot("CustomSidebar"),
-		templateSlot("CustomSummary"), templateSlot("CustomAvatar"), templateSlot("CustomHoverCard"), templateSlot("CustomPanelSummary"),
-		templateSlot("CustomOwnEntities"), templateSlot("CustomListHeader"), templateSlot("CustomListFooter"),
+		templateSlot("CustomHeader"), templateSlot("CustomDetailBody"), templateSlot("CustomDetailFooter"), templateSlot("CustomSidebar"), templateSlot("CustomSidebarFooter"),
+		templateSlot("CustomSummary"), templateSlot("CustomAvatar"), templateSlot("CustomHoverCard"), templateSlot("CustomPanelSummary"), templateSlot("CustomCardFooter"),
+		templateSlot("CustomOwnEntities"), templateSlot("CustomRelatedEntities"), templateSlot("CustomListHeader"), templateSlot("CustomListFooter"), templateSlot("CustomListEmpty"), templateSlot("CustomFormGuide"),
 		templateSlot("CustomMRQLResult"), templateSlot("CustomEntityPickerResult"),
 		templateSlot("CustomDetailTitle"), templateSlot("CustomDetailDescription"),
 		templateSlot("CustomCardTitle"), templateSlot("CustomCardDescription"),
@@ -74,10 +74,11 @@ var (
 		loneSlot("SectionConfig", TemplateFieldSectionConfig),
 	}
 	resourceCategoryTemplateSlots = []TemplateSlot{
-		templateSlot("CustomHeader"), templateSlot("CustomDetailFooter"), templateSlot("CustomSidebar"),
+		templateSlot("CustomHeader"), templateSlot("CustomDetailBody"), templateSlot("CustomDetailFooter"), templateSlot("CustomSidebar"), templateSlot("CustomSidebarFooter"),
 		templateSlot("CustomPreview"), templateSlot("CustomLightbox"), templateSlot("CustomSummary"),
-		templateSlot("CustomAvatar"), templateSlot("CustomHoverCard"), templateSlot("CustomPanelSummary"), templateSlot("CustomCell"),
-		templateSlot("CustomListHeader"), templateSlot("CustomListFooter"),
+		templateSlot("CustomAvatar"), templateSlot("CustomHoverCard"), templateSlot("CustomPanelSummary"), templateSlot("CustomCardFooter"),
+		templateSlot("CustomCell"), templateSlot("CustomCellHeader"), templateSlot("CustomRelatedEntities"),
+		templateSlot("CustomListHeader"), templateSlot("CustomListFooter"), templateSlot("CustomListEmpty"), templateSlot("CustomFormGuide"),
 		templateSlot("CustomMRQLResult"), templateSlot("CustomEntityPickerResult"),
 		templateSlot("CustomDetailTitle"), templateSlot("CustomDetailDescription"),
 		templateSlot("CustomCardTitle"), templateSlot("CustomCardDescription"),
@@ -88,10 +89,11 @@ var (
 		loneSlot("SectionConfig", TemplateFieldSectionConfig),
 	}
 	noteTypeTemplateSlots = []TemplateSlot{
-		templateSlot("CustomHeader"), templateSlot("CustomDetailFooter"), templateSlot("CustomSidebar"),
-		templateSlot("CustomSummary"), templateSlot("CustomAvatar"), templateSlot("CustomHoverCard"), templateSlot("CustomPanelSummary"),
-		templateSlot("CustomListHeader"), templateSlot("CustomListFooter"),
+		templateSlot("CustomHeader"), templateSlot("CustomDetailBody"), templateSlot("CustomDetailFooter"), templateSlot("CustomSidebar"), templateSlot("CustomSidebarFooter"),
+		templateSlot("CustomSummary"), templateSlot("CustomAvatar"), templateSlot("CustomHoverCard"), templateSlot("CustomPanelSummary"), templateSlot("CustomCardFooter"),
+		templateSlot("CustomRelatedEntities"), templateSlot("CustomListHeader"), templateSlot("CustomListFooter"), templateSlot("CustomListEmpty"), templateSlot("CustomFormGuide"),
 		loneSlot("ApplyTemplatesToShares", TemplateFieldBool),
+		templateSlot("CustomShareHeader"), templateSlot("CustomShareFooter"),
 		templateSlot("CustomMRQLResult"), templateSlot("CustomEntityPickerResult"),
 		templateSlot("CustomDetailTitle"), templateSlot("CustomDetailDescription"),
 		templateSlot("CustomCardTitle"), templateSlot("CustomCardDescription"),

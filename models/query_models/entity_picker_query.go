@@ -55,6 +55,9 @@ func DecodeEntityPickerFilter(entity, filter string) (any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrEntityPickerInput, err)
 	}
+	if err := RejectConflictingQueryParams(query, values); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrEntityPickerInput, err)
+	}
 	if err := filterDecoder.Decode(query, values); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrEntityPickerInput, err)
 	}

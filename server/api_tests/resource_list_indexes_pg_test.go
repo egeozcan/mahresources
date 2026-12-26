@@ -23,22 +23,22 @@ func TestResourceListIndexesOnPostgres(t *testing.T) {
 		}
 		require.NoError(t, tc.DB.Raw(`SELECT i.indisvalid AS valid, pg_get_indexdef(i.indexrelid) AS def
 			FROM pg_class c JOIN pg_index i ON i.indexrelid = c.oid
-			WHERE c.relname = 'idx_resources_owner_created'`).Scan(&found).Error)
-		require.Len(t, found, 1, "idx_resources_owner_created must exist")
+			WHERE c.relname = 'idx_resources_owner_created_id'`).Scan(&found).Error)
+		require.Len(t, found, 1, "idx_resources_owner_created_id must exist")
 		return found[0].Valid, found[0].Def
 	}
 
 	require.NoError(t, models.EnsureResourceListIndexes(tc.DB))
 	valid, def := indexDef()
 	require.True(t, valid)
-	require.Contains(t, def, "resources USING btree (owner_id, created_at)")
+	require.Contains(t, def, "resources USING btree (owner_id, created_at, id)")
 
-	require.NoError(t, tc.DB.Exec("DROP INDEX idx_resources_owner_created").Error)
-	require.NoError(t, tc.DB.Exec("CREATE INDEX idx_resources_owner_created ON resources (name)").Error)
+	require.NoError(t, tc.DB.Exec("DROP INDEX idx_resources_owner_created_id").Error)
+	require.NoError(t, tc.DB.Exec("CREATE INDEX idx_resources_owner_created_id ON resources (name)").Error)
 	require.NoError(t, models.EnsureResourceListIndexes(tc.DB))
 	valid, def = indexDef()
 	require.True(t, valid)
-	require.Contains(t, def, "resources USING btree (owner_id, created_at)")
+	require.Contains(t, def, "resources USING btree (owner_id, created_at, id)")
 
 	// [adjacent]'s resources index is in the same set, under the same lock.
 	var adjacent string

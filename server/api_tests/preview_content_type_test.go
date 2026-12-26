@@ -102,7 +102,8 @@ func previewGet(tc *TestContext, url, ifNoneMatch string) *httptest.ResponseReco
 	return rr
 }
 
-// A pre-fix ETag may name a cached HTML/SVG body; it must not earn a 304. For
+// A pre-fix ETag may name a cached HTML/SVG body, or, with "v2", a photo lying on
+// its side; it must not earn a 304. For
 // a row that may not be served the answer is the placeholder redirect with no
 // ETag; for a raster row the current ETag still earns its 304 while the
 // pre-fix format does not.
@@ -141,7 +142,7 @@ func TestPreviewOldFormatETagGetsNo304(t *testing.T) {
 			t.Fatal(err)
 		}
 		url := "/v1/resource/preview?id=" + strconv.Itoa(int(res.ID)) + "&width=100&height=100"
-		cur := `"v2-pvetagcurhash-100-100-` + strconv.Itoa(int(row.ID)) + `"`
+		cur := `"v3-pvetagcurhash-100-100-` + strconv.Itoa(int(row.ID)) + `"`
 		for _, inm := range []string{cur, "W/" + cur, `"x", ` + cur, "*"} {
 			rr := previewGet(tc, url, inm)
 			if rr.Code != http.StatusTemporaryRedirect || rr.Header().Get("Location") != "/public/placeholders/file.jpg" {
@@ -169,7 +170,7 @@ func TestPreviewOldFormatETagGetsNo304(t *testing.T) {
 		if first.Code != http.StatusOK || etag == "" {
 			t.Fatalf("first request: %d, ETag %q, want 200 with an ETag", first.Code, etag)
 		}
-		if want := `"v2-pvetagokhash-100-100-` + strconv.Itoa(int(row.ID)) + `"`; etag != want {
+		if want := `"v3-pvetagokhash-100-100-` + strconv.Itoa(int(row.ID)) + `"`; etag != want {
 			t.Errorf("ETag %q, want %q", etag, want)
 		}
 		if rr := previewGet(tc, url, etag); rr.Code != http.StatusNotModified {
@@ -178,11 +179,11 @@ func TestPreviewOldFormatETagGetsNo304(t *testing.T) {
 		if rr := previewGet(tc, url, `"x", W/`+etag); rr.Code != http.StatusNotModified {
 			t.Errorf("weak/list ETag: %d, want 304", rr.Code)
 		}
-		if rr := previewGet(tc, url, `"v2-pvetagokhash-100-100-0"`); rr.Code == http.StatusNotModified {
+		if rr := previewGet(tc, url, `"v3-pvetagokhash-100-100-0"`); rr.Code == http.StatusNotModified {
 			t.Errorf("different tag earned 304")
 		}
 		for _, v := range []string{"0", strconv.Itoa(int(row.ID))} {
-			old := `"pvetagokhash-100-100-` + v + `"`
+			old := `"pvetagokhash-100-100-` + v + `", "v2-pvetagokhash-100-100-` + v + `"`
 			if rr := previewGet(tc, url, old); rr.Code == http.StatusNotModified {
 				t.Errorf("old-format ETag %s got 304", old)
 			} else if rr.Code != http.StatusOK {
@@ -205,7 +206,7 @@ func TestPreviewIfNoneMatchQuotedTagIsOpaque(t *testing.T) {
 		t.Fatal(err)
 	}
 	url := "/v1/resource/preview?id=" + strconv.Itoa(int(res.ID)) + "&width=100&height=100"
-	cur := `"v2-pvopaquehash-100-100-` + strconv.Itoa(int(row.ID)) + `"`
+	cur := `"v3-pvopaquehash-100-100-` + strconv.Itoa(int(row.ID)) + `"`
 
 	for _, inm := range []string{`"other,*,tag"`, `W/"a,*"`, `"a, *"`, `"x", *`, `"a,` + cur} {
 		if rr := previewGet(tc, url, inm); rr.Code != http.StatusOK {
@@ -234,12 +235,12 @@ func TestPreview304NeedsEligibleRowForThisRequest(t *testing.T) {
 	}
 	id := strconv.Itoa(int(res.ID))
 	url := "/v1/resource/preview?id=" + id + "&width=100&height=100"
-	cur := `"v2-pvsibhash-100-100-` + strconv.Itoa(int(good.ID)) + `"`
+	cur := `"v3-pvsibhash-100-100-` + strconv.Itoa(int(good.ID)) + `"`
 	if rr := previewGet(tc, url, cur); rr.Code != http.StatusNotModified {
 		t.Errorf("stored raster row with matching ETag: %d, want 304", rr.Code)
 	}
 	missing := "/v1/resource/preview?id=" + id + "&width=50&height=50"
-	exact := `"v2-pvsibhash-50-50-` + strconv.Itoa(int(good.ID)) + `"`
+	exact := `"v3-pvsibhash-50-50-` + strconv.Itoa(int(good.ID)) + `"`
 	for _, inm := range []string{"*", exact} {
 		rr := previewGet(tc, missing, inm)
 		if rr.Code != http.StatusTemporaryRedirect || rr.Header().Get("Location") != "/public/placeholders/file.jpg" {
@@ -286,7 +287,7 @@ func TestPreviewColdRequestETagRevalidates(t *testing.T) {
 	if !bytes.Equal(first.Body.Bytes(), jpegBytes) {
 		t.Fatalf("body (%d bytes) differs from the created row (%d bytes)", first.Body.Len(), len(jpegBytes))
 	}
-	if want := `"v2-` + res.Hash + `-100-100-` + strconv.Itoa(int(row.ID)) + `"`; etag != want {
+	if want := `"v3-` + res.Hash + `-100-100-` + strconv.Itoa(int(row.ID)) + `"`; etag != want {
 		t.Fatalf("ETag %q, want %q", etag, want)
 	}
 	if rr := previewGet(tc, url, etag); rr.Code != http.StatusNotModified {
@@ -355,7 +356,7 @@ func TestPreviewRevalidationSkipsBlobLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	url := "/v1/resource/preview?id=" + strconv.Itoa(int(res.ID)) + "&width=100&height=100"
-	cur := `"v2-pvcheaphash-100-100-` + strconv.Itoa(int(row.ID)) + `"`
+	cur := `"v3-pvcheaphash-100-100-` + strconv.Itoa(int(row.ID)) + `"`
 
 	seen := previewSQLRecorder(t, tc)
 	rr := previewGet(tc, url, `"zzz", W/`+cur)
@@ -412,7 +413,7 @@ func TestPreviewRevalidationShortcutFallsThrough(t *testing.T) {
 	}
 	url := "/v1/resource/preview?id=" + strconv.Itoa(int(res.ID)) + "&width=100&height=100"
 	tag := func(hash string, w, h int, id uint) string {
-		return `"v2-` + hash + `-` + strconv.Itoa(w) + `-` + strconv.Itoa(h) + `-` + strconv.Itoa(int(id)) + `"`
+		return `"v3-` + hash + `-` + strconv.Itoa(w) + `-` + strconv.Itoa(h) + `-` + strconv.Itoa(int(id)) + `"`
 	}
 
 	// Non-raster row id: never a 304, never served.
@@ -426,10 +427,10 @@ func TestPreviewRevalidationShortcutFallsThrough(t *testing.T) {
 		"foreign row":   tag("pvfallhash", 100, 100, foreign.ID),
 		"other hash":    tag("otherhash", 100, 100, good.ID),
 		"other size":    tag("pvfallhash", 50, 50, good.ID),
-		"non-numeric":   `"v2-pvfallhash-100-100-abc"`,
-		"negative id":   `"v2-pvfallhash-100-100--1"`,
-		"overflow id":   `"v2-pvfallhash-100-100-99999999999999999999999"`,
-		"trailing junk": `"v2-pvfallhash-100-100-` + strconv.Itoa(int(good.ID)) + `x"`,
+		"non-numeric":   `"v3-pvfallhash-100-100-abc"`,
+		"negative id":   `"v3-pvfallhash-100-100--1"`,
+		"overflow id":   `"v3-pvfallhash-100-100-99999999999999999999999"`,
+		"trailing junk": `"v3-pvfallhash-100-100-` + strconv.Itoa(int(good.ID)) + `x"`,
 	} {
 		if rr := previewGet(tc, url, inm); rr.Code == http.StatusNotModified {
 			t.Errorf("%s: %s earned 304", name, inm)

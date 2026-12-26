@@ -199,7 +199,10 @@ func RenderRelationsShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShor
 			if m.Err() != nil {
 				return ""
 			}
-			details = readsFarEntityDetails(items)
+			details = readsFarEntityDetails(m, items)
+			if m.Err() != nil {
+				return ""
+			}
 		}
 	}
 
@@ -218,17 +221,7 @@ func RenderRelationsShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShor
 		}
 		got, err := list(reqCtx, req)
 		if err != nil {
-			switch {
-			case errors.Is(err, ErrRelationsUnavailable):
-				return shortcodeComment(relationsUnavailable)
-			case errors.Is(err, ErrRelationsBudget):
-				return shortcodeErrorMarker("relations", strings.TrimPrefix(err.Error(), ErrRelationsBudget.Error()+": "))
-			case errors.Is(err, context.DeadlineExceeded):
-				return shortcodeErrorMarker("relations", "lookup timed out")
-			default:
-				// The lister logged the full error; SQL text stays off the page.
-				return shortcodeErrorMarker("relations", "could not load relations")
-			}
+			return listerErrorHTML("relations", "relations", err)
 		}
 		if !m.alive() {
 			return ""
@@ -274,18 +267,7 @@ func RenderRelationsShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShor
 			}
 			elem := relationElement(e, details)
 			spliced, ok := spliceLazy(m, rendered, len(items), func(idx int) string {
-				switch items[idx].Name {
-				case "calc":
-					return stripNUL(renderCalc(ctx, items[idx], elem, true))
-				case "inspect":
-					if i != 0 {
-						return ""
-					}
-					return renderInspectGated(reqCtx, items[idx], ctx, elem, true)
-				case "using":
-					return renderUsingForElement(reqCtx, items[idx], ctx, elem, renderer, executor, depth)
-				}
-				return stripNUL(renderItemValueFor(ctx, items[idx], elem, i+1, true))
+				return renderElementToken(reqCtx, items[idx], ctx, loopElement{value: elem, index: i + 1, relationEdge: true}, renderer, executor, depth)
 			})
 			if !ok {
 				return ""
@@ -314,6 +296,21 @@ func RenderRelationsShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShor
 	}
 	b.WriteString(`</ul></li></ul></div>`)
 	return b.String()
+}
+
+// listerErrorHTML renders a lister's error for the shortcode called name, which
+// was loading what. A lookup that failed never reads as an empty one.
+func listerErrorHTML(name, what string, err error) string {
+	switch {
+	case errors.Is(err, ErrRelationsUnavailable):
+		return shortcodeComment(name + " unavailable in this context")
+	case errors.Is(err, ErrRelationsBudget):
+		return shortcodeErrorMarker(name, strings.TrimPrefix(err.Error(), ErrRelationsBudget.Error()+": "))
+	case errors.Is(err, context.DeadlineExceeded):
+		return shortcodeErrorMarker(name, "lookup timed out")
+	}
+	// The lister logged the full error; SQL text stays off the page.
+	return shortcodeErrorMarker(name, "could not load "+what)
 }
 
 // relationsKindAttr reads kind=. An empty result means unset: the carrier's
@@ -430,26 +427,12 @@ func relationElement(e RelationEntry, details bool) map[string]any {
 	return elem
 }
 
-func readsFarEntityDetails(items []Shortcode) bool {
+func readsFarEntityDetails(m *renderMeter, items []Shortcode) bool {
+	found := false
 	for _, sc := range items {
-		switch sc.Name {
-		case "item":
-			if sc.Attrs["index"] != "true" && isFarEntityDetailPath(sc.Attrs["path"]) {
-				return true
-			}
-		case "calc":
-			prog, err := parseCalcExpr(sc.Attrs["expr"])
-			if err != nil {
-				continue
-			}
-			for _, ref := range prog.refs {
-				if ref.root == "item" && isFarEntityDetailPath(ref.path) {
-					return true
-				}
-			}
-		}
+		visitElementPaths(m, sc, 0, func(path string) { found = found || isFarEntityDetailPath(path) })
 	}
-	return false
+	return found
 }
 
 func isFarEntityDetailPath(path string) bool {

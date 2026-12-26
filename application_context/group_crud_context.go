@@ -586,6 +586,12 @@ func (ctx *MahresourcesContext) GetGroupByID(id uint) (*models.Group, error) {
 }
 
 func (ctx *MahresourcesContext) GetGroups(offset, maxResults int, query *query_models.GroupQuery) ([]models.Group, error) {
+	return withMRQLFilterBound(ctx, mrql.EntityGroup, query.MRQL, func(ctx *MahresourcesContext) ([]models.Group, error) {
+		return ctx.getGroups(offset, maxResults, query)
+	})
+}
+
+func (ctx *MahresourcesContext) getGroups(offset, maxResults int, query *query_models.GroupQuery) ([]models.Group, error) {
 	var groups []models.Group
 	groupScope := database_scopes.GroupQuery(query, false, ctx.db, ctx.listVisibility())
 
@@ -618,6 +624,12 @@ func (ctx *MahresourcesContext) GetGroupsWithIds(ids *[]uint) ([]*models.Group, 
 }
 
 func (ctx *MahresourcesContext) GetGroupsCount(query *query_models.GroupQuery) (int64, error) {
+	return withMRQLFilterBound(ctx, mrql.EntityGroup, query.MRQL, func(ctx *MahresourcesContext) (int64, error) {
+		return ctx.getGroupsCount(query)
+	})
+}
+
+func (ctx *MahresourcesContext) getGroupsCount(query *query_models.GroupQuery) (int64, error) {
 	var group models.Group
 	var count int64
 
@@ -631,6 +643,12 @@ func (ctx *MahresourcesContext) GetGroupsCount(query *query_models.GroupQuery) (
 }
 
 func (ctx *MahresourcesContext) GetPopularGroupTags(query *query_models.GroupQuery) ([]PopularTag, error) {
+	return withMRQLFilterBound(ctx, mrql.EntityGroup, query.MRQL, func(ctx *MahresourcesContext) ([]PopularTag, error) {
+		return ctx.getPopularGroupTags(query)
+	})
+}
+
+func (ctx *MahresourcesContext) getPopularGroupTags(query *query_models.GroupQuery) ([]PopularTag, error) {
 	var res []PopularTag
 
 	db := ctx.db.Model(&models.Group{}).

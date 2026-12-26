@@ -288,7 +288,7 @@ func TestNoteAppOwner_ContentBaseHashIsAtomic(t *testing.T) {
 }
 
 func TestNoteAppOwner_ApproveRacingUnshare(t *testing.T) {
-	runNoteAppOwnerApproveRacingUnshare(t, newNoteAppWALImmediateContext)
+	runNoteAppOwnerApproveRacingUnshare(t, newNoteAppWALContext)
 }
 func TestNoteAppOwner_DeletingTheLastAppUnshares(t *testing.T) {
 	runNoteAppDeletingTheLastAppUnshares(t, newNoteAppWALContext)
@@ -297,7 +297,7 @@ func TestNoteAppOwner_DeletingTheLastAppIsOneTransaction(t *testing.T) {
 	runNoteAppDeletingTheLastAppIsOneTransaction(t, newNoteAppWALContext)
 }
 func TestNoteAppOwner_NarrowingSaveCannotUndoADisable(t *testing.T) {
-	runNoteAppNarrowingSaveCannotUndoADisable(t, newNoteAppWALImmediateContext)
+	runNoteAppNarrowingSaveCannotUndoADisable(t, newNoteAppWALContext)
 }
 func TestNoteAppOwner_GrantStateWriteBackIsConditionalOnItsVersion(t *testing.T) {
 	runNoteAppGrantStateWriteBackIsConditionalOnItsVersion(t, newNoteAppWALContext)

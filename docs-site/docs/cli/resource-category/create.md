@@ -12,7 +12,8 @@ every template slot, and structural fields (`--meta-schema`,
 `--section-config`). Resource categories also support
 `--custom-preview` (above the main preview),
 `--custom-lightbox` (the lightbox details panel), and `--custom-cell`
-(an extra column in the resources details table).
+with `--custom-cell-header` (an extra column in the resources details table and
+its heading).
 `--custom-entity-picker-result` sets picker result content, and
 `--custom-entity-picker-result-css` sets its companion stylesheet. Selection
 controls remain host-owned. Run
@@ -96,6 +97,18 @@ ID=$(mr resource-category create --name "Scans" --description "scanned documents
 | `--custom-entity-picker-result-file` | string | `` | Read --custom-entity-picker-result from a UTF-8 file (mutually exclusive with the inline flag) |
 | `--custom-entity-picker-result-css` | string | `` | Global CSS for CustomEntityPickerResult |
 | `--custom-entity-picker-result-css-file` | string | `` | Read --custom-entity-picker-result-css from a UTF-8 file (mutually exclusive with the inline flag) |
+| `--custom-detail-body` | string | `` | Rendered in the main column of the resource detail page, before the built-in lists |
+| `--custom-detail-body-css` | string | `` | Global CSS for CustomDetailBody |
+| `--custom-related-entities` | string | `` | Replaces the related entities on the resource detail page: the Related Entities section of a group, the Groups and Notes or Resources panels of a resource or note |
+| `--custom-related-entities-css` | string | `` | Global CSS for CustomRelatedEntities |
+| `--custom-sidebar-footer` | string | `` | Rendered at the bottom of the resource detail page sidebar |
+| `--custom-sidebar-footer-css` | string | `` | Global CSS for CustomSidebarFooter |
+| `--custom-card-footer` | string | `` | Rendered at the bottom of resource cards, below the tags |
+| `--custom-card-footer-css` | string | `` | Global CSS for CustomCardFooter |
+| `--custom-list-empty` | string | `` | Replaces the "no match" message on resource list pages filtered to exactly this resource category, against the resource category itself |
+| `--custom-list-empty-css` | string | `` | Global CSS for CustomListEmpty |
+| `--custom-form-guide` | string | `` | Rendered above the form that creates or edits a resource of this resource category, against the resource category itself |
+| `--custom-form-guide-css` | string | `` | Global CSS for CustomFormGuide |
 | `--custom-css` | string | `` | CSS injected as a &lt;style&gt; block on the resource detail page and its list pages |
 | `--custom-detail-preview` | string | `` | Replace the image inside the detail preview link with static markup |
 | `--custom-detail-preview-css` | string | `` | Global CSS for CustomDetailPreview |
@@ -107,6 +120,8 @@ ID=$(mr resource-category create --name "Scans" --description "scanned documents
 | `--custom-lightbox-css` | string | `` | Global CSS for CustomLightbox |
 | `--custom-cell` | string | `` | Rendered as one extra cell per row in the resources details table |
 | `--custom-cell-css` | string | `` | Global CSS for CustomCell |
+| `--custom-cell-header` | string | `` | The heading of the --custom-cell column, as static inline markup, against the resource category itself |
+| `--custom-cell-header-css` | string | `` | Global CSS for CustomCellHeader |
 ### Inherited global flags
 
 | Flag | Type | Default | Description |
@@ -118,7 +133,7 @@ ID=$(mr resource-category create --name "Scans" --description "scanned documents
 | `--server` | string | `http://localhost:8181` | mahresources server URL (env: MAHRESOURCES_URL) |
 ## Output
 
-Created ResourceCategory object with ID, Name, Description, MetaSchema, AutoDetectRules, sectionConfig, CustomDetailTitle/DetailDescription/CardTitle/CardDescription/Header/DetailFooter/Sidebar/Preview/DetailPreview/CardPreview/Lightbox/Summary/Avatar/HoverCard/PanelSummary/Cell/ListHeader/ListFooter/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, CreatedAt, UpdatedAt
+Created ResourceCategory object with ID, Name, Description, MetaSchema, AutoDetectRules, sectionConfig, CustomDetailTitle/DetailDescription/DetailBody/CardTitle/CardDescription/Header/DetailFooter/Sidebar/SidebarFooter/Preview/DetailPreview/CardPreview/Lightbox/Summary/Avatar/HoverCard/PanelSummary/CardFooter/Cell/CellHeader/RelatedEntities/ListHeader/ListFooter/ListEmpty/FormGuide/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, CreatedAt, UpdatedAt
 
 ## Exit Codes
 

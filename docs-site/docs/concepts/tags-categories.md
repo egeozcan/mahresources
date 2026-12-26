@@ -162,8 +162,14 @@ Categories define types of Groups with custom presentation and optional metadata
 | `customHoverCard` | HTML template for the hover card, falling back to `customSummary` when empty |
 | `customPanelSummary` | HTML template replacing `customSummary` on cards inside another entity's detail page panels, falling back to `customSummary` when empty |
 | `customOwnEntities` | HTML template replacing the body of the "Own Entities" section |
+| `customDetailBody` | HTML template in the main column of the group detail page, before the built-in lists |
+| `customRelatedEntities` | HTML template replacing the body of the "Related Entities" section |
+| `customSidebarFooter` | HTML template at the bottom of the detail page sidebar |
+| `customCardFooter` | HTML template at the bottom of group cards, below the tags |
 | `customListHeader` | HTML template rendered above a group list filtered to this category |
 | `customListFooter` | HTML template rendered below a group list filtered to this category |
+| `customListEmpty` | HTML template shown when a list filtered to this one category matches nothing |
+| `customFormGuide` | HTML template above the forms that create or edit a group of this category |
 | `customMRQLResult` | HTML template for rendering Groups of this category in MRQL query results |
 | `customCSS` | CSS injected as a page-level `<style>` block, so the other slots can be styled |
 | `metaSchema` | JSON Schema for metadata validation |
@@ -299,8 +305,15 @@ Resource Categories work like Categories but apply to Resources instead of Group
 | `customHoverCard` | HTML template for the hover card, falling back to `customSummary` when empty |
 | `customPanelSummary` | HTML template replacing `customSummary` on cards inside another entity's detail page panels, falling back to `customSummary` when empty |
 | `customCell` | HTML template for one extra column in the details table view (Resource Categories only) |
+| `customCellHeader` | HTML template for the heading of that column (Resource Categories only) |
+| `customDetailBody` | HTML template in the main column of the resource detail page, before the built-in lists |
+| `customRelatedEntities` | HTML template replacing the Notes and Groups panels of the detail page |
+| `customSidebarFooter` | HTML template at the bottom of the detail page sidebar |
+| `customCardFooter` | HTML template at the bottom of resource cards, below the tags |
 | `customListHeader` | HTML template rendered above a resource list filtered to this category |
 | `customListFooter` | HTML template rendered below a resource list filtered to this category |
+| `customListEmpty` | HTML template shown when a list filtered to this one category matches nothing |
+| `customFormGuide` | HTML template above the forms that create or edit a resource of this category |
 | `customMRQLResult` | HTML template for rendering Resources of this category in MRQL query results |
 | `customCSS` | CSS injected as a page-level `<style>` block, so the other slots can be styled |
 | `metaSchema` | JSON Schema for metadata validation |

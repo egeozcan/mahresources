@@ -33,6 +33,10 @@
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto">name ~ "search term" AND tags = "important" [SCOPE id] [GROUP BY field [COUNT() SUM(f)]] ORDER BY created DESC LIMIT 20</pre>
             </div>
             <div>
+                <h3 class="font-semibold text-stone-700">Autocompletion</h3>
+                <p class="text-xs">While you type a value, the editor offers the names in your library: tags, groups, categories, note types, content types, and Meta keys and values. Type <code class="bg-stone-200 px-1 rounded">tags = "va</code>, choose with the arrow keys and press Enter. <kbd>Ctrl+Space</kbd> opens the list. Meta suggestions come from the schemas and from recent items, so a rare key can be missing.</p>
+            </div>
+            <div>
                 <h3 class="font-semibold text-stone-700">Entity Types</h3>
                 <p class="text-xs">Filter by entity type with <code class="bg-stone-200 px-1 rounded">type = resource|note|group</code>. Omit for cross-entity search.</p>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = resource AND name ~ "photo"</code></pre>
@@ -76,8 +80,9 @@
                     <code class="bg-stone-200 px-1 rounded">owner</code>,
                     <code class="bg-stone-200 px-1 rounded">noteType</code>,
                     <code class="bg-stone-200 px-1 rounded">resources</code>
+                    &mdash; <code class="bg-stone-200 px-1 rounded">noteType</code> and <code class="bg-stone-200 px-1 rounded">category</code> match by name in quotes or by ID.
                 </p>
-                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = note AND owner = "Project Alpha" AND noteType = "2"</code></pre>
+                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = note AND owner = "Project Alpha" AND noteType = "Meeting"</code></pre>
             </div>
             <div>
                 <h3 class="font-semibold text-stone-700">Group Fields</h3>
@@ -85,9 +90,13 @@
                     <code class="bg-stone-200 px-1 rounded">category</code>,
                     <code class="bg-stone-200 px-1 rounded">parent</code>,
                     <code class="bg-stone-200 px-1 rounded">children</code>,
+                    <code class="bg-stone-200 px-1 rounded">ownResources</code>,
+                    <code class="bg-stone-200 px-1 rounded">ownNotes</code>,
                     <code class="bg-stone-200 px-1 rounded">resources</code>,
                     <code class="bg-stone-200 px-1 rounded">notes</code>
+                    &mdash; <code class="bg-stone-200 px-1 rounded">ownResources</code> and <code class="bg-stone-200 px-1 rounded">ownNotes</code> are the items in the group; <code class="bg-stone-200 px-1 rounded">resources</code> and <code class="bg-stone-200 px-1 rounded">notes</code> are only related to it.
                 </p>
+                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = group AND ownResources IS EMPTY AND ownNotes IS EMPTY AND children IS EMPTY</code></pre>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = group AND parent IS EMPTY</code></pre>
             </div>
             <div>
@@ -109,7 +118,8 @@
             <div>
                 <h3 class="font-semibold text-stone-700">Wildcards in <code class="bg-stone-200 px-1 rounded">~</code></h3>
                 <p class="text-xs">Without wildcards, <code class="bg-stone-200 px-1 rounded">~</code> is a <strong>substring</strong> match: <code>contentType ~ "image"</code> matches <code>image/png</code>, <code>image/jpeg</code>, etc.
-                Use <code class="bg-stone-200 px-1 rounded">*</code> (any characters) and <code class="bg-stone-200 px-1 rounded">?</code> (single character) for anchored patterns: <code>name ~ "project*"</code> matches only names starting with "project".</p>
+                Use <code class="bg-stone-200 px-1 rounded">*</code> (any characters) and <code class="bg-stone-200 px-1 rounded">?</code> (single character) for anchored patterns: <code>name ~ "project*"</code> matches only names starting with "project".
+                A backslash makes the next character literal: <code>name ~ "\\*"</code> matches names containing <code>*</code>.</p>
             </div>
             <div>
                 <h3 class="font-semibold text-stone-700">Regex Match <span class="text-xs font-normal text-stone-400">(PostgreSQL only)</span></h3>
@@ -119,9 +129,11 @@
             </div>
             <div>
                 <h3 class="font-semibold text-stone-700">Full-Text Search</h3>
-                <p class="text-xs"><code class="bg-stone-200 px-1 rounded">TEXT ~ "phrase"</code> searches across name, description, and content. Uses indexed full-text search when available, falls back to name/description substring match otherwise.</p>
+                <p class="text-xs"><code class="bg-stone-200 px-1 rounded">TEXT ~ "words"</code> finds items whose name or description has every word, in any order. A <code class="bg-stone-200 px-1 rounded">*</code> at the end of a word matches the start of a word. Uses the full-text index when available, and looks for each word anywhere in the name or description otherwise.</p>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto">TEXT ~ "quarterly earnings"</pre>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = note AND TEXT ~ "action items" ORDER BY created DESC</code></pre>
+                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = resource AND TEXT ~ "report.pdf"</code></pre>
+                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = resource AND TEXT ~ "photogr*"</code></pre>
             </div>
             <div>
                 <h3 class="font-semibold text-stone-700">Existence Checks</h3>
@@ -132,13 +144,13 @@
             </div>
             <div>
                 <h3 class="font-semibold text-stone-700">Set Membership</h3>
-                <p class="text-xs"><code class="bg-stone-200 px-1 rounded">IN (...)</code> / <code class="bg-stone-200 px-1 rounded">NOT IN (...)</code>. Not supported on traversal chains/subfields (e.g. <code>owner.tags IN (...)</code> is invalid, but <code>tags IN (...)</code>, <code>groups IN (...)</code>, <code>notes IN (...)</code>, and <code>resources IN (...)</code> work). <code>children</code>, <code>owner</code>, and <code>parent</code> do not support <code>IN</code>.</p>
+                <p class="text-xs"><code class="bg-stone-200 px-1 rounded">IN (...)</code> / <code class="bg-stone-200 px-1 rounded">NOT IN (...)</code>. On relations a text is a name and a number an ID. Not supported on traversal chains/subfields (e.g. <code>owner.tags IN (...)</code> is invalid, but <code>tags IN (...)</code>, <code>groups IN (...)</code>, <code>notes IN (...)</code>, and <code>resources IN (...)</code> work). <code>children</code>, <code>owner</code>, and <code>parent</code> do not support <code>IN</code>.</p>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto">contentType IN ("image/png", "image/jpeg", "image/webp")</pre>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = resource AND NOT (tags IN ("draft", "archived"))</code></pre>
             </div>
             <div>
                 <h3 class="font-semibold text-stone-700">Ranges (BETWEEN)</h3>
-                <p class="text-xs"><code class="bg-stone-200 px-1 rounded">field BETWEEN lo AND hi</code> / <code class="bg-stone-200 px-1 rounded">field NOT BETWEEN lo AND hi</code> match an inclusive range. Bounds may be numbers (including file-size units), dates, relative dates, or date functions.</p>
+                <p class="text-xs"><code class="bg-stone-200 px-1 rounded">field BETWEEN lo AND hi</code> / <code class="bg-stone-200 px-1 rounded">field NOT BETWEEN lo AND hi</code> match an inclusive range. A day, month or year as the upper bound is included to its end. Bounds may be numbers (including file-size units), dates, relative dates, or date functions.</p>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = resource AND fileSize BETWEEN 1mb AND 10mb</code></pre>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = resource AND created BETWEEN -30d AND NOW()</code></pre>
             </div>
@@ -149,15 +161,24 @@
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = resource AND NOT tags = "archived"</code></pre>
             </div>
             <div>
+                <h3 class="font-semibold text-stone-700">Days, Months and Years</h3>
+                <p class="text-xs">A date without a time is the whole period: <code class="bg-stone-200 px-1 rounded">"2026-07-14"</code>, <code class="bg-stone-200 px-1 rounded">"2026-07"</code> or <code class="bg-stone-200 px-1 rounded">"2026"</code>. <code class="bg-stone-200 px-1 rounded">TODAY()</code>, <code class="bg-stone-200 px-1 rounded">YESTERDAY()</code> and <code class="bg-stone-200 px-1 rounded">TOMORROW()</code> name a day. <code class="bg-stone-200 px-1 rounded">THIS_</code>, <code class="bg-stone-200 px-1 rounded">LAST_</code> or <code class="bg-stone-200 px-1 rounded">NEXT_</code> before <code class="bg-stone-200 px-1 rounded">WEEK()</code>, <code class="bg-stone-200 px-1 rounded">MONTH()</code> or <code class="bg-stone-200 px-1 rounded">YEAR()</code> names a week (from Monday), month or year.</p>
+                <p class="text-xs mt-1"><code class="bg-stone-200 px-1 rounded">=</code> during, <code class="bg-stone-200 px-1 rounded">!=</code> outside, <code class="bg-stone-200 px-1 rounded">&gt;=</code> since its start, <code class="bg-stone-200 px-1 rounded">&lt;</code> before it, <code class="bg-stone-200 px-1 rounded">&lt;=</code> through its end, <code class="bg-stone-200 px-1 rounded">&gt;</code> after its end.</p>
+                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = resource AND created = LAST_WEEK()</code></pre>
+                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = resource AND created &lt;= "2026-07"</code></pre>
+            </div>
+            <div>
                 <h3 class="font-semibold text-stone-700">Relative Dates</h3>
                 <p class="text-xs">
                     <code class="bg-stone-200 px-1 rounded">-Nd</code> days,
                     <code class="bg-stone-200 px-1 rounded">-Nw</code> weeks,
                     <code class="bg-stone-200 px-1 rounded">-Nm</code> months,
-                    <code class="bg-stone-200 px-1 rounded">-Ny</code> years.
+                    <code class="bg-stone-200 px-1 rounded">-Ny</code> years ago.
+                    With <code class="bg-stone-200 px-1 rounded">+</code> they count from now: <code class="bg-stone-200 px-1 rounded">+7d</code>.
                 </p>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto">created > -7d</pre>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto">updated < -1y</pre>
+                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = note AND endDate BETWEEN NOW() AND +7d</code></pre>
             </div>
             <div>
                 <h3 class="font-semibold text-stone-700">Date Functions</h3>
@@ -167,7 +188,10 @@
                     <code class="bg-stone-200 px-1 rounded">START_OF_WEEK()</code>,
                     <code class="bg-stone-200 px-1 rounded">START_OF_MONTH()</code>,
                     <code class="bg-stone-200 px-1 rounded">START_OF_YEAR()</code>
+                    are moments.
+                    On <code class="bg-stone-200 px-1 rounded">meta.&lt;key&gt;</code> dates, <code class="bg-stone-200 px-1 rounded">NOW()</code> is the current time and the others are whole days.
                 </p>
+                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = note AND meta.due &lt; NOW()</code></pre>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto">created >= START_OF_WEEK()</pre>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto">created >= START_OF_YEAR() AND updated < START_OF_MONTH()</pre>
             </div>
@@ -186,13 +210,21 @@
                 <h3 class="font-semibold text-stone-700">String Escaping</h3>
                 <p class="text-xs">Strings are double-quoted. Use <code class="bg-stone-200 px-1 rounded">\"</code> for a literal quote and <code class="bg-stone-200 px-1 rounded">\\</code> for a backslash.</p>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto">name = "O\"Brien"</pre>
-                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto">originalName ~ "C:\\Users\\*"</pre>
+                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto">originalName = "C:\\Users\\me\\a.jpg"</pre>
+                <p class="text-xs mt-1">In a <code class="bg-stone-200 px-1 rounded">~</code> pattern a literal <code>*</code>, <code>?</code> or backslash is escaped once more:</p>
+                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto">originalName ~ "C:\\\\Users\\\\*"</pre>
             </div>
             <div>
                 <h3 class="font-semibold text-stone-700">Traversal</h3>
                 <p class="text-xs">Use dotted paths to filter by related group properties. Chain up to 8 parts. <code class="bg-stone-200 px-1 rounded">IN</code> is not supported on traversal chains (use <code class="bg-stone-200 px-1 rounded">=</code> or <code class="bg-stone-200 px-1 rounded">!=</code> instead). <code class="bg-stone-200 px-1 rounded">IS EMPTY</code> is not supported on traversal subfields like <code>owner.name IS EMPTY</code> (use the base field <code>owner IS EMPTY</code> instead).</p>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = resource AND owner.tags = "active"</code></pre>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = resource AND owner.parent.name = "Acme Corp"</code></pre>
+            </div>
+            <div>
+                <h3 class="font-semibold text-stone-700">Fields of Linked Items</h3>
+                <p class="text-xs"><code class="bg-stone-200 px-1 rounded">notes.</code>, <code class="bg-stone-200 px-1 rounded">groups.</code> and <code class="bg-stone-200 px-1 rounded">resources.</code> test a field of the items linked to a row; on groups, <code class="bg-stone-200 px-1 rounded">ownResources.</code> and <code class="bg-stone-200 px-1 rounded">ownNotes.</code> test the items in the group. One linked item that matches is enough. A negated condition means that none matches. Two conditions may be met by two different linked items. Only for filters; sort by <code class="bg-stone-200 px-1 rounded">notes.count</code>.</p>
+                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = resource AND notes.noteType = "Meeting"</code></pre>
+                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = note AND resources.contentType ~ "image/*"</code></pre>
             </div>
             <div>
                 <h3 class="font-semibold text-stone-700">Recursive Traversal</h3>
@@ -202,9 +234,9 @@
             </div>
             <div>
                 <h3 class="font-semibold text-stone-700">Relation Counts</h3>
-                <p class="text-xs">Compare the number of related entities with <code class="bg-stone-200 px-1 rounded">&lt;relation&gt;.count</code> and <code class="bg-stone-200 px-1 rounded">=</code>, <code class="bg-stone-200 px-1 rounded">!=</code>, <code class="bg-stone-200 px-1 rounded">&gt;</code>, <code class="bg-stone-200 px-1 rounded">&gt;=</code>, <code class="bg-stone-200 px-1 rounded">&lt;</code>, <code class="bg-stone-200 px-1 rounded">&lt;=</code> against a non-negative integer. Works on <code class="bg-stone-200 px-1 rounded">tags</code>, <code class="bg-stone-200 px-1 rounded">groups</code>, <code class="bg-stone-200 px-1 rounded">notes</code>, <code class="bg-stone-200 px-1 rounded">resources</code>, and <code class="bg-stone-200 px-1 rounded">children</code>; also valid in ORDER BY. <code class="bg-stone-200 px-1 rounded">owner</code> and <code class="bg-stone-200 px-1 rounded">parent</code> are single references &mdash; use <code class="bg-stone-200 px-1 rounded">IS NULL</code> instead.</p>
+                <p class="text-xs">Compare the number of related entities with <code class="bg-stone-200 px-1 rounded">&lt;relation&gt;.count</code> and <code class="bg-stone-200 px-1 rounded">=</code>, <code class="bg-stone-200 px-1 rounded">!=</code>, <code class="bg-stone-200 px-1 rounded">&gt;</code>, <code class="bg-stone-200 px-1 rounded">&gt;=</code>, <code class="bg-stone-200 px-1 rounded">&lt;</code>, <code class="bg-stone-200 px-1 rounded">&lt;=</code> against a non-negative integer. Works on <code class="bg-stone-200 px-1 rounded">tags</code>, <code class="bg-stone-200 px-1 rounded">groups</code>, <code class="bg-stone-200 px-1 rounded">notes</code>, <code class="bg-stone-200 px-1 rounded">resources</code>, <code class="bg-stone-200 px-1 rounded">ownResources</code>, <code class="bg-stone-200 px-1 rounded">ownNotes</code>, and <code class="bg-stone-200 px-1 rounded">children</code>; also valid in ORDER BY. <code class="bg-stone-200 px-1 rounded">owner</code> and <code class="bg-stone-200 px-1 rounded">parent</code> are single references &mdash; use <code class="bg-stone-200 px-1 rounded">IS NULL</code> instead.</p>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = resource AND tags.count = 0</code></pre>
-                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = group AND resources.count >= 100 ORDER BY resources.count DESC</code></pre>
+                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = group AND ownResources.count >= 100 ORDER BY ownResources.count DESC</code></pre>
             </div>
             <div>
                 <h3 class="font-semibold text-stone-700">Perceptual Similarity</h3>
@@ -214,7 +246,7 @@
             </div>
             <div>
                 <h3 class="font-semibold text-stone-700">Cross-Entity Queries</h3>
-                <p class="text-xs">Omit <code class="bg-stone-200 px-1 rounded">type</code> to search resources, notes, and groups simultaneously. Only common fields (<code class="bg-stone-200 px-1 rounded">id</code>, <code class="bg-stone-200 px-1 rounded">name</code>, <code class="bg-stone-200 px-1 rounded">description</code>, <code class="bg-stone-200 px-1 rounded">created</code>, <code class="bg-stone-200 px-1 rounded">updated</code>, <code class="bg-stone-200 px-1 rounded">tags</code>) are valid &mdash; entity-specific fields will be rejected. GROUP BY requires an explicit <code class="bg-stone-200 px-1 rounded">type</code>. ORDER BY is limited to <code class="bg-stone-200 px-1 rounded">name</code>, <code class="bg-stone-200 px-1 rounded">created</code>, <code class="bg-stone-200 px-1 rounded">updated</code>.</p>
+                <p class="text-xs">Omit <code class="bg-stone-200 px-1 rounded">type</code> to search resources, notes, and groups simultaneously. Only common fields (<code class="bg-stone-200 px-1 rounded">id</code>, <code class="bg-stone-200 px-1 rounded">name</code>, <code class="bg-stone-200 px-1 rounded">description</code>, <code class="bg-stone-200 px-1 rounded">created</code>, <code class="bg-stone-200 px-1 rounded">updated</code>, <code class="bg-stone-200 px-1 rounded">tags</code>) are valid &mdash; entity-specific fields will be rejected. GROUP BY requires an explicit <code class="bg-stone-200 px-1 rounded">type</code>. ORDER BY takes the same fields except <code class="bg-stone-200 px-1 rounded">tags</code>.</p>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto">name ~ "budget*" LIMIT 30</pre>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto">tags = "urgent" LIMIT 50</pre>
             </div>
@@ -223,6 +255,9 @@
                 <p class="text-xs"><code class="bg-stone-200 px-1 rounded">SCOPE &lt;id&gt;</code> or <code class="bg-stone-200 px-1 rounded">SCOPE "name"</code> restricts results to a group and all of its descendants. It comes after the filter expression and before <code class="bg-stone-200 px-1 rounded">GROUP BY</code> / <code class="bg-stone-200 px-1 rounded">ORDER BY</code>.</p>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = resource AND tags = "photo" SCOPE 5</code></pre>
                 <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = note SCOPE "Field Work" ORDER BY created DESC</code></pre>
+                <p class="text-xs mt-1">Inside the filter, <code class="bg-stone-200 px-1 rounded">scope</code> tests the same thing with <code class="bg-stone-200 px-1 rounded">=</code>, <code class="bg-stone-200 px-1 rounded">!=</code>, <code class="bg-stone-200 px-1 rounded">IN</code> and <code class="bg-stone-200 px-1 rounded">NOT IN</code>. <code class="bg-stone-200 px-1 rounded">scope != "Trash"</code> also matches items that no group owns.</p>
+                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = resource AND scope != "Trash"</code></pre>
+                <pre class="bg-stone-100 p-2 rounded mt-1 overflow-x-auto"><code data-mrql-example>type = note AND scope IN ("Work", "Home")</code></pre>
             </div>
             <div>
                 <h3 class="font-semibold text-stone-700">ORDER BY / LIMIT / OFFSET</h3>
@@ -282,7 +317,7 @@
                 <pre class="bg-stone-100 p-2 rounded overflow-x-auto mt-1"><code data-mrql-example>type = resource GROUP BY meta.source COUNT() SUM(fileSize)</code></pre>
                 <pre class="bg-stone-100 p-2 rounded overflow-x-auto mt-1"><code data-mrql-example>type = resource GROUP BY hash COUNT() HAVING COUNT() > 1 ORDER BY count DESC</code></pre>
                 <pre class="bg-stone-100 p-2 rounded overflow-x-auto mt-1"><code data-mrql-example>type = resource AND notes IS EMPTY AND created > -30d</code></pre>
-                <pre class="bg-stone-100 p-2 rounded overflow-x-auto mt-1"><code data-mrql-example>type = group AND resources.count >= 100 ORDER BY resources.count DESC</code></pre>
+                <pre class="bg-stone-100 p-2 rounded overflow-x-auto mt-1"><code data-mrql-example>type = group AND ownResources.count >= 100 ORDER BY ownResources.count DESC</code></pre>
                 <pre class="bg-stone-100 p-2 rounded overflow-x-auto mt-1"><code data-mrql-example>type = note GROUP BY created.month COUNT() ORDER BY created.month ASC</code></pre>
                 <pre class="bg-stone-100 p-2 rounded overflow-x-auto mt-1">TEXT ~ "quarterly review" LIMIT 30</pre>
                 <pre class="bg-stone-100 p-2 rounded overflow-x-auto mt-1"><code data-mrql-example>type = resource AND SIMILAR TO resource(42) WITHIN 2 ORDER BY distance ASC</code></pre>
@@ -347,6 +382,12 @@
             <template x-if="validationError">
                 <p class="text-sm text-red-600 font-mono" role="alert" x-text="validationError"></p>
             </template>
+            {# Hints are advice about a valid query. A live region says a new one once, so this list is silent. #}
+            <ul id="mrql-query-hints" x-show="hints.length > 0" x-cloak data-testid="mrql-hints" class="space-y-0.5 text-sm font-mono text-stone-700">
+                <template x-for="hint in hints" :key="hint">
+                    <li><span class="font-semibold">Note:</span> <span x-text="hint"></span></li>
+                </template>
+            </ul>
         </div>
 
         {# Package 4: parameter inputs — one labeled text field per $placeholder. #}

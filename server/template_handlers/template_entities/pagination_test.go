@@ -1,6 +1,10 @@
 package template_entities
 
-import "testing"
+import (
+	"net/url"
+	"strings"
+	"testing"
+)
 
 func TestGeneratePagination(t *testing.T) {
 	url := "http://www.example.com?a=1&page=11"
@@ -262,4 +266,63 @@ func TestGeneratePagination_SmallPageCount(t *testing.T) {
 			t.Error("should not have ellipsis with only 3 pages")
 		}
 	}
+}
+
+func TestGeneratePagination_CanonicalizesCaseVariantPageParams(t *testing.T) {
+	assertOnlyCanonicalPage := func(t *testing.T, link string, wantPage string) {
+		t.Helper()
+		parsed, err := url.Parse(link)
+		if err != nil {
+			t.Fatalf("failed to parse link %q: %v", link, err)
+		}
+		q := parsed.Query()
+		for k := range q {
+			if strings.EqualFold(k, "page") && k != "page" {
+				t.Errorf("link %q still contains non-canonical page param %q", link, k)
+			}
+		}
+		if got := q["page"]; len(got) != 1 || got[0] != wantPage {
+			t.Errorf("link %q: page = %v, want [%s]", link, got, wantPage)
+		}
+		if got := q.Get("NamePrefix"); got != "/a/" {
+			t.Errorf("link %q: NamePrefix = %q, want %q", link, got, "/a/")
+		}
+		if got := q.Get("pageSize"); got != "1" {
+			t.Errorf("link %q: pageSize = %q, want %q", link, got, "1")
+		}
+	}
+
+	t.Run("first page with uppercase Page=1 removes Page and emits page=2", func(t *testing.T) {
+		pagination, err := GeneratePagination("/resources?NamePrefix=%2Fa%2F&Page=1&pageSize=1", 3, 1, 1)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if pagination.NextLink == nil || !pagination.NextLink.Selected {
+			t.Fatalf("expected active NextLink")
+		}
+		const wantNext = "/resources?NamePrefix=%2Fa%2F&page=2&pageSize=1"
+		if pagination.NextLink.Link != wantNext {
+			t.Errorf("NextLink.Link = %q, want %q", pagination.NextLink.Link, wantNext)
+		}
+		assertOnlyCanonicalPage(t, pagination.NextLink.Link, "2")
+
+		if pagination.Entries == nil || len(*pagination.Entries) != 3 {
+			t.Fatalf("expected 3 entries, got %v", pagination.Entries)
+		}
+		for _, entry := range *pagination.Entries {
+			assertOnlyCanonicalPage(t, entry.Link, entry.Display)
+		}
+	})
+
+	t.Run("middle page with multiple case-variant Page params strips all of them from Prev, Next, and entries", func(t *testing.T) {
+		pagination, err := GeneratePagination("/resources?NamePrefix=%2Fa%2F&Page=2&PAGE=9&pageSize=1", 3, 1, 2)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		assertOnlyCanonicalPage(t, pagination.PrevLink.Link, "1")
+		assertOnlyCanonicalPage(t, pagination.NextLink.Link, "3")
+		for _, entry := range *pagination.Entries {
+			assertOnlyCanonicalPage(t, entry.Link, entry.Display)
+		}
+	})
 }

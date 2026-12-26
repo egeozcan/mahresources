@@ -12,7 +12,11 @@ import (
 
 func GetSeriesHandler(ctx contracts.SeriesReader) func(writer http.ResponseWriter, request *http.Request) {
 	return func(writer http.ResponseWriter, request *http.Request) {
-		id := getEntityID(request)
+		id, err := getEntityIDStrict(request)
+		if err != nil {
+			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+			return
+		}
 
 		series, err := ctx.GetSeries(id)
 		if err != nil {
@@ -54,7 +58,11 @@ func GetDeleteSeriesHandler(ctx contracts.SeriesDeleter) func(writer http.Respon
 	return func(writer http.ResponseWriter, request *http.Request) {
 		effectiveCtx := withRequestContext(ctx, request).(contracts.SeriesDeleter)
 
-		id := getEntityID(request)
+		id, err := getEntityIDStrict(request)
+		if err != nil {
+			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+			return
+		}
 
 		if id == 0 {
 			http_utils.HandleError(fmt.Errorf("missing or invalid series ID"), writer, request, http.StatusBadRequest)
@@ -79,7 +87,11 @@ func GetRemoveResourceFromSeriesHandler(ctx contracts.ResourceSeriesRemover) fun
 	return func(writer http.ResponseWriter, request *http.Request) {
 		effectiveCtx := withRequestContext(ctx, request).(contracts.ResourceSeriesRemover)
 
-		id := getEntityID(request)
+		id, err := getEntityIDStrict(request)
+		if err != nil {
+			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+			return
+		}
 
 		if id == 0 {
 			http_utils.HandleError(fmt.Errorf("missing or invalid resource ID"), writer, request, http.StatusBadRequest)

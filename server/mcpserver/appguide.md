@@ -99,7 +99,7 @@ EXAMPLE_DASHBOARD_APP
 EXAMPLE_DASHBOARD_GRANTS
 ```
 
-Replace `42` with the id of the group whose subtree holds the notes. The query runs inside that subtree only, as the person who shared the note, and no further. A `$param` compared against a field needs that field in `fields`. The query must name one entity with `type = ...`, and it may not use `SCOPE`, `GROUP BY`, aggregates such as `COUNT()`, `LIMIT`, `SIMILAR TO` or `ORDER BY RANDOM()`. Visitors see whatever matches the query at the time they look: anyone who can add a matching note adds a row, with no new approval.
+Replace `42` with the id of the group whose subtree holds the notes. The query runs inside that subtree only, as the person who shared the note, and no further. A `$param` compared against a field needs that field in `fields`. The query must name one entity with `type = ...`, and it may not use `SCOPE`, a `scope` condition, `GROUP BY`, aggregates such as `COUNT()`, `LIMIT`, `SIMILAR TO`, `ownResources`, `ownNotes`, fields of linked items (`notes.name`, `groups.meta.x`) or `ORDER BY RANDOM()`. Visitors see whatever matches the query at the time they look: anyone who can add a matching note adds a row, with no new approval.
 
 ## Approval
 

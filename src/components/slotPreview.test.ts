@@ -127,7 +127,7 @@ function frameStub() {
 // bodyOf returns the part of the built document from <body> on, which is the
 // only part neither <style> element is in.
 function bodyOf(srcdoc: string) {
-    const at = srcdoc.indexOf('<body>');
+    const at = srcdoc.indexOf('<body');
     expect(at).toBeGreaterThan(-1);
     return srcdoc.slice(at);
 }
@@ -337,7 +337,7 @@ describe('slot preview startup', () => {
         expect(fetchMock).not.toHaveBeenCalled();
         expect(component.waiting).toBe(false);
         expect(component.error).toContain('Nothing to preview against yet');
-        expect(frame.srcdoc).toContain('<body>');
+        expect(frame.srcdoc).toContain('<body');
     });
 
     test('an invalidation retires the render in flight', async () => {

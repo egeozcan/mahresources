@@ -126,11 +126,10 @@ func TestPreviewIndexes_RepairsMalformedIndexAndKeepsObsoleteUntilValid(t *testi
 		t.Fatal("idx_preview_lookup must not be dropped when idx_preview_resource_dims is missing")
 	}
 
-	// Wrong column order, unique, or partial under idx_preview_resource_dims must
+	// Wrong column order or partial under idx_preview_resource_dims must
 	// be rebuilt to the plain (resource_id, width, height) index and drop legacy.
 	for _, wrong := range []string{
 		"CREATE INDEX idx_preview_resource_dims ON previews (width, height, resource_id)",
-		"CREATE UNIQUE INDEX idx_preview_resource_dims ON previews (resource_id, width, height)",
 		"CREATE INDEX idx_preview_resource_dims ON previews (resource_id, width, height) WHERE width > 0",
 	} {
 		if err := db.Exec("DROP INDEX IF EXISTS idx_preview_resource_dims").Error; err != nil {
@@ -156,6 +155,25 @@ func TestPreviewIndexes_RepairsMalformedIndexAndKeepsObsoleteUntilValid(t *testi
 		if slices.Contains(previewIndexNames(t, db), obsoletePreviewLookupIndex) {
 			t.Fatalf("after %q, legacy %s was not dropped", wrong, obsoletePreviewLookupIndex)
 		}
+	}
+
+	// A valid UNIQUE index under idx_preview_resource_dims must NOT be silently
+	// dropped by EnsurePreviewIndexes, and legacy idx_preview_lookup must remain
+	// intact when replacement is refused.
+	if err := db.Exec("DROP INDEX IF EXISTS idx_preview_resource_dims").Error; err != nil {
+		t.Fatalf("drop index: %v", err)
+	}
+	if err := db.Exec("CREATE UNIQUE INDEX idx_preview_resource_dims ON previews (resource_id, width, height)").Error; err != nil {
+		t.Fatalf("create unique index: %v", err)
+	}
+	if err := db.Exec("CREATE INDEX IF NOT EXISTS idx_preview_lookup ON previews (width, height, resource_id)").Error; err != nil {
+		t.Fatalf("create legacy index: %v", err)
+	}
+	if err := EnsurePreviewIndexes(db); err == nil {
+		t.Fatal("expected EnsurePreviewIndexes to refuse replacing a valid UNIQUE index")
+	}
+	if !slices.Contains(previewIndexNames(t, db), obsoletePreviewLookupIndex) {
+		t.Fatal("idx_preview_lookup must not be dropped when EnsurePreviewIndexes refuses replacement")
 	}
 }
 

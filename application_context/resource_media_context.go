@@ -648,18 +648,20 @@ func aspectRatioMatches(w, h, refW, refH uint) bool {
 
 // tryGenerateFromLargerCachedPreview attempts to satisfy an image thumbnail
 // request by downscaling an already-cached preview that is at least as large on
-// both axes (Rule 1: no upscaling) and matches the original resource's true
-// aspect ratio (Rule 2: no cross-aspect pollution). Pages through index-ordered
-// metadata in chunks, skips oversized BLOBs in SQL before reading data, and
-// tries up to maxLargerPreviewCandidates before falling back to the original.
-// Returns (resizedBytes, sourcePreviewID, ok).
+// both axes (Rule 1: no upscaling), matches the original resource's upright
+// aspect ratio (Rule 2: no cross-aspect pollution), and already has a compatible
+// upright EXIF orientation. Pages through index-ordered metadata in chunks,
+// skips oversized BLOBs in SQL before reading data, and tries up to
+// maxLargerPreviewCandidates before falling back to the original.
+// Returns (resizedBytes, sourcePreviewID, sourceOrientation, ok).
 func (ctx *MahresourcesContext) tryGenerateFromLargerCachedPreview(
 	resource models.Resource,
+	orientation int,
 	targetW, targetH uint,
 	httpContext context.Context,
-) ([]byte, uint, bool) {
+) ([]byte, uint, int, bool) {
 	if resource.Width == 0 || resource.Height == 0 || targetW == 0 || targetH == 0 {
-		return nil, 0, false
+		return nil, 0, 0, false
 	}
 
 	type candidateMeta struct {
@@ -667,6 +669,7 @@ func (ctx *MahresourcesContext) tryGenerateFromLargerCachedPreview(
 		Width       uint   `gorm:"column:width"`
 		Height      uint   `gorm:"column:height"`
 		ContentType string `gorm:"column:content_type"`
+		Orientation int    `gorm:"column:orientation"`
 		DataLen     int64  `gorm:"column:data_len"`
 	}
 
@@ -679,7 +682,7 @@ func (ctx *MahresourcesContext) tryGenerateFromLargerCachedPreview(
 	for scanned < maxLargerPreviewMetadata && tried < maxLargerPreviewCandidates {
 		q := ctx.dbWithRequestContext(httpContext).
 			Model(&models.Preview{}).
-			Select("id, width, height, content_type, "+lenExpr+" AS data_len").
+			Select("id, width, height, content_type, orientation, "+lenExpr+" AS data_len").
 			Where("resource_id = ? AND width >= ? AND height >= ?",
 				resource.ID, targetW, targetH)
 		if hasCursor {
@@ -693,7 +696,7 @@ func (ctx *MahresourcesContext) tryGenerateFromLargerCachedPreview(
 		if err := q.Order("width ASC, height ASC, id ASC").
 			Limit(largerPreviewPageSize).
 			Find(&candidates).Error; err != nil || len(candidates) == 0 {
-			return nil, 0, false
+			return nil, 0, 0, false
 		}
 
 		for _, c := range candidates {
@@ -707,11 +710,32 @@ func (ctx *MahresourcesContext) tryGenerateFromLargerCachedPreview(
 			if !models.IsRasterImageContentType(c.ContentType) {
 				continue
 			}
-			if !aspectRatioMatches(c.Width, c.Height, resource.Width, resource.Height) {
+			// Never downscale from an unchecked/sideways preview when the image
+			// requires an EXIF turn. When file orientation is known (>1), require
+			// an exact match; when upright (1), allow 1 or legacy 0; when the file
+			// could not be read (0), accept only verified-upright (>0) previews.
+			effectiveOrientation := orientation
+			switch {
+			case orientation > 1:
+				if c.Orientation != orientation {
+					continue
+				}
+			case orientation == 1:
+				if c.Orientation != 0 && c.Orientation != 1 {
+					continue
+				}
+			default: // orientation == 0 (file unavailable; an unchecked preview is better than none)
+				effectiveOrientation = c.Orientation
+			}
+			refW, refH := resource.Width, resource.Height
+			if orientationSwapsAxes(effectiveOrientation) {
+				refW, refH = resource.Height, resource.Width
+			}
+			if !aspectRatioMatches(c.Width, c.Height, refW, refH) {
 				continue
 			}
 			if tried >= maxLargerPreviewCandidates {
-				return nil, 0, false
+				return nil, 0, 0, false
 			}
 			tried++
 
@@ -727,7 +751,7 @@ func (ctx *MahresourcesContext) tryGenerateFromLargerCachedPreview(
 			// pixel decode (no upscaling from a corrupted/mismatched preview row
 			// and no unbounded decode of an oversized imported preview).
 			aw, ah, decErr := validatePreviewImageBounds(row.Data)
-			if decErr != nil || aw < targetW || ah < targetH || !aspectRatioMatches(aw, ah, resource.Width, resource.Height) {
+			if decErr != nil || aw < targetW || ah < targetH || !aspectRatioMatches(aw, ah, refW, refH) {
 				continue
 			}
 
@@ -735,7 +759,7 @@ func (ctx *MahresourcesContext) tryGenerateFromLargerCachedPreview(
 			if err != nil || len(resized) == 0 {
 				continue
 			}
-			return resized, c.ID, true
+			return resized, c.ID, effectiveOrientation, true
 		}
 
 		if len(candidates) < largerPreviewPageSize {
@@ -743,7 +767,7 @@ func (ctx *MahresourcesContext) tryGenerateFromLargerCachedPreview(
 		}
 	}
 
-	return nil, 0, false
+	return nil, 0, 0, false
 }
 
 // LoadOrCreateThumbnailForResource generates or retrieves a thumbnail for a given resource.
@@ -807,22 +831,36 @@ func (ctx *MahresourcesContext) loadOrCreateThumbnail(
 		return nil, fmt.Errorf("error checking for custom thumbnail: %w", err)
 	}
 	if !fastNull.poisoned && !fastNull.needsLock {
-		fastTargetW, fastTargetH := resolveThumbnailTargetDims(fastResource, width, height, fastNull, isImage, isSVG)
-		if fastTargetW > 0 && fastTargetH > 0 {
-			existing, lookupErr := ctx.getExistingThumbnail(resourceId, fastTargetW, fastTargetH, httpContext)
-			if lookupErr == nil {
+		if isImage && !fastNull.exists {
+			existing, lookupErr := ctx.findImagePreviewFast(fastResource, width, height, httpContext)
+			if lookupErr != nil {
+				return nil, fmt.Errorf("error retrieving existing thumbnail: %w", lookupErr)
+			}
+			if existing != nil {
 				if err := ctx.verifyScopedResourceVisible(resourceId, httpContext); err != nil {
 					return nil, err
 				}
-				return &existing, nil
+				return existing, nil
 			}
-			if !errors.Is(lookupErr, gorm.ErrRecordNotFound) {
-				return nil, fmt.Errorf("error retrieving existing thumbnail: %w", lookupErr)
+		} else {
+			fastTargetW, fastTargetH := resolveThumbnailTargetDims(fastResource, width, height, fastNull, isImage, isSVG)
+			if fastTargetW > 0 && fastTargetH > 0 {
+				existing, lookupErr := ctx.getExistingThumbnail(resourceId, fastTargetW, fastTargetH, httpContext)
+				if lookupErr == nil {
+					if err := ctx.verifyScopedResourceVisible(resourceId, httpContext); err != nil {
+						return nil, err
+					}
+					return &existing, nil
+				}
+				if !errors.Is(lookupErr, gorm.ErrRecordNotFound) {
+					return nil, fmt.Errorf("error retrieving existing thumbnail: %w", lookupErr)
+				}
 			}
 		}
 	}
 
-	// Cache miss (or poisoned / cold canonical row): serialize per-resource generation.
+	// Cache miss (or poisoned / cold canonical / unchecked orientation row):
+	// serialize per-resource generation.
 	if err := ctx.locks.ThumbnailGenerationLock.AcquireContext(httpContext, resourceId); err != nil {
 		return nil, fmt.Errorf("failed to acquire thumbnail generation lock: %w", err)
 	}
@@ -864,9 +902,26 @@ func (ctx *MahresourcesContext) loadOrCreateThumbnail(
 	targetW, targetH := resolveThumbnailTargetDims(resource, width, height, nullInfo, isImage, isSVG)
 
 	// Double-check cache under the lock in case another goroutine generated
-	// this exact size while we were waiting. Require both axes > 0 so legacy
-	// zero-axis rows can never match an ordinary exact-size lookup.
-	if targetW > 0 && targetH > 0 {
+	// this exact size while we were waiting. For image files without a custom
+	// thumbnail, findImagePreview checks both stored and EXIF-turned shapes
+	// and validates/repairs legacy Orientation==0 rows.
+	orientation := 0
+	if isImage && !hasCustomNull {
+		var existing *models.Preview
+		existing, orientation, err = ctx.findImagePreview(resource, width, height, httpContext)
+		if err != nil {
+			return nil, fmt.Errorf("error retrieving existing thumbnail: %w", err)
+		}
+		if existing != nil {
+			if err := ctx.verifyScopedResourceVisible(resourceId, httpContext); err != nil {
+				return nil, err
+			}
+			return existing, nil
+		}
+		if orientationSwapsAxes(orientation) {
+			targetW, targetH = computeActualTargetDims(models.Resource{Width: resource.Height, Height: resource.Width}, width, height)
+		}
+	} else if targetW > 0 && targetH > 0 {
 		existingThumbnail, err := ctx.getExistingThumbnail(resourceId, targetW, targetH, httpContext)
 		if err == nil {
 			if err := ctx.verifyScopedResourceVisible(resourceId, httpContext); err != nil {
@@ -956,6 +1011,22 @@ func (ctx *MahresourcesContext) loadOrCreateThumbnail(
 					hasCustomNull = false
 					snap.nullPreviewID = 0
 					targetW, targetH = resolveThumbnailTargetDims(resource, width, height, nullInfo, isImage, isSVG)
+					if isImage {
+						var existing *models.Preview
+						existing, orientation, err = ctx.findImagePreview(resource, width, height, httpContext)
+						if err != nil {
+							return nil, fmt.Errorf("error retrieving existing thumbnail: %w", err)
+						}
+						if existing != nil {
+							if err := ctx.verifyScopedResourceVisible(resourceId, httpContext); err != nil {
+								return nil, err
+							}
+							return existing, nil
+						}
+						if orientationSwapsAxes(orientation) {
+							targetW, targetH = computeActualTargetDims(models.Resource{Width: resource.Height, Height: resource.Width}, width, height)
+						}
+					}
 					fileBytes = nil
 				} else {
 					return nil, fmt.Errorf("error resizing custom thumbnail: %w", err)
@@ -996,7 +1067,7 @@ func (ctx *MahresourcesContext) loadOrCreateThumbnail(
 	// clear cannot be resurrected; if the source vanished, fall back to the
 	// original file for a fresh persisted preview.
 	if isImage {
-		if reused, sourcePreviewID, ok := ctx.tryGenerateFromLargerCachedPreview(resource, targetW, targetH, httpContext); ok {
+		if reused, sourcePreviewID, sourceOrientation, ok := ctx.tryGenerateFromLargerCachedPreview(resource, orientation, targetW, targetH, httpContext); ok {
 			saveW, saveH := targetW, targetH
 			if aw, ah, decErr := decodeImageDimensions(reused); decErr == nil {
 				saveW, saveH = aw, ah
@@ -1010,6 +1081,7 @@ func (ctx *MahresourcesContext) loadOrCreateThumbnail(
 					Height:      saveH,
 					ContentType: "image/jpeg",
 					ResourceId:  &resource.ID,
+					Orientation: sourceOrientation,
 				}
 				persisted, gone, pubErr := ctx.publishPreviewIfCurrent(reusedSnap, reusedPreview, httpContext)
 				if pubErr != nil {
@@ -1046,12 +1118,16 @@ func (ctx *MahresourcesContext) loadOrCreateThumbnail(
 
 		case isImage:
 			probeUnknown := resource.Width == 0 || resource.Height == 0
-			fileBytes, discoveredSrcW, discoveredSrcH, usedMagick, err = ctx.generateImageThumbnailFromFileWithMeta(
+			var genOrientation int
+			fileBytes, discoveredSrcW, discoveredSrcH, genOrientation, usedMagick, err = ctx.generateImageThumbnailFromFileWithMeta(
 				fs, resource.GetCleanLocation(), resource.ContentType,
 				targetW, targetH, width, height, probeUnknown, httpContext,
 			)
 			if err != nil {
 				return nil, fmt.Errorf("error generating image thumbnail from file: %w", err)
+			}
+			if genOrientation > 0 {
+				orientation = genOrientation
 			}
 
 		case strings.HasPrefix(resource.ContentType, "video/"):
@@ -1175,6 +1251,7 @@ func (ctx *MahresourcesContext) loadOrCreateThumbnail(
 		Height:      saveH,
 		ContentType: "image/jpeg",
 		ResourceId:  &resource.ID,
+		Orientation: orientation,
 	}
 
 	persisted, gone, pubErr := ctx.publishPreviewIfCurrent(snap, preview, httpContext)
@@ -1284,6 +1361,146 @@ func (ctx *MahresourcesContext) getExistingThumbnail(
 		Omit(clause.Associations).
 		First(&thumbnail).Error
 	return thumbnail, err
+}
+
+// findImagePreviewFast is the read-only lock-free cache check for image
+// resources without a custom thumbnail. It only returns a row whose Orientation
+// is already recorded (!= 0) and matches its stored/turned shape. Legacy
+// Orientation==0 rows fall through to findImagePreview under
+// ThumbnailGenerationLock so they are checked and marked/deleted once.
+func (ctx *MahresourcesContext) findImagePreviewFast(
+	resource models.Resource,
+	width, height uint,
+	httpContext context.Context,
+) (*models.Preview, error) {
+	storedW, storedH := computeActualTargetDims(resource, width, height)
+	if storedW == 0 || storedH == 0 {
+		return nil, nil
+	}
+	turnedW, turnedH := computeActualTargetDims(models.Resource{Width: resource.Height, Height: resource.Width}, width, height)
+	oneShape := storedW == turnedW && storedH == turnedH
+
+	var rows []models.Preview
+	q := ctx.dbWithRequestContext(httpContext).Omit(clause.Associations)
+	if oneShape {
+		q = q.Where("resource_id = ? AND width = ? AND height = ?", resource.ID, storedW, storedH)
+	} else {
+		q = q.Where("(resource_id = ? AND width = ? AND height = ?) OR (resource_id = ? AND width = ? AND height = ?)",
+			resource.ID, storedW, storedH, resource.ID, turnedW, turnedH)
+	}
+	if err := q.Order("id").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for i, row := range rows {
+		if row.Orientation == 0 {
+			continue
+		}
+		isTurned := row.Width == turnedW && row.Height == turnedH
+		if oneShape || isTurned == orientationSwapsAxes(row.Orientation) {
+			return &rows[i], nil
+		}
+	}
+	return nil, nil
+}
+
+// findImagePreview returns the cached preview of an image resource without a
+// custom thumbnail, or nil and the orientation of its file (0 when the file
+// cannot be read) for the caller to make one.
+//
+// The upright shape is not known before the file is read, so the lookup asks for
+// the stored shape and the turned one, and the orientation a row was made with
+// says whether its shape is the right one. That keeps a hit to one indexed query.
+//
+// A row that records no orientation was written before previews were turned, or
+// was imported. It is checked against the file once: kept and marked when the
+// file needs no turn, deleted when it does.
+func (ctx *MahresourcesContext) findImagePreview(
+	resource models.Resource,
+	width, height uint,
+	httpContext context.Context,
+) (*models.Preview, int, error) {
+	storedW, storedH := computeActualTargetDims(resource, width, height)
+	turnedW, turnedH := computeActualTargetDims(models.Resource{Width: resource.Height, Height: resource.Width}, width, height)
+	oneShape := storedW == turnedW && storedH == turnedH
+
+	var unchecked []models.Preview
+	// Require both derived dimensions > 0 so legacy zero-axis rows can never
+	// match an ordinary exact-size lookup (R2-10).
+	if storedW > 0 && storedH > 0 {
+		var rows []models.Preview
+		q := ctx.dbWithRequestContext(httpContext).Omit(clause.Associations)
+		if oneShape {
+			q = q.Where("resource_id = ? AND width = ? AND height = ?", resource.ID, storedW, storedH)
+		} else {
+			q = q.Where("(resource_id = ? AND width = ? AND height = ?) OR (resource_id = ? AND width = ? AND height = ?)",
+				resource.ID, storedW, storedH, resource.ID, turnedW, turnedH)
+		}
+		if err := q.Order("id").Find(&rows).Error; err != nil {
+			return nil, 0, err
+		}
+
+		for i, row := range rows {
+			if row.Orientation == 0 {
+				unchecked = append(unchecked, row)
+				continue
+			}
+			isTurned := row.Width == turnedW && row.Height == turnedH
+			if oneShape || isTurned == orientationSwapsAxes(row.Orientation) {
+				return &rows[i], row.Orientation, nil
+			}
+		}
+	}
+
+	orientation, err := ctx.resourceFileOrientation(resource)
+	if err != nil {
+		// The file is gone or its storage is not attached. An unchecked preview is
+		// better than none.
+		if len(unchecked) > 0 {
+			return &unchecked[0], 0, nil
+		}
+		return nil, 0, nil
+	}
+
+	for i, row := range unchecked {
+		if orientation > 1 {
+			if visErr := ctx.verifyScopedResourceVisible(resource.ID, httpContext); visErr != nil {
+				return nil, 0, visErr
+			}
+			if err := ctx.dbWithRequestContext(httpContext).
+				Where("id = ? AND resource_id = ?", row.ID, resource.ID).
+				Delete(&models.Preview{}).Error; err != nil {
+				log.Printf("warning: could not delete preview %d, made without its orientation: %v", row.ID, err)
+			}
+			continue
+		}
+		if row.Width == storedW && row.Height == storedH {
+			if visErr := ctx.verifyScopedResourceVisible(resource.ID, httpContext); visErr != nil {
+				return nil, 0, visErr
+			}
+			if err := ctx.dbWithRequestContext(httpContext).Model(&models.Preview{}).
+				Where("id = ? AND resource_id = ?", row.ID, resource.ID).
+				UpdateColumn("orientation", orientation).Error; err != nil {
+				log.Printf("warning: could not mark preview %d as upright: %v", row.ID, err)
+			}
+			unchecked[i].Orientation = orientation
+			return &unchecked[i], orientation, nil
+		}
+	}
+	return nil, orientation, nil
+}
+
+// resourceFileOrientation reads the EXIF orientation from the resource's file.
+func (ctx *MahresourcesContext) resourceFileOrientation(resource models.Resource) (int, error) {
+	fs, err := ctx.GetFsForStorageLocation(resource.StorageLocation)
+	if err != nil {
+		return 0, err
+	}
+	file, err := fs.Open(resource.GetCleanLocation())
+	if err != nil {
+		return 0, err
+	}
+	defer file.Close()
+	return readExifOrientation(file)
 }
 
 // getResourceForThumbnail retrieves the resource from the database for thumbnail generation.
@@ -2144,7 +2361,8 @@ func (ctx *MahresourcesContext) generateSVGThumbnailFromFileWithMeta(
 	return buf.Bytes(), srcW, srcH, nil
 }
 
-// generateImageThumbnailFromFile generates a thumbnail from the image file at the given location.
+// generateImageThumbnailFromFile generates an upright thumbnail from the image file at the
+// given location. width and height are those of the upright picture.
 func (ctx *MahresourcesContext) generateImageThumbnailFromFile(
 	fs afero.Fs,
 	location string,
@@ -2152,7 +2370,7 @@ func (ctx *MahresourcesContext) generateImageThumbnailFromFile(
 	width, height uint,
 	httpContext context.Context,
 ) ([]byte, error) {
-	out, _, _, _, err := ctx.generateImageThumbnailFromFileWithMeta(
+	out, _, _, _, _, err := ctx.generateImageThumbnailFromFileWithMeta(
 		fs, location, contentType, width, height, width, height, false, httpContext,
 	)
 	return out, err
@@ -2166,12 +2384,20 @@ func (ctx *MahresourcesContext) generateImageThumbnailFromFileWithMeta(
 	reqW, reqH uint,
 	probeUnknownDims bool,
 	httpContext context.Context,
-) ([]byte, uint, uint, bool, error) {
+) ([]byte, uint, uint, int, bool, error) {
 	file, err := fs.Open(location)
 	if err != nil {
-		return nil, 0, 0, false, fmt.Errorf("failed to open image file: %w", err)
+		return nil, 0, 0, 0, false, fmt.Errorf("failed to open image file: %w", err)
 	}
 	defer file.Close()
+
+	orientation, err := readExifOrientation(file)
+	if err != nil {
+		return nil, 0, 0, 0, false, fmt.Errorf("failed to read image file: %w", err)
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return nil, 0, 0, 0, false, fmt.Errorf("failed to seek image file: %w", err)
+	}
 
 	// Try standard Go decoders first (JPEG, PNG, GIF, WebP, BMP, TIFF).
 	originalImage, _, decErr := image.Decode(file)
@@ -2181,8 +2407,18 @@ func (ctx *MahresourcesContext) generateImageThumbnailFromFileWithMeta(
 		if b.Dx() > 0 && b.Dy() > 0 {
 			srcW, srcH = uint(b.Dx()), uint(b.Dy())
 		}
-		out, encErr := encodeResizedThumbnail(originalImage, targetW, targetH)
-		return out, srcW, srcH, false, encErr
+		// Resize in stored coordinates first, then turn the small copy upright.
+		storedW, storedH := targetW, targetH
+		if orientationSwapsAxes(orientation) {
+			storedW, storedH = targetH, targetW
+		}
+		newImage := makeUpright(resizeForThumbnail(originalImage, storedW, storedH), orientation)
+		quality := getJPEGQuality(targetW, targetH)
+		var buf bytes.Buffer
+		if encErr := imaging.Encode(&buf, newImage, imaging.JPEG, imaging.JPEGQuality(quality)); encErr != nil {
+			return nil, 0, 0, 0, false, fmt.Errorf("failed to encode resized image: %w", encErr)
+		}
+		return buf.Bytes(), srcW, srcH, orientation, false, nil
 	}
 
 	// Fallback to ImageMagick for unsupported formats (HEIC, AVIF, PSD, etc.),
@@ -2190,7 +2426,7 @@ func (ctx *MahresourcesContext) generateImageThumbnailFromFileWithMeta(
 	// Probe unknown source dims first when needed so we can backfill verified
 	// upright dimensions and pick the right JPEG quality tier.
 	if _, seekErr := file.Seek(0, io.SeekStart); seekErr != nil {
-		return nil, 0, 0, false, fmt.Errorf("failed to seek image file: %w", seekErr)
+		return nil, 0, 0, 0, false, fmt.Errorf("failed to seek image file: %w", seekErr)
 	}
 	var srcW, srcH uint
 	qualityW, qualityH := targetW, targetH
@@ -2206,13 +2442,18 @@ func (ctx *MahresourcesContext) generateImageThumbnailFromFileWithMeta(
 		httpContext, file, contentType, reqW, reqH, qualityW, qualityH,
 	)
 	if magickErr == nil {
-		return thumbBytes, srcW, srcH, true, nil
+		// ImageMagick applied -auto-orient, so the generated JPEG is upright.
+		magickOrientation := orientation
+		if magickOrientation == 0 {
+			magickOrientation = 1
+		}
+		return thumbBytes, srcW, srcH, magickOrientation, true, nil
 	}
 	if httpContext.Err() != nil {
-		return nil, 0, 0, false, httpContext.Err()
+		return nil, 0, 0, 0, false, httpContext.Err()
 	}
 
-	return nil, 0, 0, false, fmt.Errorf("failed to decode image file: %w (ImageMagick fallback: %s)", decErr, truncateStderr(magickErr.Error(), 300))
+	return nil, 0, 0, 0, false, fmt.Errorf("failed to decode image file: %w (ImageMagick fallback: %s)", decErr, truncateStderr(magickErr.Error(), 300))
 }
 
 // resolveLocalFilePath attempts to resolve the real OS path for a file in an afero filesystem.
@@ -3184,6 +3425,9 @@ func (ctx *MahresourcesContext) RotateResource(httpContext context.Context, reso
 		format = decodeFallbackFormat
 	}
 
+	// The new file has no EXIF, so the turn starts from the picture as it is shown.
+	img = makeUpright(img, exifOrientation(srcBytes))
+
 	rotatedImage := transform.Rotate(img, float64(degrees), &transform.RotationOptions{ResizeBounds: true})
 
 	// Preserve the source format. This used to be an unconditional
@@ -3387,6 +3631,10 @@ func (ctx *MahresourcesContext) cropResourceImage(
 		format = decodeFallbackFormat
 	}
 
+	// The rectangle was drawn on the picture as it is shown, and the new file has
+	// no EXIF.
+	img = makeUpright(img, exifOrientation(srcBytes))
+
 	bounds := img.Bounds()
 	imgW, imgH := bounds.Dx(), bounds.Dy()
 	if x+width > imgW || y+height > imgH {
@@ -3415,7 +3663,7 @@ func (ctx *MahresourcesContext) cropResourceImage(
 }
 
 // CropResource crops the resource's current image to the given rectangle
-// (in the current image's natural pixel coordinates) and stores the result
+// (in the pixel coordinates of the upright image, as a browser shows it) and stores the result
 // as a new ResourceVersion that becomes the current version.
 func (ctx *MahresourcesContext) CropResource(
 	httpContext context.Context,

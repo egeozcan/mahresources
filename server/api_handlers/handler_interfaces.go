@@ -62,12 +62,20 @@ type ShortcodeDocsContext interface {
 // ShortcodeLintContext serves /v1/shortcodes/lint. Beyond the plugin registry
 // (for the plugin shortcode catalogue) it reads the template-partial *names*, so
 // a [partial] reference to a partial that does not exist can be reported
-// (finding 155).
+// (finding 155), and the tag names a [conditional tag=] asks for.
 type ShortcodeLintContext interface {
 	PluginManagerProvider
 	PluginAllowsScopedPrincipals(pluginName string) bool
 	partialNameResolver
+	tagNameResolver
 	mrqlStaticEnvProvider
+	savedQueryNameReader
+}
+
+// savedQueryNameReader reads a saved MRQL query by name, for the linter's look
+// at what [mrql saved=] runs.
+type savedQueryNameReader interface {
+	GetSavedMRQLQueryByName(name string) (*models.SavedMRQLQuery, error)
 }
 
 // mrqlStaticEnvProvider gives the dialect and full-text availability that
@@ -96,8 +104,9 @@ type MRQLAPIContext interface {
 	ExecuteMRQLParsed(reqCtx context.Context, parsed *mrql.Query, limit, page int) (*application_context.MRQLResult, error)
 	ExecuteMRQLGrouped(reqCtx context.Context, parsed *mrql.Query) (*application_context.MRQLGroupedResult, error)
 	ExplainMRQLWithOptions(reqCtx context.Context, parsed *mrql.Query, explainOptions application_context.MRQLExplainOptions) (*application_context.MRQLExplainResult, error)
-	ValidateMRQLWithParams(queryStr string) (bool, []map[string]any, []string)
-	ValidateMRQLFilter(entity mrql.EntityType, queryStr string) (bool, []map[string]any)
+	ValidateMRQLWithHints(reqCtx context.Context, queryStr string) application_context.MRQLValidation
+	ValidateMRQLFilter(reqCtx context.Context, entity mrql.EntityType, queryStr string) application_context.MRQLValidation
+	MRQLHintMessages(reqCtx context.Context, parsed *mrql.Query) []string
 	CompleteMRQL(queryStr string, cursor int) []mrql.Suggestion
 	CompleteMRQLFilter(entity mrql.EntityType, queryStr string, cursor int) []mrql.Suggestion
 	LoadMRQLRenderData(reqCtx context.Context, resourceCategoryIDs, noteTypeIDs, categoryIDs, scopeGroupIDs []uint) (*application_context.MRQLRenderData, error)
@@ -134,12 +143,12 @@ type savedMRQLLookup interface {
 }
 
 // mrqlRenderContext is what building a render context for inline [mrql]
-// shortcodes needs: the executor, partial resolver and [relations] lister it
-// installs, plus the budget, timeout and signing key it reads.
+// shortcodes needs: the executor, partial resolver and the [relations] and
+// [gallery] listers it installs, plus the budget, timeout and signing key it reads.
 type mrqlRenderContext interface {
 	template_filters.QueryExecutorContext
 	template_filters.PartialResolverContext
-	template_filters.RelationListerContext
+	template_filters.EntityListersContext
 	DeferredSigningKey() []byte
 	MRQLPageQueryBudget() int
 	MRQLQueryTimeout() time.Duration
@@ -270,6 +279,7 @@ type TemplatePreviewContext interface {
 	// seam that renders plugin code needs the name to ask about.
 	PluginAllowsScopedPrincipals(pluginName string) bool
 	templateRenderContext
+	tagNameResolver
 	mrqlStaticEnvProvider
 	GetGroup(id uint) (*models.Group, error)
 	GetNote(id uint) (*models.Note, error)

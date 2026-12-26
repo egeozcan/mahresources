@@ -6,7 +6,8 @@
   <p class="text-sm font-medium text-red-800"><strong>Could not save:</strong> {{ queryValues.error.0 }}</p>
 </div>
 {% endif %}
-<form class="space-y-8" method="post" action="/v1/note" x-data="{ preview: '{{ note.Preview|base64 }}' }">
+{% include "/partials/formGuideMount.tpl" with guideType="note" guideField="NoteTypeId" guideCarrier=noteType.0 %}
+<form id="entity-form" class="space-y-8" method="post" action="/v1/note" x-data="{ preview: '{{ note.Preview|base64 }}' }">
     <input type="hidden" value="{{ note.ID }}" name="ID">
     <div class="space-y-8 sm:space-y-5">
         <div>
@@ -78,6 +79,7 @@
                         <div class="flex gap-2">
                             <div class="flex-1">
                                 {% include "/partials/form/autocompleter.tpl" with profile='single' entity='noteType' elName='NoteTypeId' title='Note Type' selectedItems=noteType min=0 max=1 id=getNextId("autocompleter") %}
+                                {% include "/partials/formGuideLink.tpl" with guideCarrier=noteType.0 %}
                             </div>
                         </div>
                     </div>

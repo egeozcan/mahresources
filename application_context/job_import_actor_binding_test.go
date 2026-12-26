@@ -234,6 +234,20 @@ func TestAnOwnedImportApplyWaitingOnTheQueueIsRefusedWhenItsActorChanges(t *test
 			if _, err := ctx.UpdateUser(actor.ID, update); err != nil {
 				t.Fatalf("change the actor: %v", err)
 			}
+			// What the plan looks like the moment the Job is about to be blocked: a
+			// client acting on Blocked must already find the plan at its review
+			// path (#252), so the hand-back cannot follow the block.
+			type planAtBlock struct{ review, consumed bool }
+			atBlock := make(chan planAtBlock, 1)
+			importRunBeforeBlockHook = func() {
+				review, _ := afero.Exists(ctx.GetDefaultFs(), importPlanPathFor(handle))
+				consumed, _ := afero.Exists(ctx.GetDefaultFs(), importConsumedPlanPathFor(handle, apply.QueueJobID))
+				select {
+				case atBlock <- planAtBlock{review, consumed}:
+				default:
+				}
+			}
+			t.Cleanup(func() { importRunBeforeBlockHook = nil })
 			unblock()
 
 			decided := waitForSnapshot(t, ctx, apply.CanonicalJobID, "the apply to be decided", func(s jobs.Snapshot) bool {
@@ -241,6 +255,14 @@ func TestAnOwnedImportApplyWaitingOnTheQueueIsRefusedWhenItsActorChanges(t *test
 			})
 			if decided.State != jobs.StateBlocked {
 				t.Fatalf("the apply ended %s, want blocked", decided.State)
+			}
+			select {
+			case seen := <-atBlock:
+				if !seen.review || seen.consumed {
+					t.Fatalf("the apply was blocked before its plan was back at its review path (review %v, consumed %v)", seen.review, seen.consumed)
+				}
+			default:
+				t.Fatalf("the refused run never reached its block")
 			}
 			if detail := blockedDetailForTest(t, ctx, apply.CanonicalJobID); !strings.Contains(detail, tc.refusal) {
 				t.Fatalf("the blocked apply says %s, want %s", detail, tc.refusal)

@@ -266,6 +266,39 @@ func runMRQLJoinsStayInsideTheSubtree(t *testing.T, tc *TestContext) {
 			allRes, "inside-res3,inside-res4,OUTSIDE-res,inside-res2"},
 		{fmt.Sprintf(`type = resource AND NOT SIMILAR TO resource(%d) WITHIN 2 ORDER BY distance DESC, name ASC`, outsideRes.ID),
 			allRes, "OUTSIDE-res,inside-res2,inside-res4,inside-res3"},
+		// What a group owns. inside-root holds the four inside resources and
+		// the inside note; the hidden OUTSIDE-O holds the outside ones.
+		{`type = group AND ownResources IS NOT EMPTY`, "inside-root", "OUTSIDE-O,inside-root"},
+		{`type = group AND ownResources IS EMPTY`, "inside-child", "OUTSIDE-O2,OUTSIDE-P,inside-child"},
+		{`type = group AND ownResources = "OUTSIDE-res"`, "", "OUTSIDE-O"},
+		{`type = group AND ownResources != "OUTSIDE-res"`, "inside-child,inside-root", "OUTSIDE-O2,OUTSIDE-P,inside-child,inside-root"},
+		{`type = group AND NOT ownNotes = "OUTSIDE-note"`, "inside-child,inside-root", "OUTSIDE-O2,OUTSIDE-P,inside-child,inside-root"},
+		{`type = group AND ownResources IN ("OUTSIDE-res", "inside-res")`, "inside-root", "OUTSIDE-O,inside-root"},
+		{`type = group AND ownResources.count > 0`, "inside-root", "OUTSIDE-O,inside-root"},
+		{`type = group ORDER BY ownResources.count DESC, name ASC`, "inside-root,inside-child", "inside-root,OUTSIDE-O,OUTSIDE-O2,OUTSIDE-P,inside-child"},
+		{`type = group GROUP BY ownNotes COUNT()`,
+			"count=1 ownNotes=<nil>; count=1 ownNotes=inside-note",
+			"count=1 ownNotes=OUTSIDE-note; count=1 ownNotes=inside-note; count=3 ownNotes=<nil>"},
+		// Fields of linked items. inside-res links only an outside note, and
+		// inside-note only an outside resource and an outside group, so for a
+		// confined user they have no link at all: a negated condition and IS
+		// NULL hold, a positive one does not.
+		{`type = resource AND notes.name = "OUTSIDE-note"`, "", "inside-res"},
+		{`type = resource AND notes.name != "OUTSIDE-note"`, allRes, "OUTSIDE-res,inside-res2,inside-res3,inside-res4"},
+		{`type = resource AND NOT notes.name ~ "OUTSIDE*"`, allRes, "OUTSIDE-res,inside-res2,inside-res3,inside-res4"},
+		{`type = resource AND notes.name IN ("OUTSIDE-note", "inside-note")`, "", "OUTSIDE-res,inside-res"},
+		{`type = resource AND notes.name NOT IN ("OUTSIDE-note")`, allRes, "OUTSIDE-res,inside-res2,inside-res3,inside-res4"},
+		{`type = resource AND notes.name IS NULL`, allRes, "inside-res2,inside-res3,inside-res4"},
+		{`type = resource AND notes.name IS NOT NULL`, "", "OUTSIDE-res,inside-res"},
+		{`type = resource AND groups.meta.secret = "OUTSIDE-SECRET"`, "", "inside-res"},
+		{`type = resource AND groups.meta.secret != "OUTSIDE-SECRET"`, allRes, "OUTSIDE-res,inside-res2,inside-res3,inside-res4"},
+		{`type = note AND resources.tags = "outside-tag"`, "", "OUTSIDE-note,inside-note"},
+		{`type = note AND resources.fileSize > 1000`, "", "inside-note"},
+		{`type = note AND groups.name != "OUTSIDE-O" ORDER BY groups.count DESC`, "inside-note", "OUTSIDE-note"},
+		{`type = group AND ownResources.name = "OUTSIDE-res"`, "", "OUTSIDE-O"},
+		{`type = group AND ownResources.fileSize != 1000000`, "inside-child,inside-root", "OUTSIDE-O2,OUTSIDE-P,inside-child,inside-root"},
+		{`type = group AND ownNotes.name IS NULL`, "inside-child", "OUTSIDE-O2,OUTSIDE-P,inside-child"},
+		{`type = resource COUNT_IF(notes.name ~ "OUTSIDE*") AS n`, "n=0", "n=1"},
 		// A random order, compared as a set.
 		{`set:type = resource ORDER BY RANDOM()`, allRes, "OUTSIDE-res," + allRes},
 		{`set:type = resource AND groups = "OUTSIDE-O" ORDER BY RANDOM()`, "", "inside-res"},
@@ -309,7 +342,7 @@ func runMRQLJoinsStayInsideTheSubtree(t *testing.T, tc *TestContext) {
 			"contentType=image/png count=3"},
 		// Cross-entity: the merged order.
 		{`name ~ "inside-r*" ORDER BY name ASC`, "order:" + allRes + ",inside-root", "order:" + allRes + ",inside-root"},
-		{`name ~ "OUTSIDE*" ORDER BY name ASC`, "", "order:OUTSIDE-note,OUTSIDE-O,OUTSIDE-O2,OUTSIDE-P,OUTSIDE-res"},
+		{`name ~ "OUTSIDE*" ORDER BY name ASC`, "", "order:OUTSIDE-O,OUTSIDE-O2,OUTSIDE-P,OUTSIDE-note,OUTSIDE-res"},
 	}
 	for _, c := range cases {
 		t.Run(c.query, func(t *testing.T) {
@@ -460,10 +493,15 @@ func runMRQLStatisticsStayInsideTheSubtree(t *testing.T, tc *TestContext, rootID
 	}
 
 	// The statement a confined principal runs carries the confinement on the
-	// outer table and inside every subquery the statistics add.
-	for _, q := range []string{
-		`type = resource GROUP BY contentType COUNT() PERCENT()`,
-		`type = resource GROUP BY contentType COUNT_IF(tags IS EMPTY) PERCENT_IF(contentType = "image/png")`,
+	// outer table and inside every subquery the statistics add. PostgreSQL tests
+	// the condition of COUNT_IF on the confined row itself, without a subquery.
+	conditionReads := 3
+	if tc.DB.Dialector.Name() == "postgres" {
+		conditionReads = 1
+	}
+	for q, reads := range map[string]int{
+		`type = resource GROUP BY contentType COUNT() PERCENT()`:                                             2,
+		`type = resource GROUP BY contentType COUNT_IF(tags IS EMPTY) PERCENT_IF(contentType = "image/png")`: conditionReads,
 	} {
 		parsed, err := mrql.Parse(q)
 		if err == nil {
@@ -480,8 +518,8 @@ func runMRQLStatisticsStayInsideTheSubtree(t *testing.T, tc *TestContext, rootID
 		sql := explain.Statements[0].SQL
 		outer := strings.Count(sql, "FROM `resources`") + strings.Count(sql, `FROM "resources"`)
 		confined := strings.Count(sql, "owner_id")
-		if outer < 2 || confined < outer {
-			t.Errorf("%s: %d resources reads but %d owner_id predicates:\n%s", q, outer, confined, sql)
+		if outer != reads || confined < outer {
+			t.Errorf("%s: %d resources reads, want %d, with %d owner_id predicates:\n%s", q, outer, reads, confined, sql)
 		}
 	}
 }

@@ -193,13 +193,17 @@ export function descriptionEditor({ url = '' } = {}) {
             const editor = this._editorEl();
             if (!editor) return;
             if (event.relatedTarget && editor.contains(event.relatedTarget)) return;
-            // relatedTarget is null when focus moves to the document body or
-            // another window, so confirm against activeElement a tick later.
-            queueMicrotask(() => {
-                if (!this.editing || this.saving) return;
+            const saveIfLeft = () => {
+                // Another editor element: closed and opened again meanwhile.
+                if (!this.editing || this.saving || this._editorEl() !== editor) return;
                 if (editor.contains(document.activeElement)) return;
                 this.save({ reload: false });
-            });
+            };
+            // relatedTarget is null when focus leaves the page, and also on its way
+            // into the Markdown preview: desktop Chrome runs that frame in another
+            // process and takes some tens of milliseconds to move focus there.
+            if (event.relatedTarget) queueMicrotask(saveIfLeft);
+            else setTimeout(saveIfLeft, 250);
         },
 
         async _errorMessage(response) {

@@ -1428,7 +1428,7 @@ func (a *importApplyAdapter) ExecuteCommand(_ context.Context, execution jobs.Co
 
 func (ctx *MahresourcesContext) buildImportParseRunFn(input *importParseJobInput, execution jobs.ExecutionRef, actorID uint) download_queue.JobRunFn {
 	return func(jobCtx context.Context, j *download_queue.DownloadJob, sink download_queue.ProgressSink) error {
-		bound, err := ctx.importRunBinding(execution, actorID, "parse an import")
+		bound, err := ctx.importRunBinding(execution, actorID, "parse an import", nil)
 		if err != nil {
 			return err
 		}
@@ -1446,8 +1446,12 @@ func (ctx *MahresourcesContext) buildImportParseRunFn(input *importParseJobInput
 // run with the principal it had at submission (#172). The run therefore reads
 // the account again here and acts as what it reads. A refused run blocks its Job
 // with the reason Dispatch records, before it reads the plan or touches a row.
-// An apply's run function hands its untouched plan back to the review path when
-// this refuses or fails, so the review stays usable once authority is restored.
+//
+// release, when not nil, hands back what the run holds and has not used: an
+// apply's untouched plan, which goes back to its review path so the review stays
+// usable once authority is restored. It runs whenever this refuses or fails, and
+// before the Job is blocked: a client acting on Blocked (a Retry, a fresh apply,
+// a read of the review) must already find the plan there (#252).
 //
 // A failed account read fails the run rather than running it as the
 // submission's principal. Unlike Dispatch, which requeues on a failed read, the
@@ -1459,22 +1463,34 @@ func (ctx *MahresourcesContext) buildImportParseRunFn(input *importParseJobInput
 // submission is deliberately ownerless and its principal only carries the root
 // attribution account's ID, which is not an authenticated actor. Actor 0 runs as
 // the host, as dispatchBinding answers it.
-func (ctx *MahresourcesContext) importRunBinding(execution jobs.ExecutionRef, actorID uint, op string) (*MahresourcesContext, error) {
+func (ctx *MahresourcesContext) importRunBinding(execution jobs.ExecutionRef, actorID uint, op string, release func()) (*MahresourcesContext, error) {
+	if release == nil {
+		release = func() {}
+	}
 	bound, err := ctx.detachedFromRequest().dispatchBinding(actorID)
 	if err != nil {
+		release()
 		return nil, fmt.Errorf("could not read the account to %s as: %w", op, err)
 	}
 	refusal := importWriteRefusal(bound, op)
 	if refusal == "" {
 		return bound, nil
 	}
+	release()
 	if execution.JobID != "" {
+		if importRunBeforeBlockHook != nil {
+			importRunBeforeBlockHook()
+		}
 		if err := ctx.blockQueueJob(execution.JobID, execution.ExecutionToken, refusal); err != nil {
 			return nil, fmt.Errorf("the account may no longer %s (%s), and blocking the Job failed: %w", op, refusal, err)
 		}
 	}
 	return nil, fmt.Errorf("the account may no longer %s (%s)", op, refusal)
 }
+
+// importRunBeforeBlockHook runs between a refused import run's release and the
+// block that follows it. Tests only.
+var importRunBeforeBlockHook func()
 
 // runImportParseJob reads one staged archive into a plan.
 func (ctx *MahresourcesContext) runImportParseJob(jobCtx context.Context, j *download_queue.DownloadJob, sink download_queue.ProgressSink, input *importParseJobInput) error {
@@ -1520,12 +1536,14 @@ func (ctx *MahresourcesContext) runImportParseJob(jobCtx context.Context, j *dow
 // It runs as the account importRunBinding reads when the run starts.
 func (ctx *MahresourcesContext) buildImportApplyRunFn(parseHandle, consumedPlanPath string, decisions *ImportDecisions, producerJobID string, execution jobs.ExecutionRef, actorID uint) download_queue.JobRunFn {
 	return func(jobCtx context.Context, j *download_queue.DownloadJob, sink download_queue.ProgressSink) error {
-		bound, err := ctx.importRunBinding(execution, actorID, "apply an import")
-		if err != nil {
-			// The plan was never read, so the review is still whole: hand it back
-			// to its review path while this attempt owns it. A blocked apply offers
-			// only Cancel, and Retry and a fresh apply both need the plan there.
+		// The plan was never read when the binding refuses or fails, so the review is
+		// still whole: it goes back to its review path while this attempt owns it. A
+		// blocked apply offers only Cancel, and Retry and a fresh apply both need the
+		// plan there.
+		bound, err := ctx.importRunBinding(execution, actorID, "apply an import", func() {
 			ctx.restoreImportPlan(consumedPlanPath, parseHandle)
+		})
+		if err != nil {
 			return err
 		}
 		return bound.runImportApplyJob(jobCtx, sink, parseHandle, consumedPlanPath, decisions, producerJobID)

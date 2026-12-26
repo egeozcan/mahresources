@@ -28,7 +28,7 @@ func GetNotesHandler(ctx contracts.NoteReader) func(writer http.ResponseWriter, 
 
 		if notes, err := ctx.GetNotes(int(offset), constants.MaxResultsPerPage, &query); err != nil {
 			if isMRQLFilterError(err) {
-				http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+				http_utils.HandleError(err, writer, request, mrqlFilterErrorStatus(err))
 				return
 			}
 			if http_utils.IsColumnError(err) {
@@ -195,14 +195,18 @@ func GetRemoveNoteHandler(ctx contracts.NoteDeleter) func(writer http.ResponseWr
 		// Enable request-aware logging if the context supports it
 		effectiveCtx := withRequestContext(ctx, request).(contracts.NoteDeleter)
 
-		id := getEntityID(request)
+		id, err := getEntityIDStrict(request)
+		if err != nil {
+			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+			return
+		}
 
 		if id == 0 {
 			http_utils.HandleError(fmt.Errorf("missing or invalid note ID"), writer, request, http.StatusBadRequest)
 			return
 		}
 
-		err := effectiveCtx.DeleteNote(id)
+		err = effectiveCtx.DeleteNote(id)
 		if err != nil {
 			http_utils.HandleError(err, writer, request, errorStatusCode(err))
 			return
@@ -335,6 +339,54 @@ func GetAddNoteTypeHandler(ctx contracts.NoteTypeWriter) func(writer http.Respon
 					if _, sent := raw["CustomPanelSummaryCSS"]; !sent {
 						editor.CustomPanelSummaryCSS = existing.CustomPanelSummaryCSS
 					}
+					if _, sent := raw["CustomDetailBody"]; !sent {
+						editor.CustomDetailBody = existing.CustomDetailBody
+					}
+					if _, sent := raw["CustomDetailBodyCSS"]; !sent {
+						editor.CustomDetailBodyCSS = existing.CustomDetailBodyCSS
+					}
+					if _, sent := raw["CustomRelatedEntities"]; !sent {
+						editor.CustomRelatedEntities = existing.CustomRelatedEntities
+					}
+					if _, sent := raw["CustomRelatedEntitiesCSS"]; !sent {
+						editor.CustomRelatedEntitiesCSS = existing.CustomRelatedEntitiesCSS
+					}
+					if _, sent := raw["CustomSidebarFooter"]; !sent {
+						editor.CustomSidebarFooter = existing.CustomSidebarFooter
+					}
+					if _, sent := raw["CustomSidebarFooterCSS"]; !sent {
+						editor.CustomSidebarFooterCSS = existing.CustomSidebarFooterCSS
+					}
+					if _, sent := raw["CustomCardFooter"]; !sent {
+						editor.CustomCardFooter = existing.CustomCardFooter
+					}
+					if _, sent := raw["CustomCardFooterCSS"]; !sent {
+						editor.CustomCardFooterCSS = existing.CustomCardFooterCSS
+					}
+					if _, sent := raw["CustomListEmpty"]; !sent {
+						editor.CustomListEmpty = existing.CustomListEmpty
+					}
+					if _, sent := raw["CustomListEmptyCSS"]; !sent {
+						editor.CustomListEmptyCSS = existing.CustomListEmptyCSS
+					}
+					if _, sent := raw["CustomFormGuide"]; !sent {
+						editor.CustomFormGuide = existing.CustomFormGuide
+					}
+					if _, sent := raw["CustomFormGuideCSS"]; !sent {
+						editor.CustomFormGuideCSS = existing.CustomFormGuideCSS
+					}
+					if _, sent := raw["CustomShareHeader"]; !sent {
+						editor.CustomShareHeader = existing.CustomShareHeader
+					}
+					if _, sent := raw["CustomShareHeaderCSS"]; !sent {
+						editor.CustomShareHeaderCSS = existing.CustomShareHeaderCSS
+					}
+					if _, sent := raw["CustomShareFooter"]; !sent {
+						editor.CustomShareFooter = existing.CustomShareFooter
+					}
+					if _, sent := raw["CustomShareFooterCSS"]; !sent {
+						editor.CustomShareFooterCSS = existing.CustomShareFooterCSS
+					}
 					if _, sent := raw["CustomDetailTitle"]; !sent {
 						editor.CustomDetailTitle = existing.CustomDetailTitle
 					}
@@ -449,6 +501,54 @@ func GetAddNoteTypeHandler(ctx contracts.NoteTypeWriter) func(writer http.Respon
 					if editor.CustomPanelSummaryCSS == "" && !formHasField(request, "CustomPanelSummaryCSS") {
 						editor.CustomPanelSummaryCSS = existing.CustomPanelSummaryCSS
 					}
+					if editor.CustomDetailBody == "" && !formHasField(request, "CustomDetailBody") {
+						editor.CustomDetailBody = existing.CustomDetailBody
+					}
+					if editor.CustomDetailBodyCSS == "" && !formHasField(request, "CustomDetailBodyCSS") {
+						editor.CustomDetailBodyCSS = existing.CustomDetailBodyCSS
+					}
+					if editor.CustomRelatedEntities == "" && !formHasField(request, "CustomRelatedEntities") {
+						editor.CustomRelatedEntities = existing.CustomRelatedEntities
+					}
+					if editor.CustomRelatedEntitiesCSS == "" && !formHasField(request, "CustomRelatedEntitiesCSS") {
+						editor.CustomRelatedEntitiesCSS = existing.CustomRelatedEntitiesCSS
+					}
+					if editor.CustomSidebarFooter == "" && !formHasField(request, "CustomSidebarFooter") {
+						editor.CustomSidebarFooter = existing.CustomSidebarFooter
+					}
+					if editor.CustomSidebarFooterCSS == "" && !formHasField(request, "CustomSidebarFooterCSS") {
+						editor.CustomSidebarFooterCSS = existing.CustomSidebarFooterCSS
+					}
+					if editor.CustomCardFooter == "" && !formHasField(request, "CustomCardFooter") {
+						editor.CustomCardFooter = existing.CustomCardFooter
+					}
+					if editor.CustomCardFooterCSS == "" && !formHasField(request, "CustomCardFooterCSS") {
+						editor.CustomCardFooterCSS = existing.CustomCardFooterCSS
+					}
+					if editor.CustomListEmpty == "" && !formHasField(request, "CustomListEmpty") {
+						editor.CustomListEmpty = existing.CustomListEmpty
+					}
+					if editor.CustomListEmptyCSS == "" && !formHasField(request, "CustomListEmptyCSS") {
+						editor.CustomListEmptyCSS = existing.CustomListEmptyCSS
+					}
+					if editor.CustomFormGuide == "" && !formHasField(request, "CustomFormGuide") {
+						editor.CustomFormGuide = existing.CustomFormGuide
+					}
+					if editor.CustomFormGuideCSS == "" && !formHasField(request, "CustomFormGuideCSS") {
+						editor.CustomFormGuideCSS = existing.CustomFormGuideCSS
+					}
+					if editor.CustomShareHeader == "" && !formHasField(request, "CustomShareHeader") {
+						editor.CustomShareHeader = existing.CustomShareHeader
+					}
+					if editor.CustomShareHeaderCSS == "" && !formHasField(request, "CustomShareHeaderCSS") {
+						editor.CustomShareHeaderCSS = existing.CustomShareHeaderCSS
+					}
+					if editor.CustomShareFooter == "" && !formHasField(request, "CustomShareFooter") {
+						editor.CustomShareFooter = existing.CustomShareFooter
+					}
+					if editor.CustomShareFooterCSS == "" && !formHasField(request, "CustomShareFooterCSS") {
+						editor.CustomShareFooterCSS = existing.CustomShareFooterCSS
+					}
 					if editor.CustomDetailTitle == "" && !formHasField(request, "CustomDetailTitle") {
 						editor.CustomDetailTitle = existing.CustomDetailTitle
 					}
@@ -528,14 +628,18 @@ func GetRemoveNoteTypeHandler(ctx contracts.NoteTypeDeleter) func(writer http.Re
 		// Enable request-aware logging if the context supports it
 		effectiveCtx := withRequestContext(ctx, request).(contracts.NoteTypeDeleter)
 
-		id := getEntityID(request)
+		id, err := getEntityIDStrict(request)
+		if err != nil {
+			http_utils.HandleError(err, writer, request, http.StatusBadRequest)
+			return
+		}
 
 		if id == 0 {
 			http_utils.HandleError(fmt.Errorf("missing or invalid note type ID"), writer, request, http.StatusBadRequest)
 			return
 		}
 
-		err := effectiveCtx.DeleteNoteType(id)
+		err = effectiveCtx.DeleteNoteType(id)
 		if err != nil {
 			http_utils.HandleError(err, writer, request, errorStatusCode(err))
 			return

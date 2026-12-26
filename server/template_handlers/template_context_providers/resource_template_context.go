@@ -10,7 +10,9 @@ import (
 	"mahresources/mrql"
 	"mahresources/server/http_utils"
 	"mahresources/server/template_handlers/template_entities"
+	"mahresources/server/template_handlers/template_filters"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,8 +20,15 @@ import (
 
 func ResourceListContextProvider(context ResourcePageContext) func(request *http.Request) pongo2.Context {
 	return func(request *http.Request) pongo2.Context {
+		baseContext := StaticTemplateCtx(request)
+		values, err := query_models.ParseQueryStrict(request.URL.RawQuery)
+		if err != nil {
+			return addErrContext(err, baseContext)
+		}
+
 		page := http_utils.GetPageParameter(request)
-		simpleMode := strings.HasSuffix(request.URL.Path, "/simple")
+		basePath := strings.TrimSuffix(strings.TrimSuffix(request.URL.Path, ".body"), ".json")
+		simpleMode := strings.HasSuffix(basePath, "/simple")
 		defaultPerPage := constants.MaxResultsPerPage
 		if simpleMode {
 			defaultPerPage = constants.MaxResultsPerPage * 4
@@ -28,13 +37,15 @@ func ResourceListContextProvider(context ResourcePageContext) func(request *http
 
 		offset := (page - 1) * int64(resultsPerPage)
 		var query query_models.ResourceSearchQuery
-		err := decoder.Decode(&query, request.URL.Query())
-		query_models.FillMetaQueryFromRequest(request, &query)
-		baseContext := StaticTemplateCtx(request)
-
+		err = decoder.Decode(&query, values)
+		// HTML list pages paginate strictly by resultsPerPage (pageSize); ignore
+		// API-only MaxResults so fetch limit, offset, count, and pagination links
+		// always agree.
+		query.MaxResults = 0
 		if err != nil {
 			return addErrContext(err, baseContext)
 		}
+		query_models.FillMetaQueryFromValues(values, &query)
 
 		// Package 5 filter bar: fail closed on a bad MRQL expression — render the
 		// list with a banner and zero results, never the unfiltered list (bulk
@@ -49,10 +60,11 @@ func ResourceListContextProvider(context ResourcePageContext) func(request *http
 		var popularTags []application_context.PopularTag
 		if mrqlError == "" {
 			resources, resourceCount, popularTags, err = loadResourceList(context, &query, int(offset), resultsPerPage, true)
-			if err != nil {
+			if mrqlError = mrqlFilterErrorText(err); err != nil && mrqlError == "" {
 				return addErrContext(err, baseContext)
 			}
-		} else {
+		}
+		if mrqlError != "" {
 			resources = []models.Resource{}
 			popularTags = []application_context.PopularTag{}
 		}
@@ -100,6 +112,12 @@ func ResourceListContextProvider(context ResourcePageContext) func(request *http
 			}
 		}
 
+		isBodyFragment := strings.HasSuffix(request.URL.Path, ".body")
+		activeNamePrefixHTML := ""
+		if query.NamePrefix != "" && !isBodyFragment {
+			activeNamePrefixHTML = template_filters.RenderActiveNamePrefixWithQueryHTML(query.NamePrefix, request.URL.Path, values)
+		}
+
 		return pongo2.Context{
 			"listTaxonomyID":    query.ResourceCategoryId,
 			"listHeaderCarrier": listHeaderCarrier,
@@ -119,6 +137,9 @@ func ResourceListContextProvider(context ResourcePageContext) func(request *http
 			"groups":                   groups,
 			"selectedResourceCategory": selectedResourceCategory,
 			"parsedQuery":              query,
+			"isBodyFragment":           isBodyFragment,
+			"activeNamePrefixHTML":     activeNamePrefixHTML,
+			"clearNamePrefixUrl":       clearNamePrefixURL(request.URL.Path, values),
 			"simpleMode":               simpleMode,
 			"action": template_entities.Entry{
 				Name: "Create",
@@ -194,6 +215,22 @@ func loadResourceList(context ResourcePageContext, query *query_models.ResourceS
 	return resources, count, popularTags, nil
 }
 
+// clearNamePrefixURL returns the current list URL with NamePrefix (in any
+// casing) and page removed while preserving all other active filters.
+func clearNamePrefixURL(requestPath string, values url.Values) string {
+	q := url.Values{}
+	for key, vals := range values {
+		if strings.EqualFold(key, "NamePrefix") || strings.EqualFold(key, "page") {
+			continue
+		}
+		q[key] = vals
+	}
+	cleanPath := strings.TrimSuffix(strings.TrimSuffix(requestPath, ".body"), ".json")
+	out := &url.URL{Path: cleanPath}
+	out.RawQuery = q.Encode()
+	return out.String()
+}
+
 func ResourceCreateContextProvider(context ResourcePageContext) func(request *http.Request) pongo2.Context {
 	return func(request *http.Request) pongo2.Context {
 		tplContext := pongo2.Context{
@@ -201,12 +238,17 @@ func ResourceCreateContextProvider(context ResourcePageContext) func(request *ht
 			"altFileSystems": context.AltFileSystems(), // BH-023: expose alt-fs keys for Storage select
 		}.Update(StaticTemplateCtx(request))
 
+		values, err := query_models.ParseQueryStrict(request.URL.RawQuery)
+		if err != nil {
+			return addErrContext(err, tplContext)
+		}
+
 		var query query_models.EntityIdQuery
-		err := decoder.Decode(&query, request.URL.Query())
+		err = decoder.Decode(&query, values)
 
 		if err != nil || query.ID == 0 {
 			var resourceTpl query_models.ResourceSearchQuery
-			err := decoder.Decode(&resourceTpl, request.URL.Query())
+			err := decoder.Decode(&resourceTpl, values)
 
 			if err == nil {
 				tplContext["resource"] = resourceTpl
@@ -275,14 +317,19 @@ func ResourceCreateContextProvider(context ResourcePageContext) func(request *ht
 
 func ResourceTimelineContextProvider(context ResourcePageContext) func(request *http.Request) pongo2.Context {
 	return func(request *http.Request) pongo2.Context {
-		var query query_models.ResourceSearchQuery
-		err := decoder.Decode(&query, request.URL.Query())
-		query_models.FillMetaQueryFromRequest(request, &query)
 		baseContext := StaticTemplateCtx(request)
-
+		values, err := query_models.ParseQueryStrict(request.URL.RawQuery)
 		if err != nil {
 			return addErrContext(err, baseContext)
 		}
+
+		var query query_models.ResourceSearchQuery
+		err = decoder.Decode(&query, values)
+		query.MaxResults = 0
+		if err != nil {
+			return addErrContext(err, baseContext)
+		}
+		query_models.FillMetaQueryFromValues(values, &query)
 
 		tags, err := context.GetTagsWithIds(&query.Tags, 0)
 
@@ -321,11 +368,18 @@ func ResourceTimelineContextProvider(context ResourcePageContext) func(request *
 		var popularTags []application_context.PopularTag
 		if mrqlError == "" {
 			_, resourceCount, popularTags, err = loadResourceList(context, &query, 0, 0, false)
-			if err != nil {
+			if mrqlError = mrqlFilterErrorText(err); err != nil && mrqlError == "" {
 				return addErrContext(err, baseContext)
 			}
-		} else {
+		}
+		if mrqlError != "" {
 			popularTags = []application_context.PopularTag{}
+		}
+
+		isBodyFragment := strings.HasSuffix(request.URL.Path, ".body")
+		activeNamePrefixHTML := ""
+		if query.NamePrefix != "" && !isBodyFragment {
+			activeNamePrefixHTML = template_filters.RenderActiveNamePrefixWithQueryHTML(query.NamePrefix, request.URL.Path, values)
 		}
 
 		return pongo2.Context{
@@ -342,6 +396,9 @@ func ResourceTimelineContextProvider(context ResourcePageContext) func(request *
 			"selectedResourceCategory": selectedResourceCategory,
 			"listHeaderCarrier":        listHeaderCarrier,
 			"parsedQuery":              query,
+			"isBodyFragment":           isBodyFragment,
+			"activeNamePrefixHTML":     activeNamePrefixHTML,
+			"clearNamePrefixUrl":       clearNamePrefixURL(request.URL.Path, values),
 			"action": template_entities.Entry{
 				Name: "Create",
 				Url:  "/resource/new",
@@ -369,7 +426,12 @@ func ResourceContextProvider(context ResourcePageContext) func(request *http.Req
 
 		baseContext := StaticTemplateCtx(request)
 
-		if err := decoder.Decode(&query, request.URL.Query()); err != nil {
+		values, err := query_models.ParseQueryStrict(request.URL.RawQuery)
+		if err != nil {
+			return addErrContext(err, baseContext)
+		}
+
+		if err := decoder.Decode(&query, values); err != nil {
 			return addErrContext(err, baseContext)
 		}
 

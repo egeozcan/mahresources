@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"mahresources/application_context"
 	"mahresources/models"
@@ -21,9 +22,7 @@ import (
 // budget is spent it refuses further misses with a budget error — rendered as
 // the standard MRQL error box — and logs a single warning per page.
 func BuildQueryExecutor(appCtx QueryExecutorContext) shortcodes.QueryExecutor {
-	base := func(reqCtx context.Context, query string, opts shortcodes.QueryOptions) (*shortcodes.QueryResult, error) {
-		return executeMRQLForShortcode(reqCtx, appCtx, query, opts)
-	}
+	base := withResultRelations(appCtx, BuildRelationReader(appCtx))
 	return shortcodes.BudgetedExecutor(base, func(limit int) {
 		logPageQueryBudgetExceeded(appCtx, limit)
 	})
@@ -34,10 +33,7 @@ func BuildQueryExecutor(appCtx QueryExecutorContext) shortcodes.QueryExecutor {
 // exhaustion callback, because that callback writes an application log row and
 // a harness Tool must not write. Human previews and pages keep the callback.
 func BuildModelPreviewQueryExecutor(appCtx QueryExecutorContext) shortcodes.QueryExecutor {
-	base := func(reqCtx context.Context, query string, opts shortcodes.QueryOptions) (*shortcodes.QueryResult, error) {
-		return executeMRQLForShortcode(reqCtx, appCtx, query, opts)
-	}
-	return shortcodes.BudgetedExecutor(base, nil)
+	return shortcodes.BudgetedExecutor(withResultRelations(appCtx, relationReader(appCtx, false)), nil)
 }
 
 // UnavailableQueryExecutor is the executor of a model preview whose MRQL
@@ -95,7 +91,11 @@ func executeMRQLForShortcode(reqCtx context.Context, appCtx mrqlShortcodeRunner,
 	if err != nil {
 		return nil, err
 	}
-	// Bind $name placeholders (from param-<name> shortcode attrs) before validation.
+	// $this values first, as typed literals; what is left are $name placeholders
+	// (from param-<name> shortcode attrs), bound before validation.
+	if err := mrql.BindThis(parsed, opts.This); err != nil {
+		return nil, err
+	}
 	if err := mrql.BindParams(parsed, shortcodeParamsToAny(opts.Params)); err != nil {
 		return nil, err
 	}
@@ -106,6 +106,12 @@ func executeMRQLForShortcode(reqCtx context.Context, appCtx mrqlShortcodeRunner,
 	// Apply limit override
 	if opts.Limit > 0 {
 		parsed.Limit = opts.Limit
+	}
+	if opts.Paged {
+		if err := shortcodes.CheckPagedQuery(parsed); err != nil {
+			return nil, err
+		}
+		parsed.Offset = opts.Offset
 	}
 
 	// Explicit SCOPE in the query text takes precedence over the shortcode scope
@@ -128,10 +134,28 @@ func executeMRQLForShortcode(reqCtx context.Context, appCtx mrqlShortcodeRunner,
 	// Inline queries get the scope spliced at the grammatically correct position
 	// (SCOPE must precede GROUP BY / ORDER BY / LIMIT / OFFSET), which a naive
 	// append would break.
+	//
+	// $this is written out as literals, since /mrql has no entity to read; a
+	// value with no literal form leaves no query to link to.
 	linkQuery := actualQuery
 	linkSavedID := savedID
-	if !explicitScope && scopeGroupID != 0 && scopeGroupID != mrql.UnresolvedScopeSentinel {
-		linkQuery = mrql.InsertScopeClause(actualQuery, scopeGroupID)
+	if len(opts.This) > 0 {
+		linkQuery, _ = mrql.InlineThis(actualQuery, opts.This)
+	}
+	// The shortcode's own limit replaced the query's LIMIT, so the link leaves it
+	// out too. One that says how many matches there are links to all of them,
+	// without the OFFSET. A summary is one row, which its LIMIT can only cut.
+	if opts.Limit > 0 && !parsed.IsSummary() {
+		all := mrql.DropLimit(linkQuery)
+		if (opts.Paged || opts.WantTotal) && parsed.GroupBy == nil {
+			all = mrql.DropWindow(linkQuery)
+		}
+		if all != linkQuery {
+			linkQuery, linkSavedID = all, 0
+		}
+	}
+	if linkQuery != "" && !explicitScope && scopeGroupID != 0 && scopeGroupID != mrql.UnresolvedScopeSentinel {
+		linkQuery = mrql.InsertScopeClause(linkQuery, scopeGroupID)
 		linkSavedID = 0
 	}
 
@@ -180,6 +204,8 @@ func executeMRQLForShortcode(reqCtx context.Context, appCtx mrqlShortcodeRunner,
 		return nil, err
 	}
 
+	restoreResultOrder(qr.Items, result.Order)
+
 	if opts.WantSimilarityDistance {
 		if err := attachSimilarityDistances(reqCtx, appCtx, parsed, qr); err != nil {
 			return nil, err
@@ -197,6 +223,22 @@ func executeMRQLForShortcode(reqCtx context.Context, appCtx mrqlShortcodeRunner,
 	}
 
 	return qr, nil
+}
+
+// restoreResultOrder puts converted items, which come type by type, back into
+// the order of a query over several types.
+func restoreResultOrder(items []shortcodes.QueryResultItem, order []application_context.MRQLEntityIdentity) {
+	if len(order) != len(items) {
+		return
+	}
+	at := make(map[application_context.MRQLEntityIdentity]int, len(order))
+	for i, identity := range order {
+		at[identity] = i
+	}
+	slices.SortFunc(items, func(a, b shortcodes.QueryResultItem) int {
+		return at[application_context.MRQLEntityIdentity{EntityType: a.EntityType, ID: a.EntityID}] -
+			at[application_context.MRQLEntityIdentity{EntityType: b.EntityType, ID: b.EntityID}]
+	})
 }
 
 // attachSimilarityDistances sets each resource item's distance to the query's

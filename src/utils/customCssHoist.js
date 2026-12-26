@@ -5,7 +5,8 @@
 // the background, [reload] regions, [autorefresh] and other deferred bodies, note text blocks,
 // the hover card), and the block would go with it. Moving every block into the head as it
 // arrives keeps it for the life of the page. The lightbox's own copy (data-mr-lightbox-css)
-// belongs to the panel and is left alone.
+// belongs to the panel and is left alone, and so is a block inside [data-mr-own-css]: a form's
+// guide, which is swapped with the category, must take its rules with it.
 
 const BLOCK = 'style[data-mr-custom-css]';
 
@@ -14,7 +15,7 @@ export function hoistCustomCSS(root, head = document.head) {
   if (!root || !head) return;
   const blocks = root.matches?.(BLOCK) ? [root] : [...(root.querySelectorAll?.(BLOCK) || [])];
   for (const block of blocks) {
-    if (block.parentNode === head) continue;
+    if (block.parentNode === head || block.closest('[data-mr-own-css]')) continue;
     const key = block.getAttribute('data-mr-custom-css');
     const css = block.textContent;
     const held = [...head.querySelectorAll(BLOCK)].some(

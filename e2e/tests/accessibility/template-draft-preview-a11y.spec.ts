@@ -22,12 +22,12 @@ const stubDisclosure = {
 // its focus ring) is still checked as part of the page.
 const draftFrames = { exclude: ['[data-testid^="template-bundle-draft-preview-"] iframe'] };
 
-async function stubBundle(page: Page) {
+async function stubBundle(page: Page, header = '<h1>Card</h1><p x-show="open">More</p>') {
   await page.route('**/v1/category/generateTemplate', async (route: Route) => {
     const reply = {
       target: 'bundle', valid: true, explanation: 'A card.',
       slots: {
-        CustomHeader: '<h1>Card</h1><p x-show="open">More</p>', CustomHeaderCSS: 'h1{color:#7c2d12}',
+        CustomHeader: header, CustomHeaderCSS: 'h1{color:#7c2d12}',
         CustomSummary: '<span>Summary</span>', CustomSummaryCSS: '',
         CustomSidebar: '', CustomSidebarCSS: '',
         CustomCSS: '.card{padding:1rem}',
@@ -77,4 +77,38 @@ test('the draft preview frame is one Tab stop between its Taller button and Show
   await expect(page.getByTestId('template-bundle-draft-preview-CustomHeader').locator('iframe')).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(page.getByTestId('template-bundle-show-code-CustomHeader').locator('> summary')).toBeFocused();
+});
+
+test('a draft longer than its frame scrolls with the keyboard, with a visible focus ring', async ({ page, apiClient }) => {
+  const cat = await apiClient.createCategory(`Draft Scroll ${Date.now()}`);
+  await apiClient.createGroup({ name: `Draft Scroll group ${Date.now()}`, categoryId: cat.ID });
+  await stubBundle(page, `<div style="position:relative;z-index:50;margin:-1rem;background:#fff"><h1>Card</h1>${'<p>Line</p>'.repeat(60)}</div>`);
+  await page.goto(`/category/edit?id=${cat.ID}`);
+  await page.getByTestId('template-bundle-generate-prompt').fill('a card');
+  await page.getByTestId('template-bundle-generate-button').click();
+  await page.getByTestId('generation-disclosure-send').click();
+  await expect(page.getByTestId('template-bundle-review')).toBeVisible({ timeout: 10000 });
+  const body = page.frameLocator('[data-testid="template-bundle-draft-preview-CustomHeader"] iframe').locator('body');
+  await expect(body.locator('h1')).toHaveText('Card');
+
+  await page.getByTestId('template-bundle-draft-taller-CustomHeader').focus();
+  await page.keyboard.press('Tab');
+  await expect(body).toBeFocused();
+  await expect.poll(() => body.evaluate((b) => getComputedStyle(b, '::after').outlineColor)).toBe('rgb(217, 119, 6)');
+  // On screen, over a draft that reaches the edge: the left edge of the frame has the ring's color.
+  const frame = page.locator('[data-testid="template-bundle-draft-preview-CustomHeader"] iframe');
+  const png = (await frame.screenshot()).toString('base64');
+  const edge = await page.evaluate(async (data) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${data}`;
+    await img.decode();
+    const ctx = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height }).getContext('2d')!;
+    ctx.drawImage(img, 0, 0);
+    return [...ctx.getImageData(1, Math.floor(img.height / 3), 1, 1).data].slice(0, 3);
+  }, png);
+  expect(edge).toEqual([217, 119, 6]);
+  await page.keyboard.press('PageDown');
+  await expect.poll(() => body.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.getByTestId('template-bundle-draft-taller-CustomHeader')).toBeFocused();
 });

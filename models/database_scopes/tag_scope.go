@@ -91,6 +91,7 @@ func TagQuery(query *query_models.TagQuery, ignoreSort bool, vis Visibility) fun
 
 		dbQuery = ApplyDateRange(dbQuery, "", query.CreatedBefore, query.CreatedAfter)
 		dbQuery = ApplyUpdatedDateRange(dbQuery, "", query.UpdatedBefore, query.UpdatedAfter)
+		dbQuery = ApplyTimelineBucket(dbQuery, "", query.TimelineBucket, query.TimelineBucketStart, query.TimelineBucketEnd)
 
 		return dbQuery
 	}

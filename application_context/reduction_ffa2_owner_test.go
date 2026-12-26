@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"mahresources/models"
@@ -17,8 +18,29 @@ import (
 func testReductionComputeOwnerDeletedBetweenRequestAndLanding(t *testing.T, ctx *MahresourcesContext) {
 	require.NoError(t, ctx.db.AutoMigrate(&models.Resource{}, &models.ResourceSimilarity{}))
 	require.NoError(t, models.EnsureSimilarityDistanceIndexes(ctx.db))
+	// assert, not require: the claim hook runs on the queue's goroutine, where
+	// require's FailNow would end the run instead of the test, and leave the row
+	// at `computing` for the wait below to time out on.
 	deleteOwner := func(id uint) {
-		require.NoError(t, ctx.db.Exec("UPDATE resource_reductions SET created_by_user_id = NULL WHERE id = ?", id).Error)
+		assert.NoError(t, ctx.db.Exec("UPDATE resource_reductions SET created_by_user_id = NULL WHERE id = ?", id).Error)
+	}
+	// The deletion lands while another connection is reading the table, as the
+	// request's read-back of this row does while its run starts. On a
+	// shared-cache SQLite database that write fails with "database table is
+	// locked" (#251); here the interleave is opened every time rather than left
+	// to the scheduler.
+	deleteOwnerUnderReader := func(id uint) {
+		sqlDB, err := ctx.db.DB()
+		if !assert.NoError(t, err) {
+			return
+		}
+		rows, err := sqlDB.Query(`SELECT id FROM resource_reductions`)
+		if !assert.NoError(t, err) {
+			return
+		}
+		defer rows.Close()
+		assert.True(t, rows.Next(), "the reader saw no Reduction")
+		deleteOwner(id)
 	}
 	newOwned := func() *models.ResourceReduction {
 		r := mkStreamReduction(t, ctx, streamSel{All: true})
@@ -37,7 +59,7 @@ func testReductionComputeOwnerDeletedBetweenRequestAndLanding(t *testing.T, ctx 
 
 	// Between the claim and the landing.
 	r = newOwned()
-	reductionComputeAfterClaimHook = func() { deleteOwner(r.ID) }
+	reductionComputeAfterClaimHook = func() { deleteOwnerUnderReader(r.ID) }
 	t.Cleanup(func() { reductionComputeAfterClaimHook = nil })
 	_, err = ctx.RequestReductionCompute(r.ID, r.Version, nil, false, nil)
 	// With a download queue the run is asynchronous, without one it ran inline and
@@ -46,8 +68,7 @@ func testReductionComputeOwnerDeletedBetweenRequestAndLanding(t *testing.T, ctx 
 		require.ErrorIs(t, err, ErrReductionConflict)
 	}
 	require.Eventually(t, func() bool {
-		// A read racing the job's own write can see a shared-cache table lock; it is
-		// retried, not a failure of the assertion.
+		// A failed read is asked again until the deadline.
 		var status string
 		if err := ctx.db.Raw(`SELECT status FROM resource_reductions WHERE id = ?`, r.ID).Scan(&status).Error; err != nil {
 			return false

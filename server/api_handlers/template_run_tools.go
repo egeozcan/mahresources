@@ -594,6 +594,7 @@ func (e *templateToolExecutor) validation(mc *application_context.MahresourcesCo
 			return err == nil && p != nil, err
 		},
 		MetaSchema: e.cfg.Input.MetaSchema,
+		EntityType: e.cfg.EntityType,
 	}
 }
 
@@ -640,7 +641,7 @@ func (e *templateToolExecutor) lint(ctx context.Context, mc *application_context
 
 func (e *templateToolExecutor) checkMRQL(mc *application_context.MahresourcesContext, a application_context.CheckMRQLArgs) (string, error) {
 	// The same checker lint reaches through LintOptions.ValidateMRQL.
-	err := templateMRQLValidator(mc.MRQLStaticEnv())(a.Query, shortcodes.MRQLCheckOptions{Params: a.Params, Limit: a.Limit, Buckets: a.Buckets})
+	err := templateMRQLValidator(mc.MRQLStaticEnv())(a.Query, shortcodes.MRQLCheckOptions{This: true, Params: a.Params, Limit: a.Limit, Buckets: a.Buckets})
 	if err != nil {
 		// The checker's text describes the model's own query.
 		e.cfg.Privacy.Keep(err.Error())
@@ -718,12 +719,12 @@ func (e *templateToolExecutor) preview(ctx context.Context, mc *application_cont
 	e.cfg.Privacy.Keep(content)
 	e.cfg.Privacy.Keep(css)
 
-	carrierMode := strings.HasPrefix(a.Field, "CustomListHeader") || strings.HasPrefix(a.Field, "CustomListFooter")
+	carrierMode := shortcodes.IsCarrierSlot(a.Field)
 	var entity any
 	switch {
 	case carrierMode:
 		if e.cfg.CarrierID == 0 {
-			return "", refusef("the carrier being edited is not saved yet, so a list header or footer has nothing to render against")
+			return "", refusef("the carrier being edited is not saved yet, so this slot has nothing to render against")
 		}
 		entity, err = loadPreviewCarrier(mc, e.cfg.EntityType, e.cfg.CarrierID)
 	default:
@@ -742,7 +743,8 @@ func (e *templateToolExecutor) preview(ctx context.Context, mc *application_cont
 	// Under Privacy mode the preview renders against a masked copy of the entity
 	// and everything loaded with it. The meta context is built from the copy, so
 	// the presentation names it reads (parent and root group names) are masked
-	// too; only IDs are resolved from the database (P14).
+	// too; only IDs are resolved from the database (P14). What the copy does not
+	// carry, as the owner's owner, is loaded by ID and masked in its turn.
 	privacy := e.cfg.Privacy
 	if privacy != nil {
 		masked, merr := privacy.Entity(ctx, entity)
@@ -754,10 +756,17 @@ func (e *templateToolExecutor) preview(ctx context.Context, mc *application_cont
 		}
 		entity = masked
 	}
+	// A share slot renders as a visitor's page does: against the blocks that page
+	// publishes, without queries, plugins or actions, whatever the opt-ins say.
+	shareSlot := shortcodes.IsShareSlot(a.Field)
+	if note, ok := entity.(*models.Note); ok && shareSlot {
+		entity = template_filters.SharedTemplateNote(note)
+	}
 	metaCtx := template_filters.BuildMetaContextForEntity(entity, mc)
 	if metaCtx == nil {
 		return "", errors.New("could not build the preview context")
 	}
+	metaCtx.Relations = privacy.Relations(template_filters.ModelPreviewRelations(mc, metaCtx))
 	// The scope, parent and root IDs are resolved from the database, beyond the
 	// owners the entity loaded, and [link to="root"] prints them: preserved scalars.
 	privacy.KeepScalar(int64(metaCtx.EntityID))
@@ -768,8 +777,8 @@ func (e *templateToolExecutor) preview(ctx context.Context, mc *application_cont
 	renderCtx, cancel := buildMRQLAPIRenderContext(ctx, mc, false)
 	defer cancel()
 	// The preview is a model-facing corpus with its own masking of user data;
-	// relation names and far-group fields would bypass it.
-	renderCtx = shortcodes.WithRelationLister(renderCtx, nil)
+	// relation names, far-group fields and image names would bypass it.
+	renderCtx = template_filters.WithoutEntityListers(renderCtx)
 	if e.cfg.Principal != nil {
 		renderCtx = auth.WithPrincipal(renderCtx, e.cfg.Principal)
 		renderCtx = shortcodes.WithCredentialFieldsVisible(renderCtx, e.cfg.Principal.MayRenderCredentialFields())
@@ -808,15 +817,21 @@ func (e *templateToolExecutor) preview(ctx context.Context, mc *application_cont
 		renderer = previewPluginRenderer(renderCtx, mc)
 	}
 
+	render := func(ctx context.Context, source string) (string, error) {
+		if shareSlot {
+			return template_filters.RenderShareSlot(ctx, source, *metaCtx)
+		}
+		return processTemplateToolSource(ctx, source, *metaCtx, renderer, executor)
+	}
 	result := map[string]any{"field": a.Field}
 	if strings.HasSuffix(a.Field, "CSS") {
-		out, err := processTemplateToolSource(shortcodes.WithinCSS(renderCtx), content, *metaCtx, renderer, executor)
+		out, err := render(shortcodes.WithinCSS(renderCtx), content)
 		if err != nil {
 			return "", err
 		}
 		result["css"] = out
 	} else {
-		html, err := processTemplateToolSource(renderCtx, content, *metaCtx, renderer, executor)
+		html, err := render(renderCtx, content)
 		if err != nil {
 			return "", err
 		}
@@ -825,7 +840,7 @@ func (e *templateToolExecutor) preview(ctx context.Context, mc *application_cont
 		// each [meta] element replaced by its value.
 		result["text"] = previewText(html)
 		if css != "" {
-			cssOut, err := processTemplateToolSource(shortcodes.WithinCSS(renderCtx), css, *metaCtx, renderer, executor)
+			cssOut, err := render(shortcodes.WithinCSS(renderCtx), css)
 			if err != nil {
 				return "", err
 			}

@@ -15,7 +15,7 @@ limit, and optional `GROUP BY` aggregations with `HAVING` -- for example
 `type = resource AND tags = "photo"`,
 `type = resource GROUP BY contentType COUNT()`, or
 `type = resource GROUP BY hash COUNT() HAVING COUNT() > 1`. Relation
-counts (`tags.count = 0`, `resources.count >= 100`) and date buckets
+counts (`tags.count = 0`, `ownResources.count >= 100`) and date buckets
 (`GROUP BY created.month`) are supported as dotted pseudo-fields.
 
 The top-level `mrql` command executes a one-off query supplied as a
@@ -50,6 +50,11 @@ width of each column) and `truncated`, which is true only when a LIMIT cut
 off at least one more row; the table mode says so on stderr. The
 [MRQL Statistics](https://egeozcan.github.io/mahresources/features/mrql-statistics)
 page defines every statistic.
+
+Notes about the result go to stderr as `Note: ...`, and never change stdout or
+the exit code. A name in the query that does not exist is one of them:
+`tags = "vacaton"` prints no rows and the note `No tag named "vacaton". Did you
+mean "vacation"?`. With `--json` the same texts are in the `warnings` list.
 
 ## Usage
 

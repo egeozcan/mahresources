@@ -44,7 +44,7 @@ const EDIT_DEBOUNCE_MS = 700;
  */
 // Slots that fill a large part of a page start in a taller frame, so the common
 // case (a whole header) shows without a click.
-export const LARGE_SLOTS = new Set(['CustomHeader', 'CustomSidebar', 'CustomPreview', 'CustomDetailPreview', 'CustomDetailDescription', 'CustomLightbox', 'CustomOwnEntities', 'CustomDetailFooter']);
+export const LARGE_SLOTS = new Set(['CustomHeader', 'CustomSidebar', 'CustomPreview', 'CustomDetailPreview', 'CustomDetailDescription', 'CustomLightbox', 'CustomOwnEntities', 'CustomDetailFooter', 'CustomDetailBody', 'CustomRelatedEntities', 'CustomFormGuide', 'CustomShareHeader']);
 
 export function slotPreview({ entityType = 'group', slot = 'CustomHeader', previewPath = '', categoryId = null, fields = null, static: isStatic = false, entityId: pinnedEntityId = null } = {}) {
   const pinned = pinnedEntityId !== null && pinnedEntityId !== undefined;
@@ -192,10 +192,10 @@ export function slotPreview({ entityType = 'group', slot = 'CustomHeader', previ
       this._timer = null;
       this.stale = false;
       if (isCarrierSlot(this.slot)) {
-        // A list-header slot renders against the category itself, which must
+        // A list or form slot renders against the category itself, which must
         // already exist. On the create form there is no carrier yet.
         if (!this.categoryId) {
-          this._refuse('Save this category first, then reopen the form to preview the list header.');
+          this._refuse('Save this category first, then reopen the form to preview this slot.');
           return;
         }
       } else if (!this.entityReady) {
@@ -266,7 +266,7 @@ export function slotPreview({ entityType = 'group', slot = 'CustomHeader', previ
       this.loading = false;
     },
 
-    // A list header or footer renders against the category, not the picked entity.
+    // A list or form slot renders against the category, not the picked entity.
     rendersAgainstCarrier() {
       return isCarrierSlot(this.slot);
     },
