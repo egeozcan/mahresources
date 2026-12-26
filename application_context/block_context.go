@@ -907,6 +907,8 @@ func (ctx *MahresourcesContext) GetCalendarEvents(blockID uint, start, end time.
 }
 
 // fetchICSFromURL fetches ICS content from a URL with caching support.
+// Concurrent misses or stale refreshes for the same URL are coalesced so
+// bursts of visitors cannot amplify outbound HTTP fetches.
 // Returns the content, the time it was fetched, and any error.
 func (ctx *MahresourcesContext) fetchICSFromURL(url string) ([]byte, time.Time, error) {
 	// Get configured TTL or default
@@ -915,23 +917,30 @@ func (ctx *MahresourcesContext) fetchICSFromURL(url string) ([]byte, time.Time, 
 		cacheTTL = 30 * time.Minute
 	}
 
-	// Check cache first
-	if entry, ok := ctx.icsCache.Get(url); ok {
-		if entry.IsFresh(cacheTTL) {
-			return entry.Content, entry.FetchedAt, nil
-		}
-		// Entry exists but is stale - try conditional fetch
-		content, fetchTime, err := ctx.fetchAndCacheICS(url, entry)
-		if err != nil {
-			// If conditional fetch fails, return stale data
-			log.Printf("Conditional fetch of %s failed (%s), using cached data", icsFeedWhere(url), classifyICSFetchFailure(err))
-			return entry.Content, entry.FetchedAt, nil
-		}
-		return content, fetchTime, nil
+	// Fast path: fresh cache hit without waiting on any in-flight work.
+	if entry, ok := ctx.icsCache.Get(url); ok && entry.IsFresh(cacheTTL) {
+		return entry.Content, entry.FetchedAt, nil
 	}
 
-	// No cache entry - fetch fresh
-	return ctx.fetchAndCacheICS(url, nil)
+	return ctx.icsCache.FetchOnce(url, func() ([]byte, time.Time, error) {
+		// Re-check cache in case another caller just refreshed it before we acquired the slot.
+		if entry, ok := ctx.icsCache.Get(url); ok {
+			if entry.IsFresh(cacheTTL) {
+				return entry.Content, entry.FetchedAt, nil
+			}
+			// Entry exists but is stale - try conditional fetch
+			content, fetchTime, err := ctx.fetchAndCacheICS(url, entry)
+			if err != nil {
+				// If conditional fetch fails, return stale data
+				log.Printf("Conditional fetch of %s failed (%s), using cached data", icsFeedWhere(url), classifyICSFetchFailure(err))
+				return entry.Content, entry.FetchedAt, nil
+			}
+			return content, fetchTime, nil
+		}
+
+		// No cache entry - fetch fresh
+		return ctx.fetchAndCacheICS(url, nil)
+	})
 }
 
 // allowedICSScheme reports whether rawURL uses an http(s) scheme. Restricting

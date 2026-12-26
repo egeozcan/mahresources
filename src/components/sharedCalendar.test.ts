@@ -112,3 +112,21 @@ test('a shared calendar never writes state through the share token', async () =>
     expect(urls.filter(u => u.includes('/state'))).toEqual([]);
     expect(fetchMock.mock.calls.filter((call: any[]) => call[1]?.method && call[1].method !== 'GET')).toEqual([]);
 });
+
+test('getCalendarColor rejects non-hex values to prevent inline style injection', async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ events: [], calendars: [], errors: [] }) }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const cal: any = sharedCalendar(7, {
+        calendars: [
+            { id: 'good3', name: 'Short', color: '#f0a' },
+            { id: 'good6', name: 'Full', color: '#3b82f6' },
+            { id: 'bad', name: 'Injected', color: 'red; background: url(https://evil.example)' },
+        ]
+    }, { view: 'month' }, 'tok');
+    await cal.init();
+
+    expect(cal.getCalendarColor('good3')).toBe('#f0a');
+    expect(cal.getCalendarColor('good6')).toBe('#3b82f6');
+    expect(cal.getCalendarColor('bad')).toBe('#6b7280');
+});

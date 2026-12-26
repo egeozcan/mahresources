@@ -275,7 +275,11 @@ export function sharedCalendar(blockId, initialContent, initialState, shareToken
     },
 
     getCalendarColor(calId) {
-      return this.calendarMeta[calId]?.color || '#6b7280';
+      const color = this.calendarMeta[calId]?.color;
+      if (typeof color === 'string' && /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(color)) {
+        return color;
+      }
+      return '#6b7280';
     },
 
     getCalendarName(calId) {

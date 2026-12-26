@@ -24,12 +24,24 @@ func (e *ICSCacheEntry) IsFresh(threshold time.Duration) bool {
 }
 
 // ICSCache provides an LRU cache for ICS calendar data with TTL support
+// and in-flight request coalescing per URL so concurrent misses never amplify
+// outbound HTTP traffic.
 type ICSCache struct {
 	mu         sync.RWMutex
 	entries    map[string]*list.Element
 	order      *list.List
 	maxEntries int
 	ttl        time.Duration
+
+	flightMu sync.Mutex
+	inFlight map[string]*icsFetchCall
+}
+
+type icsFetchCall struct {
+	done      chan struct{}
+	content   []byte
+	fetchedAt time.Time
+	err       error
 }
 
 type icsCacheItem struct {
@@ -44,7 +56,35 @@ func NewICSCache(maxEntries int, ttl time.Duration) *ICSCache {
 		order:      list.New(),
 		maxEntries: maxEntries,
 		ttl:        ttl,
+		inFlight:   make(map[string]*icsFetchCall),
 	}
+}
+
+// FetchOnce coalesces concurrent outbound fetches for the same URL so a cold
+// or expired cache entry only issues one HTTP request at a time.
+func (c *ICSCache) FetchOnce(url string, fn func() ([]byte, time.Time, error)) ([]byte, time.Time, error) {
+	c.flightMu.Lock()
+	if c.inFlight == nil {
+		c.inFlight = make(map[string]*icsFetchCall)
+	}
+	if call, ok := c.inFlight[url]; ok {
+		c.flightMu.Unlock()
+		<-call.done
+		return call.content, call.fetchedAt, call.err
+	}
+	call := &icsFetchCall{done: make(chan struct{})}
+	c.inFlight[url] = call
+	c.flightMu.Unlock()
+
+	defer func() {
+		c.flightMu.Lock()
+		delete(c.inFlight, url)
+		c.flightMu.Unlock()
+		close(call.done)
+	}()
+
+	call.content, call.fetchedAt, call.err = fn()
+	return call.content, call.fetchedAt, call.err
 }
 
 // Get retrieves a cached entry by URL. Returns the entry and whether it was found.
