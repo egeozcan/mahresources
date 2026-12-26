@@ -33,12 +33,12 @@ const (
 	shareRateMaxKeys = 10000
 
 	// Per-minute budgets on legacy share routes.
-	shareIPReadsPerMin         = 300 // covers large image galleries without tripping
-	shareIPMissesPerMin        = 60  // unknown-token probes per IP/64
-	shareIPStateWritesPerMin   = 30  // anonymous todo writes per (token, IP/64)
+	shareIPReadsPerMin          = 300 // covers large image galleries without tripping
+	shareIPMissesPerMin         = 60  // unknown-token probes per IP/64
+	shareIPStateWritesPerMin    = 30  // anonymous todo writes per (token, IP/64)
 	shareTokenStateWritesPerMin = 120 // anonymous todo writes per token
-	shareIPCalendarPerMin      = 60  // calendar fetches per (token, IP/64)
-	shareTokenCalendarPerMin   = 300 // calendar fetches per token
+	shareIPCalendarPerMin       = 60  // calendar fetches per (token, IP/64)
+	shareTokenCalendarPerMin    = 300 // calendar fetches per token
 )
 
 type shareRateBucket struct {
