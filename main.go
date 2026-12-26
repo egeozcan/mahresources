@@ -974,6 +974,18 @@ func main() {
 		return
 	}
 
+	// previews' (resource_id, width, height) index (and cleanup of the legacy
+	// idx_preview_lookup): CONCURRENTLY beside the server on PostgreSQL, on a
+	// connection of its own; before serving on SQLite.
+	if db.Dialector.Name() == "postgres" {
+		go ensureIndexesUntilBuilt("preview indexes", func() error {
+			return models.EnsurePreviewIndexesOnOwnConnection(context.Config.DbDsn)
+		}, jobFilterIndexRetryInterval)
+	} else if err := models.EnsurePreviewIndexes(db); err != nil {
+		fail("Error when creating preview indexes: %v", err)
+		return
+	}
+
 	// The Near tier's neighbour query reads each similarity pair direction by its
 	// effective distance. CONCURRENTLY and beside the server on Postgres; on SQLite
 	// one table scan under the writer lock, before any request is served.
@@ -1469,8 +1481,8 @@ func migrateJobCore(db *gorm.DB, postgresDSN string) error {
 
 // jobFilterIndexRetryInterval is how long a failed concurrent index build (the
 // Job filter indexes, the resource list indexes, the sibling navigation
-// indexes, the incoming relation index, the FTS prefix indexes) waits before
-// it is tried again.
+// indexes, the preview indexes, the incoming relation index, the FTS prefix
+// indexes) waits before it is tried again.
 const jobFilterIndexRetryInterval = 5 * time.Minute
 
 // resourceIndexBuild serializes this server's concurrent index builds on the

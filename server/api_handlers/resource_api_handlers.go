@@ -18,6 +18,8 @@ import (
 	"path"
 	"strconv"
 	"strings"
+
+	"gorm.io/gorm"
 )
 
 // uploadErrorDetail describes a single error from a multi-file upload request.
@@ -769,7 +771,11 @@ func GetResourceThumbnailHandler(ctx contracts.ResourceThumbnailLoader) func(wri
 			}
 		}
 
-		thumbnail, err := ctx.LoadOrCreateThumbnailForResource(query.ID, query.Width, query.Height, request.Context())
+		thumbnail, err := ctx.LoadOrCreateThumbnailForLoadedResource(resource, query.Width, query.Height, request.Context())
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			http_utils.HandleError(err, writer, request, http.StatusNotFound)
+			return
+		}
 
 		// The app only writes JPEG previews, but group import stored an
 		// archive's preview content type verbatim, and this response is
@@ -807,14 +813,19 @@ func GetResourceThumbnailHandler(ctx contracts.ResourceThumbnailLoader) func(wri
 		// The ETag names the row this response actually serves (its preview
 		// ID changes on every custom upload, clear, or regeneration), so a
 		// replacement between lookup and load can never be revalidated as the
-		// old row.
-		e := previewETag(resource.Hash, query.Width, query.Height, thumbnail.ID)
-		writer.Header().Set("Etag", e)
-		writer.Header().Set("Cache-Control", "max-age=2592000")
+		// old row. An unpersisted preview (ID == 0, e.g. superseded
+		// mid-generation) must not be cached with an ETag or long max-age.
+		if thumbnail.ID != 0 {
+			e := previewETag(resource.Hash, query.Width, query.Height, thumbnail.ID)
+			writer.Header().Set("Etag", e)
+			writer.Header().Set("Cache-Control", "max-age=2592000")
 
-		if ifNoneMatchHits(request.Header.Values("If-None-Match"), e) {
-			writer.WriteHeader(http.StatusNotModified)
-			return
+			if ifNoneMatchHits(request.Header.Values("If-None-Match"), e) {
+				writer.WriteHeader(http.StatusNotModified)
+				return
+			}
+		} else {
+			writer.Header().Set("Cache-Control", "no-cache")
 		}
 
 		writer.Header().Set("Content-Type", models.BaseContentType(thumbnail.ContentType))

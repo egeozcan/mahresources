@@ -141,11 +141,13 @@ func (w *ThumbnailWorker) processResource(resourceID uint) {
 		return
 	}
 
-	// Generate thumbnail at a default size (the null thumbnail will be created as a side effect)
+	// Generate thumbnail at the standard card/detail display height (300px) so
+	// both the canonical (0,0) preview and the primary UI size are warm before
+	// the user views the page.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	_, err := w.gen.LoadOrCreateThumbnailForResource(resourceID, 200, 0, ctx)
+	_, err := w.gen.LoadOrCreateThumbnailForResource(resourceID, 0, 300, ctx)
 	if err != nil {
 		log.Printf("Thumbnail worker: error generating thumbnail for resource %d: %v", resourceID, err)
 	}

@@ -564,6 +564,11 @@ type MahresourcesContext struct {
 	// audioCoverMisses remembers audio files with no extractable cover. Shared by
 	// every derived context, like icsCache.
 	audioCoverMisses *audioCoverMissCache
+	// nullPreviewDims caches the decoded pixel dimensions of canonical (0,0)
+	// Preview rows by preview ID so cache hits never read the full (0,0) BLOB.
+	// Preview rows are immutable (updates delete and insert a new ID). Shared by
+	// pointer across derived contexts.
+	nullPreviewDims *nullPreviewDimsCache
 	// mrqlCompletions caches what MRQL value completion samples, keyed by scope
 	// root. Shared by every derived context, like icsCache.
 	mrqlCompletions *mrqlCompletionCache
@@ -1068,6 +1073,7 @@ func NewMahresourcesContext(filesystem afero.Fs, db *gorm.DB, readOnlyDB *sqlx.D
 		search:                    search.NewService(searchCache, config.DbType),
 		icsCache:                  icsCache,
 		audioCoverMisses:          newAudioCoverMissCache(audioCoverMissMax),
+		nullPreviewDims:           newNullPreviewDimsCache(nullPreviewDimsCacheMax),
 		mrqlCompletions:           newMRQLCompletionCache(mrqlCompletionCacheMax),
 		DefaultResourceCategoryID: 1,
 		rootAdmin:                 newRootAdminCache(),
@@ -1634,6 +1640,7 @@ func (ctx *MahresourcesContext) QueueForThumbnailing(resourceID uint) bool {
 // OnResourceFileChanged handles cleanup when a resource's file content changes.
 // This deletes the old hash (cascade removes similarity pairs) and re-queues for hashing.
 func (ctx *MahresourcesContext) OnResourceFileChanged(resourceID uint) {
+	ctx.nullPreviewDims.invalidateResource(resourceID)
 	// Delete old hash - cascade will remove associated similarity pairs
 	ctx.db.Where("resource_id = ?", resourceID).Delete(&models.ImageHash{})
 	// Re-queue for hashing

@@ -123,6 +123,25 @@ func addJPEGResource(t *testing.T, ctx *MahresourcesContext, w, h int, name stri
 	return res
 }
 
+// loadTestThumbnailSnapshot loads the persisted resource row from the DB so
+// snapshot-based publish tests see the committed CurrentVersionID (AddResource
+// updates current_version_id via SQL without populating the returned struct).
+func loadTestThumbnailSnapshot(t *testing.T, ctx *MahresourcesContext, resourceID uint) thumbnailSnapshot {
+	t.Helper()
+	loaded, err := ctx.getResourceForThumbnail(resourceID, context.Background())
+	if err != nil {
+		t.Fatalf("getResourceForThumbnail(%d): %v", resourceID, err)
+	}
+	if loaded.CurrentVersionID == nil {
+		t.Fatalf("expected persisted resource %d to have CurrentVersionID set", resourceID)
+	}
+	return thumbnailSnapshot{
+		resourceID:       loaded.ID,
+		hash:             loaded.Hash,
+		currentVersionID: cloneUintPtr(loaded.CurrentVersionID),
+	}
+}
+
 // decodeJPEGOrFail decodes JPEG bytes and returns the actual pixel dims.
 func decodeJPEGOrFail(t *testing.T, data []byte) (int, int) {
 	t.Helper()

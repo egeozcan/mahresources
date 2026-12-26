@@ -128,6 +128,10 @@ type ResourceThumbnailLoader interface {
 	// preview blob on each request, a 304 revalidation included.
 	GetResourceByID(id uint) (*models.Resource, error)
 	LoadOrCreateThumbnailForResource(resourceId, width, height uint, ctx context.Context) (*models.Preview, error)
+	// LoadOrCreateThumbnailForLoadedResource is LoadOrCreateThumbnailForResource
+	// when the caller has already fetched and authorized the resource row (e.g.
+	// via GetResourceByID), avoiding a duplicate SELECT on cache hits.
+	LoadOrCreateThumbnailForLoadedResource(resource *models.Resource, width, height uint, ctx context.Context) (*models.Preview, error)
 	// ThumbnailUnavailable reports, right after LoadOrCreateThumbnailForResource
 	// answered nil, nil for a file with this hash, whether that was a transient
 	// failure (ffmpeg missing, timed out or failed) rather than a file that has no
