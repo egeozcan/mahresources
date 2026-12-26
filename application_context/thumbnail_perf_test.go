@@ -724,12 +724,7 @@ func TestThumbnail_StaleGenerationDoesNotRepopulateInvalidatedPreviews(t *testin
 	t.Run("HashOrVersionChangedMidGeneration", func(t *testing.T) {
 		ctx := newThumbnailTestContext(t, "thumb_stale_hash")
 		res := addJPEGResource(t, ctx, 400, 300, "stale-hash")
-
-		snap := thumbnailSnapshot{
-			resourceID:       res.ID,
-			hash:             res.Hash,
-			currentVersionID: cloneUintPtr(res.CurrentVersionID),
-		}
+		snap := loadTestThumbnailSnapshot(t, ctx, res.ID)
 
 		// Simulate concurrent version/hash update mid-generation.
 		newVerID := uint(999)
@@ -783,17 +778,9 @@ func TestThumbnail_StaleGenerationDoesNotRepopulateInvalidatedPreviews(t *testin
 		if err := ctx.db.Where("resource_id = ? AND width = 0 AND height = 0", res.ID).First(&custom1).Error; err != nil {
 			t.Fatalf("find custom1: %v", err)
 		}
-		snapFromCustom1 := thumbnailSnapshot{
-			resourceID:       res.ID,
-			hash:             res.Hash,
-			currentVersionID: cloneUintPtr(res.CurrentVersionID),
-			nullPreviewID:    custom1.ID,
-		}
-		snapAuto := thumbnailSnapshot{
-			resourceID:       res.ID,
-			hash:             res.Hash,
-			currentVersionID: cloneUintPtr(res.CurrentVersionID),
-		}
+		snapFromCustom1 := loadTestThumbnailSnapshot(t, ctx, res.ID)
+		snapFromCustom1.nullPreviewID = custom1.ID
+		snapAuto := loadTestThumbnailSnapshot(t, ctx, res.ID)
 
 		// Replace with custom thumbnail #2.
 		if err := ctx.SetCustomThumbnail(context.Background(), res.ID, bytes.NewReader(makeColorJPEG(t, 400, 300, color.RGBA{B: 255, A: 255}))); err != nil {
@@ -1790,12 +1777,8 @@ func TestThumbnail_R2_3_ClearingThumbnailsDoesNotResurrectDeletedLargerPreview(t
 		if err := ctx.db.Create(larger).Error; err != nil {
 			t.Fatalf("create larger preview: %v", err)
 		}
-		snap := thumbnailSnapshot{
-			resourceID:       res.ID,
-			hash:             res.Hash,
-			currentVersionID: cloneUintPtr(res.CurrentVersionID),
-			sourcePreviewID:  larger.ID,
-		}
+		snap := loadTestThumbnailSnapshot(t, ctx, res.ID)
+		snap.sourcePreviewID = larger.ID
 
 		// Delete larger preview before publication (simulating ClearThumbnails).
 		if err := ctx.db.Where("resource_id = ?", res.ID).Delete(&models.Preview{}).Error; err != nil {

@@ -118,12 +118,7 @@ func TestThumbnail_PostgresStalePublicationRejectedUnderRowLock(t *testing.T) {
 		ctx, dsn := newMassEditPGContextWithDSN(t)
 		ctx.DefaultResourceCategoryID = 1
 		res := addJPEGResource(t, ctx, 400, 300, "pg-stale-lock")
-
-		snap := thumbnailSnapshot{
-			resourceID:       res.ID,
-			hash:             res.Hash,
-			currentVersionID: cloneUintPtr(res.CurrentVersionID),
-		}
+		snap := loadTestThumbnailSnapshot(t, ctx, res.ID)
 
 		// Hold a row-level lock on the resource from a separate connection with
 		// an uncommitted hash + version update.
@@ -216,12 +211,7 @@ func TestThumbnail_PostgresStalePublicationRejectedUnderRowLock(t *testing.T) {
 		ctx, dsn := newMassEditPGContextWithDSN(t)
 		ctx.DefaultResourceCategoryID = 1
 		res := addJPEGResource(t, ctx, 400, 300, "pg-hold-lock")
-
-		snap := thumbnailSnapshot{
-			resourceID:       res.ID,
-			hash:             res.Hash,
-			currentVersionID: cloneUintPtr(res.CurrentVersionID),
-		}
+		snap := loadTestThumbnailSnapshot(t, ctx, res.ID)
 
 		probeConn, err := sqlx.Connect("pgx", dsn)
 		if err != nil {
@@ -267,12 +257,7 @@ func TestThumbnail_PostgresStalePublicationRejectedUnderRowLock(t *testing.T) {
 		ctx, _ := newMassEditPGContextWithDSN(t)
 		ctx.DefaultResourceCategoryID = 1
 		res := addJPEGResource(t, ctx, 400, 300, "pg-gone")
-
-		snap := thumbnailSnapshot{
-			resourceID:       res.ID,
-			hash:             res.Hash,
-			currentVersionID: cloneUintPtr(res.CurrentVersionID),
-		}
+		snap := loadTestThumbnailSnapshot(t, ctx, res.ID)
 		if err := ctx.db.Exec("DELETE FROM resources WHERE id = ?", res.ID).Error; err != nil {
 			t.Fatalf("delete resource: %v", err)
 		}
