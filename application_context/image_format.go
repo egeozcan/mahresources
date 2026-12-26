@@ -1553,13 +1553,6 @@ func lanczosVerticalAlpha(src *image.NRGBA, dstH int) *image.NRGBA {
 	return dst
 }
 
-// hasPixels reports whether an encoded image decodes to a non-empty raster.
-// Used as the invariant guarding every Preview row we persist.
-func hasPixels(data []byte) bool {
-	w, h, err := decodeImageDimensions(data)
-	return err == nil && w > 0 && h > 0
-}
-
 // svgIntrinsicDimensions reads an SVG's natural size from its viewBox (or its
 // width/height attributes, which preprocessSVG normalises into one).
 //

@@ -1164,9 +1164,9 @@ func TestSVGThumbnail_ExtremeViewBoxDoesNotOverflowOrPanic(t *testing.T) {
 // request always hits the cache with zero duplicate rows.
 func TestSVGThumbnail_WideAspectConsistentLookupAndCacheHit(t *testing.T) {
 	for _, tc := range []struct {
-		name           string
-		vbW, vbH       int
-		wantW, wantH   uint
+		name         string
+		vbW, vbH     int
+		wantW, wantH uint
 	}{
 		{"WithinCap_2000x100", 2000, 100, 6000, 300},
 		{"AboveCap_20000x100", 20000, 100, maxDerivedThumbnailEdge, 41},
@@ -2094,7 +2094,7 @@ func TestSVGThumbnail_R2_7_StrokeWidthDashAndNonUniformScaling(t *testing.T) {
 
 	isReddish := func(c color.Color) bool {
 		r, g, b, _ := c.RGBA()
-		return (r >> 8) > 180 && (g >> 8) < 120 && (b >> 8) < 120
+		return (r>>8) > 180 && (g>>8) < 120 && (b>>8) < 120
 	}
 
 	t.Run("UniformScaleStrokeWidth", func(t *testing.T) {
@@ -3094,9 +3094,9 @@ func TestAspectRatioMatches_OverflowSafe(t *testing.T) {
 	const i64Max = uint(math.MaxInt64)
 
 	cases := []struct {
-		name               string
-		w, h, refW, refH   uint
-		want               bool
+		name             string
+		w, h, refW, refH uint
+		want             bool
 	}{
 		{"ZeroRejected", 0, 100, 100, 100, false},
 		{"ExactNormal", 533, 300, 1920, 1080, true},
