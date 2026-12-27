@@ -68,10 +68,24 @@ func writeNoteAppError(w http.ResponseWriter, e *application_context.NoteAppErro
 }
 
 // resolveNoteAppRoute parses the block id and resolves the share. It writes the
-// 404 itself and returns nil when there is nothing to serve.
+// 404 (or 429 when the per-IP/64 invalid-token probe budget is exhausted) and
+// returns nil when there is nothing to serve.
 func (s *ShareServer) resolveNoteAppRoute(w http.ResponseWriter, r *http.Request) (*application_context.AppShareRef, string) {
 	vars := mux.Vars(r)
 	token := vars["token"]
+	ip := s.appContext.ClientIP(r)
+	if ok, retry := s.limiter.CheckMissAllowed(ip); !ok {
+		secs := int((retry + 999_999_999) / 1_000_000_000)
+		if secs < 1 {
+			secs = 1
+		}
+		writeNoteAppError(w, &application_context.NoteAppError{
+			Code:       application_context.NoteAppRateLimited,
+			Message:    "Too many requests from your connection.",
+			RetryAfter: secs,
+		})
+		return nil, token
+	}
 	blockID, err := strconv.ParseUint(vars["blockId"], 10, 64)
 	if err == nil {
 		var ref *application_context.AppShareRef
@@ -79,6 +93,7 @@ func (s *ShareServer) resolveNoteAppRoute(w http.ResponseWriter, r *http.Request
 			return ref, token
 		}
 	}
+	s.limiter.RecordMiss(ip)
 	writeNoteAppError(w, &application_context.NoteAppError{Code: application_context.NoteAppNotFound, Message: "Not found."})
 	return nil, token
 }
@@ -173,6 +188,9 @@ func (s *ShareServer) noteAppCookieSecure(r *http.Request) bool {
 	if r.TLS != nil {
 		return true
 	}
+	if s.appContext.Config != nil && s.appContext.Config.TrustProxyHeaders && strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		return true
+	}
 	return strings.HasPrefix(strings.ToLower(s.appContext.Settings().SharePublicURL()), "https://")
 }
 
@@ -244,9 +262,8 @@ func (s *ShareServer) handleNoteAppHealth(w http.ResponseWriter, r *http.Request
 	if ref == nil {
 		return
 	}
-	if !requireJSON(w, r) {
-		return
-	}
+	// Count before checking Content-Type or reading the body, matching
+	// handleNoteAppCall, so malformed requests still spend the health budget.
 	if ok, retry := s.appContext.NoteAppLimiter().Allow(token, s.appContext.ClientIP(r), application_context.NoteAppCallHealth); !ok {
 		secs := int((retry + 999_999_999) / 1_000_000_000)
 		if secs < 1 {
@@ -254,6 +271,9 @@ func (s *ShareServer) handleNoteAppHealth(w http.ResponseWriter, r *http.Request
 		}
 		writeNoteAppError(w, &application_context.NoteAppError{Code: application_context.NoteAppRateLimited,
 			Message: "Too many requests from your connection.", RetryAfter: secs})
+		return
+	}
+	if !requireJSON(w, r) {
 		return
 	}
 	body, ok := readCappedBody(w, r, maxNoteAppHealthBodyBytes)

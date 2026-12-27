@@ -1375,10 +1375,22 @@ func (ctx *MahresourcesContext) GetResourceByHash(hash string) (*models.Resource
 }
 
 // ServeResourceByHash serves a resource file by its content hash.
-// This is used by the share server to serve resources for shared notes.
+// Prefer ServeResource when the caller has already resolved the exact resource
+// row (e.g. a shared note's attached or gallery resource), so deduplicated rows
+// sharing a hash cannot leak another resource's filename or content type.
 func (ctx *MahresourcesContext) ServeResourceByHash(w http.ResponseWriter, r *http.Request, hash string) {
 	resource, err := ctx.GetResourceByHash(hash)
 	if err != nil {
+		http.Error(w, "Not found", http.StatusNotFound)
+		return
+	}
+	ctx.ServeResource(w, r, resource)
+}
+
+// ServeResource serves a specific already-authorized resource file with stored
+// file safety headers.
+func (ctx *MahresourcesContext) ServeResource(w http.ResponseWriter, r *http.Request, resource *models.Resource) {
+	if resource == nil {
 		http.Error(w, "Not found", http.StatusNotFound)
 		return
 	}

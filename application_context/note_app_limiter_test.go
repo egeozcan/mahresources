@@ -185,3 +185,26 @@ func TestNoteAppLimiter_AllowOpDoesNotCountTheCallAgain(t *testing.T) {
 	ok, _ = l.AllowOp("tok", "3.3.3.3", NoteAppCallRead)
 	require.True(t, ok)
 }
+
+// Rotating host addresses within one IPv6 /64 allocation shares a single
+// per-address bucket so it cannot bypass per-IP write/call budgets or evict
+// other visitors from the LRU.
+func TestNoteAppLimiter_IPv6SharesSlash64Bucket(t *testing.T) {
+	l, _ := newTestLimiter()
+	for i := 0; i < 20; i++ {
+		ip := fmt.Sprintf("2001:db8:abcd:1234::%x", i+1)
+		ok, _ := l.Allow("tok", ip, NoteAppCallRead)
+		require.True(t, ok, "read %d", i+1)
+		ok, _ = l.AllowOp("tok", ip, NoteAppCallWrite)
+		require.True(t, ok, "write %d", i+1)
+	}
+	// A 21st write from a fresh host in the same /64 is refused.
+	ok, _ := l.AllowOp("tok", "2001:db8:abcd:1234::ffff", NoteAppCallWrite)
+	require.False(t, ok, "rotating within one IPv6 /64 must share the write bucket")
+	// Only two keys were created (one token key + one /64 key), not 21.
+	require.Equal(t, 2, l.keyCount())
+
+	// A different /64 gets its own budget.
+	ok, _ = l.AllowOp("tok", "2001:db8:abcd:9999::1", NoteAppCallWrite)
+	require.True(t, ok)
+}

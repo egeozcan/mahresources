@@ -4,10 +4,23 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"regexp"
 
 	"mahresources/models"
 	"mahresources/shortcodes"
 )
+
+var shareHexColorRe = regexp.MustCompile(`^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$`)
+
+// SanitizeShareHexColor returns color if it is a valid #rgb or #rrggbb hex
+// color, or "" otherwise, so legacy or imported values cannot inject CSS into
+// inline style bindings on share pages.
+func SanitizeShareHexColor(color string) string {
+	if shareHexColorRe.MatchString(color) {
+		return color
+	}
+	return ""
+}
 
 // RenderShareSlot renders a note type template for a note's public share page,
 // or a preview of one, in a mode fit for an anonymous surface:
@@ -67,7 +80,7 @@ func SharedCalendarContent(raw []byte) map[string]interface{} {
 				out = append(out, map[string]interface{}{
 					"id":    cal.ID,
 					"name":  cal.Name,
-					"color": cal.Color,
+					"color": SanitizeShareHexColor(cal.Color),
 				})
 			}
 		}
@@ -98,6 +111,20 @@ func SharedTemplateNote(note *models.Note) *models.Note {
 		}
 		projected.Content = raw
 		copied.Blocks[i] = &projected
+	}
+	if len(note.Resources) > 0 {
+		sanitized := make([]*models.Resource, 0, len(note.Resources))
+		for _, r := range note.Resources {
+			if r == nil {
+				continue
+			}
+			rc := *r
+			rc.Location = ""
+			rc.OriginalLocation = ""
+			rc.StorageLocation = nil
+			sanitized = append(sanitized, &rc)
+		}
+		copied.Resources = sanitized
 	}
 	return &copied
 }

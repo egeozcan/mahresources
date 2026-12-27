@@ -30,7 +30,7 @@ type AppShareRef struct {
 // not an app and another note's block all give the same error, so a route can
 // answer 404 without saying which.
 func (ctx *MahresourcesContext) ResolveAppShare(token string, blockID uint) (*AppShareRef, error) {
-	if token == "" {
+	if token == "" || len(token) > maxShareTokenLen {
 		return nil, fmt.Errorf("share token required")
 	}
 	db := ctx.unscopedDB()

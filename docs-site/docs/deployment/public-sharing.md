@@ -42,6 +42,7 @@ Key principles:
 | `-share-port` | `SHARE_PORT` | Port for share server | (disabled) |
 | `-share-bind-address` | `SHARE_BIND_ADDRESS` | Interface to bind | `0.0.0.0` |
 | `-share-public-url` | `SHARE_PUBLIC_URL` | Externally-routable base URL for shared notes (e.g. `https://share.example.com`), used to build absolute share links; when unset the UI shows only the relative `/s/<token>` path. Runtime-editable. | (unset) |
+| `-trust-proxy-headers` | `TRUST_PROXY_HEADERS=1` | Trust the rightmost `X-Forwarded-For` hop (and `X-Forwarded-Proto`) from a single reverse proxy in front of the server for per-IP rate limiting. Enable **only** when the share port is unreachable directly (bound to `127.0.0.1` or firewalled to the proxy). | `false` |
 
 :::caution
 The default bind address is `0.0.0.0`, which listens on all interfaces. For production deployments, set this to `127.0.0.1` and use a reverse proxy to control public access.
@@ -59,7 +60,8 @@ Enable the share server by specifying a port:
   -bind-address=127.0.0.1:8181 \
   -share-port=8383 \
   -share-bind-address=127.0.0.1 \
-  -share-public-url=https://share.example.com
+  -share-public-url=https://share.example.com \
+  -trust-proxy-headers
 ```
 
 `-share-public-url` is the URL the reverse proxy serves. Leave it unset and the note sidebar and `/admin/shares` show a warning and the relative `/s/<token>` path instead of a link anyone can open.
@@ -81,6 +83,7 @@ BIND_ADDRESS=127.0.0.1:8181
 SHARE_PORT=8383
 SHARE_BIND_ADDRESS=127.0.0.1
 SHARE_PUBLIC_URL=https://share.example.com
+TRUST_PROXY_HEADERS=1
 ```
 
 ## Docker Deployment
@@ -152,7 +155,11 @@ server {
 }
 ```
 
-The share server already sends `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` (so the share token does not leak in a `Referer`), a `default-src 'self'` CSP with `frame-ancestors 'none'`, and HSTS on every response. Do not add these at the proxy: nginx appends rather than replaces, so an `add_header X-Frame-Options "SAMEORIGIN"` puts a second, contradicting value on the same response.
+The share server already sends `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` (so the share token does not leak in a `Referer`), `X-Robots-Tag: noindex, nofollow`, `Cross-Origin-Opener-Policy: same-origin`, `Permissions-Policy`, a strict `default-src 'self'` CSP (with `object-src 'none'`, `base-uri 'none'`, `form-action 'none'`, `frame-ancestors 'none'`), HSTS, and `Cache-Control: no-store` (or `private, no-cache` on shared resources so revocation takes effect immediately) on every response. Do not add duplicate security headers at the proxy: nginx appends rather than replaces, so an `add_header X-Frame-Options "SAMEORIGIN"` puts a second, contradicting value on the same response.
+
+:::caution Proxy IP forwarding
+Enable `-trust-proxy-headers` (`TRUST_PROXY_HEADERS=1`) when fronting the share server with a reverse proxy that sets `X-Forwarded-For` (e.g. Nginx `proxy_add_x_forwarded_for`, Caddy, Traefik). Without it, all public visitors appear as `127.0.0.1` to the share server's built-in rate limiters, allowing one abusive visitor to trip per-IP limits for everyone. Conversely, **never** enable `-trust-proxy-headers` if port `8383` is directly reachable from the internet, or callers can spoof `X-Forwarded-For`.
+:::
 
 Add rate limiting zone in `nginx.conf`:
 
@@ -222,7 +229,7 @@ services:
 
 ### Rate Limiting
 
-Prevent abuse by limiting requests per IP:
+The share server enforces built-in in-memory per-IP (IPv6 `/64`-masked) and per-token rate limits for invalid-token probes, shared page/resource reads, anonymous todo state writes, calendar event fetches, and note-app calls. Layer reverse-proxy rate limiting in front of it as defense-in-depth:
 
 - **Nginx**: `limit_req` and `limit_conn` directives
 - **Caddy**: `rate_limit` plugin

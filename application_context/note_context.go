@@ -1,6 +1,7 @@
 package application_context
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"log"
@@ -685,8 +686,12 @@ func (ctx *MahresourcesContext) BulkUnshareNotes(ids []uint) (int, error) {
 	return revoked, nil
 }
 
+// maxShareTokenLen caps the token accepted by share-token lookups before
+// hitting the database (minted tokens are 32 hex chars).
+const maxShareTokenLen = 128
+
 func (ctx *MahresourcesContext) GetNoteByShareToken(token string) (*models.Note, error) {
-	if token == "" {
+	if token == "" || len(token) > maxShareTokenLen {
 		return nil, errors.New("share token required")
 	}
 
@@ -702,6 +707,9 @@ func (ctx *MahresourcesContext) GetNoteByShareToken(token string) (*models.Note,
 
 	if err != nil {
 		return nil, err
+	}
+	if note.ShareToken == nil || subtle.ConstantTimeCompare([]byte(*note.ShareToken), []byte(token)) != 1 {
+		return nil, gorm.ErrRecordNotFound
 	}
 
 	return &note, nil

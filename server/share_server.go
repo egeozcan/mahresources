@@ -75,6 +75,7 @@ type ShareServer struct {
 	listener    net.Listener
 	appContext  *application_context.MahresourcesContext
 	templateSet *pongo2.TemplateSet
+	limiter     *shareRateLimiter
 }
 
 // NewShareServer creates a new ShareServer instance
@@ -84,6 +85,7 @@ func NewShareServer(appContext *application_context.MahresourcesContext) *ShareS
 	return &ShareServer{
 		appContext:  appContext,
 		templateSet: templateSet,
+		limiter:     newShareRateLimiter(nil),
 	}
 }
 
@@ -114,6 +116,9 @@ func withSecurityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("X-Robots-Tag", "noindex, nofollow")
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		h.Set("Content-Security-Policy",
 			"default-src 'self'; "+
 				"script-src 'self' 'unsafe-inline'; "+
@@ -121,6 +126,9 @@ func withSecurityHeaders(next http.Handler) http.Handler {
 				"img-src 'self' data: blob:; "+
 				"font-src 'self'; "+
 				"connect-src 'self'; "+
+				"object-src 'none'; "+
+				"base-uri 'none'; "+
+				"form-action 'none'; "+
 				"frame-ancestors 'none'")
 		h.Set("Strict-Transport-Security", "max-age=15552000")
 		next.ServeHTTP(w, r)
@@ -194,11 +202,13 @@ func (s *ShareServer) Start(bindAddress string, port string) error {
 
 	addr := fmt.Sprintf("%s:%s", bindAddress, port)
 	srv := &http.Server{
-		Addr:         addr,
-		Handler:      withSecurityHeaders(router), // BH-032
-		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 15 * time.Second,
-		IdleTimeout:  60 * time.Second,
+		Addr:              addr,
+		Handler:           withSecurityHeaders(router), // BH-032
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    64 << 10,
 	}
 
 	listener, err := net.Listen("tcp", addr)
@@ -296,8 +306,36 @@ func (s *ShareServer) registerShareRoutes(router *mux.Router) {
 	// Note apps: the sandboxed frame, the bridge's call route and its health report
 	s.registerNoteAppRoutes(router)
 
+	// Crawler opt-out for capability-URL shares
+	router.Methods(http.MethodGet).Path("/robots.txt").HandlerFunc(s.handleRobotsTxt)
+
 	// Static assets
 	router.PathPrefix("/public/").Handler(compressStatic(cacheHashedBuildAssets(http.StripPrefix("/public/", mimeTypeHandler(publicAssetFileServer("public"))))))
+}
+
+func (s *ShareServer) handleRobotsTxt(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	_, _ = w.Write([]byte("User-agent: *\nDisallow: /\n"))
+}
+
+// resolveSharedNote looks up a shared note while enforcing the per-IP/64
+// invalid-token probe budget so brute-force or scanner traffic stops before
+// hitting the database.
+func (s *ShareServer) resolveSharedNote(w http.ResponseWriter, r *http.Request, token string) (*models.Note, bool) {
+	ip := s.appContext.ClientIP(r)
+	if ok, retry := s.limiter.CheckMissAllowed(ip); !ok {
+		writeShareRateLimited(w, retry)
+		return nil, false
+	}
+	note, err := s.appContext.GetNoteByShareToken(token)
+	if err != nil {
+		s.limiter.RecordMiss(ip)
+		w.Header().Set("Cache-Control", "no-store")
+		http.Error(w, "Not found", http.StatusNotFound)
+		return nil, false
+	}
+	return note, true
 }
 
 // handleSharedNote serves a shared note by its token
@@ -305,19 +343,36 @@ func (s *ShareServer) handleSharedNote(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	token := vars["token"]
 
-	note, err := s.appContext.GetNoteByShareToken(token)
-	if err != nil {
-		http.Error(w, "Not found", http.StatusNotFound)
+	if ok, retry := s.limiter.AllowRead(s.appContext.ClientIP(r)); !ok {
+		writeShareRateLimited(w, retry)
 		return
 	}
 
+	note, ok := s.resolveSharedNote(w, r, token)
+	if !ok {
+		return
+	}
+
+	w.Header().Set("Cache-Control", "no-store")
 	// Render the shared note template
-	s.renderSharedNote(w, note, token)
+	s.renderSharedNote(w, r, note, token)
 }
 
 // maxShareBlockStateBodyBytes caps the anonymous block state write body. A todos
 // state is a short list of item IDs, so 64 KiB is far above legitimate use.
 const maxShareBlockStateBodyBytes = 64 << 10
+
+// maxShareCalendarRange bounds the date span an anonymous calendar fetch can
+// ask for. The shared UI requests at most a 1-year agenda window; 400 days covers
+// leap years and padding while preventing multi-decade archive dumps.
+const maxShareCalendarRange = 400 * 24 * time.Hour
+
+// shareTemplateRenderBudget bounds shortcode expansion for opted-in NoteType
+// templates rendered on the public share page.
+var shareTemplateRenderBudget = shortcodes.RenderBudget{
+	OutputBytes:       2 << 20,
+	ParsedSourceBytes: 4 << 20,
+}
 
 // handleBlockStateUpdate updates a block's state (e.g., todo checkbox)
 // It validates that the token is valid and the block belongs to the note
@@ -327,9 +382,18 @@ func (s *ShareServer) handleBlockStateUpdate(w http.ResponseWriter, r *http.Requ
 	blockIdStr := vars["blockId"]
 
 	// Verify token and get note
-	note, err := s.appContext.GetNoteByShareToken(token)
-	if err != nil || s.appOnly(note) {
+	note, ok := s.resolveSharedNote(w, r, token)
+	if !ok {
+		return
+	}
+	if s.appOnly(note) {
+		w.Header().Set("Cache-Control", "no-store")
 		http.Error(w, "Not found", http.StatusNotFound)
+		return
+	}
+
+	if ok, retry := s.limiter.AllowBlockState(token, s.appContext.ClientIP(r)); !ok {
+		writeShareRateLimited(w, retry)
 		return
 	}
 
@@ -386,11 +450,13 @@ func (s *ShareServer) handleBlockStateUpdate(w http.ResponseWriter, r *http.Requ
 			http.Error(w, "Block not found", http.StatusNotFound)
 			return
 		}
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		log.Printf("Shared block %d state update failed: %v", blockId, err)
+		http.Error(w, "Invalid request body", http.StatusBadRequest)
 		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
 	w.Write([]byte(`{"success": true}`))
 }
 
@@ -401,9 +467,18 @@ func (s *ShareServer) handleCalendarEvents(w http.ResponseWriter, r *http.Reques
 	blockIdStr := vars["blockId"]
 
 	// Verify token and get note
-	note, err := s.appContext.GetNoteByShareToken(token)
-	if err != nil || s.appOnly(note) {
+	note, ok := s.resolveSharedNote(w, r, token)
+	if !ok {
+		return
+	}
+	if s.appOnly(note) {
+		w.Header().Set("Cache-Control", "no-store")
 		http.Error(w, "Not found", http.StatusNotFound)
+		return
+	}
+
+	if ok, retry := s.limiter.AllowCalendar(token, s.appContext.ClientIP(r)); !ok {
+		writeShareRateLimited(w, retry)
 		return
 	}
 
@@ -447,6 +522,14 @@ func (s *ShareServer) handleCalendarEvents(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "invalid end date", http.StatusBadRequest)
 		return
 	}
+	if end.Before(start) {
+		http.Error(w, "end date must not be before start date", http.StatusBadRequest)
+		return
+	}
+	if end.Sub(start) > maxShareCalendarRange {
+		http.Error(w, "date range too large", http.StatusBadRequest)
+		return
+	}
 	end = end.Add(24*time.Hour - time.Second)
 
 	// Fetch calendar events, resolving resource sources as the sharer (issue #89)
@@ -457,6 +540,12 @@ func (s *ShareServer) handleCalendarEvents(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	// Sanitize calendar colors before returning them to anonymous visitors so
+	// legacy or imported non-hex values cannot inject CSS.
+	for i := range response.Calendars {
+		response.Calendars[i].Color = template_filters.SanitizeShareHexColor(response.Calendars[i].Color)
+	}
+
 	// Per-calendar errors carry Go error text, which includes the private feed
 	// URL and resource lookups. The operator's copy is logged by
 	// GetCalendarEvents, so anonymous visitors get a fixed message instead.
@@ -465,76 +554,95 @@ func (s *ShareServer) handleCalendarEvents(w http.ResponseWriter, r *http.Reques
 	}
 
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(response)
 }
 
-// handleSharedResource serves a resource (image/file) that belongs to a shared note
-// It validates that the token is valid and the resource is referenced in the note
-// (either in note.Resources or in a gallery block)
+// handleSharedResource serves a resource (image/file) that belongs to a shared note.
+// It validates that the token is valid and resolves the exact attached or gallery
+// resource through the sharer's scoped reader so deduplicated resources elsewhere
+// in the database cannot leak their filename or content type.
 func (s *ShareServer) handleSharedResource(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	token := vars["token"]
 	hash := vars["hash"]
 
+	if ok, retry := s.limiter.AllowRead(s.appContext.ClientIP(r)); !ok {
+		writeShareRateLimited(w, retry)
+		return
+	}
+
 	// Verify token
-	note, err := s.appContext.GetNoteByShareToken(token)
-	if err != nil || s.appOnly(note) {
+	note, ok := s.resolveSharedNote(w, r, token)
+	if !ok {
+		return
+	}
+	if s.appOnly(note) {
+		w.Header().Set("Cache-Control", "no-store")
 		http.Error(w, "Not found", http.StatusNotFound)
 		return
 	}
 
-	// Block references resolve as the account that shared the note (issue #89).
+	// Block and note resource references resolve as the account that shared the note (issue #89).
 	reader := s.appContext.ShareReaderFor(note)
 
-	// Check if resource is in note.Resources
-	resourceAllowed := false
+	// Collect candidate resource IDs from note.Resources and gallery blocks,
+	// preserving deterministic priority (attached note resources, then gallery blocks).
+	orderedIDs := make([]uint, 0, len(note.Resources))
+	seenIDs := make(map[uint]bool, len(note.Resources))
+	addID := func(id uint) {
+		if id == 0 || seenIDs[id] {
+			return
+		}
+		seenIDs[id] = true
+		orderedIDs = append(orderedIDs, id)
+	}
 	for _, resource := range note.Resources {
-		if resource.Hash == hash {
-			resourceAllowed = true
-			break
+		if resource != nil {
+			addID(resource.ID)
+		}
+	}
+	for _, block := range note.Blocks {
+		if block.Type != "gallery" {
+			continue
+		}
+		// The same reader the scope checks use (issue #89).
+		if refs, err := block_types.ExtractBlockReferences(block.Type, json.RawMessage(block.Content)); err == nil {
+			for _, id := range refs.ResourceIDs {
+				addID(id)
+			}
 		}
 	}
 
-	// If not found in note.Resources, check gallery blocks
-	if !resourceAllowed {
-		// Collect resource IDs from gallery blocks
-		resourceIdsSet := make(map[uint]bool)
-		for _, block := range note.Blocks {
-			if block.Type != "gallery" {
-				continue
-			}
-			// The same reader the scope checks use (issue #89).
-			if refs, err := block_types.ExtractBlockReferences(block.Type, json.RawMessage(block.Content)); err == nil {
-				for _, id := range refs.ResourceIDs {
-					resourceIdsSet[id] = true
+	var matched *models.Resource
+	if len(orderedIDs) > 0 {
+		if resources, err := reader.GetResourcesWithIds(&orderedIDs); err == nil {
+			byID := make(map[uint]*models.Resource, len(resources))
+			for _, resource := range resources {
+				if resource != nil {
+					byID[resource.ID] = resource
 				}
 			}
-		}
-
-		// Load those resources and check if hash matches
-		if len(resourceIdsSet) > 0 {
-			resourceIds := make([]uint, 0, len(resourceIdsSet))
-			for id := range resourceIdsSet {
-				resourceIds = append(resourceIds, id)
-			}
-			if resources, err := reader.GetResourcesWithIds(&resourceIds); err == nil {
-				for _, resource := range resources {
-					if resource.Hash == hash {
-						resourceAllowed = true
-						break
-					}
+			for _, id := range orderedIDs {
+				if res, ok := byID[id]; ok && res.Hash == hash {
+					matched = res
+					break
 				}
 			}
 		}
 	}
 
-	if !resourceAllowed {
+	if matched == nil {
+		w.Header().Set("Cache-Control", "no-store")
 		http.Error(w, "Resource not found", http.StatusNotFound)
 		return
 	}
 
-	// Serve the resource
-	reader.ServeResourceByHash(w, r, hash)
+	// private, no-cache keeps conditional 304 revalidation working for browsers
+	// while forbidding shared proxies from caching capability-URL files and
+	// ensuring revocation (unshare/rotate) takes effect immediately.
+	w.Header().Set("Cache-Control", "private, no-cache")
+	reader.ServeResource(w, r, matched)
 }
 
 // renderSharedNote renders a shared note using templates
@@ -602,20 +710,75 @@ func normalizeTableBlockContent(content map[string]interface{}) {
 // shareTemplates are the note type's rendered parts of a share page.
 type shareTemplates struct{ header, footer, css string }
 
+// sharedCalendarState projects a calendar block's State to only the fields the
+// shared calendar component reads, so extraneous stored keys never reach the
+// public page.
+func sharedCalendarState(raw []byte) map[string]interface{} {
+	out := map[string]interface{}{}
+	if len(raw) == 0 {
+		return out
+	}
+	var typed struct {
+		View         string                            `json:"view"`
+		CurrentDate  string                            `json:"currentDate"`
+		CustomEvents []block_types.CustomCalendarEvent `json:"customEvents"`
+	}
+	if err := json.Unmarshal(raw, &typed); err != nil {
+		log.Printf("Error decoding calendar block state for share page: %v", err)
+		return out
+	}
+	if typed.View == "month" || typed.View == "agenda" {
+		out["view"] = typed.View
+	}
+	if typed.CurrentDate != "" {
+		out["currentDate"] = typed.CurrentDate
+	}
+	if len(typed.CustomEvents) > 0 {
+		out["customEvents"] = typed.CustomEvents
+	}
+	return out
+}
+
+// sharedTemplateNote builds the projected Note for share-page templates:
+// Resources are filtered through the sharer's scoped reader before
+// template_filters.SharedTemplateNote strips internal paths, unshared
+// associations, and calendar feed URLs.
+func sharedTemplateNote(reader *application_context.MahresourcesContext, note *models.Note) *models.Note {
+	scoped := *note
+	if len(note.Resources) > 0 {
+		ids := make([]uint, 0, len(note.Resources))
+		for _, r := range note.Resources {
+			if r != nil && r.ID != 0 {
+				ids = append(ids, r.ID)
+			}
+		}
+		if visible, err := reader.GetResourcesWithIds(&ids); err == nil {
+			scoped.Resources = visible
+		} else {
+			scoped.Resources = nil
+		}
+	}
+	return template_filters.SharedTemplateNote(&scoped)
+}
+
 // processShareTemplates renders a note type's header, footer and CSS for the
 // public /s/<token> page, but only when the type has opted in via
 // ApplyTemplatesToShares. template_filters.RenderShareSlot holds the restricted
 // mode every part runs in.
-func (s *ShareServer) processShareTemplates(note *models.Note) shareTemplates {
+func (s *ShareServer) processShareTemplates(reqCtx context.Context, reader *application_context.MahresourcesContext, note *models.Note) shareTemplates {
 	var out shareTemplates
 	if note.NoteType == nil || !note.NoteType.ApplyTemplatesToShares {
 		return out
 	}
-	metaCtx := template_filters.BuildMetaContextForEntity(template_filters.SharedTemplateNote(note), s.appContext)
+	metaCtx := template_filters.BuildMetaContextForEntity(sharedTemplateNote(reader, note), reader)
 	if metaCtx == nil {
 		return out
 	}
-	reqCtx := shortcodes.WithPartialResolver(context.Background(), template_filters.BuildPartialResolver(s.appContext))
+	if reqCtx == nil {
+		reqCtx = context.Background()
+	}
+	reqCtx = shortcodes.WithRenderBudget(reqCtx, shareTemplateRenderBudget)
+	reqCtx = shortcodes.WithPartialResolver(reqCtx, template_filters.BuildPartialResolver(reader))
 	// The visitor reached this page with the note's share token, and nothing
 	// here renders another entity, so a header that prints it discloses nothing.
 	reqCtx = shortcodes.WithCredentialFieldsVisible(reqCtx, true)
@@ -643,7 +806,7 @@ func (s *ShareServer) processShareTemplates(note *models.Note) shareTemplates {
 	return out
 }
 
-func (s *ShareServer) renderSharedNote(w http.ResponseWriter, note *models.Note, shareToken string) {
+func (s *ShareServer) renderSharedNote(w http.ResponseWriter, r *http.Request, note *models.Note, shareToken string) {
 	template := pongo2.Must(s.templateSet.FromFile("/shared/displayNote.tpl"))
 
 	// SharedNoteExposure decides what this page shows; the template renders by it.
@@ -690,9 +853,11 @@ func (s *ShareServer) renderSharedNote(w http.ResponseWriter, note *models.Note,
 		}
 
 		// A calendar block's stored Content holds private ICS feed URLs and
-		// resource IDs. Publish only the display fields the page reads.
+		// resource IDs, and its State can hold extra keys. Publish only the
+		// display fields the page reads.
 		if block.Type == "calendar" {
 			tb.Content = template_filters.SharedCalendarContent(block.Content)
+			tb.State = sharedCalendarState(block.State)
 		}
 
 		// The whole workbook is published: the grid computes it in the reader's browser
@@ -803,8 +968,8 @@ func (s *ShareServer) renderSharedNote(w http.ResponseWriter, note *models.Note,
 	}
 
 	// Opt-in NoteType templating for the public share page (Phase 6 item 2).
-	// It reads the blocks the page publishes, not the stored ones (#160).
-	custom := s.processShareTemplates(note)
+	// It reads the blocks and resources the page publishes as the sharer (#160).
+	custom := s.processShareTemplates(r.Context(), reader, note)
 
 	ctx := pongo2.Context{
 		"note":            note,

@@ -146,7 +146,7 @@ func (l *NoteAppLimiter) Allow(token, ip string, class NoteAppCallClass) (ok boo
 		tb.health++
 		return true, 0
 	}
-	ib := l.bucket("i\x00"+token+"\x00"+ip, now)
+	ib := l.bucket("i\x00"+token+"\x00"+RateLimitAddress(ip), now)
 
 	isWrite := class == NoteAppCallWrite
 	isQuery := class == NoteAppCallQuery
@@ -190,7 +190,7 @@ func (l *NoteAppLimiter) AllowOp(token, ip string, class NoteAppCallClass) (ok b
 	now := l.now()
 	l.sweep(now)
 	tb := l.bucket("t\x00"+token, now)
-	ib := l.bucket("i\x00"+token+"\x00"+ip, now)
+	ib := l.bucket("i\x00"+token+"\x00"+RateLimitAddress(ip), now)
 	refuse := func(b *noteAppBucket) (bool, time.Duration) {
 		return false, b.windowStart.Add(noteAppLimiterWindow).Sub(now)
 	}
