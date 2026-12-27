@@ -594,6 +594,35 @@ func isExplicitOptOut(raw any) bool {
 	return has && !b
 }
 
+// isTransitivelyOptedOut reports whether propSchema is explicitly opted out
+// via x-concrete: false directly OR via a cycle-safe local $ref chain whose
+// target has x-concrete: false (and no wrapper hop explicitly sets x-concrete: true).
+func (p *projector) isTransitivelyOptedOut(raw any, seen map[string]bool, depth int) bool {
+	if depth > maxTraversalDepth {
+		return false
+	}
+	m, ok := raw.(map[string]any)
+	if !ok {
+		return false
+	}
+	if b, has := m[KeywordConcrete].(bool); has {
+		return !b
+	}
+	ref, ok := m["$ref"].(string)
+	if !ok || ref == "" || (!strings.HasPrefix(ref, "#/") && ref != "#") {
+		return false
+	}
+	if seen[ref] {
+		return false
+	}
+	seen[ref] = true
+	target, err := p.resolvePointer(ref)
+	if err != nil {
+		return false
+	}
+	return p.isTransitivelyOptedOut(target, seen, depth+1)
+}
+
 // specializeRef projects the local JSON Pointer target under the requested mode
 // into a synthesized definition in p.synthDefs, returning the rewritten "$ref"
 // string and whether the target yielded any concrete rules.
@@ -823,11 +852,15 @@ func (p *projector) projectConcreteNode(node map[string]any, depth int) (map[str
 		return nil, err
 	}
 
-	// Draft-04/06/07: $ref ignores sibling keywords; emit only the rewritten $ref.
+	// Draft-04/06/07: $ref ignores sibling keywords; emit only the rewritten $ref,
+	// or a permissive "{}" schema if the target opted out completely.
 	if ref, hasRef := node["$ref"].(string); hasRef && p.draft07 {
-		rewritten, _, err := p.specializeRef(ref, modeConcrete, depth)
+		rewritten, hasRefConcrete, err := p.specializeRef(ref, modeConcrete, depth)
 		if err != nil {
 			return nil, err
+		}
+		if !hasRefConcrete {
+			return map[string]any{}, nil
 		}
 		return map[string]any{"$ref": rewritten}, nil
 	}
@@ -835,7 +868,7 @@ func (p *projector) projectConcreteNode(node map[string]any, depth int) (map[str
 	optedOutProps := map[string]bool{}
 	if props, ok := node["properties"].(map[string]any); ok {
 		for k, sub := range props {
-			if isExplicitOptOut(sub) {
+			if p.isTransitivelyOptedOut(sub, map[string]bool{}, 0) {
 				optedOutProps[k] = true
 			}
 		}
@@ -850,11 +883,13 @@ func (p *projector) projectConcreteNode(node map[string]any, depth int) (map[str
 		switch k {
 		case "$ref":
 			if refStr, ok := val.(string); ok {
-				rewritten, _, err := p.specializeRef(refStr, modeConcrete, depth)
+				rewritten, hasRefConcrete, err := p.specializeRef(refStr, modeConcrete, depth)
 				if err != nil {
 					return nil, err
 				}
-				out["$ref"] = rewritten
+				if hasRefConcrete {
+					out["$ref"] = rewritten
+				}
 			}
 		case "const", "enum", "default", "examples":
 			// JSON instance literals: copy verbatim, never inspect as schemas.
@@ -1182,8 +1217,8 @@ func (p *projector) projectAdvisoryNode(node map[string]any, depth int) (map[str
 		}
 	}
 
-	// Schema-valued additionalProperties / propertyNames.
-	for _, singleKey := range []string{"additionalProperties", "propertyNames"} {
+	// Schema-valued additionalProperties / unevaluatedProperties / unevaluatedItems / propertyNames.
+	for _, singleKey := range []string{"additionalProperties", "unevaluatedProperties", "unevaluatedItems", "propertyNames"} {
 		if sub, ok := node[singleKey].(map[string]any); ok {
 			pv, hasProj, err := p.project(sub, false, false, depth+1)
 			if err != nil {
@@ -1195,10 +1230,12 @@ func (p *projector) projectAdvisoryNode(node map[string]any, depth int) (map[str
 		}
 	}
 
-	// If concrete additionalProperties was emitted on an advisory object, preserve
-	// permissive "{}" placeholders for sibling advisory properties and
-	// patternProperties so additionalProperties does not validate them.
-	if _, hasAddProps := out["additionalProperties"]; hasAddProps {
+	// If concrete additionalProperties or unevaluatedProperties was emitted on an
+	// advisory object, preserve permissive "{}" placeholders for sibling advisory
+	// properties and patternProperties so they are not rejected/re-validated.
+	_, hasAddProps := out["additionalProperties"]
+	_, hasUnevalProps := out["unevaluatedProperties"]
+	if hasAddProps || hasUnevalProps {
 		if props, ok := node["properties"].(map[string]any); ok && len(props) > 0 {
 			outProps, _ := out["properties"].(map[string]any)
 			if outProps == nil {
@@ -1226,15 +1263,18 @@ func (p *projector) projectAdvisoryNode(node map[string]any, depth int) (map[str
 	}
 
 	// Arrays: items (single or draft-07 array), additionalItems, prefixItems, contains.
+	_, hasUnevalItems := out["unevaluatedItems"]
 	if items, ok := node["items"]; ok {
 		switch iv := items.(type) {
 		case map[string]any:
-			pv, hasProj, err := p.project(iv, false, false, depth+1)
+			pv, hasProj, err := p.project(iv, false, hasUnevalItems, depth+1)
 			if err != nil {
 				return nil, false, err
 			}
 			if hasProj {
 				out["items"] = pv
+			} else if hasUnevalItems {
+				out["items"] = map[string]any{}
 			}
 		case []any:
 			outArr := make([]any, len(iv))
@@ -1285,7 +1325,7 @@ func (p *projector) projectAdvisoryNode(node map[string]any, depth int) (map[str
 			}
 		}
 		_, hasItems := out["items"]
-		if anyConcrete || hasItems {
+		if anyConcrete || hasItems || hasUnevalItems {
 			out["prefixItems"] = outArr
 		}
 	}

@@ -12,17 +12,7 @@
         entityUrlBase: '{{ entityUrlBase }}',
         entityEditBase: '{{ entityEditBase }}',
         canRecheck: {{ canRecheckSchemaConflicts|yesno:'true,false' }},
-        initialStatus: JSON.parse($el.dataset.initial).checkState.status,
-        hasConcrete: JSON.parse($el.dataset.initial).checkState.hasConcrete,
-        totalConflicts: JSON.parse($el.dataset.initial).totalConflicts,
-        checkedCount: JSON.parse($el.dataset.initial).checkState.checkedCount ?? null,
-        totalCount: JSON.parse($el.dataset.initial).checkState.totalCount ?? null,
-        jobId: JSON.parse($el.dataset.initial).checkState.jobId || '',
-        canViewJob: Boolean(JSON.parse($el.dataset.initial).checkState.canViewJob),
-        lastError: JSON.parse($el.dataset.initial).checkState.lastError || '',
-        hasMore: Boolean(JSON.parse($el.dataset.initial).hasMore),
-        nextAfterId: JSON.parse($el.dataset.initial).nextAfterId || 0,
-        conflicts: JSON.parse($el.dataset.initial).conflicts || [],
+        initialJson: $el.dataset.initial,
     })"
 >
     <div class="flex flex-wrap items-center justify-between gap-3 mb-2">

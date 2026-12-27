@@ -11,6 +11,16 @@ export function schemaConflictStatus(config = {}) {
   const MAX_POLLS = 60;
   const POLL_INTERVAL_MS = 2500;
 
+  let initial = null;
+  if (typeof config.initialJson === 'string' && config.initialJson) {
+    try {
+      initial = JSON.parse(config.initialJson);
+    } catch {
+      initial = null;
+    }
+  }
+  const initialCS = initial?.checkState || {};
+
   return {
     carrierApi: config.carrierApi || 'category',
     carrierId: Number(config.carrierId) || 0,
@@ -18,17 +28,19 @@ export function schemaConflictStatus(config = {}) {
     entityEditBase: config.entityEditBase || '/group/edit',
     canRecheck: Boolean(config.canRecheck),
 
-    status: config.initialStatus || 'idle',
-    hasConcrete: Boolean(config.hasConcrete),
-    totalConflicts: Number(config.totalConflicts) || 0,
-    checkedCount: config.checkedCount ?? null,
-    totalCount: config.totalCount ?? null,
-    jobId: config.jobId || '',
-    canViewJob: Boolean(config.canViewJob),
-    lastError: config.lastError || '',
-    hasMore: Boolean(config.hasMore),
-    nextAfterId: Number(config.nextAfterId) || 0,
-    conflicts: Array.isArray(config.conflicts) ? config.conflicts : [],
+    status: config.initialStatus ?? initialCS.status ?? 'idle',
+    hasConcrete: Boolean(config.hasConcrete ?? initialCS.hasConcrete),
+    totalConflicts: Number(config.totalConflicts ?? initial?.totalConflicts) || 0,
+    checkedCount: config.checkedCount ?? initialCS.checkedCount ?? null,
+    totalCount: config.totalCount ?? initialCS.totalCount ?? null,
+    jobId: config.jobId ?? initialCS.jobId ?? '',
+    canViewJob: Boolean(config.canViewJob ?? initialCS.canViewJob),
+    lastError: config.lastError ?? initialCS.lastError ?? '',
+    hasMore: Boolean(config.hasMore ?? initial?.hasMore),
+    nextAfterId: Number(config.nextAfterId ?? initial?.nextAfterId) || 0,
+    conflicts: Array.isArray(config.conflicts)
+      ? config.conflicts
+      : (Array.isArray(initial?.conflicts) ? initial.conflicts : []),
 
     rechecking: false,
     loadingMore: false,

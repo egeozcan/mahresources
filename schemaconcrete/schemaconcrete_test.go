@@ -636,3 +636,93 @@ func TestConditionalIfRefToConcreteThenValidated(t *testing.T) {
 		t.Fatalf("expected x-concrete:false inside if when then $ref points to concrete def to be rejected")
 	}
 }
+
+func TestConcreteParentRefToOptedOutDefDoesNotEmitEmptyRef(t *testing.T) {
+	// 1. Draft 2020-12: concrete parent with additionalProperties:false + required $ref to x-concrete:false def.
+	schema2020 := `{
+		"$schema": "https://json-schema.org/draft/2020-12/schema",
+		"type": "object",
+		"x-concrete": true,
+		"$defs": {
+			"AdvisoryNote": {"type": "string", "x-concrete": false}
+		},
+		"properties": {
+			"title": {"type": "string"},
+			"memo": {"$ref": "#/$defs/AdvisoryNote"}
+		},
+		"required": ["title", "memo"],
+		"additionalProperties": false
+	}`
+	proj, err := ExtractConcreteSchema(schema2020)
+	if err != nil {
+		t.Fatalf("ExtractConcreteSchema(2020-12) failed: %v", err)
+	}
+	if strings.Contains(string(proj.ProjectedJSON), `"$ref":""`) {
+		t.Fatalf("projected schema must never emit empty $ref self-reference: %s", string(proj.ProjectedJSON))
+	}
+	cs := mustCompile(t, schema2020)
+	// Valid title + arbitrary memo (or missing memo because opted out) must PASS.
+	for _, payload := range []string{`{"title":"ok","memo":"free text"}`, `{"title":"ok","memo":12345}`, `{"title":"ok"}`} {
+		vs, err := cs.Validate([]byte(payload))
+		if err != nil || len(vs) != 0 {
+			t.Fatalf("expected %s to pass, got vs=%+v err=%v", payload, vs, err)
+		}
+	}
+	// Missing required concrete title or unknown extra key must still FAIL.
+	vs, err := cs.Validate([]byte(`{"memo":"only"}`))
+	if err != nil || len(vs) == 0 {
+		t.Fatalf("expected missing concrete title to fail")
+	}
+	vs, err = cs.Validate([]byte(`{"title":"ok","unknown":1}`))
+	if err != nil || len(vs) == 0 {
+		t.Fatalf("expected unknown additional property to fail")
+	}
+
+	// 2. Draft-07: concrete parent referencing opted-out definition.
+	schema07 := `{
+		"$schema": "http://json-schema.org/draft-07/schema#",
+		"type": "object",
+		"x-concrete": true,
+		"definitions": {
+			"AdvisoryNote": {"type": "string", "x-concrete": false}
+		},
+		"properties": {
+			"title": {"type": "string"},
+			"memo": {"$ref": "#/definitions/AdvisoryNote"}
+		},
+		"required": ["title", "memo"],
+		"additionalProperties": false
+	}`
+	proj07, err := ExtractConcreteSchema(schema07)
+	if err != nil {
+		t.Fatalf("ExtractConcreteSchema(draft-07) failed: %v", err)
+	}
+	if strings.Contains(string(proj07.ProjectedJSON), `"$ref":""`) {
+		t.Fatalf("projected draft-07 schema must never emit empty $ref: %s", string(proj07.ProjectedJSON))
+	}
+	cs07 := mustCompile(t, schema07)
+	vs, err = cs07.Validate([]byte(`{"title":"ok","memo":999}`))
+	if err != nil || len(vs) != 0 {
+		t.Fatalf("expected draft-07 opted-out $ref property to allow arbitrary value, got vs=%+v err=%v", vs, err)
+	}
+}
+
+func TestAdvisoryUnevaluatedPropertiesAndItems(t *testing.T) {
+	schema := `{
+		"$schema": "https://json-schema.org/draft/2020-12/schema",
+		"type": "object",
+		"properties": {
+			"title": {"type": "string"}
+		},
+		"unevaluatedProperties": {"type": "integer", "x-concrete": true}
+	}`
+	cs := mustCompile(t, schema)
+	vs, err := cs.Validate([]byte(`{"title":"hello","extra":7}`))
+	if err != nil || len(vs) != 0 {
+		t.Fatalf("expected advisory title + concrete integer extra to pass, got vs=%+v err=%v", vs, err)
+	}
+	vs, err = cs.Validate([]byte(`{"title":"hello","extra":"bad"}`))
+	if err != nil || len(vs) != 1 {
+		t.Fatalf("expected bad extra under concrete unevaluatedProperties to fail, got vs=%+v err=%v", vs, err)
+	}
+}
