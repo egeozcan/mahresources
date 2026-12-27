@@ -726,3 +726,77 @@ func TestAdvisoryUnevaluatedPropertiesAndItems(t *testing.T) {
 		t.Fatalf("expected bad extra under concrete unevaluatedProperties to fail, got vs=%+v err=%v", vs, err)
 	}
 }
+
+func TestExplicitOptOutOnRefWrapperOverridesConcreteDef(t *testing.T) {
+	// 1. Advisory root: shipping explicitly opts out of concrete $defs/Address.
+	advisoryRoot := `{
+		"$schema": "https://json-schema.org/draft/2020-12/schema",
+		"type": "object",
+		"$defs": {
+			"Address": {
+				"type": "object",
+				"x-concrete": true,
+				"properties": {"city": {"type": "string"}},
+				"required": ["city"]
+			}
+		},
+		"properties": {
+			"billing": {"$ref": "#/$defs/Address"},
+			"shipping": {"$ref": "#/$defs/Address", "x-concrete": false}
+		}
+	}`
+	cs := mustCompile(t, advisoryRoot)
+	vs, err := cs.Validate([]byte(`{"billing":{"city":"Berlin"},"shipping":"arbitrary-legacy-string"}`))
+	if err != nil || len(vs) != 0 {
+		t.Fatalf("expected opted-out shipping $ref to allow arbitrary value, got vs=%+v err=%v", vs, err)
+	}
+	vs, err = cs.Validate([]byte(`{"billing":{},"shipping":"ok"}`))
+	if err != nil || len(vs) != 1 {
+		t.Fatalf("expected non-opted-out billing $ref to still enforce city, got vs=%+v err=%v", vs, err)
+	}
+
+	// 2. Advisory root where ONLY an opted-out $ref points to concrete $def -> HasConcrete=false!
+	onlyOptedOut := `{
+		"$schema": "https://json-schema.org/draft/2020-12/schema",
+		"type": "object",
+		"$defs": {
+			"Address": {"type": "object", "x-concrete": true, "required": ["city"]}
+		},
+		"properties": {
+			"shipping": {"$ref": "#/$defs/Address", "x-concrete": false}
+		}
+	}`
+	proj, err := ExtractConcreteSchema(onlyOptedOut)
+	if err != nil {
+		t.Fatalf("ExtractConcreteSchema failed: %v", err)
+	}
+	if proj.HasConcrete {
+		t.Fatalf("expected HasConcrete=false when only reference to concrete $def is opted out, got %s", string(proj.ProjectedJSON))
+	}
+
+	// 3. Concrete root with additionalProperties:false + opted-out $ref wrapper -> allows arbitrary shipping value.
+	concreteRoot := `{
+		"$schema": "https://json-schema.org/draft/2020-12/schema",
+		"type": "object",
+		"x-concrete": true,
+		"$defs": {
+			"Address": {
+				"type": "object",
+				"x-concrete": true,
+				"properties": {"city": {"type": "string"}},
+				"required": ["city"]
+			}
+		},
+		"properties": {
+			"billing": {"$ref": "#/$defs/Address"},
+			"shipping": {"$ref": "#/$defs/Address", "x-concrete": false}
+		},
+		"required": ["billing", "shipping"],
+		"additionalProperties": false
+	}`
+	cs3 := mustCompile(t, concreteRoot)
+	vs, err = cs3.Validate([]byte(`{"billing":{"city":"Berlin"},"shipping":123}`))
+	if err != nil || len(vs) != 0 {
+		t.Fatalf("expected concrete root + additionalProperties:false to accept opted-out shipping $ref, got vs=%+v err=%v", vs, err)
+	}
+}

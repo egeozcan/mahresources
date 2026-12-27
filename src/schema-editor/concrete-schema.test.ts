@@ -37,6 +37,13 @@ describe('x-concrete schema-core helpers', () => {
       properties: { title: { type: 'string' } },
     })).toBe(false);
 
+    // Explicitly opted-out $ref wrapper targeting a concrete $def must NOT trigger a false positive
+    expect(hasConcreteRules({
+      type: 'object',
+      $defs: { Address: { type: 'object', 'x-concrete': true, required: ['city'] } },
+      properties: { shipping: { $ref: '#/$defs/Address', 'x-concrete': false } },
+    })).toBe(false);
+
     // Cyclic $ref terminates without infinite recursion
     expect(hasConcreteRules({
       type: 'object',

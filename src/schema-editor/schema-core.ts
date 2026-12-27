@@ -1426,7 +1426,7 @@ export function hasConcreteRules(rootSchema: JSONSchema | null | undefined): boo
     if (visited.has(key)) continue;
     visited.add(key);
 
-    if (typeof s.$ref === 'string') {
+    if (explicit !== false && typeof s.$ref === 'string') {
       const target = resolveRef(s.$ref, rootSchema);
       if (target) stack.push({ node: target, inherited: effective });
     }

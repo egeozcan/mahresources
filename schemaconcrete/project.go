@@ -346,12 +346,14 @@ func subtreeHasConcreteReachable(root map[string]any, raw any, visited map[strin
 	if b, ok := sub[KeywordConcrete].(bool); ok && b {
 		return true
 	}
-	if ref, ok := sub["$ref"].(string); ok && (ref == "#" || strings.HasPrefix(ref, "#/")) {
-		if !visited[ref] {
-			visited[ref] = true
-			if target, err := resolveLocalPointer(root, ref); err == nil {
-				if subtreeHasConcreteReachable(root, target, visited, depth+1) {
-					return true
+	if !isExplicitOptOut(sub) {
+		if ref, ok := sub["$ref"].(string); ok && (ref == "#" || strings.HasPrefix(ref, "#/")) {
+			if !visited[ref] {
+				visited[ref] = true
+				if target, err := resolveLocalPointer(root, ref); err == nil {
+					if subtreeHasConcreteReachable(root, target, visited, depth+1) {
+						return true
+					}
 				}
 			}
 		}
@@ -1114,20 +1116,27 @@ func (p *projector) projectAdvisoryNode(node map[string]any, depth int) (map[str
 	out := map[string]any{}
 
 	// Local $ref on an advisory node: project target in advisory mode so any
-	// concrete fields inside the referenced definition are enforced.
-	if ref, hasRef := node["$ref"].(string); hasRef && ref != "" {
-		rewritten, hasTargetConcrete, err := p.specializeRef(ref, modeAdvisory, depth)
-		if err != nil {
-			return nil, false, err
-		}
-		if p.draft07 {
-			if hasTargetConcrete {
-				return map[string]any{"$ref": rewritten}, true, nil
+	// concrete fields inside the referenced definition are enforced, UNLESS this
+	// wrapper node explicitly opted out via x-concrete: false.
+	if !isExplicitOptOut(node) {
+		if ref, hasRef := node["$ref"].(string); hasRef && ref != "" {
+			rewritten, hasTargetConcrete, err := p.specializeRef(ref, modeAdvisory, depth)
+			if err != nil {
+				return nil, false, err
 			}
-			return nil, false, nil
+			if p.draft07 {
+				if hasTargetConcrete {
+					return map[string]any{"$ref": rewritten}, true, nil
+				}
+				return nil, false, nil
+			}
+			if hasTargetConcrete {
+				out["$ref"] = rewritten
+			}
 		}
-		if hasTargetConcrete {
-			out["$ref"] = rewritten
+	} else if p.draft07 {
+		if _, hasRef := node["$ref"].(string); hasRef {
+			return nil, false, nil
 		}
 	}
 
