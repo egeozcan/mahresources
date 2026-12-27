@@ -118,6 +118,11 @@ func ResourceListContextProvider(context ResourcePageContext) func(request *http
 			activeNamePrefixHTML = template_filters.RenderActiveNamePrefixWithQueryHTML(query.NamePrefix, request.URL.Path, values)
 		}
 
+		resIDs := make([]uint, 0, len(resources))
+		for i := range resources {
+			resIDs = append(resIDs, resources[i].ID)
+		}
+
 		return pongo2.Context{
 			"listTaxonomyID":    query.ResourceCategoryId,
 			"listHeaderCarrier": listHeaderCarrier,
@@ -158,7 +163,7 @@ func ResourceListContextProvider(context ResourcePageContext) func(request *http
 				{Title: "Simple", Link: "/resources/simple"},
 				{Title: "Timeline", Link: "/resources/timeline"},
 			}),
-		}.Update(baseContext)
+		}.Update(batchConflictContext(context, models.SchemaEntityResource, resIDs)).Update(baseContext)
 	}
 }
 
@@ -267,15 +272,20 @@ func ResourceCreateContextProvider(context ResourcePageContext) func(request *ht
 				tplContext["notes"] = notes
 
 				// Pre-select the resource category only if explicitly specified
+				initialSchema := ""
 				rcId := resourceTpl.ResourceCategoryId
 				if rcId != 0 {
 					if rc, rcErr := context.GetResourceCategory(rcId); rcErr == nil {
 						tplContext["resourceCategories"] = &[]*models.ResourceCategory{rc}
+						initialSchema = rc.MetaSchema
 					}
 				}
+				tplContext["initialSchema"] = initialSchema
 			} else {
 				// Decode failed — no pre-selection for new resources
+				tplContext["initialSchema"] = ""
 			}
+			tplContext["initialMeta"] = resolveSubmittedMeta(values.Get("Meta"), nil)
 
 			return tplContext
 		}
@@ -299,13 +309,24 @@ func ResourceCreateContextProvider(context ResourcePageContext) func(request *ht
 		tplContext["tags"] = &resource.Tags
 		tplContext["groups"] = &resource.Groups
 		tplContext["notes"] = &resource.Notes
+		tplContext["entitySchemaConflict"] = entityConflictRecord(context, models.SchemaEntityResource, resource.ID)
 
-		if resource.ResourceCategoryId != 0 {
+		initialSchema := ""
+		submittedRCID := http_utils.GetUIntQueryParameter(request, "ResourceCategoryId", 0)
+		if submittedRCID != 0 {
+			if rc, rcErr := context.GetResourceCategory(submittedRCID); rcErr == nil {
+				tplContext["resourceCategories"] = &[]*models.ResourceCategory{rc}
+				initialSchema = rc.MetaSchema
+			}
+		} else if resource.ResourceCategoryId != 0 {
 			resourceCategory, err := context.GetResourceCategory(resource.ResourceCategoryId)
 			if err == nil {
 				tplContext["resourceCategories"] = &[]*models.ResourceCategory{resourceCategory}
+				initialSchema = resourceCategory.MetaSchema
 			}
 		}
+		tplContext["initialSchema"] = initialSchema
+		tplContext["initialMeta"] = resolveSubmittedMeta(values.Get("Meta"), resource.Meta)
 
 		if resource.SeriesID != nil && resource.Series != nil {
 			tplContext["series"] = []*models.Series{resource.Series}
@@ -474,12 +495,13 @@ func ResourceContextProvider(context ResourcePageContext) func(request *http.Req
 				Url:  "/v1/resource/delete",
 				ID:   resource.ID,
 			},
-			"isImage":        resource.IsImage(),
-			"isRasterImage":  resource.IsRasterImage(),
-			"isVideo":        resource.IsVideo(),
-			"videoDuration":  0.0,
-			"mainEntity":     resource,
-			"mainEntityType": "resource",
+			"isImage":              resource.IsImage(),
+			"isRasterImage":        resource.IsRasterImage(),
+			"isVideo":              resource.IsVideo(),
+			"videoDuration":        0.0,
+			"mainEntity":           resource,
+			"mainEntityType":       "resource",
+			"entitySchemaConflict": entityConflictRecord(context, models.SchemaEntityResource, resource.ID),
 		}
 
 		var sectionConfig models.ResourceSectionConfig

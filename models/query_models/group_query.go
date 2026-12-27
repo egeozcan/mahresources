@@ -54,4 +54,7 @@ type GroupQuery struct {
 	TimelineBucket      string
 	TimelineBucketStart string
 	TimelineBucketEnd   string
+
+	// HasSchemaConflict restricts results to groups currently recorded in schema_conflicts.
+	HasSchemaConflict bool
 }

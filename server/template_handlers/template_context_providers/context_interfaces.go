@@ -85,6 +85,7 @@ type AdminSharesPageContext interface {
 // CategoryPageContext serves the category list, timeline, create and display pages.
 type CategoryPageContext interface {
 	contracts.CategoryReader
+	contracts.SchemaConflictReader
 	GetCategoriesCount(query *query_models.CategoryQuery) (int64, error)
 	GetCategory(id uint) (*models.Category, error)
 	// GetGroupsCount answers how many groups a category still holds. Finding 98:
@@ -119,6 +120,7 @@ type GroupComparePageContext interface {
 type GroupPageContext interface {
 	contracts.GroupReader
 	contracts.GroupTreeReader
+	contracts.SchemaConflictReader
 	GetGroupsCount(query *query_models.GroupQuery) (int64, error)
 	GetPopularGroupTags(query *query_models.GroupQuery) ([]application_context.PopularTag, error)
 	CheckMRQLFilter(entity mrql.EntityType, expr string) *application_context.MRQLFilterError
@@ -148,6 +150,7 @@ type MRQLPageContext interface {
 type NotePageContext interface {
 	contracts.NoteReader
 	contracts.NoteTypeReader
+	contracts.SchemaConflictReader
 	GetGroup(id uint) (*models.Group, error)
 	GetNoteCount(query *query_models.NoteQuery) (int64, error)
 	GetNoteType(id uint) (*models.NoteType, error)
@@ -218,6 +221,7 @@ type RelationPageContext interface {
 // ResourceCategoryPageContext serves the resource-category pages.
 type ResourceCategoryPageContext interface {
 	contracts.ResourceCategoryReader
+	contracts.SchemaConflictReader
 	GetResourceCategoriesCount(query *query_models.ResourceCategoryQuery) (int64, error)
 	GetResourceCategory(id uint) (*models.ResourceCategory, error)
 	GetResources(offset, maxResults int, query *query_models.ResourceSearchQuery) ([]models.Resource, error)
@@ -230,6 +234,7 @@ type ResourcePageContext interface {
 	contracts.ResourceReader
 	contracts.VersionReader
 	contracts.SeriesSiblingReader
+	contracts.SchemaConflictReader
 	GetGroup(id uint) (*models.Group, error)
 	FindParentsOfGroup(id uint) ([]models.Group, error)
 	GetResourceCount(query *query_models.ResourceSearchQuery) (int64, error)

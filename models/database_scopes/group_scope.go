@@ -247,6 +247,10 @@ func GroupQuery(query *query_models.GroupQuery, ignoreSort bool, originalDB *gor
 			dbQuery = ApplyMetaQuery(dbQuery, regularMeta, "groups.meta")
 		}
 
+		if query.HasSchemaConflict {
+			dbQuery = dbQuery.Where("EXISTS (SELECT 1 FROM schema_conflicts sc WHERE sc.entity_type = 'group' AND sc.entity_id = groups.id)")
+		}
+
 		return dbQuery
 	}
 }

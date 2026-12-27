@@ -1353,6 +1353,8 @@ func migrateModels(db *gorm.DB) error {
 		&models.SavedMRQLQuery{},
 		&models.TemplatePartial{},
 		&models.TemplateRevision{}, // associationless: carrier_type + carrier_id, deleted with the carrier
+		&models.SchemaConflict{},   // associationless: entity_type + entity_id, cleared on conforming writes/deletes
+		&models.SchemaCheckState{}, // associationless: carrier_type + carrier_id, tracks concrete schema scans
 		&models.DownloadHistoryEntry{},
 		&models.ScheduledDownload{}, // no FK association; created_by_user_id is a scalar
 		// No FK association either; plugin_name/schedule_id is its own key and

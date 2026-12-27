@@ -192,7 +192,8 @@ func runNoteAppDeletesLockNoteThenBlockThenGrants(t *testing.T, newCtx naNewCtx)
 							deleted <- ctx.DeleteNote(f.note.ID)
 						default:
 							deleted <- ctx.WithTransaction(func(tx *MahresourcesContext) error {
-								return tx.deleteNoteAppBlockRows(tx.db, f.note.ID)
+								_, err := tx.deleteNoteAppBlockRows(tx.db, f.note.ID)
+								return err
 							})
 						}
 					}()

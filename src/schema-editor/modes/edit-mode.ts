@@ -38,6 +38,7 @@ export class SchemaEditMode extends LitElement {
   @state() private _schemaError: unknown = null;
   @state() private _selectedId = '';
   @state() private _draft: string | null = null;
+  @state() private _revision = 0;
 
   /** Tracks the last schema we emitted so we can skip redundant reparses */
   private _lastEmittedSchema = '';
@@ -110,6 +111,7 @@ export class SchemaEditMode extends LitElement {
 
   private _emitSchemaChange() {
     if (!this._root) return;
+    this._revision++;
     const schema = treeToSchema(this._root);
     const serialized = JSON.stringify(schema, null, 2);
     // Store a compact form for the willUpdate guard comparison
@@ -592,6 +594,7 @@ export class SchemaEditMode extends LitElement {
         required: false,
         schema: {},
         isDef: true,
+        isDefsFolder: true,
         children: [],
       };
       this._root.children.push(defsNode);
@@ -630,10 +633,34 @@ export class SchemaEditMode extends LitElement {
     }
   }
 
+  private _findConcreteContext(
+    id: string,
+    node: SchemaNode | null = this._root,
+    inheritedConcrete = false,
+    insideCombinator = false,
+  ): { inheritedConcrete: boolean; insideCombinator: boolean } | null {
+    if (!node) return null;
+    if (node.id === id) return { inheritedConcrete, insideCombinator };
+    const own = node.schema?.['x-concrete'];
+    const effective = own === true || (inheritedConcrete && own !== false);
+    for (const child of node.children || []) {
+      const childInherited = child.isDefsFolder || child.isDef ? false : effective;
+      const found = this._findConcreteContext(id, child, childInherited, insideCombinator);
+      if (found) return found;
+    }
+    const variantCombinator = insideCombinator || node.compositionKeyword === 'oneOf' || node.compositionKeyword === 'anyOf' || node.compositionKeyword === 'not';
+    for (const variant of node.variants || []) {
+      const found = this._findConcreteContext(id, variant, effective, variantCombinator);
+      if (found) return found;
+    }
+    return null;
+  }
+
   private _renderEditor() {
     const selected = this._findNode(this._selectedId);
     const breadcrumb = this._buildBreadcrumb(this._selectedId);
     const isRoot = selected === this._root;
+    const concreteCtx = this._findConcreteContext(this._selectedId) || { inheritedConcrete: false, insideCombinator: false };
 
     return html`
       <div class="tree-side">
@@ -641,6 +668,7 @@ export class SchemaEditMode extends LitElement {
           .root=${this._root}
           .selectedId=${this._selectedId}
           .draft=${this._draft}
+          .revision=${this._revision}
           @node-select=${this._act(this._handleNodeSelect)}
           @add-property=${this._act(this._handleAddProperty)}
           @add-defs=${this._act(this._handleAddDefs)}
@@ -658,6 +686,9 @@ export class SchemaEditMode extends LitElement {
               ? { [this._root.schema._originalDefsKey]: true } as JSONSchema
               : undefined)}
           .isRoot=${isRoot}
+          .inheritedConcrete=${concreteCtx.inheritedConcrete}
+          .insideCombinator=${concreteCtx.insideCombinator}
+          .revision=${this._revision}
           @node-change=${this._act(this._handleNodeChange)}
           @node-delete=${this._act(this._handleNodeDelete)}
           @node-duplicate=${this._act(this._handleNodeDuplicate)}

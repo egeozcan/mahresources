@@ -1389,8 +1389,70 @@ const KEYWORD_TYPES: Record<string, (value: unknown) => boolean> = {
   format: isString,
   type: v => isString(v) || (Array.isArray(v) && v.every(isString)),
   'x-display': isString,
+  'x-concrete': v => typeof v === 'boolean',
   'x-color': v => safeColor(v) !== undefined,
 };
+
+/**
+ * Reachability-aware check for whether rootSchema contains any reachable
+ * subschema whose effective x-concrete state is true. Follows local $ref
+ * pointers into $defs/definitions with cycle detection so unused definitions
+ * never produce false positives and cyclic schemas terminate cleanly.
+ */
+export function hasConcreteRules(rootSchema: JSONSchema | null | undefined): boolean {
+  if (!rootSchema || typeof rootSchema !== 'object') return false;
+  const visited = new Set<string>();
+  const objectIds = new WeakMap<object, number>();
+  let nextObjId = 1;
+  const objId = (o: object): number => {
+    let id = objectIds.get(o);
+    if (!id) {
+      id = nextObjId++;
+      objectIds.set(o, id);
+    }
+    return id;
+  };
+
+  const stack: Array<{ node: unknown; inherited: boolean }> = [{ node: rootSchema, inherited: false }];
+  while (stack.length > 0) {
+    const { node, inherited } = stack.pop()!;
+    if (!node || typeof node !== 'object' || Array.isArray(node)) continue;
+    const s = node as JSONSchema;
+    const explicit = ownValue(s, 'x-concrete');
+    const effective = explicit === true ? true : explicit === false ? false : inherited;
+    if (effective) return true;
+
+    const key = `${objId(s)}:${effective ? 1 : 0}`;
+    if (visited.has(key)) continue;
+    visited.add(key);
+
+    if (typeof s.$ref === 'string') {
+      const target = resolveRef(s.$ref, rootSchema);
+      if (target) stack.push({ node: target, inherited: effective });
+    }
+    for (const kw of SUBSCHEMA_KEYWORDS) {
+      const child = ownValue(s, kw);
+      if (child && typeof child === 'object') stack.push({ node: child, inherited: effective });
+    }
+    for (const kw of SUBSCHEMA_LIST_KEYWORDS) {
+      const list = ownValue(s, kw);
+      if (Array.isArray(list)) {
+        for (const item of list) stack.push({ node: item, inherited: effective });
+      }
+    }
+    for (const kw of ['properties', 'patternProperties', 'dependentSchemas', 'dependencies']) {
+      const map = ownValue(s, kw);
+      if (map && typeof map === 'object' && !Array.isArray(map)) {
+        for (const child of Object.values(map)) {
+          if (child && typeof child === 'object' && !Array.isArray(child)) {
+            stack.push({ node: child, inherited: effective });
+          }
+        }
+      }
+    }
+  }
+  return false;
+}
 
 /** False only for a checked keyword holding a value of a type no draft allows. */
 export function keywordValueValid(key: string, value: unknown): boolean {

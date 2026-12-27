@@ -18,6 +18,7 @@ import (
 	"mahresources/models/query_models"
 	"mahresources/mrql"
 	"mahresources/plugin_system"
+	"mahresources/schemaconcrete"
 )
 
 // Pure helpers and the few context methods the dispatcher's operations call.
@@ -84,9 +85,12 @@ func (ctx *MahresourcesContext) noteAppRecheck(noteID, blockID uint, started Sto
 // without refusing included, is unavailable.
 func noteAppWriteError(err error) *NoteAppError {
 	var abort *plugin_system.PluginAbortError
+	var ve *schemaconcrete.ViolationError
 	switch {
 	case errors.As(err, &abort):
 		return &NoteAppError{Code: NoteAppInvalid, Message: abort.Reason, Reason: "plugin refused"}
+	case errors.As(err, &ve):
+		return &NoteAppError{Code: NoteAppInvalid, Message: ve.Error(), Reason: "concrete schema"}
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return noteAppErr(NoteAppTimeout, noteAppMsgTimeout, "deadline")
 	}

@@ -1188,6 +1188,7 @@ func (ctx *MahresourcesContext) registerWorkflowJobKinds(service *jobs.Service) 
 		{JobKindReductionCompute, jobReductionKindVersion, reductionComputeJobCodec(), &reductionComputeAdapter{ctx: ctx, kind: JobKindReductionCompute}},
 		{JobKindSimilarityRecompute, jobMaintenanceKindVersion, similarityRecomputeJobCodec(), &similarityRecomputeAdapter{ctx: ctx, kind: JobKindSimilarityRecompute}},
 		{JobKindSummaryExport, jobSummaryExportVersion, jobSummaryExportCodec(), &jobSummaryExportAdapter{ctx: ctx}},
+		{JobKindSchemaConflictCheck, jobSchemaConflictCheckVersion, schemaConflictCheckJobCodec(), &schemaConflictCheckAdapter{ctx: ctx}},
 	}
 	for _, registration := range registrations {
 		if !jobs.HasReplayCodec(service, registration.kind, registration.version) {

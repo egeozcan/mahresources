@@ -1,7 +1,9 @@
 package application_context
 
 import (
+	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"gorm.io/gorm"
@@ -9,6 +11,8 @@ import (
 	"mahresources/constants"
 	"mahresources/models"
 	"mahresources/models/query_models"
+	"mahresources/models/types"
+	"mahresources/schemaconcrete"
 )
 
 func (ctx *MahresourcesContext) BulkAddTagsToNotes(query *query_models.BulkEditQuery) error {
@@ -136,28 +140,110 @@ func (ctx *MahresourcesContext) BulkAddMetaToNotes(query *query_models.BulkEditM
 		return err
 	}
 
-	// Verify all note IDs exist
-	var count int64
-	if err := ctx.db.Model(&models.Note{}).Where("id IN ?", query.ID).Count(&count).Error; err != nil {
-		return err
-	}
-	if int(count) != len(deduplicateUints(query.ID)) {
-		return fmt.Errorf("one or more notes not found")
-	}
+	uniqueIDs := deduplicateUints(query.ID)
+	sort.Slice(uniqueIDs, func(i, j int) bool { return uniqueIDs[i] < uniqueIDs[j] })
 
-	var note models.Note
-	var expr clause.Expr
+	const maxConcreteLockRetries = 3
+	var err error
+	for attempt := 0; attempt < maxConcreteLockRetries; attempt++ {
+		err = ctx.db.Transaction(func(tx *gorm.DB) error {
+			type noteTypeRow struct {
+				ID         uint
+				Name       string
+				NoteTypeId *uint
+				Meta       types.JSON
+			}
+			var discovered []noteTypeRow
+			if err := tx.Model(&models.Note{}).Select("id", "note_type_id").Where("id IN ?", uniqueIDs).Order("id ASC").Find(&discovered).Error; err != nil {
+				return err
+			}
+			if len(discovered) != len(uniqueIDs) {
+				return fmt.Errorf("one or more notes not found")
+			}
+			discoveredNT := make(map[uint]*uint, len(discovered))
+			ntIDs := make([]uint, 0, len(discovered))
+			for _, row := range discovered {
+				discoveredNT[row.ID] = row.NoteTypeId
+				if row.NoteTypeId != nil && *row.NoteTypeId != 0 {
+					ntIDs = append(ntIDs, *row.NoteTypeId)
+				}
+			}
 
-	if ctx.Config.DbType == constants.DbTypePosgres {
-		expr = gorm.Expr("meta || ?", query.Meta)
-	} else {
-		expr = gorm.Expr("json_patch(meta, ?)", query.Meta)
+			// Step 2: Lock distinct NoteTypes FOR SHARE ascending before locking Notes.
+			lockedTypes, err := lockCarriersForShareTx(tx, models.TemplateCarrierNoteType, ntIDs)
+			if err != nil {
+				return err
+			}
+
+			// Step 5: Lock target Notes FOR UPDATE ascending on Postgres and verify no carrier drift.
+			q := tx.Model(&models.Note{}).Select("id", "note_type_id").Where("id IN ?", uniqueIDs).Order("id ASC")
+			if tx.Dialector.Name() == "postgres" {
+				q = q.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate})
+			}
+			var locked []noteTypeRow
+			if err := q.Find(&locked).Error; err != nil {
+				return err
+			}
+			if len(locked) != len(uniqueIDs) {
+				return fmt.Errorf("one or more notes not found")
+			}
+			for _, row := range locked {
+				if !sameOptionalUint(row.NoteTypeId, discoveredNT[row.ID]) {
+					return errConcreteLockDrift
+				}
+			}
+
+			isPG := ctx.Config.DbType == constants.DbTypePosgres
+			mergeSQL, extra := metaMergeExpr(isPG, "meta", nullValuedMetaKeys(query.Meta))
+			args := append([]any{query.Meta}, extra...)
+			if err := tx.Model(&models.Note{}).Where("id IN ?", uniqueIDs).Update("Meta", gorm.Expr(mergeSQL, args...)).Error; err != nil {
+				return err
+			}
+
+			if len(lockedTypes) > 0 {
+				var updated []noteTypeRow
+				if err := tx.Model(&models.Note{}).Select("id", "name", "note_type_id", "meta").Where("id IN ?", uniqueIDs).Order("id ASC").Find(&updated).Error; err != nil {
+					return err
+				}
+				var entityViolations []schemaconcrete.EntityViolation
+				for _, row := range updated {
+					if row.NoteTypeId == nil || *row.NoteTypeId == 0 {
+						continue
+					}
+					nt, ok := lockedTypes[*row.NoteTypeId]
+					if !ok {
+						continue
+					}
+					if vErr := ctx.validateMetaAgainstLockedCarrier(nt, models.TemplateCarrierNoteType, models.SchemaEntityNote, row.ID, row.Meta); vErr != nil {
+						var ve *schemaconcrete.ViolationError
+						if errors.As(vErr, &ve) {
+							entityViolations = append(entityViolations, schemaconcrete.EntityViolation{
+								EntityType: models.SchemaEntityNote,
+								EntityID:   row.ID,
+								EntityName: row.Name,
+								Violations: ve.Violations,
+							})
+							continue
+						}
+						return vErr
+					}
+				}
+				if len(entityViolations) > 0 {
+					return &schemaconcrete.ViolationError{
+						EntityType:       models.SchemaEntityNote,
+						EntityViolations: entityViolations,
+					}
+				}
+			}
+
+			// Step 6: Clear schema conflicts for all updated notes.
+			return clearEntitySchemaConflictsTx(tx, models.SchemaEntityNote, uniqueIDs)
+		})
+		if !errors.Is(err, errConcreteLockDrift) {
+			break
+		}
 	}
-
-	return ctx.db.
-		Model(&note).
-		Where("id in ?", query.ID).
-		Update("Meta", expr).Error
+	return err
 }
 
 func (ctx *MahresourcesContext) BulkDeleteNotes(query *query_models.BulkQuery) error {
@@ -179,6 +265,9 @@ func (ctx *MahresourcesContext) BulkDeleteNotes(query *query_models.BulkQuery) e
 				return err
 			}
 			deleteEffects = append(deleteEffects, effect)
+		}
+		if err := clearEntitySchemaConflictsTx(altCtx.db, models.SchemaEntityNote, query.ID); err != nil {
+			return err
 		}
 		return nil
 	})

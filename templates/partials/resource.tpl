@@ -58,6 +58,11 @@
                     {% endif %}
                 </div>
                 {% endif %}
+                {% if inConflictMap(conflictIDs, entity.ID) %}
+                <div class="mt-1">
+                    <span class="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-medium bg-amber-100 text-amber-900 border border-amber-300" data-testid="schema-conflict-badge">Schema conflict</span>
+                </div>
+                {% endif %}
             </div>
         </header>
         {% if simpleMode && !hasCustomCardTitle %}{{ entity.Name|resourceNamePathSimpleTrigger:entity.ID }}{{ entity.Name|resourceNamePathSimplePopover:entity.ID }}{% endif %}

@@ -303,11 +303,15 @@ func buildNoteType(editor *query_models.NoteTypeEditor) (models.NoteType, error)
 	if err := validateCategoryMetadataIndexes(editor.MetadataIndexes, "note"); err != nil {
 		return models.NoteType{}, err
 	}
+	if err := ValidateMetaSchema(editor.MetaSchema); err != nil {
+		return models.NoteType{}, err
+	}
 	if strings.TrimSpace(editor.Name) == "" {
 		return models.NoteType{}, errors.New("note type name must be non-empty")
 	}
 	return models.NoteType{
 		MetadataIndexes:             metadataIndexesValue(editor.MetadataIndexes),
+		MetaSchema:                  editor.MetaSchema,
 		ID:                          editor.ID,
 		Name:                        editor.Name,
 		Description:                 editor.Description,

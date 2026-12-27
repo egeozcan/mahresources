@@ -1005,6 +1005,32 @@ func registerRoutes(router *mux.Router, appContext *application_context.Mahresou
 		router.Methods(http.MethodGet).Path(base + "/{number}").HandlerFunc(api_handlers.GetTemplateRevisionHandler(carrier.carrierType, appContext))
 		router.Methods(http.MethodPost).Path(base + "/{number}/label").HandlerFunc(api_handlers.GetLabelTemplateRevisionHandler(carrier.carrierType, appContext))
 		router.Methods(http.MethodPost).Path(base + "/{number}/restore").HandlerFunc(api_handlers.GetRestoreTemplateRevisionHandler(carrier.carrierType, appContext))
+
+		// Concrete schema conflict routes per carrier. Reads are scoped to the
+		// caller's subtree (and redact global totals/jobId for scoped principals);
+		// POST rechecks require the carrier's edit capability (authz_policy + ctx).
+		ct := carrier.carrierType
+		router.Methods(http.MethodGet).Path(carrier.apiPrefix + "/schemaConflicts").HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			api_handlers.GetCarrierSchemaConflictsHandler(ct, scopedCtx(appContext, r))(w, r)
+		})
+		router.Methods(http.MethodPost).Path(carrier.apiPrefix + "/checkSchemaConflicts").HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			api_handlers.GetCheckCarrierSchemaConflictsHandler(ct, scopedCtx(appContext, r))(w, r)
+		})
+	}
+
+	// Single-entity concrete schema conflict endpoints (scoped to caller's subtree).
+	for _, ent := range []struct {
+		path       string
+		entityType string
+	}{
+		{"/v1/group/schemaConflict", models.SchemaEntityGroup},
+		{"/v1/resource/schemaConflict", models.SchemaEntityResource},
+		{"/v1/note/schemaConflict", models.SchemaEntityNote},
+	} {
+		et := ent.entityType
+		router.Methods(http.MethodGet).Path(ent.path).HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			api_handlers.GetEntitySchemaConflictHandler(et, scopedCtx(appContext, r))(w, r)
+		})
 	}
 
 	// Template Partial routes (admin-only writes via isTaxonomyPath; reads open)

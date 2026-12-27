@@ -86,7 +86,8 @@ func TestNoteAppStore_PublishControlsAndCleanup(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(1), n)
 
-	require.NoError(t, DeleteNoteAppRowsForBlock(ctx.db, 5))
+	_, err = DeleteNoteAppRowsForBlock(ctx.db, 5)
+	require.NoError(t, err)
 	for _, m := range []any{&models.NoteAppGrant{}, &models.NoteAppPublished{}, &models.NoteAppControl{}, &models.AppEntry{}} {
 		var c int64
 		require.NoError(t, ctx.db.Model(m).Count(&c).Error)

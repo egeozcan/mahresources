@@ -19,6 +19,7 @@ import (
 	"mahresources/models/block_types"
 	"mahresources/models/query_models"
 	"mahresources/noteapplint"
+	"mahresources/schemaconcrete"
 )
 
 // The owner surface of note apps (docs/plans/2026-12-14-note-apps.md, "Owner
@@ -1299,6 +1300,7 @@ var noteAppCreateErrors = map[string]bool{
 // (ErrGroupTreeBusy), and otherwise the generic 500, the cause only in the server log: a driver error
 // can carry a DSN fragment or another caller's data.
 func ownerCreateError(err error) *NoteAppOwnerError {
+	var ve *schemaconcrete.ViolationError
 	switch {
 	case errors.Is(err, ErrBlockReferenceOutOfScope), errors.Is(err, ErrAccountChanged):
 		return ownerErr(http.StatusForbidden, err.Error(), "")
@@ -1306,6 +1308,8 @@ func ownerCreateError(err error) *NoteAppOwnerError {
 		return ownerNotFound()
 	case errors.Is(err, ErrGroupTreeBusy):
 		return ownerErr(http.StatusServiceUnavailable, err.Error(), "")
+	case errors.As(err, &ve):
+		return ownerErr(http.StatusUnprocessableEntity, err.Error(), "")
 	}
 	for e := err; e != nil; e = errors.Unwrap(e) {
 		if noteAppCreateErrors[e.Error()] {

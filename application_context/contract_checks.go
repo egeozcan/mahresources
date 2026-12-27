@@ -56,3 +56,5 @@ var (
 
 var _ contracts.VersionThumbnailLoader = (*MahresourcesContext)(nil)
 var _ contracts.ResourceDisplayConverter = (*MahresourcesContext)(nil)
+var _ contracts.SchemaConflictReader = (*MahresourcesContext)(nil)
+var _ contracts.SchemaConflictChecker = (*MahresourcesContext)(nil)

@@ -8,6 +8,10 @@
         {% process_shortcodes resource.ResourceCategory.CustomHeader resource %}
     </div>
 
+    {% with editUrl="/resource/edit?id="|add:stringId(resource.ID) %}
+    {% include "/partials/entitySchemaConflictBanner.tpl" with conflictEditUrl=editUrl %}
+    {% endwith %}
+
     {% if sc.Description %}
     {% include "/partials/description.tpl" with description=resource.Description descriptionEntity=resource customDescription=resource.ResourceCategory.CustomDetailDescription descriptionEditUrl="/v1/resource/editDescription" descriptionEditId=resource.ID %}
     {% endif %}

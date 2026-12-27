@@ -15,6 +15,7 @@ import (
 	"mahresources/models"
 	"mahresources/models/query_models"
 	"mahresources/models/types"
+	"mahresources/schemaconcrete"
 	"slices"
 )
 
@@ -60,48 +61,71 @@ func (ctx *MahresourcesContext) MergeGroups(winnerId uint, loserIds []uint) erro
 	}
 
 	var deleteEffects []groupDeleteEffect
-	err := ctx.WithTransaction(func(altCtx *MahresourcesContext) error {
-		if err := altCtx.lockUserManagementMutation(altCtx.db); err != nil {
-			return err
-		}
-		// A merge re-parents the losers' owned groups onto the winner, so it
-		// extends ancestor chains exactly like an ordinary group update or the
-		// mass edit's owner op — it joins the tree-mutation protocol, after the
-		// user-management lock (the documented advisory order) and before any
-		// group row is read or locked. See group_tree_lock.go.
-		if err := altCtx.lockGroupTreeMutation(altCtx.db); err != nil {
-			return err
-		}
-		// A merge pulls the losers' children and content under the winner, so
-		// winner and losers must be inside the subtree as it is now, not as the
-		// request's allow-list snapshot remembers it. After both locks, before
-		// any group row is read. The account is re-read for every principal
-		// (see rescopeTx).
-		rescoped, rescopeErr := altCtx.rescopeTx(altCtx.db)
-		if rescopeErr != nil {
-			return rescopeErr
-		}
-		altCtx.db = rescoped
-		// Group rows follow the shared security-boundary mutation lock. Lock the complete merge
-		// set in ID order so concurrent merges agree with each other, and so scope
-		// updates (which also lock their target group before users) cannot form the
-		// former group-row/user-row deadlock cycle.
-		lockIDs := append([]uint{winnerId}, loserIds...)
-		sort.Slice(lockIDs, func(i, j int) bool { return lockIDs[i] < lockIDs[j] })
-		lockedGroups := make(map[uint]*models.Group, len(lockIDs))
-		for _, id := range lockIDs {
-			if _, duplicate := lockedGroups[id]; duplicate {
-				return fmt.Errorf("one or more loser groups not found")
+	const maxConcreteLockRetries = 3
+	var err error
+	for attempt := 0; attempt < maxConcreteLockRetries; attempt++ {
+		deleteEffects = nil
+		err = ctx.WithTransaction(func(altCtx *MahresourcesContext) error {
+			if err := altCtx.lockUserManagementMutation(altCtx.db); err != nil {
+				return err
 			}
-			group, lockErr := altCtx.lockScopeGroup(altCtx.db, id, "merge")
-			if lockErr != nil {
-				if id != winnerId && errors.Is(lockErr, gorm.ErrRecordNotFound) {
+			// A merge re-parents the losers' owned groups onto the winner, so it
+			// extends ancestor chains exactly like an ordinary group update or the
+			// mass edit's owner op — it joins the tree-mutation protocol, after the
+			// user-management lock (the documented advisory order) and before any
+			// group row is read or locked. See group_tree_lock.go.
+			if err := altCtx.lockGroupTreeMutation(altCtx.db); err != nil {
+				return err
+			}
+			// A merge pulls the losers' children and content under the winner, so
+			// winner and losers must be inside the subtree as it is now, not as the
+			// request's allow-list snapshot remembers it. After both locks, before
+			// any group row is read. The account is re-read for every principal
+			// (see rescopeTx).
+			rescoped, rescopeErr := altCtx.rescopeTx(altCtx.db)
+			if rescopeErr != nil {
+				return rescopeErr
+			}
+			altCtx.db = rescoped
+
+			// Step 2: Discover and lock the winner's Category FOR SHARE BEFORE
+			// acquiring any Group row lock (universal lock order: Tree -> Carrier -> Groups).
+			var preWinner struct{ CategoryId *uint }
+			if preErr := altCtx.db.Model(&models.Group{}).Select("category_id").Where("id = ?", winnerId).Take(&preWinner).Error; preErr != nil && !errors.Is(preErr, gorm.ErrRecordNotFound) {
+				return preErr
+			}
+			var lockedWinnerCats map[uint]carrierMetaSchema
+			if preWinner.CategoryId != nil && *preWinner.CategoryId != 0 {
+				var lockCatErr error
+				lockedWinnerCats, lockCatErr = lockCarriersForShareTx(altCtx.db, models.TemplateCarrierCategory, []uint{*preWinner.CategoryId})
+				if lockCatErr != nil {
+					return lockCatErr
+				}
+			}
+
+			// Group rows follow the shared security-boundary mutation lock. Lock the complete merge
+			// set in ID order so concurrent merges agree with each other, and so scope
+			// updates (which also lock their target group before users) cannot form the
+			// former group-row/user-row deadlock cycle.
+			lockIDs := append([]uint{winnerId}, loserIds...)
+			sort.Slice(lockIDs, func(i, j int) bool { return lockIDs[i] < lockIDs[j] })
+			lockedGroups := make(map[uint]*models.Group, len(lockIDs))
+			for _, id := range lockIDs {
+				if _, duplicate := lockedGroups[id]; duplicate {
 					return fmt.Errorf("one or more loser groups not found")
 				}
-				return lockErr
+				group, lockErr := altCtx.lockScopeGroup(altCtx.db, id, "merge")
+				if lockErr != nil {
+					if id != winnerId && errors.Is(lockErr, gorm.ErrRecordNotFound) {
+						return fmt.Errorf("one or more loser groups not found")
+					}
+					return lockErr
+				}
+				lockedGroups[id] = group
 			}
-			lockedGroups[id] = group
-		}
+			if !sameOptionalUint(lockedGroups[winnerId].CategoryId, preWinner.CategoryId) {
+				return errConcreteLockDrift
+			}
 
 		// A merge moves every account scoped to a loser onto the winner
 		// (transferUserScopeReferences below). Assigning a scope is admin-only,
@@ -404,6 +428,20 @@ func (ctx *MahresourcesContext) MergeGroups(winnerId uint, loserIds []uint) erro
 			}
 		}
 
+		// Validate the merged winner Meta (including backups under the shared
+		// root-backups exemption) against the locked Category concrete subset.
+		if winner.CategoryId != nil && *winner.CategoryId != 0 {
+			if cat, ok := lockedWinnerCats[*winner.CategoryId]; ok {
+				var mergedWinner struct{ Meta types.JSON }
+				if err := altCtx.db.Model(&models.Group{}).Select("meta").Where("id = ?", winner.ID).Take(&mergedWinner).Error; err != nil {
+					return err
+				}
+				if err := altCtx.validateMetaAgainstLockedCarrier(cat, models.TemplateCarrierCategory, models.SchemaEntityGroup, winner.ID, mergedWinner.Meta); err != nil {
+					return err
+				}
+			}
+		}
+
 		// Clean up any self-referential group relations created during the merge.
 		//
 		// Scoped like every other raw-SQL statement in this closure, and for the
@@ -423,8 +461,20 @@ func (ctx *MahresourcesContext) MergeGroups(winnerId uint, loserIds []uint) erro
 			return err
 		}
 
+		// Step 6: Clear schema conflicts for the conforming winner and deleted losers.
+		clearIDs := make([]uint, 0, 1+len(loserIds))
+		clearIDs = append(clearIDs, winner.ID)
+		clearIDs = append(clearIDs, loserIds...)
+		if err := clearEntitySchemaConflictsTx(altCtx.db, models.SchemaEntityGroup, clearIDs); err != nil {
+			return err
+		}
+
 		return nil
-	})
+		})
+		if !errors.Is(err, errConcreteLockDrift) {
+			break
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -517,28 +567,112 @@ func (ctx *MahresourcesContext) BulkAddMetaToGroups(query *query_models.BulkEdit
 		return err
 	}
 
-	// Verify all group IDs exist
-	var count int64
-	if err := ctx.db.Model(&models.Group{}).Where("id IN ?", query.ID).Count(&count).Error; err != nil {
-		return err
-	}
-	if int(count) != len(deduplicateUints(query.ID)) {
-		return fmt.Errorf("one or more groups not found")
-	}
+	uniqueIDs := deduplicateUints(query.ID)
+	sort.Slice(uniqueIDs, func(i, j int) bool { return uniqueIDs[i] < uniqueIDs[j] })
 
-	var group models.Group
-	var expr clause.Expr
+	const maxConcreteLockRetries = 3
+	var err error
+	for attempt := 0; attempt < maxConcreteLockRetries; attempt++ {
+		err = ctx.db.Transaction(func(tx *gorm.DB) error {
+			// Step 0: Discover target groups and their categories (respects scope).
+			type groupCatRow struct {
+				ID         uint
+				Name       string
+				CategoryId *uint
+				Meta       types.JSON
+			}
+			var discovered []groupCatRow
+			if err := tx.Model(&models.Group{}).Select("id", "category_id").Where("id IN ?", uniqueIDs).Order("id ASC").Find(&discovered).Error; err != nil {
+				return err
+			}
+			if len(discovered) != len(uniqueIDs) {
+				return fmt.Errorf("one or more groups not found")
+			}
+			discoveredCat := make(map[uint]*uint, len(discovered))
+			catIDs := make([]uint, 0, len(discovered))
+			for _, row := range discovered {
+				discoveredCat[row.ID] = row.CategoryId
+				if row.CategoryId != nil && *row.CategoryId != 0 {
+					catIDs = append(catIDs, *row.CategoryId)
+				}
+			}
 
-	if ctx.Config.DbType == constants.DbTypePosgres {
-		expr = gorm.Expr("meta || ?", query.Meta)
-	} else {
-		expr = gorm.Expr("json_patch(meta, ?)", query.Meta)
+			// Step 2: Lock distinct Categories FOR SHARE ascending before locking Groups.
+			lockedCats, err := lockCarriersForShareTx(tx, models.TemplateCarrierCategory, catIDs)
+			if err != nil {
+				return err
+			}
+
+			// Step 5: Lock target Groups FOR UPDATE ascending on Postgres and verify no carrier drift.
+			q := tx.Model(&models.Group{}).Select("id", "category_id").Where("id IN ?", uniqueIDs).Order("id ASC")
+			if tx.Dialector.Name() == "postgres" {
+				q = q.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate})
+			}
+			var locked []groupCatRow
+			if err := q.Find(&locked).Error; err != nil {
+				return err
+			}
+			if len(locked) != len(uniqueIDs) {
+				return fmt.Errorf("one or more groups not found")
+			}
+			for _, row := range locked {
+				if !sameOptionalUint(row.CategoryId, discoveredCat[row.ID]) {
+					return errConcreteLockDrift
+				}
+			}
+
+			isPG := ctx.Config.DbType == constants.DbTypePosgres
+			mergeSQL, extra := metaMergeExpr(isPG, "meta", nullValuedMetaKeys(query.Meta))
+			args := append([]any{query.Meta}, extra...)
+			if err := tx.Model(&models.Group{}).Where("id IN ?", uniqueIDs).Update("Meta", gorm.Expr(mergeSQL, args...)).Error; err != nil {
+				return err
+			}
+
+			// Post-UPDATE read-back validation against locked concrete schemas.
+			if len(lockedCats) > 0 {
+				var updated []groupCatRow
+				if err := tx.Model(&models.Group{}).Select("id", "name", "category_id", "meta").Where("id IN ?", uniqueIDs).Order("id ASC").Find(&updated).Error; err != nil {
+					return err
+				}
+				var entityViolations []schemaconcrete.EntityViolation
+				for _, row := range updated {
+					if row.CategoryId == nil || *row.CategoryId == 0 {
+						continue
+					}
+					cat, ok := lockedCats[*row.CategoryId]
+					if !ok {
+						continue
+					}
+					if vErr := ctx.validateMetaAgainstLockedCarrier(cat, models.TemplateCarrierCategory, models.SchemaEntityGroup, row.ID, row.Meta); vErr != nil {
+						var ve *schemaconcrete.ViolationError
+						if errors.As(vErr, &ve) {
+							entityViolations = append(entityViolations, schemaconcrete.EntityViolation{
+								EntityType: models.SchemaEntityGroup,
+								EntityID:   row.ID,
+								EntityName: row.Name,
+								Violations: ve.Violations,
+							})
+							continue
+						}
+						return vErr
+					}
+				}
+				if len(entityViolations) > 0 {
+					return &schemaconcrete.ViolationError{
+						EntityType:       models.SchemaEntityGroup,
+						EntityViolations: entityViolations,
+					}
+				}
+			}
+
+			// Step 6: Clear schema conflicts for all updated groups.
+			return clearEntitySchemaConflictsTx(tx, models.SchemaEntityGroup, uniqueIDs)
+		})
+		if !errors.Is(err, errConcreteLockDrift) {
+			break
+		}
 	}
-
-	return ctx.db.
-		Model(&group).
-		Where("id in ?", query.ID).
-		Update("Meta", expr).Error
+	return err
 }
 
 func (ctx *MahresourcesContext) BulkDeleteGroups(query *query_models.BulkQuery) error {
@@ -572,6 +706,9 @@ func (ctx *MahresourcesContext) BulkDeleteGroups(query *query_models.BulkQuery) 
 				return err
 			}
 			deleteEffects = append(deleteEffects, effect)
+		}
+		if err := clearEntitySchemaConflictsTx(altCtx.db, models.SchemaEntityGroup, groupIDs); err != nil {
+			return err
 		}
 		return nil
 	})
@@ -672,7 +809,23 @@ func (ctx *MahresourcesContext) DuplicateGroup(id uint) (*models.Group, error) {
 	// Omit the association targets: Save would otherwise upsert every preloaded
 	// tag, note, resource and group, recreating one deleted since the preload
 	// as a blank stub on Postgres (#124). Only the join rows are written.
-	if err := ctx.db.Omit("Tags.*", "RelatedNotes.*", "RelatedResources.*", "RelatedGroups.*").Create(result).Error; err != nil {
+	// Lock Category FOR SHARE (Step 2) and validate Meta before creating the clone.
+	if err := ctx.db.Transaction(func(tx *gorm.DB) error {
+		if result.CategoryId != nil && *result.CategoryId != 0 {
+			lockedCats, err := lockCarriersForShareTx(tx, models.TemplateCarrierCategory, []uint{*result.CategoryId})
+			if err != nil {
+				return err
+			}
+			cat, exists := lockedCats[*result.CategoryId]
+			if !exists {
+				return errors.New("category not found")
+			}
+			if err := ctx.validateMetaAgainstLockedCarrier(cat, models.TemplateCarrierCategory, models.SchemaEntityGroup, 0, result.Meta); err != nil {
+				return err
+			}
+		}
+		return tx.Omit("Tags.*", "RelatedNotes.*", "RelatedResources.*", "RelatedGroups.*").Create(result).Error
+	}); err != nil {
 		return nil, err
 	}
 

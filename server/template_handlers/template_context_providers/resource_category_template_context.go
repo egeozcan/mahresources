@@ -2,7 +2,9 @@ package template_context_providers
 
 import (
 	"github.com/flosch/pongo2/v8"
+	"mahresources/auth"
 	"mahresources/constants"
+	"mahresources/models"
 	"mahresources/models/query_models"
 	"mahresources/server/http_utils"
 	"mahresources/server/template_handlers/template_entities"
@@ -81,6 +83,7 @@ func ResourceCategoryCreateContextProvider(context ResourceCategoryPageContext) 
 
 		tplContext["pageTitle"] = "Edit Resource Category"
 		tplContext["resourceCategory"] = resourceCategory
+		tplContext.Update(carrierConflictContext(context, models.TemplateCarrierResourceCategory, resourceCategory.ID, auth.PrincipalFromContext(request.Context()).IsAdmin()))
 
 		return tplContext
 	}
@@ -121,6 +124,11 @@ func ResourceCategoryContextProvider(context ResourceCategoryPageContext) func(r
 			return addErrContext(err, baseContext)
 		}
 
+		resIDs := make([]uint, 0, len(resources))
+		for i := range resources {
+			resIDs = append(resIDs, resources[i].ID)
+		}
+
 		result := pongo2.Context{
 			"pageTitle":        "Resource Category: " + resourceCategory.Name,
 			"prefix":           "Resource Category",
@@ -137,7 +145,8 @@ func ResourceCategoryContextProvider(context ResourceCategoryPageContext) func(r
 			},
 			"mainEntity":     resourceCategory,
 			"mainEntityType": "resourceCategory",
-		}
+		}.Update(batchConflictContext(context, models.SchemaEntityResource, resIDs)).
+			Update(carrierConflictContext(context, models.TemplateCarrierResourceCategory, resourceCategory.ID, auth.PrincipalFromContext(request.Context()).IsAdmin()))
 
 		// Only show delete action for non-default categories
 		if !context.IsDefaultResourceCategory(resourceCategory.ID) {

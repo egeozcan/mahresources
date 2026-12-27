@@ -9,6 +9,7 @@ import (
 	"mahresources/application_context"
 	"mahresources/models/database_scopes"
 	"mahresources/plugin_system"
+	"mahresources/schemaconcrete"
 
 	"gorm.io/gorm"
 )
@@ -212,6 +213,11 @@ func statusCodeForError(err error, fallback int) int {
 	// through, so the CRUD path joins them rather than inventing a third.
 	var abort *plugin_system.PluginAbortError
 	if errors.As(err, &abort) {
+		return http.StatusBadRequest
+	}
+
+	var concreteErr *schemaconcrete.ViolationError
+	if errors.As(err, &concreteErr) {
 		return http.StatusBadRequest
 	}
 

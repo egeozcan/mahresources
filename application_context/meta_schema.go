@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
+	"mahresources/schemaconcrete"
 )
 
 // Findings 17/93: a Category's, Note Type's or Resource Category's Meta JSON
@@ -64,6 +65,21 @@ func ValidateMetaSchemaContext(ctx context.Context, schemaJSON string) error {
 	}
 	if _, err := c.Compile(id); err != nil {
 		return fmt.Errorf("meta JSON schema is not a valid JSON Schema: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Validate x-concrete annotations, project the concrete subset, and compile
+	// it with format assertions enabled so no saved schema can later fail
+	// projection or compilation on entity writes or conflict scans.
+	if err := schemaconcrete.ValidateConcreteAnnotations(schemaJSON); err != nil {
+		return err
+	}
+	if _, err := schemaconcrete.Compile(ctx, schemaJSON, schemaconcrete.CompileOptions{
+		Admit:        admitMetaSchema,
+		RegexpEngine: meterRegexpEngine,
+	}); err != nil {
+		return err
 	}
 	return ctx.Err()
 }

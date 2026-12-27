@@ -309,6 +309,10 @@ func ResourceQueryWithIDFilter(query *query_models.ResourceSearchQuery, ignoreSo
 
 		dbQuery = ApplyMetaQuery(dbQuery, query.MetaQuery, "resources.meta")
 
+		if query.HasSchemaConflict {
+			dbQuery = dbQuery.Where("EXISTS (SELECT 1 FROM schema_conflicts sc WHERE sc.entity_type = 'resource' AND sc.entity_id = resources.id)")
+		}
+
 		return dbQuery
 	}
 }

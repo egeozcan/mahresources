@@ -114,6 +114,12 @@ func (ctx *MahresourcesContext) prepareNoteWrite(noteQuery *query_models.NoteEdi
 // writeNote is the part of CreateOrUpdateNote after its before-hook: the
 // transaction, the log entry and the after-hook.
 func (ctx *MahresourcesContext) writeNote(noteQuery *query_models.NoteEditor, prepared noteWrite) (*models.Note, error) {
+	if noteQuery.Meta == "" {
+		noteQuery.Meta = "{}"
+	}
+	if err := ValidateMeta(noteQuery.Meta); err != nil {
+		return nil, err
+	}
 	var note models.Note
 	noteTypeId, ownerId := prepared.noteTypeId, prepared.ownerId
 
@@ -168,6 +174,21 @@ func (ctx *MahresourcesContext) writeNote(noteQuery *query_models.NoteEditor, pr
 		}
 		if ownerChanged && ownerId != nil {
 			if err := checkOwnerGroupExists(tx, *ownerId); err != nil {
+				return err
+			}
+		}
+		// Step 2: Lock NoteType FOR SHARE and validate Meta against its concrete
+		// schema BEFORE acquiring any Note row lock/write (universal lock order).
+		if noteTypeId != nil && *noteTypeId != 0 {
+			lockedTypes, err := lockCarriersForShareTx(tx, models.TemplateCarrierNoteType, []uint{*noteTypeId})
+			if err != nil {
+				return err
+			}
+			nt, exists := lockedTypes[*noteTypeId]
+			if !exists {
+				return errors.New("note type not found")
+			}
+			if err := ctx.validateMetaAgainstLockedCarrier(nt, models.TemplateCarrierNoteType, models.SchemaEntityNote, noteQuery.ID, []byte(noteQuery.Meta)); err != nil {
 				return err
 			}
 		}
@@ -298,6 +319,13 @@ func (ctx *MahresourcesContext) writeNote(noteQuery *query_models.NoteEditor, pr
 				} else if err := tx.Model(&models.Note{}).Select("description").Where("id = ?", note.ID).Scan(&note.Description).Error; err != nil {
 					log.Printf("[note] reading back the description of note %d failed: %v", note.ID, err)
 				}
+			}
+		}
+
+		// Step 6: Clear any existing concrete schema conflict once the note update succeeds.
+		if noteQuery.ID != 0 {
+			if err := clearEntitySchemaConflictsTx(tx, models.SchemaEntityNote, []uint{note.ID}); err != nil {
+				return err
 			}
 		}
 
@@ -454,6 +482,7 @@ type noteDeleteEffect struct {
 	TaxonomyID, OwnerID float64
 	ID                  uint
 	Name                string
+	StrippedNoteIDs     []uint
 }
 
 // prepareNoteDelete runs the before-delete hook, giving a plugin its veto.
@@ -473,13 +502,14 @@ func (ctx *MahresourcesContext) deleteNoteInTransaction(noteID uint) (noteDelete
 	// Explicit, not a cascade: Postgres migrates with foreign keys disabled. An
 	// entry note's app_entries row and the app rows of any app block the note
 	// owns go in the same transaction as the note.
-	if err := ctx.deleteNoteAppRowsForNote(ctx.db, noteID); err != nil {
+	strippedNoteIDs, err := ctx.deleteNoteAppRowsForNote(ctx.db, noteID)
+	if err != nil {
 		return noteDeleteEffect{}, err
 	}
 	if err := ctx.db.Select(clause.Associations).Delete(&note).Error; err != nil {
 		return noteDeleteEffect{}, err
 	}
-	return noteDeleteEffect{ID: noteID, Name: note.Name, TaxonomyID: hookID(note.NoteTypeId), OwnerID: hookID(note.OwnerId)}, nil
+	return noteDeleteEffect{ID: noteID, Name: note.Name, TaxonomyID: hookID(note.NoteTypeId), OwnerID: hookID(note.OwnerId), StrippedNoteIDs: strippedNoteIDs}, nil
 }
 
 // emitNoteDeleteEffects runs the log line, after-hook and cache invalidation for
@@ -490,11 +520,16 @@ func (ctx *MahresourcesContext) deleteNoteInTransaction(noteID uint) (noteDelete
 // commit that might roll it back. Groups already did this correctly; this is the
 // same shape.
 func (ctx *MahresourcesContext) emitNoteDeleteEffects(events []noteDeleteEffect) {
+	var allStripped []uint
 	for _, event := range events {
 		id := event.ID
 		ctx.Logger().Info(models.LogActionDelete, "note", &id, event.Name, "Deleted note", nil)
 		ctx.RunAfterPluginHooks("after_note_delete", map[string]any{"id": float64(event.ID), "name": event.Name, "note_type_id": event.TaxonomyID, "owner_id": event.OwnerID})
 		ctx.InvalidateSearchCacheByType(EntityTypeNote)
+		allStripped = append(allStripped, event.StrippedNoteIDs...)
+	}
+	if len(allStripped) > 0 {
+		ctx.reevaluateStrippedNotesAfterCommit(allStripped)
 	}
 }
 
@@ -515,7 +550,10 @@ func (ctx *MahresourcesContext) DeleteNote(noteId uint) error {
 		}
 		txCtx.db = rescoped
 		effect, err = txCtx.deleteNoteInTransaction(noteId)
-		return err
+		if err != nil {
+			return err
+		}
+		return clearEntitySchemaConflictsTx(txCtx.db, models.SchemaEntityNote, []uint{noteId})
 	})
 	if err != nil {
 		return err
@@ -770,14 +808,17 @@ func (ctx *MahresourcesContext) CreateOrUpdateNoteType(query *query_models.NoteT
 	}
 
 	var noteType models.NoteType
+	var checkPlan carrierCheckPlan
 	err := ctx.db.Transaction(func(tx *gorm.DB) error {
 		kind := models.RevisionKindCreate
 		var before models.TemplateSnapshot
+		oldMetaSchema := ""
 		if !isNew {
 			// Lock first, then read the pre-save state under the lock.
 			if err := lockTemplateCarrier(tx, &noteType, query.ID); err != nil {
 				return err
 			}
+			oldMetaSchema = noteType.MetaSchema
 			kind = models.RevisionKindUpdate
 			before = models.NewTemplateSnapshot(models.TemplateCarrierNoteType, &noteType)
 		}
@@ -791,6 +832,13 @@ func (ctx *MahresourcesContext) CreateOrUpdateNoteType(query *query_models.NoteT
 		if err != nil {
 			return err
 		}
+		if !isNew {
+			plan, err := ctx.prepareCarrierSchemaCheckTx(tx, models.TemplateCarrierNoteType, noteType.ID, noteType.Name, oldMetaSchema, noteType.MetaSchema, false)
+			if err != nil {
+				return err
+			}
+			checkPlan = plan
+		}
 		_, err = ctx.recordTemplateRevision(tx, kind, models.TemplateCarrierNoteType, noteType.ID,
 			before, models.NewTemplateSnapshot(models.TemplateCarrierNoteType, &noteType), query.RevisionApplied)
 		return err
@@ -798,6 +846,8 @@ func (ctx *MahresourcesContext) CreateOrUpdateNoteType(query *query_models.NoteT
 	if err != nil {
 		return nil, err
 	}
+
+	ctx.scheduleCarrierSchemaCheck(checkPlan)
 
 	if isNew {
 		ctx.Logger().Info(models.LogActionCreate, "noteType", &noteType.ID, noteType.Name, "Created note type", nil)
@@ -890,12 +940,21 @@ func (ctx *MahresourcesContext) DeleteNoteType(noteTypeId uint) error {
 	// Explicitly clear NoteTypeId since SQLite's PRAGMA foreign_keys is a no-op
 	// inside transactions, so FK constraints (OnDelete:SET NULL) don't fire reliably.
 	err := ctx.db.Transaction(func(tx *gorm.DB) error {
-		// Take the carrier lock first, like a save does.
+		// Step 2: Take the carrier lock first, like a save does.
 		var locked models.NoteType
 		if err := lockTemplateCarrier(tx, &locked, noteTypeId); err != nil {
 			return err
 		}
+		// Step 3: Delete SchemaCheckState before touching notes.
+		if err := deleteCarrierSchemaCheckStateTx(tx, models.TemplateCarrierNoteType, noteTypeId); err != nil {
+			return err
+		}
+		// Step 5: Clear NoteTypeId on notes.
 		if err := tx.Model(&models.Note{}).Where("note_type_id = ?", noteTypeId).Update("note_type_id", nil).Error; err != nil {
+			return err
+		}
+		// Step 6: Clear SchemaConflict rows after entity updates.
+		if err := clearCarrierSchemaConflictsTx(tx, models.TemplateCarrierNoteType, noteTypeId); err != nil {
 			return err
 		}
 		if err := models.DeleteTemplateRevisions(tx, models.TemplateCarrierNoteType, noteTypeId); err != nil {

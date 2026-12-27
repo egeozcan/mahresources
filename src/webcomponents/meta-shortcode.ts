@@ -33,6 +33,7 @@ export class MetaShortcode extends LitElement {
 
   @state() private _editing = false;
   @state() private _saving = false;
+  @state() private _errorMessage = '';
   @state() private _currentValue: any = undefined;
   @state() private _flash: 'success' | 'error' | null = null;
   @state() private _pluginHtml: string | null = null;
@@ -464,6 +465,9 @@ export class MetaShortcode extends LitElement {
             @click=${this._act(this._cancelEdit)}
           >Cancel</button>
         </div>
+        ${this._errorMessage ? html`
+          <div role="alert" class="mt-2 text-xs text-red-700 bg-red-50 border border-red-200 rounded px-2 py-1">${this._errorMessage}</div>
+        ` : nothing}
       </div>
     `;
   }
@@ -508,12 +512,14 @@ export class MetaShortcode extends LitElement {
   private _cancelEdit() {
     this._editing = false;
     this._editValue = undefined;
+    this._errorMessage = '';
   }
 
   private async _save() {
     if (this._saving) return;
     if (this.dateTime === 'true' && this._dateInvalid) return;
     this._saving = true;
+    this._errorMessage = '';
     // An [autorefresh] block notes which blocks hold this editor now, because a
     // refresh landing during the save can replace the editor before it reports.
     document.dispatchEvent(new CustomEvent('meta-shortcode-saving', { detail: { source: this } }));
@@ -531,10 +537,21 @@ export class MetaShortcode extends LitElement {
     try {
       const resp = await fetch(
         `/v1/${this.entityType}/editMeta?id=${this.entityId}`,
-        { method: 'POST', body }
+        { method: 'POST', headers: { Accept: 'application/json' }, body }
       );
 
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      if (!resp.ok) {
+        let msg = `HTTP ${resp.status}`;
+        try {
+          const errBody = await resp.json();
+          if (errBody && typeof errBody.error === 'string' && errBody.error) {
+            msg = errBody.error;
+          }
+        } catch {
+          // non-JSON response body
+        }
+        throw new Error(msg);
+      }
 
       const result = await resp.json();
       if (result.meta) {
@@ -563,6 +580,7 @@ export class MetaShortcode extends LitElement {
       }));
     } catch (err) {
       console.error('Meta shortcode save error:', err);
+      this._errorMessage = err instanceof Error ? err.message : String(err);
       this._flash = 'error';
       if (this.pills === 'true') this._pillError = true;
       setTimeout(this._act(() => { this._flash = null; }), 1000);

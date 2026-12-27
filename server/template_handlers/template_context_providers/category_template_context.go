@@ -4,7 +4,9 @@ import (
 	"fmt"
 
 	"github.com/flosch/pongo2/v8"
+	"mahresources/auth"
 	"mahresources/constants"
+	"mahresources/models"
 	"mahresources/models/query_models"
 	"mahresources/server/http_utils"
 	"mahresources/server/template_handlers/template_entities"
@@ -102,6 +104,7 @@ func CategoryCreateContextProvider(context CategoryPageContext) func(request *ht
 
 		tplContext["pageTitle"] = "Edit Category"
 		tplContext["category"] = category
+		tplContext.Update(carrierConflictContext(context, models.TemplateCarrierCategory, category.ID, auth.PrincipalFromContext(request.Context()).IsAdmin()))
 
 		return tplContext
 	}
@@ -132,6 +135,11 @@ func CategoryContextProvider(context CategoryPageContext) func(request *http.Req
 			return addErrContext(err, baseContext)
 		}
 
+		groupIDs := make([]uint, 0, len(category.Groups))
+		for i := range category.Groups {
+			groupIDs = append(groupIDs, category.Groups[i].ID)
+		}
+
 		return pongo2.Context{
 			"pageTitle":   "Category: " + category.Name,
 			"prefix":      "Category",
@@ -153,7 +161,9 @@ func CategoryContextProvider(context CategoryPageContext) func(request *http.Req
 			},
 			"mainEntity":     category,
 			"mainEntityType": "category",
-		}.Update(baseContext)
+		}.Update(batchConflictContext(context, models.SchemaEntityGroup, groupIDs)).
+			Update(carrierConflictContext(context, models.TemplateCarrierCategory, category.ID, auth.PrincipalFromContext(request.Context()).IsAdmin())).
+			Update(baseContext)
 	}
 }
 

@@ -8,6 +8,10 @@
         {% process_shortcodes note.NoteType.CustomHeader note %}
     </div>
 
+    {% with editUrl="/note/edit?id="|add:stringId(note.ID) %}
+    {% include "/partials/entitySchemaConflictBanner.tpl" with conflictEditUrl=editUrl %}
+    {% endwith %}
+
     <div class="meta-strip">
         {% if sc.Timestamps %}
         {% if note.StartDate %}

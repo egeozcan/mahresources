@@ -131,6 +131,11 @@ func GroupsListContextProvider(context GroupPageContext) func(request *http.Requ
 			}
 		}
 
+		groupIDs := make([]uint, 0, len(groups))
+		for i := range groups {
+			groupIDs = append(groupIDs, groups[i].ID)
+		}
+
 		return pongo2.Context{
 			"pageTitle":         "Groups",
 			"groups":            groups,
@@ -166,7 +171,7 @@ func GroupsListContextProvider(context GroupPageContext) func(request *http.Requ
 				{Title: "Tree", Link: "/group/tree"},
 				{Title: "Timeline", Link: "/groups/timeline"},
 			}),
-		}.Update(baseContext)
+		}.Update(batchConflictContext(context, models.SchemaEntityGroup, groupIDs)).Update(baseContext)
 	}
 }
 
@@ -291,6 +296,7 @@ func GroupCreateContextProvider(context GroupPageContext) func(request *http.Req
 			err := decoder.Decode(&groupQuery, request.URL.Query())
 			query_models.FillMetaQueryFromRequest(request, &groupQuery)
 
+			initialSchema := ""
 			if err == nil {
 				tplContext["group"] = groupQuery
 
@@ -300,6 +306,9 @@ func GroupCreateContextProvider(context GroupPageContext) func(request *http.Req
 				if groupQuery.CategoryId != 0 {
 					category, _ := context.GetCategoriesWithIds(&[]uint{groupQuery.CategoryId}, 0)
 					tplContext["category"] = category
+					if len(category) > 0 {
+						initialSchema = category[0].MetaSchema
+					}
 				}
 
 				if groupQuery.OwnerId != 0 {
@@ -310,6 +319,8 @@ func GroupCreateContextProvider(context GroupPageContext) func(request *http.Req
 				tplContext["tags"] = tags
 				tplContext["groups"] = groups
 			}
+			tplContext["initialSchema"] = initialSchema
+			tplContext["initialMeta"] = resolveSubmittedMeta(request.URL.Query().Get("Meta"), nil)
 
 			return tplContext
 		}
@@ -324,10 +335,21 @@ func GroupCreateContextProvider(context GroupPageContext) func(request *http.Req
 		tplContext["pageTitle"] = "Edit Group"
 		tplContext["tags"] = &group.Tags
 		tplContext["groups"] = &group.RelatedGroups
+		tplContext["entitySchemaConflict"] = entityConflictRecord(context, models.SchemaEntityGroup, group.ID)
 
-		if group.CategoryId != nil {
+		initialSchema := ""
+		if submittedCatID := http_utils.GetUIntQueryParameter(request, "categoryId", 0); submittedCatID != 0 {
+			if cats, cErr := context.GetCategoriesWithIds(&[]uint{submittedCatID}, 0); cErr == nil && len(cats) > 0 {
+				catCopy := cats[0]
+				tplContext["category"] = []*models.Category{&catCopy}
+				initialSchema = catCopy.MetaSchema
+			}
+		} else if group.CategoryId != nil && group.Category != nil {
 			tplContext["category"] = []*models.Category{group.Category}
+			initialSchema = group.Category.MetaSchema
 		}
+		tplContext["initialSchema"] = initialSchema
+		tplContext["initialMeta"] = resolveSubmittedMeta(request.URL.Query().Get("Meta"), group.Meta)
 
 		if group.OwnerId != nil {
 			ownerEntity, err := context.GetGroup(*group.OwnerId)
@@ -434,6 +456,10 @@ func groupContextProviderImpl(context contracts.GroupReader) func(request *http.
 				"HomeUrl":  "/groups",
 				"Entries":  breadcrumbEls,
 			}
+		}
+
+		if sr, ok := context.(contracts.SchemaConflictReader); ok {
+			result["entitySchemaConflict"] = entityConflictRecord(sr, models.SchemaEntityGroup, group.ID)
 		}
 
 		return result.Update(baseContext)

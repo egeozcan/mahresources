@@ -6,6 +6,7 @@
   <p class="text-sm font-medium text-red-800"><strong>Could not save:</strong> {{ queryValues.error.0 }}</p>
 </div>
 {% endif %}
+{% include "/partials/entitySchemaConflictBanner.tpl" %}
 {% include "/partials/formGuideMount.tpl" with guideType="note" guideField="NoteTypeId" guideCarrier=noteType.0 %}
 <form id="entity-form" class="space-y-8" method="post" action="/v1/note" x-data="{ preview: '{{ note.Preview|base64 }}' }">
     <input type="hidden" value="{{ note.ID }}" name="ID">
@@ -85,15 +86,8 @@
                     </div>
                 </div>
 
-                {% set initialSchema = "" %}
-                {% if note.NoteType %}
-                    {% set initialSchema = note.NoteType.MetaSchema %}
-                {% elif noteType && noteType.0 %}
-                    {% set initialSchema = noteType.0.MetaSchema %}
-                {% endif %}
-
                 <div data-initial-schema="{{ initialSchema }}"
-                    data-initial-meta='{{ note.Meta|json }}'
+                    data-initial-meta="{{ initialMeta|json }}"
                     x-data="schemaMetaFields({ field: 'NoteTypeId' })"
                     class="w-full"
                 >
@@ -110,7 +104,7 @@
                     </template>
                     <template x-if="!currentSchema">
                         <div @value-change="handleMetaChange($event)" :data-current-meta="metaEdited ? JSON.stringify(currentMeta) : ''">
-                            {% include "/partials/form/freeFields.tpl" with name="Meta" url='/v1/notes/meta/keys' fromJSON=note.Meta jsonOutput="true" id=getNextId("freeField") %}
+                            {% include "/partials/form/freeFields.tpl" with name="Meta" url='/v1/notes/meta/keys' fromJSON=initialMeta jsonOutput="true" id=getNextId("freeField") %}
                         </div>
                     </template>
                 </div>

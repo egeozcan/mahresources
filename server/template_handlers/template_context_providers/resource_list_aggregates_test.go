@@ -35,6 +35,10 @@ func newOverlapResourceContext(want int32) *overlapResourceContext {
 	return &overlapResourceContext{want: want, all: make(chan struct{})}
 }
 
+func (c *overlapResourceContext) ListEntityConflictIDs(string, []uint) (map[uint]bool, error) {
+	return map[uint]bool{}, nil
+}
+
 func (c *overlapResourceContext) enter() func() {
 	n := c.inFlight.Add(1)
 	for {

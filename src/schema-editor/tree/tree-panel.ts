@@ -88,6 +88,7 @@ export class SchemaTreePanel extends LitElement {
 
   @property({ type: Object }) root: SchemaNode | null = null;
   @property({ type: String }) selectedId = '';
+  @property({ type: Number }) revision = 0;
   @property({ type: String }) draft: string | null = null;
 
   @state() private _expanded = new Set<string>();
@@ -294,7 +295,7 @@ export class SchemaTreePanel extends LitElement {
     return propChildren.length > 0 || variantChildren.length > 0;
   }
 
-  private _renderNode(node: SchemaNode, isRoot = false): unknown {
+  private _renderNode(node: SchemaNode, isRoot = false, inheritedConcrete = false): unknown {
     const propChildren = (node.children || []).filter(c => c.name !== '$defs' && !c.isDef);
     const variantChildren = node.variants || [];
     const defsNode = (node.children || []).find(c => c.name === '$defs');
@@ -302,6 +303,9 @@ export class SchemaTreePanel extends LitElement {
     const selected = this.selectedId === node.id;
     const hasChildren = propChildren.length > 0 || variantChildren.length > 0;
     const isDropTarget = this._dropTargetId === node.id;
+    const ownConcrete = node.schema?.['x-concrete'];
+    const effectiveConcrete = ownConcrete === true || (inheritedConcrete && ownConcrete !== false);
+    const isAdvisoryOverride = inheritedConcrete && ownConcrete === false;
 
     return html`
       <div
@@ -331,12 +335,14 @@ export class SchemaTreePanel extends LitElement {
         >\u2630</span>` : ''}
         <span class="node-name">${isRoot ? 'root' : node.name}</span>
         ${node.required ? html`<span class="required-marker" aria-label="required">*</span>` : ''}
+        ${effectiveConcrete ? html`<span class="badge badge-concrete" title="Concrete: enforced on writes">Concrete</span>` : nothing}
+        ${isAdvisoryOverride ? html`<span class="badge badge-advisory" title="Advisory override: not enforced on writes">Advisory</span>` : nothing}
         <span class=${this._getBadgeClass(node)}>${this._getBadgeText(node)}</span>
       </div>
       ${hasChildren && expanded
         ? html`<div class="children" role="group">
-            ${repeat(propChildren, c => c.id, c => this._renderNode(c))}
-            ${repeat(variantChildren, c => c.id, c => this._renderNode(c))}
+            ${repeat(propChildren, c => c.id, c => this._renderNode(c, false, effectiveConcrete))}
+            ${repeat(variantChildren, c => c.id, c => this._renderNode(c, false, effectiveConcrete))}
           </div>`
         : ''}
       ${isRoot && defsNode && defsNode.children?.length
@@ -349,7 +355,7 @@ export class SchemaTreePanel extends LitElement {
             </div>
             ${this._expanded.has(defsNode.id)
               ? html`<div class="children" role="group">
-                  ${repeat(defsNode.children, c => c.id, c => this._renderNode(c))}
+                  ${repeat(defsNode.children, c => c.id, c => this._renderNode(c, false, false))}
                 </div>`
               : ''}
           </div>`

@@ -1004,17 +1004,21 @@ func (ctx *MahresourcesContext) EditResource(resourceQuery *query_models.Resourc
 		}
 		tx := altCtx.db
 
-		// A category the edit writes must exist when it commits. PostgreSQL
-		// migrations create no foreign keys, so nothing else stops a
-		// resource_category_id that points at nothing. On PostgreSQL the row is
-		// locked FOR SHARE until commit: a DeleteResourceCategory that already
-		// holds it commits first and this edit finds the category gone, and one
-		// that comes later waits and then reassigns this resource with the rest.
-		// The lock is taken before any Series or Resource lock, the order
-		// DeleteResourceCategory uses (category, then its resources).
-		// A request that did not name a category (KeepResourceCategory) keeps
-		// the one the locked row has: the id it carries is a preliminary read's.
+		// Step 2: Lock ResourceCategory FOR SHARE BEFORE any Series or Resource lock.
+		// When changing category, lock the requested category. When keeping the
+		// existing category on a write that can affect effective Meta or category
+		// (full edit or PATCH touching meta / resource_category_id / series_id /
+		// series_slug), discover and lock the current category so concurrent schema
+		// tightening cannot race with validation.
+		validatesConcrete := !patching ||
+			fieldProvided("meta") ||
+			fieldProvided("resource_category_id") ||
+			fieldProvided("series_id") ||
+			fieldProvided("series_slug")
 		var newCategory *models.ResourceCategory
+		var lockedCarrier carrierMetaSchema
+		var hasLockedCarrier bool
+		var preCategoryID uint
 		if fieldProvided("resource_category_id") && !resourceQuery.KeepResourceCategory {
 			categoryID := ctx.resourceCategoryIdOrDefault(resourceQuery.ResourceCategoryId)
 			if uint64(categoryID) > math.MaxInt64 {
@@ -1032,6 +1036,24 @@ func (ctx *MahresourcesContext) EditResource(resourceQuery *query_models.Resourc
 				return err
 			}
 			newCategory = &category
+			lockedCarrier = carrierMetaSchema{ID: category.ID, Name: category.Name, MetaSchema: category.MetaSchema}
+			hasLockedCarrier = true
+		} else if validatesConcrete {
+			var preRow struct{ ResourceCategoryId uint }
+			if preErr := tx.Model(&models.Resource{}).Select("resource_category_id").Where("id = ?", resourceQuery.ID).Take(&preRow).Error; preErr != nil && !errors.Is(preErr, gorm.ErrRecordNotFound) {
+				return preErr
+			}
+			preCategoryID = preRow.ResourceCategoryId
+			if preCategoryID != 0 {
+				lockedCats, lockErr := lockCarriersForShareTx(tx, models.TemplateCarrierResourceCategory, []uint{preCategoryID})
+				if lockErr != nil {
+					return lockErr
+				}
+				if cat, ok := lockedCats[preCategoryID]; ok {
+					lockedCarrier = cat
+					hasLockedCarrier = true
+				}
+			}
 		}
 
 		if err := tx.Preload(clause.Associations, pageLimit).First(&resource, resourceQuery.ID).Error; err != nil {
@@ -1115,6 +1137,9 @@ func (ctx *MahresourcesContext) EditResource(resourceQuery *query_models.Resourc
 		}
 		if !sameOptionalUint(oldSeriesID, lockedResource.SeriesID) {
 			resource = lockedResource
+			return errResourceSeriesChanged
+		}
+		if newCategory == nil && validatesConcrete && lockedResource.ResourceCategoryId != preCategoryID {
 			return errResourceSeriesChanged
 		}
 		resource = lockedResource
@@ -1270,6 +1295,14 @@ func (ctx *MahresourcesContext) EditResource(resourceQuery *query_models.Resourc
 			}
 		}
 
+		// Validate final effective Meta (after any series merge or re-categorization)
+		// against the locked ResourceCategory's concrete schema subset.
+		if validatesConcrete && resource.ResourceCategoryId != 0 && hasLockedCarrier && lockedCarrier.ID == resource.ResourceCategoryId {
+			if err := altCtx.validateMetaAgainstLockedCarrier(lockedCarrier, models.TemplateCarrierResourceCategory, models.SchemaEntityResource, resource.ID, resource.Meta); err != nil {
+				return err
+			}
+		}
+
 		// Every association is omitted, and the foreign key columns
 		// (owner_id, series_id, resource_category_id, current_version_id) are
 		// still written. The preload (clause.Associations above) loads them
@@ -1325,6 +1358,15 @@ func (ctx *MahresourcesContext) EditResource(resourceQuery *query_models.Resourc
 		// that transaction's uncommitted membership yet.
 		if seriesChanged && oldSeriesID != nil && newSeriesID == 0 {
 			if _, err := deleteSeriesIfEmpty(tx, *oldSeriesID); err != nil {
+				return err
+			}
+		}
+
+		// Step 6: Clear any existing concrete schema conflict once a write that
+		// checked Meta/category/series succeeds. Non-meta PATCHes leave existing
+		// conflicts untouched.
+		if validatesConcrete {
+			if err := clearEntitySchemaConflictsTx(tx, models.SchemaEntityResource, []uint{resource.ID}); err != nil {
 				return err
 			}
 		}

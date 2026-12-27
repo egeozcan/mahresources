@@ -31,6 +31,7 @@ import (
 	"mahresources/models"
 	"mahresources/plugin_system"
 	"mahresources/plugingit"
+	"mahresources/schemaconcrete"
 	"mahresources/search"
 	"mahresources/storage"
 )
@@ -638,6 +639,14 @@ type MahresourcesContext struct {
 	// noteAppTables remembers that the note-app tables exist, so a note delete
 	// asks the catalog once. Shared by pointer with derived contexts.
 	noteAppTables *atomic.Bool
+	// concreteCache caches compiled concrete schema projections across shallow
+	// copies of MahresourcesContext.
+	concreteCache *schemaconcrete.CompileCache
+	// deferredPostCommit queues post-commit side effects (conflict scans, job
+	// submissions, stripped-note conflict re-evaluations) while inside a
+	// WithTransaction block, discarding them on rollback and draining them only
+	// after the outermost transaction commits.
+	deferredPostCommit *deferredPostCommitQueue
 	// deferredSigningKey is the HMAC key that authenticates the tokens backing the
 	// [lazy]/[details] deferred-render shortcodes (lib/deferredtoken). Derived from
 	// Config.TemplateSigningKey when set, otherwise a per-boot random 32 bytes.
@@ -1079,6 +1088,7 @@ func NewMahresourcesContext(filesystem afero.Fs, db *gorm.DB, readOnlyDB *sqlx.D
 		rootAdmin:                 newRootAdminCache(),
 		noteAppLimiter:            NewNoteAppLimiter(nil),
 		noteAppTables:             &atomic.Bool{},
+		concreteCache:             schemaconcrete.NewCompileCache(256),
 		deferredSigningKey:        deriveDeferredSigningKey(config.TemplateSigningKey),
 		shareServerListening:      &atomic.Bool{},
 		dispatchChecks:            newDispatchCheckDeferrals(),
@@ -1681,13 +1691,20 @@ func (ctx *MahresourcesContext) IsReadOnlyDBEnforced() bool {
 }
 
 func (ctx *MahresourcesContext) WithTransaction(txFn func(transactionCtx *MahresourcesContext) error) error {
-	return ctx.db.Transaction(func(tx *gorm.DB) error {
+	postCommit := &deferredPostCommitQueue{}
+	err := ctx.db.Transaction(func(tx *gorm.DB) error {
 		// Create a shallow copy that shares the parent's locks, caches, and alt filesystems
-		// but uses the transactional *gorm.DB
+		// but uses the transactional *gorm.DB and a fresh savepoint-scoped post-commit queue.
 		txCtx := *ctx
 		txCtx.db = tx
+		txCtx.deferredPostCommit = postCommit
 		return txFn(&txCtx)
 	})
+	if err != nil {
+		return err
+	}
+	postCommit.drain(ctx)
+	return nil
 }
 
 func parseHTMLTime(timeStr string) *time.Time {

@@ -725,7 +725,11 @@ func CreateResourceCategoryHandler(writer contracts.ResourceCategoryWriter) http
 		}
 
 		if err != nil {
-			http_utils.HandleError(err, w, r, updateErrorStatus(err, http.StatusBadRequest))
+			redirectTarget := "/resourceCategory/new"
+			if editor.ID != 0 {
+				redirectTarget = fmt.Sprintf("/resourceCategory/edit?id=%d", editor.ID)
+			}
+			http_utils.HandleFormErrorWithStatus(w, r, redirectTarget, err, r.PostForm, updateErrorStatus(err, http.StatusBadRequest))
 			return
 		}
 

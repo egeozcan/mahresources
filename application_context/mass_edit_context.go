@@ -12,6 +12,7 @@ import (
 	"mahresources/models/database_scopes"
 	"mahresources/models/query_models"
 	"mahresources/mrql"
+	"strings"
 )
 
 // Mass-edit typed refusals. Matched by errors.Is in
@@ -424,88 +425,134 @@ func (ctx *MahresourcesContext) massEdit(spec massEditSpec, q *query_models.Mass
 		return nil, hookErr
 	}
 
-	err = ctx.WithTransaction(func(txCtx *MahresourcesContext) error {
-		// A group re-parent (an owner set or clear; a clear is a re-parent to
-		// the root, #113) participates in the tree-mutation protocol BEFORE
-		// any row lock is taken: the cycle check reads an ancestor chain that
-		// a concurrent UpdateGroup could be extending, and the advisory lock
-		// (shared with UpdateGroup's re-parent branch) serialises them. First
-		// operation in the transaction — an advisory lock taken after row
-		// locks could invert against a transaction holding it and waiting for
-		// those rows. The wait is bounded (ErrGroupTreeBusy): a group delete
-		// or merge holds the lock for its whole transaction.
-		//
-		// A note or resource owner op changes no ancestry, but whether the
-		// placement is allowed depends on where the owner sits, so it takes the
-		// same lock in shared mode: a group move or delete in flight then
-		// commits before the re-derived allow-list below is read.
-		if q.OwnerOp != "" {
-			var lockErr error
-			if spec.entity == "group" {
-				lockErr = txCtx.lockGroupTreeMutationBounded(txCtx.db)
-			} else {
-				lockErr = txCtx.lockGroupTreeSharedBounded(txCtx.db)
+	const maxConcreteLockRetries = 3
+	for attempt := 0; attempt < maxConcreteLockRetries; attempt++ {
+		for i := range result.Ops {
+			result.Ops[i].RowsAffected = 0
+		}
+		err = ctx.WithTransaction(func(txCtx *MahresourcesContext) error {
+			// A group re-parent (an owner set or clear; a clear is a re-parent to
+			// the root, #113) participates in the tree-mutation protocol BEFORE
+			// any row lock is taken: the cycle check reads an ancestor chain that
+			// a concurrent UpdateGroup could be extending, and the advisory lock
+			// (shared with UpdateGroup's re-parent branch) serialises them. First
+			// operation in the transaction — an advisory lock taken after row
+			// locks could invert against a transaction holding it and waiting for
+			// those rows. The wait is bounded (ErrGroupTreeBusy): a group delete
+			// or merge holds the lock for its whole transaction.
+			//
+			// A note or resource owner op changes no ancestry, but whether the
+			// placement is allowed depends on where the owner sits, so it takes the
+			// same lock in shared mode: a group move or delete in flight then
+			// commits before the re-derived allow-list below is read.
+			if q.OwnerOp != "" {
+				var lockErr error
+				if spec.entity == "group" {
+					lockErr = txCtx.lockGroupTreeMutationBounded(txCtx.db)
+				} else {
+					lockErr = txCtx.lockGroupTreeSharedBounded(txCtx.db)
+				}
+				if lockErr != nil {
+					return lockErr
+				}
 			}
-			if lockErr != nil {
-				return lockErr
+
+			// The request's allow-list is a snapshot that can predate an admin
+			// moving a target or the owner out of the subtree. Re-derive it on the
+			// transaction, after the tree lock, so the lock-and-verify phase below
+			// refuses a row that has left the subtree (with its not-found error)
+			// rather than re-owning it back in. The account is re-read for every
+			// principal (see rescopeTx). The fresh list is narrowed to the
+			// snapshot so the parse-time bind budgets still hold.
+			rescoped, rescopeErr := txCtx.rescopeTx(txCtx.db)
+			if rescopeErr != nil {
+				return rescopeErr
 			}
-		}
+			txCtx.db = narrowToBoundAllowList(txCtx.db, rescoped)
 
-		// The request's allow-list is a snapshot that can predate an admin
-		// moving a target or the owner out of the subtree. Re-derive it on the
-		// transaction, after the tree lock, so the lock-and-verify phase below
-		// refuses a row that has left the subtree (with its not-found error)
-		// rather than re-owning it back in. The account is re-read for every
-		// principal (see rescopeTx). The fresh list is narrowed to the
-		// snapshot so the parse-time bind budgets still hold.
-		rescoped, rescopeErr := txCtx.rescopeTx(txCtx.db)
-		if rescopeErr != nil {
-			return rescopeErr
-		}
-		txCtx.db = narrowToBoundAllowList(txCtx.db, rescoped)
+			// When a meta op is present, discover target carriers (and series for
+			// resources) and acquire Step 2 (Carrier FOR SHARE, ascending) and
+			// Step 4 (Series FOR UPDATE, ascending) BEFORE Phase 1 locks entities.
+			var lockedCarriers map[uint]carrierMetaSchema
+			var discoveredCarriers map[uint]uint
+			var discoveredSeries map[uint]*uint
+			if q.MetaOp != "" {
+				var discErr error
+				discoveredCarriers, discoveredSeries, lockedCarriers, discErr = txCtx.discoverAndLockMassEditCarriers(spec, ids)
+				if discErr != nil {
+					return discErr
+				}
+			}
 
-		// Phase 1 — lock and verify every row the edit depends on. Requirements
-		// are UNIONED BY MODEL and taken in one fixed model order, ids ascending
-		// within each model: a global total order that two mass edits cannot
-		// traverse in opposite directions, whichever roles the same rows play in
-		// them (target here, far endpoint there). Targets are locked so a
-		// concurrent re-parent cannot move a row out of the caller's subtree
-		// before the raw join-table statements run; far endpoints are locked so
-		// a concurrent delete cannot leave a dangling join row behind (Postgres
-		// creates no join-table foreign keys). The model order matches the
-		// upload path's association validation (groups, notes, tags) to avoid
-		// cross-feature inversions.
-		if err := txCtx.lockMassEditInputs(spec, ops, ids); err != nil {
-			return err
-		}
+			// Phase 1 — lock and verify every row the edit depends on. Requirements
+			// are UNIONED BY MODEL and taken in one fixed model order, ids ascending
+			// within each model: a global total order that two mass edits cannot
+			// traverse in opposite directions, whichever roles the same rows play in
+			// them (target here, far endpoint there). Targets are locked so a
+			// concurrent re-parent cannot move a row out of the caller's subtree
+			// before the raw join-table statements run; far endpoints are locked so
+			// a concurrent delete cannot leave a dangling join row behind (Postgres
+			// creates no join-table foreign keys). The model order matches the
+			// upload path's association validation (groups, notes, tags) to avoid
+			// cross-feature inversions.
+			if err := txCtx.lockMassEditInputs(spec, ops, ids); err != nil {
+				return err
+			}
 
-		// Phase 2 — read-only semantic conditions, after the locks are held: the
-		// group re-parent cycle check walks ancestry that the lock phase cannot
-		// meaningfully freeze.
-		for _, op := range ops {
-			if op.check != nil {
-				if err := op.check(txCtx, ids); err != nil {
+			// Immediate pre-Phase-2/3 drift check: if any target's carrier or
+			// series changed before lockMassEditInputs locked the row, roll back
+			// cleanly before any check or addMassEditRows and retry.
+			if q.MetaOp != "" {
+				if driftErr := txCtx.verifyMassEditCarriersLocked(spec, ids, discoveredCarriers, discoveredSeries); driftErr != nil {
+					return driftErr
+				}
+			}
+
+			// Phase 2 — read-only semantic conditions, after the locks are held: the
+			// group re-parent cycle check walks ancestry that the lock phase cannot
+			// meaningfully freeze.
+			for _, op := range ops {
+				if op.check != nil {
+					if err := op.check(txCtx, ids); err != nil {
+						return err
+					}
+				}
+			}
+
+			// Phase 3 — apply. Ops OUTER, chunks INNER, and the owner op is parsed
+			// last: re-parenting changes subtree membership, and the scope allow-list
+			// on the db context is a snapshot taken at the start of this transaction,
+			// so no scoped read after the owner UPDATE may be expected to see fresh
+			// membership. Concrete meta validation therefore runs immediately after
+			// the meta op and BEFORE ownerOp; conflict clearing (Step 6) runs last.
+			for _, op := range ops {
+				for _, chunk := range chunkUints(ids, massEditChunkSize) {
+					n, err := op.apply(txCtx, chunk)
+					if err != nil {
+						return err
+					}
+					addMassEditRows(result, op.name, n)
+				}
+				if strings.HasPrefix(op.name, "meta.") && len(lockedCarriers) > 0 {
+					if vErr := txCtx.validateMassEditMeta(spec, ids, lockedCarriers); vErr != nil {
+						return vErr
+					}
+				}
+			}
+
+			// Step 6: Clear schema conflicts for all target entities after a
+			// validated meta op (after all Step 5 entity updates including ownerOp).
+			if q.MetaOp != "" {
+				if err := clearEntitySchemaConflictsTx(txCtx.db, spec.entity, ids); err != nil {
 					return err
 				}
 			}
+			return nil
+		})
+		if !errors.Is(err, errConcreteLockDrift) {
+			break
 		}
-
-		// Phase 3 — apply. Ops OUTER, chunks INNER, and the owner op is parsed
-		// last: re-parenting changes subtree membership, and the scope allow-list
-		// on the db context is a snapshot taken at the start of this transaction,
-		// so no scoped read after the owner UPDATE may be expected to see fresh
-		// membership.
-		for _, op := range ops {
-			for _, chunk := range chunkUints(ids, massEditChunkSize) {
-				n, err := op.apply(txCtx, chunk)
-				if err != nil {
-					return err
-				}
-				addMassEditRows(result, op.name, n)
-			}
-		}
-		return nil
-	})
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -97,6 +98,11 @@ func (ctx *opCtx) ApplyImport(
 	sink.SetPhase("resolving series")
 	if err := state.applySeries(); err != nil {
 		return state.result, fmt.Errorf("series: %w", err)
+	}
+
+	sink.SetPhase("validating concrete schemas")
+	if err := state.prevalidateImportConcreteSchemas(); err != nil {
+		return state.result, err
 	}
 
 	sink.SetPhase("creating groups")
@@ -1353,7 +1359,20 @@ func (s *applyState) applyGroups() error {
 				}
 			}
 
-			if err := s.ctx.db.Create(&g).Error; err != nil {
+			if err := s.ctx.db.Transaction(func(tx *gorm.DB) error {
+				if g.CategoryId != nil && *g.CategoryId != 0 {
+					lockedCats, err := lockGroupioCarriersForShareTx(tx, models.TemplateCarrierCategory, []uint{*g.CategoryId})
+					if err != nil {
+						return err
+					}
+					if cat, ok := lockedCats[*g.CategoryId]; ok {
+						if err := validateGroupioMeta(cat, models.TemplateCarrierCategory, models.SchemaEntityGroup, 0, g.Meta); err != nil {
+							return err
+						}
+					}
+				}
+				return tx.Create(&g).Error
+			}); err != nil {
 				return fmt.Errorf("create group %q: %w", g.Name, err)
 			}
 			s.idMap[item.ExportID] = g.ID
@@ -1391,20 +1410,27 @@ type pendingBlobCopy struct {
 type batchAccumulator struct {
 	createdResources   int
 	createdResourceIDs []uint
+	mergedResources    int
+	mergedResourceIDs  []uint
 	createdVersions    int
 	createdPreviews    int
 	createdNotes       int
 	createdNoteIDs     []uint
+	mergedNotes        int
+	mergedNoteIDs      []uint
+	strippedNoteIDs    []uint
 	pendingBlobCopies  []pendingBlobCopy
 }
 
 func (b *batchAccumulator) mergeInto(r *ImportApplyResult) {
 	r.CreatedResources += b.createdResources
 	r.CreatedResourceIDs = append(r.CreatedResourceIDs, b.createdResourceIDs...)
+	r.MergedResources += b.mergedResources
 	r.CreatedVersions += b.createdVersions
 	r.CreatedPreviews += b.createdPreviews
 	r.CreatedNotes += b.createdNotes
 	r.CreatedNoteIDs = append(r.CreatedNoteIDs, b.createdNoteIDs...)
+	r.MergedNotes += b.mergedNotes
 }
 
 // performPendingBlobCopies runs the deferred blob copies for a successfully
@@ -1505,18 +1531,66 @@ func (s *applyState) applyResources() error {
 		batchNum := batchStart/applyBatchSize + 1
 
 		// Buffer per-batch result additions so a rolled-back batch doesn't
-		// leak uncommitted IDs into the persisted cleanup payload.
-		batchResult := &batchAccumulator{}
+		// leak uncommitted IDs or merged counts into the persisted cleanup payload.
+		var batchResult *batchAccumulator
+		const maxBatchRetries = 3
+		var batchErr error
+		for attempt := 0; attempt < maxBatchRetries; attempt++ {
+			batchResult = &batchAccumulator{}
+			tx := s.ctx.db.Begin()
 
-		tx := s.ctx.db.Begin()
-		for _, entry := range batch {
-			if err := s.applyOneResource(tx, entry.exportID, entry.payload, batchResult); err != nil {
-				tx.Rollback()
-				return fmt.Errorf("batch %d, resource %s: %w", batchNum, entry.exportID, err)
+			// Step 2: Pre-lock all candidate ResourceCategories FOR SHARE ascending
+			// before locking or mutating any Resource rows in this batch.
+			candidateRCIDs := make([]uint, 0, len(batch)+1)
+			candidateRCIDs = append(candidateRCIDs, 1)
+			var guids []string
+			for _, entry := range batch {
+				if id := s.resolveResourceCategoryID(entry.payload); id != 0 {
+					candidateRCIDs = append(candidateRCIDs, id)
+				}
+				if entry.payload.GUID != "" {
+					guids = append(guids, entry.payload.GUID)
+				}
 			}
+			if len(guids) > 0 {
+				var existingRCIDs []uint
+				if qErr := tx.Model(&models.Resource{}).Where("guid IN ?", guids).Distinct().Pluck("resource_category_id", &existingRCIDs).Error; qErr != nil {
+					tx.Rollback()
+					return fmt.Errorf("batch %d, pre-read categories: %w", batchNum, qErr)
+				}
+				candidateRCIDs = append(candidateRCIDs, existingRCIDs...)
+			}
+			lockedCats, lockErr := lockGroupioCarriersForShareTx(tx, models.TemplateCarrierResourceCategory, candidateRCIDs)
+			if lockErr != nil {
+				tx.Rollback()
+				return fmt.Errorf("batch %d, lock resource categories: %w", batchNum, lockErr)
+			}
+
+			batchErr = nil
+			for _, entry := range batch {
+				if err := s.applyOneResource(tx, entry.exportID, entry.payload, batchResult, lockedCats); err != nil {
+					tx.Rollback()
+					if errors.Is(err, errGroupioLockDrift) {
+						batchErr = errGroupioLockDrift
+						break
+					}
+					return fmt.Errorf("batch %d, resource %s: %w", batchNum, entry.exportID, err)
+				}
+			}
+			if errors.Is(batchErr, errGroupioLockDrift) {
+				continue
+			}
+			if err := clearGroupioEntityConflictsTx(tx, models.SchemaEntityResource, batchResult.mergedResourceIDs); err != nil {
+				tx.Rollback()
+				return fmt.Errorf("batch %d, clear conflicts: %w", batchNum, err)
+			}
+			if err := tx.Commit().Error; err != nil {
+				return fmt.Errorf("commit batch %d: %w", batchNum, err)
+			}
+			break
 		}
-		if err := tx.Commit().Error; err != nil {
-			return fmt.Errorf("commit batch %d: %w", batchNum, err)
+		if batchErr != nil {
+			return fmt.Errorf("batch %d: %w", batchNum, batchErr)
 		}
 
 		// Merge only after successful commit.
@@ -1558,7 +1632,7 @@ func (s *applyState) dropNonRasterPreviews(exportID string, rp *archive.Resource
 
 // applyOneResource creates a single resource row plus its versions, wires
 // CurrentVersionID, and creates preview rows — all within the caller's tx.
-func (s *applyState) applyOneResource(tx *gorm.DB, exportID string, rp *archive.ResourcePayload, batch *batchAccumulator) error {
+func (s *applyState) applyOneResource(tx *gorm.DB, exportID string, rp *archive.ResourcePayload, batch *batchAccumulator, lockedCats map[uint]groupioCarrierSchema) error {
 	// Content types come from the archive manifest and end up in rendered
 	// pages; never store one that is not a plain media type.
 	if ct, ok := sanitizeImportedContentType(rp.ContentType); !ok {
@@ -1576,8 +1650,12 @@ func (s *applyState) applyOneResource(tx *gorm.DB, exportID string, rp *archive.
 	s.dropNonRasterPreviews(exportID, rp)
 	// (a0) GUID collision takes precedence over hash collision
 	if rp.GUID != "" {
+		q := tx.Where("guid = ?", rp.GUID)
+		if tx.Dialector.Name() == "postgres" && s.decisions.GUIDCollisionPolicy != "skip" {
+			q = q.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate})
+		}
 		var existing models.Resource
-		if err := tx.Where("guid = ?", rp.GUID).First(&existing).Error; err == nil {
+		if err := q.First(&existing).Error; err == nil {
 			s.idMap[exportID] = existing.ID
 
 			switch s.decisions.GUIDCollisionPolicy {
@@ -1586,25 +1664,25 @@ func (s *applyState) applyOneResource(tx *gorm.DB, exportID string, rp *archive.
 				s.result.SkippedByPolicyResources++
 				return nil
 			case "merge":
-				if err := s.mergeResource(tx, &existing, rp); err != nil {
+				if err := s.mergeResource(tx, &existing, rp, lockedCats); err != nil {
 					return err
 				}
-				s.result.MergedResources++
+				batch.mergedResources++
+				batch.mergedResourceIDs = append(batch.mergedResourceIDs, existing.ID)
 				return nil
 			case "replace":
-				if err := s.replaceResource(tx, &existing, rp, batch); err != nil {
+				if err := s.replaceResource(tx, &existing, rp, batch, lockedCats); err != nil {
 					return err
 				}
-				// Replace is a mutation-heavy variant of merge; count it under
-				// MergedResources so the UI surfaces that existing rows were
-				// touched rather than showing "0 created" alone.
-				s.result.MergedResources++
+				batch.mergedResources++
+				batch.mergedResourceIDs = append(batch.mergedResourceIDs, existing.ID)
 				return nil
 			default:
-				if err := s.mergeResource(tx, &existing, rp); err != nil {
+				if err := s.mergeResource(tx, &existing, rp, lockedCats); err != nil {
 					return err
 				}
-				s.result.MergedResources++
+				batch.mergedResources++
+				batch.mergedResourceIDs = append(batch.mergedResourceIDs, existing.ID)
 				return nil
 			}
 		}
@@ -1714,6 +1792,14 @@ func (s *applyState) applyOneResource(tx *gorm.DB, exportID string, rp *archive.
 		r.OwnMeta = types.JSON(m)
 	}
 
+	if r.ResourceCategoryId != 0 {
+		if cat, ok := lockedCats[r.ResourceCategoryId]; ok {
+			if err := validateGroupioMeta(cat, models.TemplateCarrierResourceCategory, models.SchemaEntityResource, 0, r.Meta); err != nil {
+				return err
+			}
+		}
+	}
+
 	if err := tx.Create(&r).Error; err != nil {
 		return fmt.Errorf("create resource: %w", err)
 	}
@@ -1811,7 +1897,7 @@ func (s *applyState) resolveResourceCategoryID(rp *archive.ResourcePayload) uint
 // Blob-derived metadata (ContentType, Width, Height, FileSize, ContentCategory) and
 // blob-coupled fields (Hash, Location, blob bytes, versions, previews) are NOT updated —
 // they stay in sync with the existing blob.
-func (s *applyState) mergeResource(tx *gorm.DB, existing *models.Resource, rp *archive.ResourcePayload) error {
+func (s *applyState) mergeResource(tx *gorm.DB, existing *models.Resource, rp *archive.ResourcePayload, lockedCats map[uint]groupioCarrierSchema) error {
 	// Non-blob scalars: incoming wins
 	updates := map[string]any{
 		"name":              rp.Name,
@@ -1823,14 +1909,17 @@ func (s *applyState) mergeResource(tx *gorm.DB, existing *models.Resource, rp *a
 	}
 
 	// ResourceCategory
+	targetRCID := existing.ResourceCategoryId
 	if rp.ResourceCategoryRef != "" {
 		if rcID, ok := s.idMap[rp.ResourceCategoryRef]; ok {
 			updates["resource_category_id"] = rcID
+			targetRCID = rcID
 		}
 	} else if rp.ResourceCategoryName != "" {
 		rcKey := DecisionKeyFor("resource_category", MappingEntry{SourceKey: rp.ResourceCategoryName})
 		if rcID, ok := s.idMap[rcKey]; ok {
 			updates["resource_category_id"] = rcID
+			targetRCID = rcID
 		}
 	}
 
@@ -1849,12 +1938,24 @@ func (s *applyState) mergeResource(tx *gorm.DB, existing *models.Resource, rp *a
 		updates["own_meta"] = types.JSON(m)
 	}
 
-	// Meta: deep merge
+	// Meta: deep merge (computed from locked existing row)
+	finalMeta := []byte(existing.Meta)
 	if rp.Meta != nil {
 		existingMeta := jsonToMap(existing.Meta)
 		merged := types.DeepMergeJSON(existingMeta, rp.Meta)
 		m, _ := json.Marshal(merged)
 		updates["meta"] = types.JSON(m)
+		finalMeta = m
+	}
+
+	if targetRCID != 0 {
+		cat, ok := lockedCats[targetRCID]
+		if !ok {
+			return errGroupioLockDrift
+		}
+		if err := validateGroupioMeta(cat, models.TemplateCarrierResourceCategory, models.SchemaEntityResource, existing.ID, finalMeta); err != nil {
+			return err
+		}
 	}
 
 	// Blob-derived metadata (ContentType, Width, Height, FileSize, ContentCategory):
@@ -1890,7 +1991,7 @@ func (s *applyState) mergeResource(tx *gorm.DB, existing *models.Resource, rp *a
 // blob-coupled fields (Hash, Location, blob bytes, versions, previews) are also replaced.
 // When no blob is present in the archive, those fields are kept and a warning is emitted.
 // Tags are cleared and reset to the incoming set.
-func (s *applyState) replaceResource(tx *gorm.DB, existing *models.Resource, rp *archive.ResourcePayload, batch *batchAccumulator) error {
+func (s *applyState) replaceResource(tx *gorm.DB, existing *models.Resource, rp *archive.ResourcePayload, batch *batchAccumulator, lockedCats map[uint]groupioCarrierSchema) error {
 	hasBlobInArchive := s.blobPaths[rp.Hash] != ""
 
 	// Non-blob scalars always updated
@@ -1904,14 +2005,17 @@ func (s *applyState) replaceResource(tx *gorm.DB, existing *models.Resource, rp 
 	}
 
 	// ResourceCategory
+	targetRCID := existing.ResourceCategoryId
 	if rp.ResourceCategoryRef != "" {
 		if rcID, ok := s.idMap[rp.ResourceCategoryRef]; ok {
 			updates["resource_category_id"] = rcID
+			targetRCID = rcID
 		}
 	} else if rp.ResourceCategoryName != "" {
 		rcKey := DecisionKeyFor("resource_category", MappingEntry{SourceKey: rp.ResourceCategoryName})
 		if rcID, ok := s.idMap[rcKey]; ok {
 			updates["resource_category_id"] = rcID
+			targetRCID = rcID
 		}
 	}
 
@@ -1923,13 +2027,25 @@ func (s *applyState) replaceResource(tx *gorm.DB, existing *models.Resource, rp 
 	}
 
 	// Meta: incoming replaces entirely
+	finalMeta := []byte(existing.Meta)
 	if rp.Meta != nil {
 		m, _ := json.Marshal(rp.Meta)
 		updates["meta"] = types.JSON(m)
+		finalMeta = m
 	}
 	if rp.OwnMeta != nil {
 		m, _ := json.Marshal(rp.OwnMeta)
 		updates["own_meta"] = types.JSON(m)
+	}
+
+	if targetRCID != 0 {
+		cat, ok := lockedCats[targetRCID]
+		if !ok {
+			return errGroupioLockDrift
+		}
+		if err := validateGroupioMeta(cat, models.TemplateCarrierResourceCategory, models.SchemaEntityResource, existing.ID, finalMeta); err != nil {
+			return err
+		}
 	}
 
 	if hasBlobInArchive {
@@ -2083,20 +2199,70 @@ func (s *applyState) applyNotes() error {
 		batch := entries[batchStart:batchEnd]
 		batchNum := batchStart/applyBatchSize + 1
 
-		batchResult := &batchAccumulator{}
+		var batchResult *batchAccumulator
+		const maxBatchRetries = 3
+		var batchErr error
+		for attempt := 0; attempt < maxBatchRetries; attempt++ {
+			batchResult = &batchAccumulator{}
+			tx := s.ctx.db.Begin()
 
-		tx := s.ctx.db.Begin()
-		for _, entry := range batch {
-			if err := s.applyOneNote(tx, entry.exportID, entry.payload, batchResult); err != nil {
-				tx.Rollback()
-				return fmt.Errorf("batch %d, note %s: %w", batchNum, entry.exportID, err)
+			// Step 2: Pre-lock all candidate NoteTypes FOR SHARE ascending before
+			// locking or mutating any Note rows in this batch.
+			candidateNTIDs := make([]uint, 0, len(batch))
+			var guids []string
+			for _, entry := range batch {
+				if ntID := s.resolveNoteTypeID(entry.payload); ntID != nil && *ntID != 0 {
+					candidateNTIDs = append(candidateNTIDs, *ntID)
+				}
+				if entry.payload.GUID != "" {
+					guids = append(guids, entry.payload.GUID)
+				}
 			}
+			if len(guids) > 0 {
+				var existingNTIDs []uint
+				if qErr := tx.Model(&models.Note{}).Where("guid IN ? AND note_type_id IS NOT NULL", guids).Distinct().Pluck("note_type_id", &existingNTIDs).Error; qErr != nil {
+					tx.Rollback()
+					return fmt.Errorf("batch %d, pre-read note types: %w", batchNum, qErr)
+				}
+				candidateNTIDs = append(candidateNTIDs, existingNTIDs...)
+			}
+			lockedTypes, lockErr := lockGroupioCarriersForShareTx(tx, models.TemplateCarrierNoteType, candidateNTIDs)
+			if lockErr != nil {
+				tx.Rollback()
+				return fmt.Errorf("batch %d, lock note types: %w", batchNum, lockErr)
+			}
+
+			batchErr = nil
+			for _, entry := range batch {
+				if err := s.applyOneNote(tx, entry.exportID, entry.payload, batchResult, lockedTypes); err != nil {
+					tx.Rollback()
+					if errors.Is(err, errGroupioLockDrift) {
+						batchErr = errGroupioLockDrift
+						break
+					}
+					return fmt.Errorf("batch %d, note %s: %w", batchNum, entry.exportID, err)
+				}
+			}
+			if errors.Is(batchErr, errGroupioLockDrift) {
+				continue
+			}
+			if err := clearGroupioEntityConflictsTx(tx, models.SchemaEntityNote, batchResult.mergedNoteIDs); err != nil {
+				tx.Rollback()
+				return fmt.Errorf("batch %d, clear conflicts: %w", batchNum, err)
+			}
+			if err := tx.Commit().Error; err != nil {
+				return fmt.Errorf("commit note batch %d: %w", batchNum, err)
+			}
+			break
 		}
-		if err := tx.Commit().Error; err != nil {
-			return fmt.Errorf("commit note batch %d: %w", batchNum, err)
+		if batchErr != nil {
+			return fmt.Errorf("note batch %d: %w", batchNum, batchErr)
 		}
 
 		batchResult.mergeInto(s.result)
+		if len(batchResult.strippedNoteIDs) > 0 && s.ctx.reevaluateNoteConflicts != nil {
+			s.ctx.reevaluateNoteConflicts(batchResult.strippedNoteIDs)
+		}
 
 		s.sink.SetPhaseProgress(int64(batchEnd), int64(len(entries)))
 	}
@@ -2104,11 +2270,15 @@ func (s *applyState) applyNotes() error {
 }
 
 // applyOneNote creates a single note row plus its blocks within the caller's tx.
-func (s *applyState) applyOneNote(tx *gorm.DB, exportID string, np *archive.NotePayload, batch *batchAccumulator) error {
+func (s *applyState) applyOneNote(tx *gorm.DB, exportID string, np *archive.NotePayload, batch *batchAccumulator, lockedTypes map[uint]groupioCarrierSchema) error {
 	// GUID collision handling
 	if np.GUID != "" {
+		q := tx.Where("guid = ?", np.GUID)
+		if tx.Dialector.Name() == "postgres" && s.decisions.GUIDCollisionPolicy != "skip" {
+			q = q.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate})
+		}
 		var existing models.Note
-		if err := tx.Where("guid = ?", np.GUID).First(&existing).Error; err == nil {
+		if err := q.First(&existing).Error; err == nil {
 			s.idMap[exportID] = existing.ID
 
 			switch s.decisions.GUIDCollisionPolicy {
@@ -2117,18 +2287,25 @@ func (s *applyState) applyOneNote(tx *gorm.DB, exportID string, np *archive.Note
 				s.result.SkippedByPolicyNotes++
 				return nil
 			case "merge":
-				if err := s.mergeNote(tx, &existing, np); err != nil {
+				if err := s.mergeNote(tx, &existing, np, lockedTypes); err != nil {
+					if errors.Is(err, errGroupioLockDrift) {
+						return err
+					}
 					return fmt.Errorf("merge note %q: %w", np.Name, err)
 				}
-				s.result.MergedNotes++
+				batch.mergedNotes++
+				batch.mergedNoteIDs = append(batch.mergedNoteIDs, existing.ID)
 			case "replace":
-				if err := s.replaceNote(tx, &existing, np); err != nil {
+				stripped, err := s.replaceNote(tx, &existing, np, lockedTypes)
+				if err != nil {
+					if errors.Is(err, errGroupioLockDrift) {
+						return err
+					}
 					return fmt.Errorf("replace note %q: %w", np.Name, err)
 				}
-				// Replace is a mutation-heavy variant of merge; count it under
-				// MergedNotes so the UI surfaces that existing rows were
-				// touched rather than showing "0 created" alone.
-				s.result.MergedNotes++
+				batch.mergedNotes++
+				batch.mergedNoteIDs = append(batch.mergedNoteIDs, existing.ID)
+				batch.strippedNoteIDs = append(batch.strippedNoteIDs, stripped...)
 			}
 			return nil
 		}
@@ -2174,6 +2351,14 @@ func (s *applyState) applyOneNote(tx *gorm.DB, exportID string, np *archive.Note
 			return fmt.Errorf("marshal note meta: %w", err)
 		}
 		n.Meta = types.JSON(m)
+	}
+
+	if n.NoteTypeId != nil && *n.NoteTypeId != 0 {
+		if nt, ok := lockedTypes[*n.NoteTypeId]; ok {
+			if err := validateGroupioMeta(nt, models.TemplateCarrierNoteType, models.SchemaEntityNote, 0, n.Meta); err != nil {
+				return err
+			}
+		}
 	}
 
 	if err := tx.Create(&n).Error; err != nil {
@@ -2650,16 +2835,95 @@ func (s *applyState) unionGroupTags(groupID uint, gp *archive.GroupPayload) erro
 // the group-tree lock before the row is written (Postgres: a concurrent scoped
 // re-parent then waits for the import's move to commit instead of validating
 // against the old tree and overwriting it). internal/arch pins this.
-func (s *applyState) updateGroupRow(existing *models.Group, updates map[string]any) error {
-	if _, reparents := updates["owner_id"]; !reparents || s.ctx.lockGroupTree == nil {
-		return s.ctx.db.Model(existing).Updates(updates).Error
-	}
-	return s.ctx.db.Transaction(func(tx *gorm.DB) error {
-		if err := s.ctx.lockGroupTree(tx); err != nil {
-			return err
+func (s *applyState) updateGroupRow(existing *models.Group, updates map[string]any, mergePayloadMeta map[string]any) error {
+	const maxRetries = 3
+	var err error
+	for attempt := 0; attempt < maxRetries; attempt++ {
+		err = s.ctx.db.Transaction(func(tx *gorm.DB) error {
+			// Step 1: Take the group-tree mutation lock when re-parenting.
+			if _, reparents := updates["owner_id"]; reparents && s.ctx.lockGroupTree != nil {
+				if err := s.ctx.lockGroupTree(tx); err != nil {
+					return err
+				}
+			}
+
+			// Step 2: Discover and lock the target Category FOR SHARE BEFORE
+			// locking or mutating the Group row.
+			explicitCatID, hasExplicitCat := updates["category_id"].(uint)
+			preCatID := explicitCatID
+			if !hasExplicitCat {
+				var preRow struct{ CategoryId *uint }
+				if err := tx.Model(&models.Group{}).Select("category_id").Where("id = ?", existing.ID).Take(&preRow).Error; err != nil {
+					return err
+				}
+				if preRow.CategoryId != nil {
+					preCatID = *preRow.CategoryId
+				}
+			}
+			var lockedCats map[uint]groupioCarrierSchema
+			if preCatID != 0 {
+				var lockErr error
+				lockedCats, lockErr = lockGroupioCarriersForShareTx(tx, models.TemplateCarrierCategory, []uint{preCatID})
+				if lockErr != nil {
+					return lockErr
+				}
+			}
+
+			// Step 5: Lock existing Group row FOR UPDATE on Postgres and re-read
+			// authoritative CategoryId and Meta.
+			q := tx.Where("id = ?", existing.ID)
+			if tx.Dialector.Name() == "postgres" {
+				q = q.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate})
+			}
+			var lockedExisting models.Group
+			if err := q.First(&lockedExisting).Error; err != nil {
+				return err
+			}
+			targetCatID := explicitCatID
+			if !hasExplicitCat {
+				var curCat uint
+				if lockedExisting.CategoryId != nil {
+					curCat = *lockedExisting.CategoryId
+				}
+				if curCat != preCatID {
+					return errGroupioLockDrift
+				}
+				targetCatID = curCat
+			}
+
+			txUpdates := make(map[string]any, len(updates))
+			for k, v := range updates {
+				txUpdates[k] = v
+			}
+			finalMeta := []byte(lockedExisting.Meta)
+			if mergePayloadMeta != nil {
+				merged := types.DeepMergeJSON(jsonToMap(lockedExisting.Meta), mergePayloadMeta)
+				m, _ := json.Marshal(merged)
+				txUpdates["meta"] = types.JSON(m)
+				finalMeta = m
+			} else if rawMeta, ok := txUpdates["meta"].(types.JSON); ok {
+				finalMeta = []byte(rawMeta)
+			}
+
+			if targetCatID != 0 {
+				if cat, ok := lockedCats[targetCatID]; ok {
+					if err := validateGroupioMeta(cat, models.TemplateCarrierCategory, models.SchemaEntityGroup, existing.ID, finalMeta); err != nil {
+						return err
+					}
+				}
+			}
+
+			if err := tx.Model(existing).Updates(txUpdates).Error; err != nil {
+				return err
+			}
+			// Step 6: Clear any existing concrete schema conflict once the write succeeds.
+			return clearGroupioEntityConflictsTx(tx, models.SchemaEntityGroup, []uint{existing.ID})
+		})
+		if !errors.Is(err, errGroupioLockDrift) {
+			break
 		}
-		return tx.Model(existing).Updates(updates).Error
-	})
+	}
+	return err
 }
 
 // mergeGroup updates an existing group's scalars (incoming wins), deep-merges
@@ -2678,14 +2942,6 @@ func (s *applyState) mergeGroup(existing *models.Group, gp *archive.GroupPayload
 		}
 	}
 
-	// Meta: deep merge (incoming keys overwrite, existing keys preserved)
-	if gp.Meta != nil {
-		existingMeta := jsonToMap(existing.Meta)
-		merged := types.DeepMergeJSON(existingMeta, gp.Meta)
-		m, _ := json.Marshal(merged)
-		updates["meta"] = types.JSON(m)
-	}
-
 	// Owner
 	if gp.OwnerRef != "" {
 		if ownerID, ok := s.idMap[gp.OwnerRef]; ok {
@@ -2699,7 +2955,7 @@ func (s *applyState) mergeGroup(existing *models.Group, gp *archive.GroupPayload
 		updates["category_id"] = *catID
 	}
 
-	if err := s.updateGroupRow(existing, updates); err != nil {
+	if err := s.updateGroupRow(existing, updates, gp.Meta); err != nil {
 		return err
 	}
 
@@ -2743,7 +2999,7 @@ func (s *applyState) replaceGroup(existing *models.Group, gp *archive.GroupPaylo
 		updates["category_id"] = *catID
 	}
 
-	if err := s.updateGroupRow(existing, updates); err != nil {
+	if err := s.updateGroupRow(existing, updates, nil); err != nil {
 		return err
 	}
 
@@ -2792,7 +3048,7 @@ func (s *applyState) unionNoteTags(tx *gorm.DB, noteID uint, np *archive.NotePay
 // mergeNote updates an existing note's scalars (incoming wins), deep-merges
 // meta, resolves NoteTypeId/OwnerId, and unions M2M (tags, resources, groups).
 // Existing blocks are preserved.
-func (s *applyState) mergeNote(tx *gorm.DB, existing *models.Note, np *archive.NotePayload) error {
+func (s *applyState) mergeNote(tx *gorm.DB, existing *models.Note, np *archive.NotePayload, lockedTypes map[uint]groupioCarrierSchema) error {
 	updates := map[string]any{
 		"name":        np.Name,
 		"description": np.Description,
@@ -2801,12 +3057,14 @@ func (s *applyState) mergeNote(tx *gorm.DB, existing *models.Note, np *archive.N
 		"end_date":    np.EndDate,
 	}
 
-	// Meta: deep merge
+	// Meta: deep merge (computed from locked existing row)
+	finalMeta := []byte(existing.Meta)
 	if np.Meta != nil {
 		existingMeta := jsonToMap(existing.Meta)
 		merged := types.DeepMergeJSON(existingMeta, np.Meta)
 		m, _ := json.Marshal(merged)
 		updates["meta"] = types.JSON(m)
+		finalMeta = m
 	}
 
 	// Owner
@@ -2817,8 +3075,23 @@ func (s *applyState) mergeNote(tx *gorm.DB, existing *models.Note, np *archive.N
 	}
 
 	// NoteType
+	var targetNTID uint
+	if existing.NoteTypeId != nil {
+		targetNTID = *existing.NoteTypeId
+	}
 	if ntID := s.resolveNoteTypeID(np); ntID != nil {
 		updates["note_type_id"] = *ntID
+		targetNTID = *ntID
+	}
+
+	if targetNTID != 0 {
+		nt, ok := lockedTypes[targetNTID]
+		if !ok {
+			return errGroupioLockDrift
+		}
+		if err := validateGroupioMeta(nt, models.TemplateCarrierNoteType, models.SchemaEntityNote, existing.ID, finalMeta); err != nil {
+			return err
+		}
 	}
 
 	if err := tx.Model(existing).Updates(updates).Error; err != nil {
@@ -2855,7 +3128,7 @@ func (s *applyState) mergeNote(tx *gorm.DB, existing *models.Note, np *archive.N
 
 // replaceNote overwrites an existing note's scalars and meta, clears+resets
 // M2M, and replaces blocks with the incoming set.
-func (s *applyState) replaceNote(tx *gorm.DB, existing *models.Note, np *archive.NotePayload) error {
+func (s *applyState) replaceNote(tx *gorm.DB, existing *models.Note, np *archive.NotePayload, lockedTypes map[uint]groupioCarrierSchema) ([]uint, error) {
 	updates := map[string]any{
 		"name":        np.Name,
 		"description": np.Description,
@@ -2865,11 +3138,14 @@ func (s *applyState) replaceNote(tx *gorm.DB, existing *models.Note, np *archive
 	}
 
 	// Meta: incoming replaces entirely
+	var finalMeta []byte
 	if np.Meta != nil {
 		m, _ := json.Marshal(np.Meta)
 		updates["meta"] = types.JSON(m)
+		finalMeta = m
 	} else {
 		updates["meta"] = types.JSON("null")
+		finalMeta = []byte("null")
 	}
 
 	// Owner
@@ -2880,18 +3156,33 @@ func (s *applyState) replaceNote(tx *gorm.DB, existing *models.Note, np *archive
 	}
 
 	// NoteType
+	var targetNTID uint
+	if existing.NoteTypeId != nil {
+		targetNTID = *existing.NoteTypeId
+	}
 	if ntID := s.resolveNoteTypeID(np); ntID != nil {
 		updates["note_type_id"] = *ntID
+		targetNTID = *ntID
+	}
+
+	if targetNTID != 0 {
+		nt, ok := lockedTypes[targetNTID]
+		if !ok {
+			return nil, errGroupioLockDrift
+		}
+		if err := validateGroupioMeta(nt, models.TemplateCarrierNoteType, models.SchemaEntityNote, existing.ID, finalMeta); err != nil {
+			return nil, err
+		}
 	}
 
 	if err := tx.Model(existing).Updates(updates).Error; err != nil {
-		return err
+		return nil, err
 	}
 
 	// Tags: clear all existing, set incoming
 	tx.Exec("DELETE FROM note_tags WHERE note_id = ?", existing.ID)
 	if err := s.unionNoteTags(tx, existing.ID, np); err != nil {
-		return err
+		return nil, err
 	}
 
 	// Resources: clear all existing, set incoming
@@ -2921,21 +3212,23 @@ func (s *applyState) replaceNote(tx *gorm.DB, existing *models.Note, np *archive
 	// before anything is deleted.
 	blocks, err := s.importedBlocks(tx, existing.ID, np.Name, np.Blocks, true)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var stripped []uint
 	if s.ctx.releaseBlocks != nil {
-		if err := s.ctx.releaseBlocks(tx, existing.ID); err != nil {
-			return fmt.Errorf("release existing blocks: %w", err)
+		stripped, err = s.ctx.releaseBlocks(tx, existing.ID)
+		if err != nil {
+			return nil, fmt.Errorf("release existing blocks: %w", err)
 		}
 	}
 	if err := tx.Where("note_id = ?", existing.ID).Delete(&models.NoteBlock{}).Error; err != nil {
-		return fmt.Errorf("delete existing blocks: %w", err)
+		return nil, fmt.Errorf("delete existing blocks: %w", err)
 	}
 	if err := s.insertImportedBlocks(tx, np.Name, np.Blocks, blocks, "create replaced"); err != nil {
-		return err
+		return nil, err
 	}
 
-	return nil
+	return stripped, nil
 }
 
 // --- Schema def lookup helpers ---

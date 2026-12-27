@@ -53,11 +53,16 @@
                 </div>
                 {% endif %}
 
-                {% if entity.Category && !fullText %}
+                {% if (entity.Category || inConflictMap(conflictIDs, entity.ID)) && !fullText %}
                 <div class="card-badges">
+                    {% if entity.Category %}
                     <a href="{% if tagBaseUrl %}{{ tagBaseUrl }}?categories={{ entity.CategoryId }}{% else %}{{ withQuery("categories", stringId(entity.CategoryId), true) }}{% endif %}" title="{{ entity.Category.Name }}" class="card-badge card-badge--category{% if !tagBaseUrl && hasQuery("categories", stringId(entity.CategoryId)) %} card-badge--tag-active{% endif %}">
                         {{ entity.Category.Name }}
                     </a>
+                    {% endif %}
+                    {% if inConflictMap(conflictIDs, entity.ID) %}
+                    <span class="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-medium bg-amber-100 text-amber-900 border border-amber-300" data-testid="schema-conflict-badge">Schema conflict</span>
+                    {% endif %}
                 </div>
                 {% endif %}
             </div>

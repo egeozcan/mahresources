@@ -16,7 +16,7 @@
     {% endif %}
     <div class="meta-strip-item">
         <span class="meta-strip-label">Schema</span>
-        <span class="meta-strip-value">{% if noteType.MetaSchema %}Defined{% else %}None{% endif %}</span>
+        <span class="meta-strip-value">{% if schemaConflicts && schemaConflicts.CheckState.HasConcrete %}Concrete{% elif noteType.MetaSchema %}Advisory{% else %}None{% endif %}</span>
     </div>
     <div class="meta-strip-item">
         <span class="meta-strip-label">Sections</span>
@@ -29,6 +29,10 @@
     </div>
     {% endif %}
 </div>
+
+{% with filterUrl="/notes?NoteTypeId="|add:stringId(noteType.ID)|add:"&HasSchemaConflict=true" %}
+{% include "/partials/schemaConflictsPanel.tpl" with carrierApi="noteType" carrierId=noteType.ID entityUrlBase="/note" entityEditBase="/note/edit" entityPlural="notes" filterListUrl=filterUrl %}
+{% endwith %}
 
 {% include "/partials/seeAll.tpl" with entities=notes subtitle="Notes" formAction="/notes" formID=noteType.ID formParamName="NoteTypeId" templateName="note" %}
 

@@ -8,6 +8,7 @@ import (
 	"html"
 	"io"
 	"mahresources/constants"
+	"mahresources/schemaconcrete"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -335,6 +336,36 @@ func HandleError(err error, writer http.ResponseWriter, request *http.Request, r
 
 	writer.Header().Set("Content-Type", constants.JSON)
 	writer.WriteHeader(responseCode)
+	var ve *schemaconcrete.ViolationError
+	if errors.As(err, &ve) {
+		payload := map[string]any{
+			"error": err.Error(),
+			"code":  "concrete_schema_violation",
+		}
+		if ve.CarrierType != "" {
+			payload["carrierType"] = ve.CarrierType
+		}
+		if ve.CarrierID != 0 {
+			payload["carrierId"] = ve.CarrierID
+		}
+		if ve.CarrierName != "" {
+			payload["carrierName"] = ve.CarrierName
+		}
+		if ve.EntityType != "" {
+			payload["entityType"] = ve.EntityType
+		}
+		if ve.EntityID != 0 {
+			payload["entityId"] = ve.EntityID
+		}
+		if len(ve.Violations) > 0 {
+			payload["violations"] = ve.Violations
+		}
+		if len(ve.EntityViolations) > 0 {
+			payload["entityViolations"] = ve.EntityViolations
+		}
+		_ = json.NewEncoder(writer).Encode(payload)
+		return
+	}
 	_ = json.NewEncoder(writer).Encode(map[string]string{"error": err.Error()})
 }
 

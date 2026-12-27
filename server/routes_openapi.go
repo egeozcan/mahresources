@@ -68,6 +68,9 @@ func RegisterAPIRoutesWithOpenAPI(registry *openapi.Registry) {
 	// Template Revisions of all three carrier types
 	registerTemplateRevisionRoutes(registry)
 
+	// Concrete schema conflict routes for carriers and entities
+	registerSchemaConflictRoutes(registry)
+
 	// Template Partials
 	registerTemplatePartialRoutes(registry)
 
@@ -4288,6 +4291,67 @@ func registerTemplateRevisionRoutes(r *openapi.Registry) {
 			WithRequest(query_models.TemplateRevisionRestoreRequest{}).
 			WithResponse(contracts.TemplateRevisionSummary{}).
 			WithDescription("Saves the revision (or one slot of it) as the current templates and records a new revision with source `restore`; later revisions are kept. Runs the ordinary save validation and is refused with 400, writing nothing, when the revision no longer validates." + access)))
+	}
+}
+
+type schemaConflictIDRequestDoc struct {
+	ID uint `json:"id" openapi:"required"`
+}
+
+type entitySchemaConflictResponseDoc struct {
+	HasConflict bool                            `json:"hasConflict"`
+	EntityType  string                          `json:"entityType,omitempty"`
+	EntityID    uint                            `json:"entityId,omitempty"`
+	Conflict    *contracts.SchemaConflictRecord `json:"conflict,omitempty"`
+	Violations  []contracts.SchemaViolation     `json:"violations,omitempty"`
+}
+
+// registerSchemaConflictRoutes documents the concrete schema conflict endpoints
+// for the three Template Carriers and their three entity types.
+func registerSchemaConflictRoutes(r *openapi.Registry) {
+	r.SetPartialFields("SchemaViolation", "Path", "Keyword", "Message")
+	r.SetPartialFields("SchemaConflictRecord", "CarrierType", "CarrierID", "EntityType", "EntityID",
+		"EntityName", "Violations", "DetectedAt")
+	r.SetPartialFields("SchemaCheckStateView", "CarrierType", "CarrierID", "HasConcrete", "Status",
+		"JobID", "CanViewJob", "CheckedCount", "TotalCount", "LastCheckedAt", "LastError")
+
+	for _, c := range templateRevisionCarriers {
+		noun, tag, id := c.noun, c.tag, c.idPrefix
+
+		listRoute := openapi.NewRoute(http.MethodGet, c.apiPrefix+"/schemaConflicts", "get"+id+"SchemaConflicts", "List concrete schema conflicts for a "+noun, tag).
+			WithIDParam("id", true).
+			WithResponse(contracts.SchemaConflictListResponse{}).
+			WithDescription("Returns the concrete schema check status and a keyset-paginated list of conflicting records visible to the caller. For group-limited principals, global totals and background job IDs are redacted.")
+		listRoute.ExtraQueryParams = []openapi.QueryParam{
+			{Name: "afterId", Type: "integer", Description: "Return conflicts with entity ID strictly greater than this cursor (keyset pagination)."},
+			{Name: "limit", Type: "integer", Description: "Maximum conflicts to return (default 50, max 200)."},
+		}
+		r.Register(listRoute)
+
+		checkRoute := openapi.NewRoute(http.MethodPost, c.apiPrefix+"/checkSchemaConflicts", "check"+id+"SchemaConflicts", "Recheck concrete schema conflicts for a "+noun, tag).
+			WithIDParam("id", false).
+			WithRequest(schemaConflictIDRequestDoc{}).
+			WithResponse(contracts.SchemaConflictCheckResponse{}).
+			WithDescription("Runs or queues a concrete schema conflict scan for every existing record in this " + noun + ". Needs the carrier's edit capability.")
+		checkRoute.ErrorResponses[http.StatusForbidden] = "The caller's role lacks the carrier's edit capability"
+		checkRoute.ErrorResponseTypes = map[int]reflect.Type{http.StatusForbidden: reflect.TypeOf(contracts.ErrorResponse{})}
+		r.Register(checkRoute)
+	}
+
+	for _, ent := range []struct {
+		path string
+		opID string
+		noun string
+		tag  string
+	}{
+		{"/v1/group/schemaConflict", "getGroupSchemaConflict", "group", "Groups"},
+		{"/v1/resource/schemaConflict", "getResourceSchemaConflict", "resource", "Resources"},
+		{"/v1/note/schemaConflict", "getNoteSchemaConflict", "note", "Notes"},
+	} {
+		r.Register(openapi.NewRoute(http.MethodGet, ent.path, ent.opID, "Get concrete schema conflict for a "+ent.noun, ent.tag).
+			WithIDParam("id", true).
+			WithResponse(entitySchemaConflictResponseDoc{}).
+			WithDescription("Returns whether the " + ent.noun + " currently has a concrete schema conflict and its field-level violations."))
 	}
 }
 

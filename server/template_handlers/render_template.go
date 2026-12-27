@@ -63,9 +63,10 @@ func RenderTemplate(templateName string, templateContextGenerator func(request *
 				"stringId":    true,
 				"getNextId":   true,
 				"dereference": true,
-				"bulkActions": true,
-				"bulkMetaURL": true,
-				"docsURL":     true,
+				"bulkActions":   true,
+				"bulkMetaURL":   true,
+				"docsURL":       true,
+				"inConflictMap": true,
 				// Internal/rendering fields (should not leak to JSON consumers)
 				"_pluginManager":      true,
 				"_statusCode":         true,

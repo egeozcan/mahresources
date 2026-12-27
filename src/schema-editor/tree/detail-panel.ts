@@ -27,10 +27,12 @@ export class SchemaDetailPanel extends LitElement {
       .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px; }
       .grid-full { grid-column: span 2; }
       .flags {
-        display: flex; gap: 16px; padding: 12px;
+        display: flex; flex-wrap: wrap; gap: 16px; padding: 12px;
         background: #f9fafb; border-radius: 6px; margin-bottom: 16px;
       }
       .flags label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #374151; font-weight: normal; }
+      .concrete-hint { font-size: 11px; color: #6b7280; margin-left: 2px; }
+      .concrete-disabled { opacity: 0.6; cursor: not-allowed; }
       .type-section { border: 1px solid #e5e7eb; border-radius: 6px; padding: 16px; margin-bottom: 16px; }
       .type-section h4 { margin: 0 0 12px; font-size: 13px; font-weight: 600; }
       .actions {
@@ -45,6 +47,9 @@ export class SchemaDetailPanel extends LitElement {
   @property({ type: Array }) defsNames: string[] = [];
   @property({ type: String }) defsPrefix = '$defs';
   @property({ type: Boolean }) isRoot = false;
+  @property({ type: Boolean }) inheritedConcrete = false;
+  @property({ type: Boolean }) insideCombinator = false;
+  @property({ type: Number }) revision = 0;
 
   private _dispatchChange(field: string, value: any) {
     this.dispatchEvent(new CustomEvent('node-change', {
@@ -113,6 +118,7 @@ export class SchemaDetailPanel extends LitElement {
         ` : ''}
         <label><input type="checkbox" ?checked=${schema.readOnly} @change=${(e: Event) => this._dispatchChange('readOnly', (e.target as HTMLInputElement).checked)}> Read Only</label>
         <label><input type="checkbox" ?checked=${schema.writeOnly} @change=${(e: Event) => this._dispatchChange('writeOnly', (e.target as HTMLInputElement).checked)}> Write Only</label>
+        ${this._renderConcreteFlag()}
       </div>
     `;
   }
@@ -249,11 +255,65 @@ export class SchemaDetailPanel extends LitElement {
         ${!this.isRoot && node.type !== 'null' ? html`
           <label><input type="checkbox" ?checked=${Array.isArray(node.schema.type) && node.schema.type.includes('null')} @change=${(e: Event) => this._dispatchChange('nullable', (e.target as HTMLInputElement).checked)}> Nullable</label>
         ` : ''}
+        ${this._renderConcreteFlag()}
       </div>
 
       ${this._renderTypeEditor()}
 
       ${this._renderActions()}
+    `;
+  }
+
+  private _renderConcreteFlag() {
+    if (!this.node || this.node.isDefsFolder) return nothing;
+    const schema = this.node.schema || {};
+    const own = schema['x-concrete'];
+    const isEffective = own === true || (this.inheritedConcrete && own !== false);
+    const unsupported = this.node.compositionKeyword === 'not' || this.insideCombinator;
+
+    if (unsupported) {
+      return html`
+        <label class="concrete-disabled">
+          <input
+            type="checkbox"
+            aria-disabled="true"
+            aria-describedby="concrete-unsupported-hint"
+            .checked=${isEffective}
+            @click=${(e: Event) => e.preventDefault()}
+            @keydown=${(e: KeyboardEvent) => { if (e.key === ' ') e.preventDefault(); }}
+          >
+          Concrete (enforce on writes)
+          <span id="concrete-unsupported-hint" class="concrete-hint">(set on the enclosing property instead)</span>
+        </label>
+      `;
+    }
+
+    const onToggle = (e: Event) => {
+      const checked = (e.target as HTMLInputElement).checked;
+      if (this.inheritedConcrete) {
+        this._dispatchChange('x-concrete', checked ? undefined : false);
+      } else {
+        this._dispatchChange('x-concrete', checked ? true : undefined);
+      }
+    };
+
+    const hint = this.inheritedConcrete && own === undefined
+      ? '(inherited)'
+      : this.inheritedConcrete && own === false
+      ? '(advisory override)'
+      : '';
+
+    return html`
+      <label>
+        <input
+          type="checkbox"
+          data-testid="concrete-checkbox"
+          .checked=${isEffective}
+          @change=${onToggle}
+        >
+        Concrete (enforce on writes)
+        ${hint ? html`<span class="concrete-hint">${hint}</span>` : nothing}
+      </label>
     `;
   }
 }

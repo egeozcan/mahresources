@@ -373,3 +373,22 @@ func TestNoteAppLintStaysBelowItsConsumers(t *testing.T) {
 		}
 	}
 }
+
+// TestSchemaConcreteIsALeaf pins schemaconcrete/ as a leaf package with zero
+// intra-module imports. application_context/, groupio/, and server/http_utils/
+// all depend on it.
+func TestSchemaConcreteIsALeaf(t *testing.T) {
+	if _, err := os.Stat(filepath.Join(moduleRoot(t), "schemaconcrete")); err != nil {
+		t.Fatalf("schemaconcrete/ is missing; update this guard if it moved: %v", err)
+	}
+	for dir, imports := range pkgImports(t) {
+		if !under(dir, "schemaconcrete") {
+			continue
+		}
+		for _, imp := range sorted(imports) {
+			t.Errorf("%s imports %s\n"+
+				"\tschemaconcrete/ is a leaf package shared across application_context/, groupio/,\n"+
+				"\tand server/http_utils/. It may not import any other package in this module.", dir, imp)
+		}
+	}
+}

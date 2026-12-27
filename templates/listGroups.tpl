@@ -64,6 +64,7 @@
             {% include "/partials/form/freeFields.tpl" with name="MetaQuery" url='/v1/groups/meta/keys' fields=parsedQuery.MetaQuery id=getNextId("freeField") %}
             {% include "/partials/form/dateInput.tpl" with name='CreatedBefore' label='Created Before' value=queryValues.CreatedBefore.0 %}
             {% include "/partials/form/dateInput.tpl" with name='CreatedAfter' label='Created After' value=queryValues.CreatedAfter.0 %}
+            {% include "/partials/form/checkboxInput.tpl" with name='HasSchemaConflict' label='Has Schema Conflict' value=parsedQuery.HasSchemaConflict id=getNextId("HasSchemaConflict") %}
         </div>
         </div>
         {% include "/partials/form/searchButton.tpl" %}

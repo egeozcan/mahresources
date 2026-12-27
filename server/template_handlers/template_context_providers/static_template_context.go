@@ -322,6 +322,13 @@ var StaticTemplateCtx = func(request *http.Request) pongo2.Context {
 		"withQuery":       getWithQuery(request),
 		"hasQuery":        getHasQuery(request),
 		"stringId":        stringId,
+		"inConflictMap": func(m any, id uint) bool {
+			cm, ok := m.(map[uint]bool)
+			if !ok || cm == nil {
+				return false
+			}
+			return cm[id]
+		},
 		// WS6: which branch of partials/listEmpty.tpl a zero-result list shows.
 		// Computed here rather than per entity because it is a property of the
 		// URL, and every list template extends this context.

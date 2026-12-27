@@ -808,6 +808,8 @@ components:
                     items:
                         type: integer
                     type: array
+                HasSchemaConflict:
+                    type: boolean
                 Ids:
                     items:
                         type: integer
@@ -2061,6 +2063,8 @@ components:
                     items:
                         type: integer
                     type: array
+                HasSchemaConflict:
+                    type: boolean
                 Ids:
                     items:
                         type: integer
@@ -3185,6 +3189,8 @@ components:
                     items:
                         type: integer
                     type: array
+                HasSchemaConflict:
+                    type: boolean
                 Hash:
                     type: string
                 Ids:
@@ -3401,6 +3407,116 @@ components:
                     format: date-time
                     type: string
                 url:
+                    type: string
+            type: object
+        SchemaCheckStateView:
+            properties:
+                canViewJob:
+                    type: boolean
+                carrierId:
+                    type: integer
+                carrierType:
+                    type: string
+                checkedCount:
+                    nullable: true
+                    type: integer
+                hasConcrete:
+                    type: boolean
+                jobId:
+                    nullable: true
+                    type: string
+                lastCheckedAt:
+                    format: date-time
+                    nullable: true
+                    type: string
+                lastError:
+                    type: string
+                status:
+                    type: string
+                totalCount:
+                    nullable: true
+                    type: integer
+            type: object
+        SchemaConflictCheckResponse:
+            properties:
+                carrierId:
+                    type: integer
+                carrierType:
+                    type: string
+                inline:
+                    type: boolean
+                jobId:
+                    nullable: true
+                    type: string
+                status:
+                    type: string
+                totalConflicts:
+                    type: integer
+                totalCount:
+                    type: integer
+            type: object
+        SchemaConflictListResponse:
+            properties:
+                checkState:
+                    $ref: '#/components/schemas/SchemaCheckStateView'
+                conflicts:
+                    items:
+                        $ref: '#/components/schemas/SchemaConflictRecordPartial'
+                    type: array
+                hasMore:
+                    type: boolean
+                nextAfterId:
+                    type: integer
+                totalConflicts:
+                    type: integer
+            type: object
+        SchemaConflictRecord:
+            properties:
+                carrierId:
+                    type: integer
+                carrierType:
+                    type: string
+                detectedAt:
+                    format: date-time
+                    type: string
+                entityId:
+                    type: integer
+                entityName:
+                    type: string
+                entityType:
+                    type: string
+                violations:
+                    items:
+                        $ref: '#/components/schemas/SchemaViolationPartial'
+                    type: array
+            type: object
+        SchemaConflictRecordPartial:
+            properties:
+                carrierId:
+                    type: integer
+                carrierType:
+                    type: string
+                detectedAt:
+                    format: date-time
+                    type: string
+                entityId:
+                    type: integer
+                entityName:
+                    type: string
+                entityType:
+                    type: string
+                violations:
+                    items:
+                        $ref: '#/components/schemas/SchemaViolationPartial'
+                    type: array
+            type: object
+        SchemaViolationPartial:
+            properties:
+                keyword:
+                    type: string
+                message:
+                    type: string
+                path:
                     type: string
             type: object
         SearchResultItemPartial:
@@ -4021,6 +4137,28 @@ components:
                     type: integer
                 versionId:
                     type: integer
+            type: object
+        entitySchemaConflictResponseDoc:
+            properties:
+                conflict:
+                    $ref: '#/components/schemas/SchemaConflictRecord'
+                entityId:
+                    type: integer
+                entityType:
+                    type: string
+                hasConflict:
+                    type: boolean
+                violations:
+                    items:
+                        $ref: '#/components/schemas/SchemaViolationPartial'
+                    type: array
+            type: object
+        schemaConflictIDRequestDoc:
+            properties:
+                id:
+                    type: integer
+            required:
+                - id
             type: object
         templateGuideRequestDoc:
             properties:
@@ -4913,6 +5051,48 @@ paths:
             summary: Create or update a category
             tags:
                 - categories
+    /v1/category/checkSchemaConflicts:
+        post:
+            description: Runs or queues a concrete schema conflict scan for every existing record in this category. Needs the carrier's edit capability.
+            operationId: checkCategorySchemaConflicts
+            parameters:
+                - in: query
+                  name: id
+                  schema:
+                    type: integer
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/schemaConflictIDRequestDoc'
+                    application/x-www-form-urlencoded:
+                        schema:
+                            $ref: '#/components/schemas/schemaConflictIDRequestDoc'
+                required: true
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SchemaConflictCheckResponse'
+                    description: Successful response
+                "400":
+                    description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorResponse'
+                    description: The caller's role lacks the carrier's edit capability
+                "404":
+                    description: Not found
+                "500":
+                    description: Internal server error
+            summary: Recheck concrete schema conflicts for a category
+            tags:
+                - categories
     /v1/category/delete:
         post:
             operationId: deleteCategory
@@ -5555,6 +5735,46 @@ paths:
                 "500":
                     description: Internal server error
             summary: Diff two template revisions of a category
+            tags:
+                - categories
+    /v1/category/schemaConflicts:
+        get:
+            description: Returns the concrete schema check status and a keyset-paginated list of conflicting records visible to the caller. For group-limited principals, global totals and background job IDs are redacted.
+            operationId: getCategorySchemaConflicts
+            parameters:
+                - in: query
+                  name: id
+                  required: true
+                  schema:
+                    type: integer
+                - description: Return conflicts with entity ID strictly greater than this cursor (keyset pagination).
+                  in: query
+                  name: afterId
+                  schema:
+                    type: integer
+                - description: Maximum conflicts to return (default 50, max 200).
+                  in: query
+                  name: limit
+                  schema:
+                    type: integer
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SchemaConflictListResponse'
+                    description: Successful response
+                "400":
+                    description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
+                "404":
+                    description: Not found
+                "500":
+                    description: Internal server error
+            summary: List concrete schema conflicts for a category
             tags:
                 - categories
     /v1/category/templateGuide:
@@ -7281,6 +7501,36 @@ paths:
             summary: Preview a description
             tags:
                 - groups
+    /v1/group/schemaConflict:
+        get:
+            description: Returns whether the group currently has a concrete schema conflict and its field-level violations.
+            operationId: getGroupSchemaConflict
+            parameters:
+                - in: query
+                  name: id
+                  required: true
+                  schema:
+                    type: integer
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/entitySchemaConflictResponseDoc'
+                    description: Successful response
+                "400":
+                    description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
+                "404":
+                    description: Not found
+                "500":
+                    description: Internal server error
+            summary: Get concrete schema conflict for a group
+            tags:
+                - Groups
     /v1/group/tree/children:
         get:
             operationId: getGroupTreeChildren
@@ -7461,6 +7711,10 @@ paths:
                   name: TimelineBucketEnd
                   schema:
                     type: string
+                - in: query
+                  name: HasSchemaConflict
+                  schema:
+                    type: boolean
                 - description: Page number for pagination
                   in: query
                   name: page
@@ -7857,6 +8111,10 @@ paths:
                   name: TimelineBucketEnd
                   schema:
                     type: string
+                - in: query
+                  name: HasSchemaConflict
+                  schema:
+                    type: boolean
                 - description: 'Time granularity: yearly, monthly, or weekly (default: monthly)'
                   in: query
                   name: granularity
@@ -11535,6 +11793,36 @@ paths:
             summary: Render a note's text blocks for display
             tags:
                 - blocks
+    /v1/note/schemaConflict:
+        get:
+            description: Returns whether the note currently has a concrete schema conflict and its field-level violations.
+            operationId: getNoteSchemaConflict
+            parameters:
+                - in: query
+                  name: id
+                  required: true
+                  schema:
+                    type: integer
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/entitySchemaConflictResponseDoc'
+                    description: Successful response
+                "400":
+                    description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
+                "404":
+                    description: Not found
+                "500":
+                    description: Internal server error
+            summary: Get concrete schema conflict for a note
+            tags:
+                - Notes
     /v1/note/share:
         delete:
             operationId: unshareNote
@@ -11605,6 +11893,48 @@ paths:
             summary: Replace a note's share link
             tags:
                 - note-apps
+    /v1/noteType/checkSchemaConflicts:
+        post:
+            description: Runs or queues a concrete schema conflict scan for every existing record in this note type. Needs the carrier's edit capability.
+            operationId: checkNoteTypeSchemaConflicts
+            parameters:
+                - in: query
+                  name: id
+                  schema:
+                    type: integer
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/schemaConflictIDRequestDoc'
+                    application/x-www-form-urlencoded:
+                        schema:
+                            $ref: '#/components/schemas/schemaConflictIDRequestDoc'
+                required: true
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SchemaConflictCheckResponse'
+                    description: Successful response
+                "400":
+                    description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorResponse'
+                    description: The caller's role lacks the carrier's edit capability
+                "404":
+                    description: Not found
+                "500":
+                    description: Internal server error
+            summary: Recheck concrete schema conflicts for a note type
+            tags:
+                - notes
     /v1/noteType/editDescription:
         post:
             operationId: editNoteTypeDescription
@@ -12230,6 +12560,46 @@ paths:
             summary: Diff two template revisions of a note type
             tags:
                 - notes
+    /v1/noteType/schemaConflicts:
+        get:
+            description: Returns the concrete schema check status and a keyset-paginated list of conflicting records visible to the caller. For group-limited principals, global totals and background job IDs are redacted.
+            operationId: getNoteTypeSchemaConflicts
+            parameters:
+                - in: query
+                  name: id
+                  required: true
+                  schema:
+                    type: integer
+                - description: Return conflicts with entity ID strictly greater than this cursor (keyset pagination).
+                  in: query
+                  name: afterId
+                  schema:
+                    type: integer
+                - description: Maximum conflicts to return (default 50, max 200).
+                  in: query
+                  name: limit
+                  schema:
+                    type: integer
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SchemaConflictListResponse'
+                    description: Successful response
+                "400":
+                    description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
+                "404":
+                    description: Not found
+                "500":
+                    description: Internal server error
+            summary: List concrete schema conflicts for a note type
+            tags:
+                - notes
     /v1/noteType/templateGuide:
         post:
             description: |-
@@ -12425,6 +12795,10 @@ paths:
                   name: TimelineBucketEnd
                   schema:
                     type: string
+                - in: query
+                  name: HasSchemaConflict
+                  schema:
+                    type: boolean
                 - description: Page number for pagination
                   in: query
                   name: page
@@ -12726,6 +13100,10 @@ paths:
                   name: TimelineBucketEnd
                   schema:
                     type: string
+                - in: query
+                  name: HasSchemaConflict
+                  schema:
+                    type: boolean
                 - description: 'Time granularity: yearly, monthly, or weekly (default: monthly)'
                   in: query
                   name: granularity
@@ -14923,6 +15301,36 @@ paths:
             summary: Remove a resource from its series
             tags:
                 - series
+    /v1/resource/schemaConflict:
+        get:
+            description: Returns whether the resource currently has a concrete schema conflict and its field-level violations.
+            operationId: getResourceSchemaConflict
+            parameters:
+                - in: query
+                  name: id
+                  required: true
+                  schema:
+                    type: integer
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/entitySchemaConflictResponseDoc'
+                    description: Successful response
+                "400":
+                    description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
+                "404":
+                    description: Not found
+                "500":
+                    description: Internal server error
+            summary: Get concrete schema conflict for a resource
+            tags:
+                - Resources
     /v1/resource/suggestedTags:
         get:
             operationId: getSuggestedTags
@@ -15433,6 +15841,10 @@ paths:
                   schema:
                     type: string
                 - in: query
+                  name: HasSchemaConflict
+                  schema:
+                    type: boolean
+                - in: query
                   name: id
                   schema:
                     type: integer
@@ -15520,6 +15932,48 @@ paths:
                 "403":
                     $ref: '#/components/responses/Forbidden'
             summary: Create or update a resource category
+            tags:
+                - resourceCategories
+    /v1/resourceCategory/checkSchemaConflicts:
+        post:
+            description: Runs or queues a concrete schema conflict scan for every existing record in this resource category. Needs the carrier's edit capability.
+            operationId: checkResourceCategorySchemaConflicts
+            parameters:
+                - in: query
+                  name: id
+                  schema:
+                    type: integer
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/schemaConflictIDRequestDoc'
+                    application/x-www-form-urlencoded:
+                        schema:
+                            $ref: '#/components/schemas/schemaConflictIDRequestDoc'
+                required: true
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SchemaConflictCheckResponse'
+                    description: Successful response
+                "400":
+                    description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorResponse'
+                    description: The caller's role lacks the carrier's edit capability
+                "404":
+                    description: Not found
+                "500":
+                    description: Internal server error
+            summary: Recheck concrete schema conflicts for a resource category
             tags:
                 - resourceCategories
     /v1/resourceCategory/delete:
@@ -16166,6 +16620,46 @@ paths:
             summary: Diff two template revisions of a resource category
             tags:
                 - resourceCategories
+    /v1/resourceCategory/schemaConflicts:
+        get:
+            description: Returns the concrete schema check status and a keyset-paginated list of conflicting records visible to the caller. For group-limited principals, global totals and background job IDs are redacted.
+            operationId: getResourceCategorySchemaConflicts
+            parameters:
+                - in: query
+                  name: id
+                  required: true
+                  schema:
+                    type: integer
+                - description: Return conflicts with entity ID strictly greater than this cursor (keyset pagination).
+                  in: query
+                  name: afterId
+                  schema:
+                    type: integer
+                - description: Maximum conflicts to return (default 50, max 200).
+                  in: query
+                  name: limit
+                  schema:
+                    type: integer
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SchemaConflictListResponse'
+                    description: Successful response
+                "400":
+                    description: Invalid input
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
+                "404":
+                    description: Not found
+                "500":
+                    description: Internal server error
+            summary: List concrete schema conflicts for a resource category
+            tags:
+                - resourceCategories
     /v1/resourceCategory/templateGuide:
         post:
             description: |-
@@ -16412,6 +16906,10 @@ paths:
                   name: TimelineBucketEnd
                   schema:
                     type: string
+                - in: query
+                  name: HasSchemaConflict
+                  schema:
+                    type: boolean
                 - description: Page number for pagination
                   in: query
                   name: page
@@ -16925,6 +17423,10 @@ paths:
                   name: TimelineBucketEnd
                   schema:
                     type: string
+                - in: query
+                  name: HasSchemaConflict
+                  schema:
+                    type: boolean
                 - description: 'Time granularity: yearly, monthly, or weekly (default: monthly)'
                   in: query
                   name: granularity
@@ -18081,6 +18583,12 @@ servers:
     - description: API Version 1
       url: /
 tags:
+    - description: Operations related to Groups
+      name: Groups
+    - description: Operations related to Notes
+      name: Notes
+    - description: Operations related to Resources
+      name: Resources
     - description: Operations related to account
       name: account
     - description: Operations related to admin

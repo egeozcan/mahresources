@@ -1,6 +1,7 @@
 package application_context
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"mahresources/models"
 	"mahresources/models/query_models"
 	"mahresources/models/types"
+	"mahresources/schemaconcrete"
 	"sort"
 	"strings"
 
@@ -70,65 +72,158 @@ func (ctx *MahresourcesContext) CreateSeries(creator *query_models.SeriesCreator
 }
 
 // UpdateSeries updates a series name and/or meta.
-// When meta changes, recomputes effective Meta for all resources in the series.
+// When meta changes, recomputes effective Meta for all resources in the series
+// and enforces their ResourceCategory concrete schemas atomically.
 func (ctx *MahresourcesContext) UpdateSeries(editor *query_models.SeriesEditor) (*models.Series, error) {
 	if err := ctx.requireEditorRole("update a series"); err != nil {
 		return nil, err
 	}
+	if editor.Name != "" && strings.TrimSpace(editor.Name) == "" {
+		return nil, errors.New("series name must be non-empty")
+	}
+	normalizedMeta := ""
+	if editor.Meta != "" {
+		normalizedMeta = strings.TrimSpace(editor.Meta)
+		if normalizedMeta == "" {
+			normalizedMeta = "{}"
+		}
+		if err := ValidateMeta(normalizedMeta); err != nil {
+			return nil, err
+		}
+	}
+
 	var series models.Series
+	const maxConcreteLockRetries = 5
+	var err error
+	for attempt := 0; attempt < maxConcreteLockRetries; attempt++ {
+		err = ctx.WithTransaction(func(txCtx *MahresourcesContext) error {
+			tx := txCtx.db
 
-	err := ctx.WithTransaction(func(txCtx *MahresourcesContext) error {
-		tx := txCtx.db
-
-		query := seriesWriteQuery(tx).Preload("Resources")
-		if err := query.First(&series, editor.ID).Error; err != nil {
-			return err
-		}
-
-		oldMeta := series.Meta
-		if editor.Name != "" {
-			trimmed := strings.TrimSpace(editor.Name)
-			if trimmed == "" {
-				return errors.New("series name must be non-empty")
+			// Step 0 & Step 2: Only lock member ResourceCategories FOR SHARE when
+			// meta is actually changing. Guard against TOCTOU flip after locking Series.
+			preMetaChanged := false
+			var lockedCats map[uint]carrierMetaSchema
+			if editor.Meta != "" {
+				var preSeries struct{ Meta types.JSON }
+				if preErr := tx.Model(&models.Series{}).Select("meta").Where("id = ?", editor.ID).Take(&preSeries).Error; preErr != nil {
+					return preErr
+				}
+				preMetaChanged = string(preSeries.Meta) != normalizedMeta
+				if preMetaChanged {
+					var catIDs []uint
+					if err := unscopedTx(tx).Model(&models.Resource{}).
+						Where("series_id = ? AND resource_category_id != 0", editor.ID).
+						Distinct().
+						Pluck("resource_category_id", &catIDs).Error; err != nil {
+						return err
+					}
+					var lockErr error
+					lockedCats, lockErr = lockCarriersForShareTx(tx, models.TemplateCarrierResourceCategory, catIDs)
+					if lockErr != nil {
+						return lockErr
+					}
+				}
 			}
-			series.Name = trimmed
-		}
 
-		metaChanged := false
-		if editor.Meta != "" {
-			normalizedMeta := strings.TrimSpace(editor.Meta)
-			if normalizedMeta == "" {
-				normalizedMeta = "{}"
-			}
-			if err := ValidateMeta(normalizedMeta); err != nil {
+			// Step 4: Lock Series FOR UPDATE.
+			series = models.Series{}
+			if err := seriesWriteQuery(tx).First(&series, editor.ID).Error; err != nil {
 				return err
 			}
-			series.Meta = types.JSON(normalizedMeta)
-			metaChanged = string(oldMeta) != normalizedMeta
-		}
 
-		// Resources were preloaded only to recompute their effective metadata.
-		// Never save the association with the Series row: a concurrent membership
-		// move is governed by the shared row lock and its own Resource write.
-		if err := saveExisting(tx.Omit("Resources"), &series); err != nil {
-			return err
-		}
+			oldMeta := series.Meta
+			if editor.Name != "" {
+				series.Name = strings.TrimSpace(editor.Name)
+			}
 
-		// Recompute effective Meta for all resources if meta changed
-		if metaChanged {
-			for _, resource := range series.Resources {
-				effectiveMeta, err := mergeMeta(series.Meta, resource.OwnMeta)
-				if err != nil {
+			metaChanged := false
+			if editor.Meta != "" {
+				series.Meta = types.JSON(normalizedMeta)
+				metaChanged = string(oldMeta) != normalizedMeta
+			}
+
+			// TOCTOU guard: if series.Meta changed concurrently between the unlocked
+			// pre-read and Series FOR UPDATE so metaChanged flipped from false to true,
+			// roll back and retry so member categories are locked at Step 2.
+			if metaChanged && !preMetaChanged {
+				return errConcreteLockDrift
+			}
+
+			// Never save the Resources association with the Series row: a concurrent
+			// membership move is governed by the shared row lock and its own write.
+			if err := saveExisting(tx.Omit("Resources"), &series); err != nil {
+				return err
+			}
+
+			// Recompute effective Meta for all resources if meta changed.
+			if metaChanged {
+				// Step 5: Lock member Resources FOR UPDATE in ascending ID order.
+				q := unscopedTx(tx).Where("series_id = ?", series.ID).Order("id ASC")
+				if tx.Dialector.Name() == "postgres" {
+					q = q.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate})
+				}
+				var members []models.Resource
+				if err := q.Find(&members).Error; err != nil {
 					return err
 				}
-				if err := tx.Model(resource).Update("meta", effectiveMeta).Error; err != nil {
+				// Verify every member's category was locked at Step 2.
+				for i := range members {
+					cid := members[i].ResourceCategoryId
+					if cid != 0 {
+						if _, ok := lockedCats[cid]; !ok {
+							return errConcreteLockDrift
+						}
+					}
+				}
+
+				var entityViolations []schemaconcrete.EntityViolation
+				updatedIDs := make([]uint, 0, len(members))
+				for i := range members {
+					resource := &members[i]
+					effectiveMeta, err := mergeMeta(series.Meta, resource.OwnMeta)
+					if err != nil {
+						return err
+					}
+					if resource.ResourceCategoryId != 0 {
+						if cat, ok := lockedCats[resource.ResourceCategoryId]; ok {
+							if vErr := txCtx.validateMetaAgainstLockedCarrier(cat, models.TemplateCarrierResourceCategory, models.SchemaEntityResource, resource.ID, effectiveMeta); vErr != nil {
+								var ve *schemaconcrete.ViolationError
+								if errors.As(vErr, &ve) {
+									entityViolations = append(entityViolations, schemaconcrete.EntityViolation{
+										EntityType: models.SchemaEntityResource,
+										EntityID:   resource.ID,
+										EntityName: resource.Name,
+										Violations: ve.Violations,
+									})
+									continue
+								}
+								return vErr
+							}
+						}
+					}
+					if err := unscopedTx(tx).Model(resource).Update("meta", effectiveMeta).Error; err != nil {
+						return err
+					}
+					updatedIDs = append(updatedIDs, resource.ID)
+				}
+				if len(entityViolations) > 0 {
+					return &schemaconcrete.ViolationError{
+						EntityType:       models.SchemaEntityResource,
+						EntityViolations: entityViolations,
+					}
+				}
+				// Step 6: Clear conflicts for all conforming updated members.
+				if err := clearEntitySchemaConflictsTx(tx, models.SchemaEntityResource, updatedIDs); err != nil {
 					return err
 				}
 			}
-		}
 
-		return nil
-	})
+			return nil
+		})
+		if !errors.Is(err, errConcreteLockDrift) {
+			break
+		}
+	}
 
 	if err != nil {
 		return nil, err
@@ -140,36 +235,135 @@ func (ctx *MahresourcesContext) UpdateSeries(editor *query_models.SeriesEditor) 
 
 // DeleteSeries merges meta back into all resources, then deletes the series.
 func (ctx *MahresourcesContext) DeleteSeries(id uint) error {
-	return ctx.WithTransaction(func(txCtx *MahresourcesContext) error {
-		tx := txCtx.db
+	const maxConcreteLockRetries = 5
+	var err error
+	for attempt := 0; attempt < maxConcreteLockRetries; attempt++ {
+		err = ctx.WithTransaction(func(txCtx *MahresourcesContext) error {
+			tx := txCtx.db
 
-		var series models.Series
-		if err := seriesWriteQuery(tx).Preload("Resources").First(&series, id).Error; err != nil {
-			return err
-		}
-
-		// Merge meta back into each resource (resource wins)
-		for _, resource := range series.Resources {
-			effectiveMeta, err := mergeMeta(series.Meta, resource.OwnMeta)
+			// Step 2: Lock distinct member ResourceCategories FOR SHARE ascending
+			// before Series FOR UPDATE so any member whose effective Meta actually
+			// changes during detach can be validated without lock-order inversion.
+			var catIDs []uint
+			if err := unscopedTx(tx).Model(&models.Resource{}).
+				Where("series_id = ? AND resource_category_id != 0", id).
+				Distinct().
+				Pluck("resource_category_id", &catIDs).Error; err != nil {
+				return err
+			}
+			lockedCats, err := lockCarriersForShareTx(tx, models.TemplateCarrierResourceCategory, catIDs)
 			if err != nil {
 				return err
 			}
-			if err := tx.Model(resource).Updates(map[string]interface{}{
-				"meta":      effectiveMeta,
-				"own_meta":  types.JSON("{}"),
-				"series_id": nil,
-			}).Error; err != nil {
+
+			// Step 4: Lock Series FOR UPDATE.
+			var series models.Series
+			if err := seriesWriteQuery(tx).First(&series, id).Error; err != nil {
 				return err
 			}
-		}
 
-		if err := tx.Delete(&series).Error; err != nil {
-			return err
-		}
+			// Step 5: Lock member Resources FOR UPDATE in ascending ID order.
+			q := unscopedTx(tx).Where("series_id = ?", series.ID).Order("id ASC")
+			if tx.Dialector.Name() == "postgres" {
+				q = q.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate})
+			}
+			var members []models.Resource
+			if err := q.Find(&members).Error; err != nil {
+				return err
+			}
+			for i := range members {
+				if cid := members[i].ResourceCategoryId; cid != 0 {
+					if _, ok := lockedCats[cid]; !ok {
+						return errConcreteLockDrift
+					}
+				}
+			}
 
-		txCtx.Logger().Info(models.LogActionDelete, "series", &id, series.Name, "Deleted series", nil)
-		return nil
-	})
+			// Merge meta back into each resource (resource wins). Only validate
+			// when effectiveMeta actually differs from stored resource.Meta, and
+			// only clear conflicts for members validated as conforming.
+			var entityViolations []schemaconcrete.EntityViolation
+			validatedClearIDs := make([]uint, 0, len(members))
+			for i := range members {
+				resource := &members[i]
+				effectiveMeta, err := mergeMeta(series.Meta, resource.OwnMeta)
+				if err != nil {
+					return err
+				}
+				metaChanged := !jsonBytesSemanticallyEqual(resource.Meta, effectiveMeta)
+				if metaChanged && resource.ResourceCategoryId != 0 {
+					if cat, ok := lockedCats[resource.ResourceCategoryId]; ok {
+						if vErr := txCtx.validateMetaAgainstLockedCarrier(cat, models.TemplateCarrierResourceCategory, models.SchemaEntityResource, resource.ID, effectiveMeta); vErr != nil {
+							var ve *schemaconcrete.ViolationError
+							if errors.As(vErr, &ve) {
+								entityViolations = append(entityViolations, schemaconcrete.EntityViolation{
+									EntityType: models.SchemaEntityResource,
+									EntityID:   resource.ID,
+									EntityName: resource.Name,
+									Violations: ve.Violations,
+								})
+								continue
+							}
+							return vErr
+						}
+						validatedClearIDs = append(validatedClearIDs, resource.ID)
+					}
+				}
+				if err := unscopedTx(tx).Model(resource).Updates(map[string]interface{}{
+					"meta":      effectiveMeta,
+					"own_meta":  types.JSON("{}"),
+					"series_id": nil,
+				}).Error; err != nil {
+					return err
+				}
+			}
+			if len(entityViolations) > 0 {
+				return &schemaconcrete.ViolationError{
+					EntityType:       models.SchemaEntityResource,
+					EntityViolations: entityViolations,
+				}
+			}
+
+			if err := tx.Delete(&series).Error; err != nil {
+				return err
+			}
+
+			// Step 6: Clear conflicts for members whose changed meta validated cleanly.
+			if err := clearEntitySchemaConflictsTx(tx, models.SchemaEntityResource, validatedClearIDs); err != nil {
+				return err
+			}
+
+			txCtx.Logger().Info(models.LogActionDelete, "series", &id, series.Name, "Deleted series", nil)
+			return nil
+		})
+		if !errors.Is(err, errConcreteLockDrift) {
+			break
+		}
+	}
+	return err
+}
+
+func jsonBytesSemanticallyEqual(a, b []byte) bool {
+	if bytes.Equal(bytes.TrimSpace(a), bytes.TrimSpace(b)) {
+		return true
+	}
+	var va, vb any
+	decA := json.NewDecoder(bytes.NewReader(a))
+	decA.UseNumber()
+	decB := json.NewDecoder(bytes.NewReader(b))
+	decB.UseNumber()
+	if err := decA.Decode(&va); err != nil {
+		return false
+	}
+	if err := decB.Decode(&vb); err != nil {
+		return false
+	}
+	na, errA := json.Marshal(va)
+	nb, errB := json.Marshal(vb)
+	if errA != nil || errB != nil {
+		return false
+	}
+	return bytes.Equal(na, nb)
 }
 
 // deleteSeriesIfEmpty deletes the Series when no Resource belongs to it and
@@ -201,6 +395,17 @@ func (ctx *MahresourcesContext) RemoveResourceFromSeries(resourceID uint) error 
 			return errors.New("resource is not in a series")
 		}
 		seriesID := *resource.SeriesID
+		preCategoryID := resource.ResourceCategoryId
+
+		// Step 2: Lock ResourceCategory FOR SHARE BEFORE Series FOR UPDATE.
+		var lockedCats map[uint]carrierMetaSchema
+		if preCategoryID != 0 {
+			var lockErr error
+			lockedCats, lockErr = lockCarriersForShareTx(tx, models.TemplateCarrierResourceCategory, []uint{preCategoryID})
+			if lockErr != nil {
+				return lockErr
+			}
+		}
 
 		lockedSeries, err := lockSeriesRowsForWrite(tx, seriesID)
 		if err != nil {
@@ -225,7 +430,7 @@ func (ctx *MahresourcesContext) RemoveResourceFromSeries(resourceID uint) error 
 		if err := resourceQuery.First(&lockedResource, resourceID).Error; err != nil {
 			return err
 		}
-		if !sameOptionalUint(resource.SeriesID, lockedResource.SeriesID) {
+		if !sameOptionalUint(resource.SeriesID, lockedResource.SeriesID) || lockedResource.ResourceCategoryId != preCategoryID {
 			return errResourceSeriesChanged
 		}
 		resource = lockedResource
@@ -234,6 +439,15 @@ func (ctx *MahresourcesContext) RemoveResourceFromSeries(resourceID uint) error 
 		effectiveMeta, err := mergeMeta(series.Meta, resource.OwnMeta)
 		if err != nil {
 			return err
+		}
+
+		metaChanged := !jsonBytesSemanticallyEqual(resource.Meta, effectiveMeta)
+		if metaChanged && resource.ResourceCategoryId != 0 {
+			if cat, ok := lockedCats[resource.ResourceCategoryId]; ok {
+				if err := txCtx.validateMetaAgainstLockedCarrier(cat, models.TemplateCarrierResourceCategory, models.SchemaEntityResource, resource.ID, effectiveMeta); err != nil {
+					return err
+				}
+			}
 		}
 
 		if err := tx.Model(&models.Resource{}).Where("id = ?", resourceID).Updates(map[string]interface{}{
@@ -251,6 +465,13 @@ func (ctx *MahresourcesContext) RemoveResourceFromSeries(resourceID uint) error 
 		}
 		if deleted {
 			txCtx.Logger().Info(models.LogActionDelete, "series", &seriesID, "", "Auto-deleted empty series", nil)
+		}
+
+		// Step 6: Clear conflict only if meta actually changed and validated cleanly.
+		if metaChanged {
+			if err := clearEntitySchemaConflictsTx(tx, models.SchemaEntityResource, []uint{resourceID}); err != nil {
+				return err
+			}
 		}
 
 		txCtx.Logger().Info(models.LogActionUpdate, "resource", &resourceID, resource.Name, "Removed from series", nil)
@@ -307,20 +528,23 @@ func lockSeriesRows(tx *gorm.DB, columns []string, ids ...uint) (map[uint]*model
 		return map[uint]*models.Series{}, nil
 	}
 
-	var rows []models.Series
-	query := seriesWriteQuery(tx)
-	if len(columns) > 0 {
-		query = query.Select(columns)
+	locked := make(map[uint]*models.Series, len(ordered))
+	for _, chunk := range chunkUints(ordered, massEditChunkSize) {
+		var rows []models.Series
+		query := seriesWriteQuery(tx)
+		if len(columns) > 0 {
+			query = query.Select(columns)
+		}
+		if err := query.Where("id IN ?", chunk).Order("id ASC").Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for i := range rows {
+			row := rows[i]
+			locked[row.ID] = &row
+		}
 	}
-	if err := query.Where("id IN ?", ordered).Order("id ASC").Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	if len(rows) != len(ordered) {
+	if len(locked) != len(ordered) {
 		return nil, gorm.ErrRecordNotFound
-	}
-	locked := make(map[uint]*models.Series, len(rows))
-	for i := range rows {
-		locked[rows[i].ID] = &rows[i]
 	}
 	return locked, nil
 }

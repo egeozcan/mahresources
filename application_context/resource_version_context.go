@@ -115,6 +115,16 @@ func (ctx *MahresourcesContext) removeIfUnreferenced(hash string, storageLocatio
 	}
 	ctx.locks.ResourceHashLock.Acquire(hash)
 	defer ctx.locks.ResourceHashLock.Release(hash)
+	ctx.removeIfUnreferencedLocked(hash, storageLocation, location, remove)
+}
+
+// removeIfUnreferencedLocked is removeIfUnreferenced for callers that already
+// hold ctx.locks.ResourceHashLock for hash (which is non-reentrant).
+func (ctx *MahresourcesContext) removeIfUnreferencedLocked(hash string, storageLocation *string, location string, remove func()) {
+	if ctx.StoredLocationIsPrivate(storageLocation, location) {
+		ctx.Logger().Warning(models.LogActionDelete, "resource", nil, "Refusing to remove a file in private storage", location, nil)
+		return
+	}
 	db := ctx.unscopedDB()
 	parent := context.Background()
 	if db.Statement != nil && db.Statement.Context != nil {

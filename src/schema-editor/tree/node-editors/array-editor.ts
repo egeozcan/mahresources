@@ -19,13 +19,15 @@ export class SchemaArrayEditor extends LitElement {
 
   @property({ type: Object }) schema: JSONSchema = {};
 
-  @state() private _prefixItems: Array<{ type: string }> = [];
+  @state() private _prefixItems: Array<JSONSchema> = [];
 
   override updated(changed: Map<string, unknown>) {
     if (changed.has('schema')) {
       const pi = this.schema.prefixItems;
       if (Array.isArray(pi)) {
-        this._prefixItems = pi.map((s: JSONSchema) => ({ type: typeChoice(s?.type) || 'string' }));
+        this._prefixItems = pi.map((s: JSONSchema) =>
+          s && typeof s === 'object' ? { ...s, type: typeChoice(s.type) || 'string' } : { type: 'string' }
+        );
       } else {
         this._prefixItems = [];
       }
@@ -41,7 +43,7 @@ export class SchemaArrayEditor extends LitElement {
 
   private _emitPrefixItems() {
     const value = this._prefixItems.length > 0
-      ? this._prefixItems.map(row => ({ type: row.type }))
+      ? this._prefixItems.map(row => ({ ...row }))
       : undefined;
     this._emit('prefixItems', value);
   }
@@ -57,7 +59,7 @@ export class SchemaArrayEditor extends LitElement {
   }
 
   private _updatePrefixItemType(idx: number, type: string) {
-    this._prefixItems = this._prefixItems.map((row, i) => i === idx ? { type } : row);
+    this._prefixItems = this._prefixItems.map((row, i) => i === idx ? { ...row, type } : row);
     this._emitPrefixItems();
   }
 
@@ -96,7 +98,9 @@ export class SchemaArrayEditor extends LitElement {
           <h5><label for="arr-items-type">Items Type</label></h5>
           <select id="arr-items-type" .value=${itemsType} @change=${(e: Event) => {
             const v = (e.target as HTMLSelectElement).value;
-            this._emit('items', v ? { type: v } : undefined);
+            const prev = (this.schema.items && typeof this.schema.items === 'object' && !Array.isArray(this.schema.items))
+              ? this.schema.items : {};
+            this._emit('items', v ? { ...prev, type: v } : undefined);
           }}>
             <option value="">-- any --</option>
             ${ITEM_TYPES.map(t => html`<option .value=${t} ?selected=${itemsType === t}>${t}</option>`)}
@@ -107,7 +111,9 @@ export class SchemaArrayEditor extends LitElement {
           <h5><label for="arr-contains-type">Contains</label></h5>
           <select id="arr-contains-type" .value=${containsType} @change=${(e: Event) => {
             const v = (e.target as HTMLSelectElement).value;
-            this._emit('contains', v ? { type: v } : undefined);
+            const prev = (this.schema.contains && typeof this.schema.contains === 'object')
+              ? this.schema.contains : {};
+            this._emit('contains', v ? { ...prev, type: v } : undefined);
           }}>
             <option value="">-- none --</option>
             ${ITEM_TYPES.map(t => html`<option .value=${t} ?selected=${containsType === t}>${t}</option>`)}
