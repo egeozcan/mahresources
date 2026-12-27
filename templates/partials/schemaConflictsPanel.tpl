@@ -1,7 +1,8 @@
 {# Schema Conflicts panel rendered on Category, Resource Category, and Note Type detail pages #}
 {% if schemaConflicts && (schemaConflicts.CheckState.HasConcrete || schemaConflicts.TotalConflicts > 0 || schemaConflicts.CheckState.Status == "pending" || schemaConflicts.CheckState.Status == "running" || schemaConflicts.CheckState.Status == "failed") %}
 <section
-    class="mb-6 border border-stone-200 border-l-4 rounded-r-lg bg-white p-4 {% if schemaConflicts.CheckState.Status == 'failed' %}border-l-red-600{% elif schemaConflicts.TotalConflicts > 0 %}border-l-amber-500{% else %}border-l-emerald-600{% endif %}"
+    class="mb-6 border border-stone-200 border-l-4 rounded-r-lg bg-white p-4 {% if schemaConflicts.CheckState.Status == 'failed' %}border-l-red-600{% elif schemaConflicts.CheckState.Status == 'pending' || schemaConflicts.CheckState.Status == 'running' %}border-l-stone-400{% elif schemaConflicts.TotalConflicts > 0 %}border-l-amber-500{% else %}border-l-emerald-600{% endif %}"
+    :class="status === 'failed' ? 'border-l-red-600' : (isScanning ? 'border-l-stone-400' : (totalConflicts > 0 ? 'border-l-amber-500' : 'border-l-emerald-600'))"
     aria-labelledby="schema-conflicts-heading"
     data-testid="schema-conflicts-panel"
     data-initial='{{ schemaConflicts|json }}'

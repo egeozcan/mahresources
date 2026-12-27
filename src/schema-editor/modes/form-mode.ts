@@ -1118,7 +1118,17 @@ export class SchemaFormMode extends LitElement {
           curr = target;
         }
       }
-      const next = ownValue(curr.properties, seg);
+      let next: any = ownValue(curr.properties, seg);
+      if ((!next || typeof next !== 'object') && /^\d+$/.test(seg)) {
+        const idx = Number(seg);
+        if (Array.isArray(curr.prefixItems) && idx < curr.prefixItems.length) {
+          next = curr.prefixItems[idx];
+        } else if (Array.isArray(curr.items)) {
+          next = idx < curr.items.length ? curr.items[idx] : curr.additionalItems;
+        } else if (curr.items && typeof curr.items === 'object') {
+          next = curr.items;
+        }
+      }
       if (!next || typeof next !== 'object') {
         curr = null;
         break;

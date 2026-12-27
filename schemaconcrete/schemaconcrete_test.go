@@ -506,3 +506,133 @@ func TestAnyOfConcreteBranchOptOutRejected(t *testing.T) {
 		t.Fatalf("expected x-concrete:false inside concrete anyOf to be rejected")
 	}
 }
+
+func TestAdvisoryRecursiveRefDoesNotTriggerConcrete(t *testing.T) {
+	advisoryRecursive := `{
+		"type": "object",
+		"$defs": {
+			"Node": {
+				"type": "object",
+				"properties": {
+					"label": {"type": "string"},
+					"child": {"$ref": "#/$defs/Node"}
+				}
+			}
+		},
+		"properties": {
+			"root": {"$ref": "#/$defs/Node"}
+		}
+	}`
+	proj, err := ExtractConcreteSchema(advisoryRecursive)
+	if err != nil {
+		t.Fatalf("ExtractConcreteSchema failed: %v", err)
+	}
+	if proj.HasConcrete {
+		t.Fatalf("expected purely advisory recursive $ref schema to have HasConcrete=false, got projected: %s", string(proj.ProjectedJSON))
+	}
+
+	// Recursive $ref with a concrete leaf MUST still be concrete and enforce nested leaves.
+	concreteRecursive := `{
+		"type": "object",
+		"$defs": {
+			"Node": {
+				"type": "object",
+				"properties": {
+					"id": {"type": "integer", "minimum": 1, "x-concrete": true},
+					"child": {"$ref": "#/$defs/Node"}
+				}
+			}
+		},
+		"properties": {
+			"root": {"$ref": "#/$defs/Node"}
+		}
+	}`
+	cs := mustCompile(t, concreteRecursive)
+	if !cs.HasConcrete {
+		t.Fatalf("expected recursive schema with concrete leaf to have HasConcrete=true")
+	}
+	vs, err := cs.Validate([]byte(`{"root":{"id":1,"child":{"id":0}}}`))
+	if err != nil || len(vs) != 1 {
+		t.Fatalf("expected nested concrete leaf violation, got vs=%+v err=%v", vs, err)
+	}
+}
+
+func TestAdvisoryAdditionalPropertiesAndDraft2020PrefixItems(t *testing.T) {
+	// 1. Advisory object with advisory properties + patternProperties + concrete additionalProperties.
+	addPropsSchema := `{
+		"type": "object",
+		"properties": {
+			"title": {"type": "string"}
+		},
+		"patternProperties": {
+			"^note_": {"type": "string"}
+		},
+		"additionalProperties": {"type": "number", "x-concrete": true}
+	}`
+	cs := mustCompile(t, addPropsSchema)
+	vs, err := cs.Validate([]byte(`{"title":"Hello","note_a":"free text","extra":42}`))
+	if err != nil || len(vs) != 0 {
+		t.Fatalf("expected advisory title and patternProperty to pass alongside concrete additionalProperties, got vs=%+v err=%v", vs, err)
+	}
+	vs, err = cs.Validate([]byte(`{"title":"Hello","extra":"not-a-number"}`))
+	if err != nil || len(vs) != 1 || vs[0].Path != "extra" {
+		t.Fatalf("expected extra to fail concrete additionalProperties, got vs=%+v err=%v", vs, err)
+	}
+
+	// 2. Draft 2020-12 advisory array with advisory prefixItems + concrete items.
+	tupleSchema := `{
+		"$schema": "https://json-schema.org/draft/2020-12/schema",
+		"type": "object",
+		"properties": {
+			"row": {
+				"type": "array",
+				"prefixItems": [{"type": "string"}],
+				"items": {"type": "integer", "x-concrete": true}
+			}
+		}
+	}`
+	cs2 := mustCompile(t, tupleSchema)
+	vs, err = cs2.Validate([]byte(`{"row":["label", 1, 2]}`))
+	if err != nil || len(vs) != 0 {
+		t.Fatalf("expected advisory prefixItem[0] string + concrete trailing ints to pass, got vs=%+v err=%v", vs, err)
+	}
+	vs, err = cs2.Validate([]byte(`{"row":["label", "bad-int"]}`))
+	if err != nil || len(vs) != 1 {
+		t.Fatalf("expected trailing non-int to fail concrete items, got vs=%+v err=%v", vs, err)
+	}
+
+	// 3. Concrete array with unevaluatedItems:false and opted-out single items.
+	unevalSchema := `{
+		"$schema": "https://json-schema.org/draft/2020-12/schema",
+		"type": "object",
+		"x-concrete": true,
+		"properties": {
+			"tags": {
+				"type": "array",
+				"items": {"type": "string", "x-concrete": false},
+				"unevaluatedItems": false
+			}
+		}
+	}`
+	cs3 := mustCompile(t, unevalSchema)
+	vs, err = cs3.Validate([]byte(`{"tags":[1, "a", true]}`))
+	if err != nil || len(vs) != 0 {
+		t.Fatalf("expected opted-out items with unevaluatedItems:false to allow arbitrary elements, got vs=%+v err=%v", vs, err)
+	}
+}
+
+func TestConditionalIfRefToConcreteThenValidated(t *testing.T) {
+	schema := `{
+		"type": "object",
+		"$defs": {
+			"ConcreteThen": {
+				"properties": {"amount": {"type": "number", "x-concrete": true}}
+			}
+		},
+		"if": {"properties": {"kind": {"const": "paid", "x-concrete": false}}},
+		"then": {"$ref": "#/$defs/ConcreteThen"}
+	}`
+	if _, err := ExtractConcreteSchema(schema); err == nil {
+		t.Fatalf("expected x-concrete:false inside if when then $ref points to concrete def to be rejected")
+	}
+}

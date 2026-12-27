@@ -123,15 +123,17 @@ func ValidateConcreteAnnotations(rawJSON string) error {
 		return nil
 	}
 	budget := &walkBudget{}
-	return validateAnnotationsNode(m, "", false, "", "", budget)
+	return validateAnnotationsNode(m, m, "", false, "", "", budget)
 }
 
 // validateAnnotationsNode walks a schema object.
+//   - root: the document root for resolving local $ref targets in if/then/else checks.
 //   - inheritedConcrete: effective concreteness inherited from ancestors.
 //   - advisoryComb: non-empty ("oneOf"/"anyOf"/"not") if inside an advisory combinator.
-//   - atomicConcreteComb: non-empty ("not"/"oneOf"/"if") if inside a concrete atomic combinator
+//   - atomicConcreteComb: non-empty ("not"/"oneOf"/"anyOf"/"if") if inside a concrete atomic combinator
 //     where opting out with x-concrete: false would invert/break semantics.
 func validateAnnotationsNode(
+	root map[string]any,
 	node map[string]any,
 	pointer string,
 	inheritedConcrete bool,
@@ -167,7 +169,7 @@ func validateAnnotationsNode(
 			for _, k := range sortedKeys(defs) {
 				if sub, ok := defs[k].(map[string]any); ok {
 					childPtr := pointer + "/" + defKey + "/" + escapePointer(k)
-					if err := validateAnnotationsNode(sub, childPtr, false, "", "", budget); err != nil {
+					if err := validateAnnotationsNode(root, sub, childPtr, false, "", "", budget); err != nil {
 						return err
 					}
 				}
@@ -181,7 +183,7 @@ func validateAnnotationsNode(
 			for _, k := range sortedKeys(m) {
 				if sub, ok := m[k].(map[string]any); ok {
 					childPtr := pointer + "/" + mapKey + "/" + escapePointer(k)
-					if err := validateAnnotationsNode(sub, childPtr, effective, advisoryComb, atomicConcreteComb, budget); err != nil {
+					if err := validateAnnotationsNode(root, sub, childPtr, effective, advisoryComb, atomicConcreteComb, budget); err != nil {
 						return err
 					}
 				}
@@ -194,7 +196,7 @@ func validateAnnotationsNode(
 		for _, k := range sortedKeys(deps) {
 			if sub, ok := deps[k].(map[string]any); ok {
 				childPtr := pointer + "/dependencies/" + escapePointer(k)
-				if err := validateAnnotationsNode(sub, childPtr, effective, advisoryComb, atomicConcreteComb, budget); err != nil {
+				if err := validateAnnotationsNode(root, sub, childPtr, effective, advisoryComb, atomicConcreteComb, budget); err != nil {
 					return err
 				}
 			}
@@ -205,7 +207,7 @@ func validateAnnotationsNode(
 	for _, singleKey := range []string{"additionalProperties", "unevaluatedProperties", "additionalItems", "unevaluatedItems", "contains", "propertyNames"} {
 		if sub, ok := node[singleKey].(map[string]any); ok {
 			childPtr := pointer + "/" + singleKey
-			if err := validateAnnotationsNode(sub, childPtr, effective, advisoryComb, atomicConcreteComb, budget); err != nil {
+			if err := validateAnnotationsNode(root, sub, childPtr, effective, advisoryComb, atomicConcreteComb, budget); err != nil {
 				return err
 			}
 		}
@@ -215,14 +217,14 @@ func validateAnnotationsNode(
 	if items, ok := node["items"]; ok {
 		switch iv := items.(type) {
 		case map[string]any:
-			if err := validateAnnotationsNode(iv, pointer+"/items", effective, advisoryComb, atomicConcreteComb, budget); err != nil {
+			if err := validateAnnotationsNode(root, iv, pointer+"/items", effective, advisoryComb, atomicConcreteComb, budget); err != nil {
 				return err
 			}
 		case []any:
 			for i, elem := range iv {
 				if sub, ok := elem.(map[string]any); ok {
 					childPtr := pointer + "/items/" + strconv.Itoa(i)
-					if err := validateAnnotationsNode(sub, childPtr, effective, advisoryComb, atomicConcreteComb, budget); err != nil {
+					if err := validateAnnotationsNode(root, sub, childPtr, effective, advisoryComb, atomicConcreteComb, budget); err != nil {
 						return err
 					}
 				}
@@ -235,7 +237,7 @@ func validateAnnotationsNode(
 		for i, elem := range pi {
 			if sub, ok := elem.(map[string]any); ok {
 				childPtr := pointer + "/prefixItems/" + strconv.Itoa(i)
-				if err := validateAnnotationsNode(sub, childPtr, effective, advisoryComb, atomicConcreteComb, budget); err != nil {
+				if err := validateAnnotationsNode(root, sub, childPtr, effective, advisoryComb, atomicConcreteComb, budget); err != nil {
 					return err
 				}
 			}
@@ -247,7 +249,7 @@ func validateAnnotationsNode(
 		for i, elem := range allOf {
 			if sub, ok := elem.(map[string]any); ok {
 				childPtr := pointer + "/allOf/" + strconv.Itoa(i)
-				if err := validateAnnotationsNode(sub, childPtr, effective, advisoryComb, atomicConcreteComb, budget); err != nil {
+				if err := validateAnnotationsNode(root, sub, childPtr, effective, advisoryComb, atomicConcreteComb, budget); err != nil {
 					return err
 				}
 			}
@@ -268,7 +270,7 @@ func validateAnnotationsNode(
 			for i, elem := range arr {
 				if sub, ok := elem.(map[string]any); ok {
 					childPtr := pointer + "/" + combKey + "/" + strconv.Itoa(i)
-					if err := validateAnnotationsNode(sub, childPtr, effective, nextAdv, nextAtomic, budget); err != nil {
+					if err := validateAnnotationsNode(root, sub, childPtr, effective, nextAdv, nextAtomic, budget); err != nil {
 						return err
 					}
 				}
@@ -286,27 +288,27 @@ func validateAnnotationsNode(
 		if effective && nextAtomic == "" {
 			nextAtomic = "not"
 		}
-		if err := validateAnnotationsNode(notSub, pointer+"/not", effective, nextAdv, nextAtomic, budget); err != nil {
+		if err := validateAnnotationsNode(root, notSub, pointer+"/not", effective, nextAdv, nextAtomic, budget); err != nil {
 			return err
 		}
 	}
 
 	// if / then / else.
 	if ifSub, ok := node["if"].(map[string]any); ok {
-		// Check whether then/else have any concrete enforcement.
+		// Check whether then/else have any concrete enforcement (following local $refs).
 		thenHasConcrete := effective
 		elseHasConcrete := effective
 		if !effective {
 			if tSub, ok := node["then"].(map[string]any); ok {
-				thenHasConcrete = subtreeHasExplicitConcreteTrue(tSub, 0)
+				thenHasConcrete = subtreeHasConcreteReachable(root, tSub, map[string]bool{}, 0)
 			}
 			if eSub, ok := node["else"].(map[string]any); ok {
-				elseHasConcrete = subtreeHasExplicitConcreteTrue(eSub, 0)
+				elseHasConcrete = subtreeHasConcreteReachable(root, eSub, map[string]bool{}, 0)
 			}
 		}
 		// Placing x-concrete: true inside `if` when neither then nor else has concrete
 		// enforcement has no validation effect in JSON Schema — reject explicitly.
-		if !thenHasConcrete && !elseHasConcrete && subtreeHasExplicitConcreteTrue(ifSub, 0) {
+		if !thenHasConcrete && !elseHasConcrete && subtreeHasConcreteReachable(root, ifSub, map[string]bool{}, 0) {
 			return fmt.Errorf("%w at %s/if: x-concrete: true inside an if condition has no effect without concrete rules in then or else",
 				ErrInvalidAnnotation, displayPointer(pointer))
 		}
@@ -315,13 +317,13 @@ func validateAnnotationsNode(
 		if (effective || thenHasConcrete || elseHasConcrete) && nextAtomicIf == "" {
 			nextAtomicIf = "if"
 		}
-		if err := validateAnnotationsNode(ifSub, pointer+"/if", effective || thenHasConcrete || elseHasConcrete, advisoryComb, nextAtomicIf, budget); err != nil {
+		if err := validateAnnotationsNode(root, ifSub, pointer+"/if", effective || thenHasConcrete || elseHasConcrete, advisoryComb, nextAtomicIf, budget); err != nil {
 			return err
 		}
 	}
 	for _, branchKey := range []string{"then", "else"} {
 		if sub, ok := node[branchKey].(map[string]any); ok {
-			if err := validateAnnotationsNode(sub, pointer+"/"+branchKey, effective, advisoryComb, atomicConcreteComb, budget); err != nil {
+			if err := validateAnnotationsNode(root, sub, pointer+"/"+branchKey, effective, advisoryComb, atomicConcreteComb, budget); err != nil {
 				return err
 			}
 		}
@@ -330,38 +332,53 @@ func validateAnnotationsNode(
 	return nil
 }
 
-// subtreeHasExplicitConcreteTrue reports whether any schema node inside sub
-// (skipping data-literal keywords and $defs) carries x-concrete: true.
-func subtreeHasExplicitConcreteTrue(sub map[string]any, depth int) bool {
+// subtreeHasConcreteReachable reports whether any schema node reachable from raw
+// (following local #/... $ref pointers with cycle detection, and skipping
+// data-literal keywords and unreferenced $defs) carries x-concrete: true.
+func subtreeHasConcreteReachable(root map[string]any, raw any, visited map[string]bool, depth int) bool {
 	if depth > maxTraversalDepth {
+		return false
+	}
+	sub, ok := raw.(map[string]any)
+	if !ok {
 		return false
 	}
 	if b, ok := sub[KeywordConcrete].(bool); ok && b {
 		return true
 	}
+	if ref, ok := sub["$ref"].(string); ok && (ref == "#" || strings.HasPrefix(ref, "#/")) {
+		if !visited[ref] {
+			visited[ref] = true
+			if target, err := resolveLocalPointer(root, ref); err == nil {
+				if subtreeHasConcreteReachable(root, target, visited, depth+1) {
+					return true
+				}
+			}
+		}
+	}
 	for _, mapKey := range []string{"properties", "patternProperties", "dependentSchemas", "dependencies"} {
 		if m, ok := sub[mapKey].(map[string]any); ok {
 			for _, v := range m {
-				if child, ok := v.(map[string]any); ok && subtreeHasExplicitConcreteTrue(child, depth+1) {
+				if child, ok := v.(map[string]any); ok && subtreeHasConcreteReachable(root, child, visited, depth+1) {
 					return true
 				}
 			}
 		}
 	}
 	for _, singleKey := range []string{"additionalProperties", "unevaluatedProperties", "additionalItems", "unevaluatedItems", "contains", "propertyNames", "not", "if", "then", "else"} {
-		if child, ok := sub[singleKey].(map[string]any); ok && subtreeHasExplicitConcreteTrue(child, depth+1) {
+		if child, ok := sub[singleKey].(map[string]any); ok && subtreeHasConcreteReachable(root, child, visited, depth+1) {
 			return true
 		}
 	}
 	if items, ok := sub["items"]; ok {
 		switch iv := items.(type) {
 		case map[string]any:
-			if subtreeHasExplicitConcreteTrue(iv, depth+1) {
+			if subtreeHasConcreteReachable(root, iv, visited, depth+1) {
 				return true
 			}
 		case []any:
 			for _, elem := range iv {
-				if child, ok := elem.(map[string]any); ok && subtreeHasExplicitConcreteTrue(child, depth+1) {
+				if child, ok := elem.(map[string]any); ok && subtreeHasConcreteReachable(root, child, visited, depth+1) {
 					return true
 				}
 			}
@@ -370,7 +387,7 @@ func subtreeHasExplicitConcreteTrue(sub map[string]any, depth int) bool {
 	for _, arrKey := range []string{"prefixItems", "allOf", "oneOf", "anyOf"} {
 		if arr, ok := sub[arrKey].([]any); ok {
 			for _, elem := range arr {
-				if child, ok := elem.(map[string]any); ok && subtreeHasExplicitConcreteTrue(child, depth+1) {
+				if child, ok := elem.(map[string]any); ok && subtreeHasConcreteReachable(root, child, visited, depth+1) {
 					return true
 				}
 			}
@@ -501,16 +518,16 @@ func checkUnsupportedConstructs(node map[string]any, depth int) error {
 	return nil
 }
 
-// resolvePointer resolves a local RFC 6901 JSON Pointer ("#" or "#/...").
-func (p *projector) resolvePointer(ref string) (any, error) {
+// resolveLocalPointer resolves a local RFC 6901 JSON Pointer ("#" or "#/...").
+func resolveLocalPointer(root map[string]any, ref string) (any, error) {
 	if ref == "#" {
-		return p.root, nil
+		return root, nil
 	}
 	if !strings.HasPrefix(ref, "#/") {
 		return nil, fmt.Errorf("%w: $ref %q is not a local JSON pointer", ErrUnsupportedConcreteConstruct, ref)
 	}
 	parts := strings.Split(ref[2:], "/")
-	var cur any = p.root
+	var cur any = root
 	for _, raw := range parts {
 		token := unescapePointer(raw)
 		switch cv := cur.(type) {
@@ -531,6 +548,11 @@ func (p *projector) resolvePointer(ref string) (any, error) {
 		}
 	}
 	return cur, nil
+}
+
+// resolvePointer resolves a local RFC 6901 JSON Pointer ("#" or "#/...").
+func (p *projector) resolvePointer(ref string) (any, error) {
+	return resolveLocalPointer(p.root, ref)
 }
 
 // isDirectlyConcreteProperty reports whether propSchema is itself directly
@@ -594,6 +616,12 @@ func (p *projector) specializeRef(ref string, mode projMode, depth int) (string,
 			return "", false, nil
 		}
 		return "", false, err
+	}
+
+	// For advisory refs, check cycle-safe reachability before allocating an alias
+	// so purely advisory recursive $defs never produce a false HasConcrete: true.
+	if mode == modeAdvisory && !subtreeHasConcreteReachable(p.root, target, map[string]bool{ref: true}, 0) {
+		return "", false, nil
 	}
 
 	// Pre-allocate alias before recursing so self/mutual recursion terminates cleanly.
@@ -968,7 +996,8 @@ func (p *projector) projectConcreteNode(node map[string]any, depth int) (map[str
 				}
 				out["items"] = outArr
 			default:
-				pv, okProj, err := p.project(val, true, false, depth+1)
+				_, hasUnevalItems := node["unevaluatedItems"]
+				pv, okProj, err := p.project(val, true, hasUnevalItems, depth+1)
 				if err != nil {
 					return nil, err
 				}
@@ -1166,6 +1195,36 @@ func (p *projector) projectAdvisoryNode(node map[string]any, depth int) (map[str
 		}
 	}
 
+	// If concrete additionalProperties was emitted on an advisory object, preserve
+	// permissive "{}" placeholders for sibling advisory properties and
+	// patternProperties so additionalProperties does not validate them.
+	if _, hasAddProps := out["additionalProperties"]; hasAddProps {
+		if props, ok := node["properties"].(map[string]any); ok && len(props) > 0 {
+			outProps, _ := out["properties"].(map[string]any)
+			if outProps == nil {
+				outProps = map[string]any{}
+			}
+			for _, pk := range sortedKeys(props) {
+				if _, exists := outProps[pk]; !exists {
+					outProps[pk] = map[string]any{}
+				}
+			}
+			out["properties"] = outProps
+		}
+		if pp, ok := node["patternProperties"].(map[string]any); ok && len(pp) > 0 {
+			outPP, _ := out["patternProperties"].(map[string]any)
+			if outPP == nil {
+				outPP = map[string]any{}
+			}
+			for _, pk := range sortedKeys(pp) {
+				if _, exists := outPP[pk]; !exists {
+					outPP[pk] = map[string]any{}
+				}
+			}
+			out["patternProperties"] = outPP
+		}
+	}
+
 	// Arrays: items (single or draft-07 array), additionalItems, prefixItems, contains.
 	if items, ok := node["items"]; ok {
 		switch iv := items.(type) {
@@ -1225,7 +1284,8 @@ func (p *projector) projectAdvisoryNode(node map[string]any, depth int) (map[str
 				outArr[i] = map[string]any{}
 			}
 		}
-		if anyConcrete {
+		_, hasItems := out["items"]
+		if anyConcrete || hasItems {
 			out["prefixItems"] = outArr
 		}
 	}

@@ -529,6 +529,14 @@ func (ctx *MahresourcesContext) executeCarrierSchemaCheck(plan carrierCheckPlan)
 	if !exceedsInline || ctx.JobService() == nil {
 		total, conflicts, scanErr := ctx.runSchemaConflictScan(context.Background(), plan.carrierType, plan.carrierID, plan.schemaHash, plan.generation, nil)
 		if scanErr != nil {
+			if errors.Is(scanErr, errSchemaScanSuperseded) {
+				return &contracts.SchemaConflictCheckResponse{
+					CarrierType: plan.carrierType,
+					CarrierID:   plan.carrierID,
+					Status:      models.SchemaCheckStatusCompleted,
+					Inline:      true,
+				}, nil
+			}
 			ctx.failSchemaCheckState(plan.carrierType, plan.carrierID, plan.schemaHash, plan.generation, scanErr.Error())
 			return nil, scanErr
 		}
@@ -549,6 +557,14 @@ func (ctx *MahresourcesContext) executeCarrierSchemaCheck(plan carrierCheckPlan)
 		if errors.Is(submitErr, jobs.ErrReplayKeyRequired) || errors.Is(submitErr, jobs.ErrReplayKeyUnavailable) {
 			total, conflicts, scanErr := ctx.runSchemaConflictScan(context.Background(), plan.carrierType, plan.carrierID, plan.schemaHash, plan.generation, nil)
 			if scanErr != nil {
+				if errors.Is(scanErr, errSchemaScanSuperseded) {
+					return &contracts.SchemaConflictCheckResponse{
+						CarrierType: plan.carrierType,
+						CarrierID:   plan.carrierID,
+						Status:      models.SchemaCheckStatusCompleted,
+						Inline:      true,
+					}, nil
+				}
 				ctx.failSchemaCheckState(plan.carrierType, plan.carrierID, plan.schemaHash, plan.generation, scanErr.Error())
 				return nil, scanErr
 			}
@@ -1393,7 +1409,6 @@ func (ctx *MahresourcesContext) GetEntitySchemaConflict(entityType string, entit
 	entityModel := entityModelForType(entityType)
 
 	// Verify entity exists and is visible under subtree scope.
-	var name struct{ Name string }
 	var names []string
 	if err := ctx.db.Model(entityModel).Where("id = ?", entityID).Pluck("name", &names).Error; err != nil {
 		return nil, err
@@ -1401,7 +1416,7 @@ func (ctx *MahresourcesContext) GetEntitySchemaConflict(entityType string, entit
 	if len(names) == 0 {
 		return nil, gorm.ErrRecordNotFound
 	}
-	name.Name = names[0]
+	entityName := names[0]
 
 	var conflict models.SchemaConflict
 	err := unscopedTx(ctx.db).
@@ -1419,7 +1434,7 @@ func (ctx *MahresourcesContext) GetEntitySchemaConflict(entityType string, entit
 		CarrierID:   conflict.CarrierID,
 		EntityType:  conflict.EntityType,
 		EntityID:    conflict.EntityID,
-		EntityName:  name.Name,
+		EntityName:  entityName,
 		Violations:  decodeContractViolations(conflict.Violations),
 		DetectedAt:  conflict.DetectedAt,
 	}, nil

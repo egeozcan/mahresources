@@ -180,4 +180,36 @@ describe('x-concrete schema-core helpers', () => {
     form.dispatchEvent(badEvent);
     expect(badEvent.defaultPrevented).toBe(true);
   });
+
+  it('traverses array items in _isPropertyConcrete for both opted-out and concrete item objects', async () => {
+    const form = document.createElement('form');
+    const el = document.createElement('schema-form-mode') as any;
+    el.schema = {
+      type: 'object',
+      'x-concrete': true,
+      properties: {
+        entries: {
+          type: 'array',
+          items: {
+            type: 'object',
+            'x-concrete': false,
+            properties: {
+              label: { type: 'string' },
+            },
+            required: ['label'],
+          },
+        },
+      },
+    };
+    el.value = JSON.stringify({ entries: [{ label: '' }] });
+    el.name = 'Meta';
+    form.appendChild(el);
+    document.body.appendChild(form);
+    await el.updateComplete;
+
+    // Opted-out array items must NOT block submission even though parent object is concrete.
+    const ev = new Event('submit', { bubbles: true, cancelable: true });
+    form.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(false);
+  });
 });

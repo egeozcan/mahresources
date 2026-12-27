@@ -14,7 +14,7 @@ import (
 // entity's Meta (or "{}").
 func resolveSubmittedMeta(submitted string, persisted types.JSON) types.JSON {
 	trimmed := strings.TrimSpace(submitted)
-	if trimmed != "" && json.Valid([]byte(trimmed)) {
+	if strings.HasPrefix(trimmed, "{") && json.Valid([]byte(trimmed)) {
 		return types.JSON(trimmed)
 	}
 	if len(persisted) > 0 && json.Valid(persisted) {
