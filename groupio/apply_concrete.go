@@ -24,11 +24,19 @@ type groupioCarrierSchema struct {
 	MetaSchema string
 }
 
-func compileGroupioConcreteSchema(rawSchemaJSON string) *schemaconcrete.CompiledSchema {
+func compileGroupioConcreteSchema(cache *schemaconcrete.CompileCache, rawSchemaJSON string) *schemaconcrete.CompiledSchema {
 	if strings.TrimSpace(rawSchemaJSON) == "" {
 		return &schemaconcrete.CompiledSchema{}
 	}
-	cs, err := schemaconcrete.Compile(context.Background(), rawSchemaJSON, schemaconcrete.CompileOptions{})
+	var (
+		cs  *schemaconcrete.CompiledSchema
+		err error
+	)
+	if cache != nil {
+		cs, err = cache.GetOrCompile(context.Background(), rawSchemaJSON, schemaconcrete.CompileOptions{})
+	} else {
+		cs, err = schemaconcrete.Compile(context.Background(), rawSchemaJSON, schemaconcrete.CompileOptions{})
+	}
 	if err != nil {
 		log.Printf("warning: ignoring uncompilable legacy MetaSchema during import concrete check: %v", err)
 		return &schemaconcrete.CompiledSchema{}
@@ -36,8 +44,8 @@ func compileGroupioConcreteSchema(rawSchemaJSON string) *schemaconcrete.Compiled
 	return cs
 }
 
-func validateGroupioMeta(carrier groupioCarrierSchema, carrierType, entityType string, entityID uint, metaJSON []byte) error {
-	cs := compileGroupioConcreteSchema(carrier.MetaSchema)
+func validateGroupioMeta(cache *schemaconcrete.CompileCache, carrier groupioCarrierSchema, carrierType, entityType string, entityID uint, metaJSON []byte) error {
+	cs := compileGroupioConcreteSchema(cache, carrier.MetaSchema)
 	if !cs.HasConcrete {
 		return nil
 	}
@@ -331,7 +339,7 @@ func (s *applyState) prevalidateImportConcreteSchemas() error {
 					return err
 				}
 				if found {
-					if vErr := validateGroupioMeta(carrier, models.TemplateCarrierCategory, models.SchemaEntityGroup, entityID, metaBytes); vErr != nil {
+					if vErr := validateGroupioMeta(s.concreteCache, carrier, models.TemplateCarrierCategory, models.SchemaEntityGroup, entityID, metaBytes); vErr != nil {
 						var ve *schemaconcrete.ViolationError
 						if errors.As(vErr, &ve) {
 							addViolation(models.SchemaEntityGroup, entityID, gp.Name, ve)
@@ -445,7 +453,7 @@ func (s *applyState) prevalidateImportConcreteSchemas() error {
 				return err
 			}
 			if found {
-				if vErr := validateGroupioMeta(carrier, models.TemplateCarrierResourceCategory, models.SchemaEntityResource, entityID, metaBytes); vErr != nil {
+				if vErr := validateGroupioMeta(s.concreteCache, carrier, models.TemplateCarrierResourceCategory, models.SchemaEntityResource, entityID, metaBytes); vErr != nil {
 					var ve *schemaconcrete.ViolationError
 					if errors.As(vErr, &ve) {
 						addViolation(models.SchemaEntityResource, entityID, rp.Name, ve)
@@ -526,7 +534,7 @@ func (s *applyState) prevalidateImportConcreteSchemas() error {
 				return err
 			}
 			if found {
-				if vErr := validateGroupioMeta(carrier, models.TemplateCarrierNoteType, models.SchemaEntityNote, entityID, metaBytes); vErr != nil {
+				if vErr := validateGroupioMeta(s.concreteCache, carrier, models.TemplateCarrierNoteType, models.SchemaEntityNote, entityID, metaBytes); vErr != nil {
 					var ve *schemaconcrete.ViolationError
 					if errors.As(vErr, &ve) {
 						addViolation(models.SchemaEntityNote, entityID, np.Name, ve)

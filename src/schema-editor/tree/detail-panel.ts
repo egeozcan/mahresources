@@ -269,7 +269,7 @@ export class SchemaDetailPanel extends LitElement {
     const schema = this.node.schema || {};
     const own = schema['x-concrete'];
     const isEffective = own === true || (this.inheritedConcrete && own !== false);
-    const unsupported = this.node.compositionKeyword === 'not' || this.insideCombinator;
+    const unsupported = this.insideCombinator;
 
     if (unsupported) {
       return html`

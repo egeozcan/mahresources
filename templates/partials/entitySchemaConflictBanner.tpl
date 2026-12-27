@@ -8,7 +8,7 @@
 >
     <div class="flex flex-wrap items-center justify-between gap-2">
         <h2 id="entity-schema-conflict-heading" class="text-sm font-semibold text-amber-950">Concrete schema conflict</h2>
-        {% if conflictEditUrl %}
+        {% if conflictEditUrl && canWriteSchemaEntities %}
         <a
             href="{{ conflictEditUrl }}"
             class="text-xs font-medium text-amber-900 underline decoration-amber-400 hover:decoration-amber-900 rounded focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600"

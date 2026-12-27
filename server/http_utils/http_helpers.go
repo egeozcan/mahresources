@@ -294,6 +294,11 @@ func HandleError(err error, writer http.ResponseWriter, request *http.Request, r
 		err = errScopeUnavailable
 		responseCode = http.StatusInternalServerError
 	}
+	var ve *schemaconcrete.ViolationError
+	isViolation := errors.As(err, &ve)
+	if isViolation {
+		responseCode = http.StatusBadRequest
+	}
 
 	if RequestAcceptsHTML(request) {
 		// BH-WS3 (findings 16/92, 56/91, 34, 119): a rejected form POST used to
@@ -336,8 +341,7 @@ func HandleError(err error, writer http.ResponseWriter, request *http.Request, r
 
 	writer.Header().Set("Content-Type", constants.JSON)
 	writer.WriteHeader(responseCode)
-	var ve *schemaconcrete.ViolationError
-	if errors.As(err, &ve) {
+	if isViolation {
 		payload := map[string]any{
 			"error": err.Error(),
 			"code":  "concrete_schema_violation",

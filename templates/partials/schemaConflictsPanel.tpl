@@ -1,5 +1,5 @@
 {# Schema Conflicts panel rendered on Category, Resource Category, and Note Type detail pages #}
-{% if schemaConflicts && (schemaConflicts.CheckState.HasConcrete || schemaConflicts.TotalConflicts > 0 || schemaConflicts.CheckState.Status == "queued" || schemaConflicts.CheckState.Status == "running" || schemaConflicts.CheckState.Status == "failed") %}
+{% if schemaConflicts && (schemaConflicts.CheckState.HasConcrete || schemaConflicts.TotalConflicts > 0 || schemaConflicts.CheckState.Status == "pending" || schemaConflicts.CheckState.Status == "running" || schemaConflicts.CheckState.Status == "failed") %}
 <section
     class="mb-6 border border-stone-200 border-l-4 rounded-r-lg bg-white p-4 {% if schemaConflicts.CheckState.Status == 'failed' %}border-l-red-600{% elif schemaConflicts.TotalConflicts > 0 %}border-l-amber-500{% else %}border-l-emerald-600{% endif %}"
     aria-labelledby="schema-conflicts-heading"
@@ -30,7 +30,7 @@
             <span
                 class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium"
                 :class="status === 'failed' ? 'bg-red-100 text-red-800' : (totalConflicts > 0 ? 'bg-amber-100 text-amber-900' : 'bg-emerald-100 text-emerald-800')"
-                x-text="isScanning ? (status === 'queued' ? 'Queued' : 'Scanning') : (status === 'failed' ? 'Failed' : (totalConflicts === 0 ? 'All conforming' : totalConflicts + ' conflict' + (totalConflicts === 1 ? '' : 's')))"
+                x-text="isScanning ? (status === 'pending' ? 'Queued' : 'Scanning') : (status === 'failed' ? 'Failed' : (totalConflicts === 0 ? 'All conforming' : totalConflicts + ' conflict' + (totalConflicts === 1 ? '' : 's')))"
             ></span>
         </div>
         <div class="flex items-center gap-3">
@@ -82,10 +82,12 @@
                             </template>
                         </ul>
                     </div>
+                    {% if canWriteSchemaEntities %}
                     <a
                         :href="entityEditBase + '?id=' + c.entityId"
                         class="text-xs font-medium text-amber-800 hover:text-amber-900 underline decoration-amber-300 hover:decoration-amber-800 rounded focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600 shrink-0"
                     >Fix</a>
+                    {% endif %}
                 </div>
             </template>
         </div>

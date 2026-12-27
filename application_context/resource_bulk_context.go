@@ -334,14 +334,12 @@ func (ctx *MahresourcesContext) BulkAddMetaToResources(query *query_models.BulkE
 	uniqueIDs := deduplicateUints(query.ID)
 	sort.Slice(uniqueIDs, func(i, j int) bool { return uniqueIDs[i] < uniqueIDs[j] })
 
-	var metaExpr, ownMetaExpr clause.Expr
-	if ctx.Config.DbType == constants.DbTypePosgres {
-		metaExpr = gorm.Expr("COALESCE(NULLIF(meta,'null'::jsonb),'{}'::jsonb) || ?", query.Meta)
-		ownMetaExpr = gorm.Expr("COALESCE(NULLIF(own_meta,'null'::jsonb),'{}'::jsonb) || ?", query.Meta)
-	} else {
-		metaExpr = gorm.Expr("json_patch(COALESCE(NULLIF(meta,'null'),'{}'), ?)", query.Meta)
-		ownMetaExpr = gorm.Expr("json_patch(COALESCE(NULLIF(own_meta,'null'),'{}'), ?)", query.Meta)
-	}
+	isPG := ctx.Config.DbType == constants.DbTypePosgres
+	nullKeys := nullValuedMetaKeys(query.Meta)
+	mergeSQL, extra := metaMergeExpr(isPG, "meta", nullKeys)
+	ownMergeSQL, ownExtra := metaMergeExpr(isPG, "own_meta", nullKeys)
+	metaExpr := gorm.Expr(mergeSQL, append([]any{query.Meta}, extra...)...)
+	ownMetaExpr := gorm.Expr(ownMergeSQL, append([]any{query.Meta}, ownExtra...)...)
 
 	// Universal lock order: Carrier FOR SHARE (Step 2) -> Series FOR UPDATE (Step 4)
 	// -> Resources FOR UPDATE (Step 5) -> SchemaConflict (Step 6).
@@ -431,11 +429,10 @@ func (ctx *MahresourcesContext) BulkAddMetaToResources(query *query_models.BulkE
 			}
 		}
 
-		// For resources in a series, json_patch (SQLite) / jsonb || (Postgres)
+		// For resources in a series, json_patch (SQLite) / jsonb - key (Postgres)
 		// removes null-valued keys from OwnMeta instead of storing them. We need
 		// explicit null entries in OwnMeta so that mergeMeta knows to suppress
 		// series-inherited keys.
-		nullKeys := nullValuedMetaKeys(query.Meta)
 		if len(nullKeys) > 0 {
 			for _, chunk := range chunkUints(uniqueIDs, massEditChunkSize) {
 				if err := applySeriesNullOverrides(txCtx, chunk, nullKeys); err != nil {

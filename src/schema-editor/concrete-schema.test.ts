@@ -1,8 +1,10 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { hasConcreteRules, keywordValueValid } from './schema-core';
 import { schemaToTree, treeToSchema } from './schema-tree-model';
+import { schemaConflictStatus } from '../components/schemaConflictStatus.js';
 import './modes/edit-mode';
+import './modes/form-mode';
 
 describe('x-concrete schema-core helpers', () => {
   it('validates x-concrete as boolean in keywordValueValid', () => {
@@ -125,5 +127,57 @@ describe('x-concrete schema-core helpers', () => {
     await el.updateComplete;
     await treePanel.updateComplete;
     expect(findTreeItem('priority').querySelector('.badge-concrete')?.textContent).toBe('Concrete');
+  });
+
+  it('treats backend status "pending" as scanning and starts polling in schemaConflictStatus', () => {
+    vi.useFakeTimers();
+    try {
+      const comp = schemaConflictStatus({
+        carrierApi: 'category',
+        carrierId: 7,
+        initialStatus: 'pending',
+        hasConcrete: true,
+        totalConflicts: 0,
+      });
+      expect(comp.isScanning).toBe(true);
+      expect(comp.progressText).toBe('Queued for scanning...');
+      comp.init();
+      expect(comp._pollTimer).not.toBeNull();
+      comp.destroy();
+      expect(comp._pollTimer).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not block form submission on an opted-out x-concrete:false child inside a concrete parent', async () => {
+    const form = document.createElement('form');
+    const el = document.createElement('schema-form-mode') as any;
+    el.schema = {
+      type: 'object',
+      'x-concrete': true,
+      properties: {
+        strictCode: { type: 'string', minLength: 2 },
+        advisoryNote: { type: 'string', 'x-concrete': false },
+      },
+      required: ['strictCode', 'advisoryNote'],
+    };
+    el.value = JSON.stringify({ strictCode: 'OK' });
+    el.name = 'Meta';
+    form.appendChild(el);
+    document.body.appendChild(form);
+    await el.updateComplete;
+
+    // Submit with valid concrete `strictCode` and empty opted-out `advisoryNote` -> NOT prevented!
+    const okEvent = new Event('submit', { bubbles: true, cancelable: true });
+    form.dispatchEvent(okEvent);
+    expect(okEvent.defaultPrevented).toBe(false);
+
+    // Clear concrete `strictCode` -> MUST be prevented!
+    el.value = JSON.stringify({ strictCode: '' });
+    await el.updateComplete;
+    const badEvent = new Event('submit', { bubbles: true, cancelable: true });
+    form.dispatchEvent(badEvent);
+    expect(badEvent.defaultPrevented).toBe(true);
   });
 });

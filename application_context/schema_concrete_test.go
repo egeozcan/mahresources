@@ -2,13 +2,16 @@ package application_context
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"mahresources/auth"
+	"mahresources/jobs"
 	"mahresources/models"
 	"mahresources/models/query_models"
 	"mahresources/models/types"
@@ -456,6 +459,84 @@ func TestConcreteSchema_InvalidAnnotationRejectedOnCarrierSave(t *testing.T) {
 	})
 	require.Error(t, err)
 	require.True(t, strings.Contains(strings.ToLower(err.Error()), "x-concrete"))
+}
+
+func TestConcreteSchema_BackgroundJobDispatchAndReconcile(t *testing.T) {
+	ctx := newJobHarnessContext(t, true)
+	require.NoError(t, ctx.db.AutoMigrate(&models.SchemaConflict{}, &models.SchemaCheckState{}))
+
+	origLimit := schemaConflictInlineLimit
+	schemaConflictInlineLimit = 1
+	t.Cleanup(func() { schemaConflictInlineLimit = origLimit })
+
+	cat, err := ctx.CreateCategory(&query_models.CategoryCreator{Name: "BigCat", MetaSchema: advisoryOnlySchema})
+	require.NoError(t, err)
+	g1, err := ctx.CreateGroup(&query_models.GroupCreator{Name: "Bad1", CategoryId: cat.ID, Meta: `{"status":"legacy-1"}`})
+	require.NoError(t, err)
+	g2, err := ctx.CreateGroup(&query_models.GroupCreator{Name: "Bad2", CategoryId: cat.ID, Meta: `{"status":"legacy-2"}`})
+	require.NoError(t, err)
+
+	// Tightening above inline limit queues a canonical background Job with pending state.
+	_, err = ctx.UpdateCategory(&query_models.CategoryEditor{
+		ID:              cat.ID,
+		CategoryCreator: query_models.CategoryCreator{Name: cat.Name, MetaSchema: concreteCategorySchema},
+	})
+	require.NoError(t, err)
+
+	var state models.SchemaCheckState
+	require.NoError(t, ctx.db.Where("carrier_type = ? AND carrier_id = ?", models.TemplateCarrierCategory, cat.ID).First(&state).Error)
+	require.NotEmpty(t, state.JobID)
+	require.Contains(t, []string{models.SchemaCheckStatusPending, models.SchemaCheckStatusRunning, models.SchemaCheckStatusCompleted}, state.Status)
+
+	// Wait for the background job to settle (or dispatch completes quickly).
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		require.NoError(t, ctx.db.Where("carrier_type = ? AND carrier_id = ?", models.TemplateCarrierCategory, cat.ID).First(&state).Error)
+		if state.Status == models.SchemaCheckStatusCompleted {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	require.Equal(t, models.SchemaCheckStatusCompleted, state.Status)
+	require.Equal(t, int64(2), state.CheckedCount)
+	require.Equal(t, int64(2), state.TotalCount)
+
+	list, err := ctx.GetCarrierSchemaConflicts(models.TemplateCarrierCategory, cat.ID, 0, 50)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), list.TotalConflicts)
+	ids := map[uint]bool{}
+	for _, c := range list.Conflicts {
+		ids[c.EntityID] = true
+	}
+	require.True(t, ids[g1.ID] && ids[g2.ID])
+
+	// Reconcile: completed state -> ReconcileSucceed; superseded generation -> ReconcileSucceed; deleted state -> ReconcileSucceed.
+	adapter := &schemaConflictCheckAdapter{ctx: ctx}
+	rawIn, err := json.Marshal(schemaConflictCheckInput{
+		CarrierType: models.TemplateCarrierCategory,
+		CarrierID:   cat.ID,
+		SchemaHash:  state.SchemaHash,
+		Generation:  state.Generation,
+	})
+	require.NoError(t, err)
+	dec, err := adapter.Reconcile(context.Background(), jobs.ReconcileRequest{Input: rawIn})
+	require.NoError(t, err)
+	require.Equal(t, jobs.ReconcileSucceed, dec)
+
+	supersededIn, _ := json.Marshal(schemaConflictCheckInput{
+		CarrierType: models.TemplateCarrierCategory,
+		CarrierID:   cat.ID,
+		SchemaHash:  state.SchemaHash,
+		Generation:  state.Generation + 99,
+	})
+	dec, err = adapter.Reconcile(context.Background(), jobs.ReconcileRequest{Input: supersededIn})
+	require.NoError(t, err)
+	require.Equal(t, jobs.ReconcileSucceed, dec)
+
+	require.NoError(t, ctx.DeleteCategory(cat.ID))
+	dec, err = adapter.Reconcile(context.Background(), jobs.ReconcileRequest{Input: rawIn})
+	require.NoError(t, err)
+	require.Equal(t, jobs.ReconcileSucceed, dec)
 }
 
 // nopCloseReader adapts bytes.Reader to contracts.File (io.ReadCloser).

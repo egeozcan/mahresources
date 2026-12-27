@@ -1220,10 +1220,10 @@ func (ctx *MahresourcesContext) GetCarrierSchemaConflicts(carrierType string, ca
 		return nil, fmt.Errorf("unknown carrier type %q", carrierType)
 	}
 	if limit <= 0 {
-		limit = 20
+		limit = 50
 	}
-	if limit > 100 {
-		limit = 100
+	if limit > 200 {
+		limit = 200
 	}
 
 	// Verify carrier exists and read its MetaSchema.

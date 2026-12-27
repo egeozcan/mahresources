@@ -492,3 +492,17 @@ func TestCompileCacheReusesCompiledSchema(t *testing.T) {
 		t.Fatalf("expected cache hit to return same compiled pointer")
 	}
 }
+
+func TestAnyOfConcreteBranchOptOutRejected(t *testing.T) {
+	schema := `{
+		"type": "object",
+		"x-concrete": true,
+		"anyOf": [
+			{"properties": {"a": {"type": "string"}}, "required": ["a"]},
+			{"properties": {"b": {"type": "number"}}, "required": ["b"], "x-concrete": false}
+		]
+	}`
+	if _, err := ExtractConcreteSchema(schema); err == nil {
+		t.Fatalf("expected x-concrete:false inside concrete anyOf to be rejected")
+	}
+}

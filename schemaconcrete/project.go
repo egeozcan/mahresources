@@ -262,8 +262,8 @@ func validateAnnotationsNode(
 			if !effective && nextAdv == "" {
 				nextAdv = combKey
 			}
-			if effective && combKey == "oneOf" && nextAtomic == "" {
-				nextAtomic = "oneOf"
+			if effective && nextAtomic == "" {
+				nextAtomic = combKey
 			}
 			for i, elem := range arr {
 				if sub, ok := elem.(map[string]any); ok {

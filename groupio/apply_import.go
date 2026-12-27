@@ -22,6 +22,7 @@ import (
 	"mahresources/models"
 	"mahresources/models/block_types"
 	"mahresources/models/types"
+	"mahresources/schemaconcrete"
 	"mahresources/mrql"
 )
 
@@ -65,6 +66,7 @@ func (ctx *opCtx) ApplyImport(
 		blobPaths:          make(map[string]string),
 		previewData:        make(map[string][]byte),
 		createdResourceIDs: make(map[string]bool),
+		concreteCache:      schemaconcrete.NewCompileCache(256),
 		// RetrySafe defaults true — Phase 1 collection flips it false for
 		// legacy pre-GUID archives that would duplicate groups/notes on retry.
 		result: &ImportApplyResult{RetrySafe: true},
@@ -178,6 +180,10 @@ type applyState struct {
 	// createdResourceIDs: tracks export IDs of resources that were actually created
 	// (not skipped via hash collision). Only created resources receive previews/versions.
 	createdResourceIDs map[string]bool
+
+	// concreteCache avoids recompiling the same carrier MetaSchema repeatedly
+	// across pre-validation and per-batch entity writes.
+	concreteCache *schemaconcrete.CompileCache
 
 	result *ImportApplyResult
 }
@@ -1366,7 +1372,7 @@ func (s *applyState) applyGroups() error {
 						return err
 					}
 					if cat, ok := lockedCats[*g.CategoryId]; ok {
-						if err := validateGroupioMeta(cat, models.TemplateCarrierCategory, models.SchemaEntityGroup, 0, g.Meta); err != nil {
+						if err := validateGroupioMeta(s.concreteCache, cat, models.TemplateCarrierCategory, models.SchemaEntityGroup, 0, g.Meta); err != nil {
 							return err
 						}
 					}
@@ -1408,18 +1414,24 @@ type pendingBlobCopy struct {
 // merged into the main ImportApplyResult after a successful tx.Commit(), so a
 // rolled-back batch never leaks uncommitted IDs into the persisted cleanup payload.
 type batchAccumulator struct {
-	createdResources   int
-	createdResourceIDs []uint
-	mergedResources    int
-	mergedResourceIDs  []uint
-	createdVersions    int
-	createdPreviews    int
-	createdNotes       int
-	createdNoteIDs     []uint
-	mergedNotes        int
-	mergedNoteIDs      []uint
-	strippedNoteIDs    []uint
-	pendingBlobCopies  []pendingBlobCopy
+	createdResources         int
+	createdResourceIDs       []uint
+	mergedResources          int
+	mergedResourceIDs        []uint
+	createdVersions          int
+	createdPreviews          int
+	createdNotes             int
+	createdNoteIDs           []uint
+	mergedNotes              int
+	mergedNoteIDs            []uint
+	strippedNoteIDs          []uint
+	pendingBlobCopies        []pendingBlobCopy
+	consumedPreviewIDs       []string
+	skippedByPolicyResources int
+	skippedByPolicyNotes     int
+	skippedByHash            int
+	skippedMissingBytes      int
+	warnings                 []string
 }
 
 func (b *batchAccumulator) mergeInto(r *ImportApplyResult) {
@@ -1431,6 +1443,11 @@ func (b *batchAccumulator) mergeInto(r *ImportApplyResult) {
 	r.CreatedNotes += b.createdNotes
 	r.CreatedNoteIDs = append(r.CreatedNoteIDs, b.createdNoteIDs...)
 	r.MergedNotes += b.mergedNotes
+	r.SkippedByPolicyResources += b.skippedByPolicyResources
+	r.SkippedByPolicyNotes += b.skippedByPolicyNotes
+	r.SkippedByHash += b.skippedByHash
+	r.SkippedMissingBytes += b.skippedMissingBytes
+	r.Warnings = append(r.Warnings, b.warnings...)
 }
 
 // performPendingBlobCopies runs the deferred blob copies for a successfully
@@ -1593,8 +1610,12 @@ func (s *applyState) applyResources() error {
 			return fmt.Errorf("batch %d: %w", batchNum, batchErr)
 		}
 
-		// Merge only after successful commit.
+		// Merge only after successful commit, and free preview bytes only once
+		// the batch is durable (never before commit, so drift retries keep them).
 		batchResult.mergeInto(s.result)
+		for _, previewID := range batchResult.consumedPreviewIDs {
+			delete(s.previewData, previewID)
+		}
 
 		// Now that the tx is durable, run any deferred blob copies. Any
 		// failure here leaves DB and on-disk state out of sync — fail the
@@ -1634,7 +1655,8 @@ func (s *applyState) dropNonRasterPreviews(exportID string, rp *archive.Resource
 // CurrentVersionID, and creates preview rows — all within the caller's tx.
 func (s *applyState) applyOneResource(tx *gorm.DB, exportID string, rp *archive.ResourcePayload, batch *batchAccumulator, lockedCats map[uint]groupioCarrierSchema) error {
 	// Content types come from the archive manifest and end up in rendered
-	// pages; never store one that is not a plain media type.
+	// pages; never store one that is not a plain media type. These mutations
+	// are idempotent in-place on rp, so a lock-drift retry emits no duplicate warnings.
 	if ct, ok := sanitizeImportedContentType(rp.ContentType); !ok {
 		s.result.Warnings = append(s.result.Warnings, fmt.Sprintf("resource %s (%s): unsafe content type replaced with %s", exportID, rp.Name, ct))
 		rp.ContentType = ct
@@ -1661,10 +1683,10 @@ func (s *applyState) applyOneResource(tx *gorm.DB, exportID string, rp *archive.
 			switch s.decisions.GUIDCollisionPolicy {
 			case "skip":
 				s.skippedM2M[exportID] = true
-				s.result.SkippedByPolicyResources++
+				batch.skippedByPolicyResources++
 				return nil
 			case "merge":
-				if err := s.mergeResource(tx, &existing, rp, lockedCats); err != nil {
+				if err := s.mergeResource(tx, &existing, rp, batch, lockedCats); err != nil {
 					return err
 				}
 				batch.mergedResources++
@@ -1678,7 +1700,7 @@ func (s *applyState) applyOneResource(tx *gorm.DB, exportID string, rp *archive.
 				batch.mergedResourceIDs = append(batch.mergedResourceIDs, existing.ID)
 				return nil
 			default:
-				if err := s.mergeResource(tx, &existing, rp, lockedCats); err != nil {
+				if err := s.mergeResource(tx, &existing, rp, batch, lockedCats); err != nil {
 					return err
 				}
 				batch.mergedResources++
@@ -1696,7 +1718,7 @@ func (s *applyState) applyOneResource(tx *gorm.DB, exportID string, rp *archive.
 				s.idMap[exportID] = existing.ID
 				s.skippedM2M[exportID] = true
 				// Do NOT mark as created — skipped resources get no previews/versions
-				s.result.SkippedByHash++
+				batch.skippedByHash++
 				return nil
 			}
 		}
@@ -1710,12 +1732,12 @@ func (s *applyState) applyOneResource(tx *gorm.DB, exportID string, rp *archive.
 			// Reuse existing
 			s.idMap[exportID] = existing.ID
 			s.skippedM2M[exportID] = true
-			s.result.SkippedByHash++
+			batch.skippedByHash++
 			return nil
 		}
 		// No existing resource with this hash — skip with warning
-		s.result.SkippedMissingBytes++
-		s.result.Warnings = append(s.result.Warnings,
+		batch.skippedMissingBytes++
+		batch.warnings = append(batch.warnings,
 			fmt.Sprintf("resource %s (%s): blob missing and no existing resource with hash %s", exportID, rp.Name, rp.Hash))
 		return nil
 	}
@@ -1794,7 +1816,7 @@ func (s *applyState) applyOneResource(tx *gorm.DB, exportID string, rp *archive.
 
 	if r.ResourceCategoryId != 0 {
 		if cat, ok := lockedCats[r.ResourceCategoryId]; ok {
-			if err := validateGroupioMeta(cat, models.TemplateCarrierResourceCategory, models.SchemaEntityResource, 0, r.Meta); err != nil {
+			if err := validateGroupioMeta(s.concreteCache, cat, models.TemplateCarrierResourceCategory, models.SchemaEntityResource, 0, r.Meta); err != nil {
 				return err
 			}
 		}
@@ -1864,8 +1886,8 @@ func (s *applyState) applyOneResource(tx *gorm.DB, exportID string, rp *archive.
 		if err := tx.Create(&preview).Error; err != nil {
 			return fmt.Errorf("create preview %s: %w", pp.PreviewExportID, err)
 		}
-		// Free memory after use
-		delete(s.previewData, pp.PreviewExportID)
+		// Defer freeing previewData until after batch commit so lock-drift retries keep the bytes.
+		batch.consumedPreviewIDs = append(batch.consumedPreviewIDs, pp.PreviewExportID)
 		batch.createdPreviews++
 	}
 
@@ -1897,7 +1919,7 @@ func (s *applyState) resolveResourceCategoryID(rp *archive.ResourcePayload) uint
 // Blob-derived metadata (ContentType, Width, Height, FileSize, ContentCategory) and
 // blob-coupled fields (Hash, Location, blob bytes, versions, previews) are NOT updated —
 // they stay in sync with the existing blob.
-func (s *applyState) mergeResource(tx *gorm.DB, existing *models.Resource, rp *archive.ResourcePayload, lockedCats map[uint]groupioCarrierSchema) error {
+func (s *applyState) mergeResource(tx *gorm.DB, existing *models.Resource, rp *archive.ResourcePayload, batch *batchAccumulator, lockedCats map[uint]groupioCarrierSchema) error {
 	// Non-blob scalars: incoming wins
 	updates := map[string]any{
 		"name":              rp.Name,
@@ -1953,7 +1975,7 @@ func (s *applyState) mergeResource(tx *gorm.DB, existing *models.Resource, rp *a
 		if !ok {
 			return errGroupioLockDrift
 		}
-		if err := validateGroupioMeta(cat, models.TemplateCarrierResourceCategory, models.SchemaEntityResource, existing.ID, finalMeta); err != nil {
+		if err := validateGroupioMeta(s.concreteCache, cat, models.TemplateCarrierResourceCategory, models.SchemaEntityResource, existing.ID, finalMeta); err != nil {
 			return err
 		}
 	}
@@ -1963,7 +1985,7 @@ func (s *applyState) mergeResource(tx *gorm.DB, existing *models.Resource, rp *a
 
 	// Blob-coupled fields (Hash, Location, etc.): NOT updated.
 	if rp.Hash != "" && rp.Hash != existing.Hash {
-		s.result.Warnings = append(s.result.Warnings,
+		batch.warnings = append(batch.warnings,
 			fmt.Sprintf("Resource %q: GUID merge kept existing blob (hash %s), incoming has different hash %s", rp.Name, existing.Hash, rp.Hash))
 	}
 
@@ -2043,7 +2065,7 @@ func (s *applyState) replaceResource(tx *gorm.DB, existing *models.Resource, rp 
 		if !ok {
 			return errGroupioLockDrift
 		}
-		if err := validateGroupioMeta(cat, models.TemplateCarrierResourceCategory, models.SchemaEntityResource, existing.ID, finalMeta); err != nil {
+		if err := validateGroupioMeta(s.concreteCache, cat, models.TemplateCarrierResourceCategory, models.SchemaEntityResource, existing.ID, finalMeta); err != nil {
 			return err
 		}
 	}
@@ -2133,12 +2155,12 @@ func (s *applyState) replaceResource(tx *gorm.DB, existing *models.Resource, rp 
 			if err := tx.Create(&preview).Error; err != nil {
 				return fmt.Errorf("create preview %s: %w", pp.PreviewExportID, err)
 			}
-			delete(s.previewData, pp.PreviewExportID)
+			batch.consumedPreviewIDs = append(batch.consumedPreviewIDs, pp.PreviewExportID)
 			batch.createdPreviews++
 		}
 	} else {
 		// No blob in archive — keep existing file, warn
-		s.result.Warnings = append(s.result.Warnings,
+		batch.warnings = append(batch.warnings,
 			fmt.Sprintf("Resource %q: blob not present in archive, keeping existing file", rp.Name))
 	}
 
@@ -2284,7 +2306,7 @@ func (s *applyState) applyOneNote(tx *gorm.DB, exportID string, np *archive.Note
 			switch s.decisions.GUIDCollisionPolicy {
 			case "skip":
 				s.skippedM2M[exportID] = true
-				s.result.SkippedByPolicyNotes++
+				batch.skippedByPolicyNotes++
 				return nil
 			case "merge":
 				if err := s.mergeNote(tx, &existing, np, lockedTypes); err != nil {
@@ -2355,7 +2377,7 @@ func (s *applyState) applyOneNote(tx *gorm.DB, exportID string, np *archive.Note
 
 	if n.NoteTypeId != nil && *n.NoteTypeId != 0 {
 		if nt, ok := lockedTypes[*n.NoteTypeId]; ok {
-			if err := validateGroupioMeta(nt, models.TemplateCarrierNoteType, models.SchemaEntityNote, 0, n.Meta); err != nil {
+			if err := validateGroupioMeta(s.concreteCache, nt, models.TemplateCarrierNoteType, models.SchemaEntityNote, 0, n.Meta); err != nil {
 				return err
 			}
 		}
@@ -2907,7 +2929,7 @@ func (s *applyState) updateGroupRow(existing *models.Group, updates map[string]a
 
 			if targetCatID != 0 {
 				if cat, ok := lockedCats[targetCatID]; ok {
-					if err := validateGroupioMeta(cat, models.TemplateCarrierCategory, models.SchemaEntityGroup, existing.ID, finalMeta); err != nil {
+					if err := validateGroupioMeta(s.concreteCache, cat, models.TemplateCarrierCategory, models.SchemaEntityGroup, existing.ID, finalMeta); err != nil {
 						return err
 					}
 				}
@@ -3089,7 +3111,7 @@ func (s *applyState) mergeNote(tx *gorm.DB, existing *models.Note, np *archive.N
 		if !ok {
 			return errGroupioLockDrift
 		}
-		if err := validateGroupioMeta(nt, models.TemplateCarrierNoteType, models.SchemaEntityNote, existing.ID, finalMeta); err != nil {
+		if err := validateGroupioMeta(s.concreteCache, nt, models.TemplateCarrierNoteType, models.SchemaEntityNote, existing.ID, finalMeta); err != nil {
 			return err
 		}
 	}
@@ -3170,7 +3192,7 @@ func (s *applyState) replaceNote(tx *gorm.DB, existing *models.Note, np *archive
 		if !ok {
 			return nil, errGroupioLockDrift
 		}
-		if err := validateGroupioMeta(nt, models.TemplateCarrierNoteType, models.SchemaEntityNote, existing.ID, finalMeta); err != nil {
+		if err := validateGroupioMeta(s.concreteCache, nt, models.TemplateCarrierNoteType, models.SchemaEntityNote, existing.ID, finalMeta); err != nil {
 			return nil, err
 		}
 	}

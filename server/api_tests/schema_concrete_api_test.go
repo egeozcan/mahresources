@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"mahresources/application_context"
 	"mahresources/models"
 	"mahresources/models/query_models"
 )
@@ -200,4 +201,94 @@ func TestSchemaConcreteAPI_EnforcementConflictsAndListFilter(t *testing.T) {
 	tc.Router.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Contains(t, rec.Body.String(), "data-testid=\"entity-schema-conflict-banner\"")
+	require.Contains(t, rec.Body.String(), "Edit metadata to resolve")
+
+	// 11. POST /v1/resource/version/fork returns HTTP 400 + concrete_schema_violation on invalid Meta.
+	rcRelaxed, err := tc.AppCtx.CreateResourceCategory(&query_models.ResourceCategoryCreator{
+		Name:       "ForkMedia",
+		MetaSchema: apiAdvisorySchema,
+	})
+	require.NoError(t, err)
+	var buf2 bytes.Buffer
+	mw2 := multipart.NewWriter(&buf2)
+	require.NoError(t, mw2.WriteField("ResourceCategoryId", fmt.Sprintf("%d", rcRelaxed.ID)))
+	require.NoError(t, mw2.WriteField("Meta", `{"status":"legacy-bad"}`))
+	part2, err := mw2.CreateFormFile("resource", "forksrc.txt")
+	require.NoError(t, err)
+	_, err = part2.Write([]byte("fork-source-bytes-unique"))
+	require.NoError(t, err)
+	require.NoError(t, mw2.Close())
+
+	req = httptest.NewRequest(http.MethodPost, "/v1/resource", &buf2)
+	req.Header.Set("Content-Type", mw2.FormDataContentType())
+	req.Header.Set("Accept", "application/json")
+	rec = httptest.NewRecorder()
+	tc.Router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var uploadedRes []struct {
+		ID uint `json:"ID"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &uploadedRes))
+	require.Len(t, uploadedRes, 1)
+	require.NotZero(t, uploadedRes[0].ID)
+	versions, err := tc.AppCtx.GetVersions(uploadedRes[0].ID)
+	require.NoError(t, err)
+	require.NotEmpty(t, versions)
+
+	// Tighten ResourceCategory to concrete -> forking the legacy non-conforming version must return HTTP 400.
+	_, err = tc.AppCtx.UpdateResourceCategory(&query_models.ResourceCategoryEditor{
+		ID:                      rcRelaxed.ID,
+		ResourceCategoryCreator: query_models.ResourceCategoryCreator{Name: rcRelaxed.Name, MetaSchema: apiConcreteSchema},
+	})
+	require.NoError(t, err)
+
+	forkBody := fmt.Sprintf(`{"resourceId":%d,"versionId":%d,"name":"ForkedBad"}`, uploadedRes[0].ID, versions[0].ID)
+	req = httptest.NewRequest(http.MethodPost, "/v1/resource/version/fork", strings.NewReader(forkBody))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	rec = httptest.NewRecorder()
+	tc.Router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	errPayload = nil
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &errPayload))
+	require.Equal(t, "concrete_schema_violation", errPayload["code"])
+}
+
+func TestSchemaConcreteAPI_GuestHidesEditLinks(t *testing.T) {
+	tc := setupAuthEnv(t)
+
+	cat, err := tc.AppCtx.CreateCategory(&query_models.CategoryCreator{
+		Name:       "GuestConflictCat",
+		MetaSchema: apiAdvisorySchema,
+	})
+	require.NoError(t, err)
+	gBad, err := tc.AppCtx.CreateGroup(&query_models.GroupCreator{
+		Name:       "GuestVisibleBad",
+		CategoryId: cat.ID,
+		Meta:       `{"status":"legacy-invalid"}`,
+	})
+	require.NoError(t, err)
+	_, err = tc.AppCtx.UpdateCategory(&query_models.CategoryEditor{
+		ID:              cat.ID,
+		CategoryCreator: query_models.CategoryCreator{Name: cat.Name, MetaSchema: apiConcreteSchema},
+	})
+	require.NoError(t, err)
+
+	guestUser, err := tc.AppCtx.CreateUser(&application_context.UserInput{
+		Username:     "schema-guest",
+		Password:     "password1",
+		Role:         models.RoleGuest,
+		ScopeGroupId: &gBad.ID,
+	})
+	require.NoError(t, err)
+	guestToken, _, err := tc.AppCtx.CreateApiToken(guestUser.ID, "guest-tok", nil)
+	require.NoError(t, err)
+
+	rr := doReq(tc, http.MethodGet, fmt.Sprintf("/group?id=%d", gBad.ID), map[string]string{
+		"Authorization": "Bearer " + guestToken,
+		"Accept":        "text/html",
+	}, nil, nil)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	require.Contains(t, rr.Body.String(), `data-testid="entity-schema-conflict-banner"`)
+	require.NotContains(t, rr.Body.String(), "Edit metadata to resolve")
 }

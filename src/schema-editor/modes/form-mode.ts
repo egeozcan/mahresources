@@ -290,7 +290,8 @@ export class SchemaFormMode extends LitElement {
           errorText ||= this._errors.get(id) || '';
           if (errorText) {
             newErrors.set(id, errorText);
-            if (!schemaHasConcrete || el.closest('[data-concrete="true"]') !== null) {
+            const nearestConcrete = el.closest('[data-concrete]');
+            if (!schemaHasConcrete || nearestConcrete?.getAttribute('data-concrete') === 'true') {
               hasBlockingError = true;
             }
           }

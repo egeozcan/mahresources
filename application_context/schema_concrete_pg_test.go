@@ -185,3 +185,44 @@ func TestConcreteSchemaPG_SeriesAndResourceParity(t *testing.T) {
 	})
 	require.NoError(t, err)
 }
+
+func TestConcreteSchemaPG_BulkAddMetaToResourcesExplicitNullParity(t *testing.T) {
+	ctx := newSchemaConcretePGContext(t)
+
+	rc, err := ctx.CreateResourceCategory(&query_models.ResourceCategoryCreator{
+		Name: "PG Optional Integer Score",
+		MetaSchema: `{
+			"type": "object",
+			"properties": {
+				"score": {"type": "integer", "minimum": 1, "x-concrete": true}
+			}
+		}`,
+	})
+	require.NoError(t, err)
+
+	res, err := ctx.AddResource(
+		nopCloseReader{bytes.NewReader([]byte("pg-null-parity-payload"))},
+		"score.txt",
+		&query_models.ResourceCreator{
+			ResourceQueryBase: query_models.ResourceQueryBase{
+				Name:               "Scored",
+				ResourceCategoryId: rc.ID,
+				Meta:               `{"score": 5}`,
+			},
+		},
+	)
+	require.NoError(t, err)
+
+	// Clearing optional concrete integer key via explicit null must REMOVE the key
+	// on Postgres (matching SQLite json_patch) rather than storing "score": null
+	// and failing integer type validation.
+	err = ctx.BulkAddMetaToResources(&query_models.BulkEditMetaQuery{
+		ID:   []uint{res.ID},
+		Meta: `{"score": null}`,
+	})
+	require.NoError(t, err)
+
+	reloaded, err := ctx.GetResource(res.ID)
+	require.NoError(t, err)
+	require.NotContains(t, string(reloaded.Meta), `"score"`)
+}

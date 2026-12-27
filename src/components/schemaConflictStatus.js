@@ -3,7 +3,7 @@
  * Resource Category, and Note Type detail pages.
  *
  * Polls GET /v1/{carrierApi}/schemaConflicts while a background scan is
- * queued or running (bounded retries, paused when hidden, cleaned up on
+ * pending or running (bounded retries, paused when hidden, cleaned up on
  * destroy), supports keyset pagination, and triggers on-demand rechecks via
  * POST /v1/{carrierApi}/checkSchemaConflicts.
  */
@@ -51,14 +51,14 @@ export function schemaConflictStatus(config = {}) {
     },
 
     get isScanning() {
-      return this.status === 'queued' || this.status === 'running';
+      return this.status === 'pending' || this.status === 'running';
     },
 
     get progressText() {
       if (this.checkedCount !== null && this.totalCount !== null && this.totalCount > 0) {
         return `Checked ${this.checkedCount} of ${this.totalCount} records`;
       }
-      if (this.status === 'queued') return 'Queued for scanning...';
+      if (this.status === 'pending') return 'Queued for scanning...';
       if (this.status === 'running') return 'Scanning existing records...';
       return '';
     },
