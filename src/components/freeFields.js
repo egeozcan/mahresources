@@ -208,6 +208,17 @@ export function freeFields({ fields, name, url, jsonOutput, id, title, fromJSON 
       this.fields.push(makeRow({ name: '', operation: '', value: '', _untouchedEmpty: true }));
     },
 
+    setFields(rows) {
+      for (const timer of Object.values(this._keyTimers)) {
+        clearTimeout(timer);
+      }
+      this._keyTimers = {};
+      this.fields = Array.isArray(rows) ? rows.map((f) => makeRow(f)) : [];
+      if (this.isJsonOutput && this.entityType && this._pluginEditors.length > 0) {
+        this.resolveAllRowEditors();
+      }
+    },
+
     removeField(row) {
       if (this._keyTimers[row._uid]) {
         clearTimeout(this._keyTimers[row._uid]);

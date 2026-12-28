@@ -904,7 +904,7 @@ func GetPluginMetaEditorsHandler(ctx PluginMetaEditorsContext) func(http.Respons
 	}
 }
 
-var validMetaEditorDOMID = regexp.MustCompile(`^[A-Za-z0-9_-]{0,96}$`)
+var validMetaEditorDOMID = regexp.MustCompile(`^[A-Za-z0-9_-]{0,256}$`)
 
 // GetPluginMetaEditorRenderHandler renders a plugin metadata editor's HTML,
 // ordered script/style asset URLs, and effective UI configuration.

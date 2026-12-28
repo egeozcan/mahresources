@@ -112,6 +112,17 @@ func TestPluginMetaEditors_CatalogueAndRenderAccess(t *testing.T) {
 	code, _ = renderPost(admin, "opened", `{"type":"ed","field_id":"bad id!"}`)
 	require.Equal(t, http.StatusBadRequest, code)
 
+	// Deeply nested schema paths can generate DOM IDs longer than 96 chars (up to 256 chars allowed).
+	longValidID := "field-" + strings.Repeat("nested_segment_", 8) + "color-plugin-error"
+	require.Greater(t, len(longValidID), 96)
+	require.LessOrEqual(t, len(longValidID), 256)
+	code, _ = renderPost(admin, "opened", `{"type":"ed","error_id":"`+longValidID+`"}`)
+	require.Equal(t, http.StatusOK, code)
+
+	tooLongID := strings.Repeat("a", 257)
+	code, _ = renderPost(admin, "opened", `{"type":"ed","field_id":"`+tooLongID+`"}`)
+	require.Equal(t, http.StatusBadRequest, code)
+
 	oversized := `{"type":"ed","value":"` + strings.Repeat("a", 1<<20+1024) + `"}`
 	code, _ = renderPost(admin, "opened", oversized)
 	require.Equal(t, http.StatusRequestEntityTooLarge, code)

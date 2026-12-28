@@ -255,6 +255,21 @@
       var mapLink = root.querySelector('.pme-geo-map-link');
       var readOnly = Boolean(ctx.readOnly);
       var required = Boolean(ctx.required);
+      var currentExtras = {};
+
+      function extractExtras(val) {
+        var next = {};
+        if (val && typeof val === 'object' && !Array.isArray(val)) {
+          var keys = Object.keys(val);
+          for (var i = 0; i < keys.length; i++) {
+            var k = keys[i];
+            if (k !== 'lat' && k !== 'lng') {
+              next[k] = val[k];
+            }
+          }
+        }
+        return next;
+      }
 
       function parseStrictNum(s) {
         if (s === '') return null;
@@ -281,6 +296,7 @@
 
       function syncFromValue(val) {
         var obj = val && typeof val === 'object' && !Array.isArray(val) ? val : null;
+        currentExtras = extractExtras(obj);
         if (latInput) {
           latInput.value = obj && obj.lat != null ? String(obj.lat) : '';
         }
@@ -310,7 +326,14 @@
           lng >= -180 && lng <= 180
         ) {
           ctx.setError(null);
-          ctx.setValue({ lat: lat, lng: lng });
+          var out = {};
+          var extraKeys = Object.keys(currentExtras);
+          for (var i = 0; i < extraKeys.length; i++) {
+            out[extraKeys[i]] = currentExtras[extraKeys[i]];
+          }
+          out.lat = lat;
+          out.lng = lng;
+          ctx.setValue(out);
         }
       }
 

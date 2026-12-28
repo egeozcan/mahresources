@@ -405,4 +405,146 @@ describe('PluginMetaEditorHost & SchemaFormMode integration', () => {
     await secondMount;
     expect(uiEvents).toEqual([true, false]);
   });
+
+  it('does not let path-matched editors hijack oneOf combinators, activates on empty string array items, and inherits $ref title/description', async () => {
+    const colorDesc = descriptor({
+      type: 'plugin:demo:color',
+      editorName: 'color',
+      label: 'Color Swatch',
+      match: { paths: ['color'], value_types: ['string', 'null'] },
+    });
+    const strictStringColorDesc = descriptor({
+      type: 'plugin:demo:strict-color',
+      editorName: 'strict-color',
+      label: 'Strict Color',
+      match: { schema_formats: ['color'], value_types: ['string'] },
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === '/v1/plugin/metaEditors') {
+          return { ok: true, json: async () => [colorDesc, strictStringColorDesc] };
+        }
+        return {
+          ok: true,
+          json: async () => ({ html: '<input type="text" class="custom-ed">', scripts: [], styles: [] }),
+        };
+      }),
+    );
+
+    const fm = document.createElement('schema-form-mode') as SchemaFormMode;
+    fm.schema = {
+      type: 'object',
+      $defs: {
+        Accent: {
+          type: 'string',
+          format: 'color',
+          title: 'Referenced Accent',
+          description: 'Description from $defs',
+        },
+      },
+      properties: {
+        color: {
+          title: 'Color Variant',
+          oneOf: [
+            { title: 'Hex String', type: 'string' },
+            {
+              title: 'RGB Object',
+              type: 'object',
+              properties: { r: { type: 'number' }, g: { type: 'number' }, b: { type: 'number' } },
+            },
+          ],
+        },
+        palette: {
+          type: 'array',
+          items: { type: 'string', format: 'color' },
+        },
+        accent: {
+          $ref: '#/$defs/Accent',
+        },
+      },
+    };
+    fm.value = { color: { r: 255, g: 0, b: 0 }, palette: [''], accent: '#112233' };
+    fm.entityType = 'group';
+    document.body.append(fm);
+    await fm.updateComplete;
+    await new Promise((r) => setTimeout(r, 30));
+    await fm.updateComplete;
+
+    // oneOf named "color" must NOT be hijacked by path-matched color-swatch.
+    const colorField = fm.querySelector('[data-field-path="color"]');
+    expect(colorField?.querySelector('plugin-meta-editor-host')).toBeNull();
+    expect(fm.querySelector('select[aria-label*="Select variant"]')).not.toBeNull();
+
+    // Empty string array item ("") MUST activate value_types: ['string'] custom editor.
+    const paletteItem = fm.querySelector('[data-field-path="palette.0"] plugin-meta-editor-host');
+    expect(paletteItem).not.toBeNull();
+
+    // $ref property MUST inherit title and description from $defs.
+    const accentWrap = fm.querySelector('[data-field-path="accent"]');
+    expect(accentWrap?.textContent).toContain('Referenced Accent');
+    expect(accentWrap?.textContent).toContain('Description from $defs');
+  });
+
+  it('strips dotted free-form keys cleanly and re-emits dynamic ui on reused hosts after schema change', async () => {
+    const sdk = initMahMetaEditorsSDK();
+    const metaChanges: boolean[] = [];
+    let emitValue: ((v: unknown) => void) | null = null;
+    sdk.register('plugin:demo:dotted', {
+      mount(_root, ctx) {
+        emitValue = ctx.setValue;
+      },
+      update(ctx) {
+        metaChanges.push(ctx.changed.meta);
+      },
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          html: '<input type="text">',
+          scripts: [],
+          styles: [],
+          ui: { layout: 'card', hide_label: true, allow_raw_toggle: true },
+        }),
+      }),
+    );
+
+    const host = document.createElement('plugin-meta-editor-host') as PluginMetaEditorHost;
+    host.editor = descriptor({
+      type: 'plugin:demo:dotted',
+      editorName: 'dotted',
+      ui: { layout: 'card', hide_label: false, allow_raw_toggle: true },
+    });
+    host.mode = 'free';
+    host.fieldPath = 'theme.color';
+    host.value = '#111111';
+    host.meta = { 'theme.color': '#111111', sibling: 'ok' };
+
+    const uiEvents: boolean[] = [];
+    host.addEventListener('editor-ui-change', (e: Event) => {
+      uiEvents.push(Boolean((e as CustomEvent).detail.ui.hide_label));
+    });
+
+    const firstMount = new Promise<void>((r) => host.addEventListener('editor-mounted', () => r(), { once: true }));
+    document.body.append(host);
+    await firstMount;
+    expect(uiEvents).toEqual([true]);
+
+    // Self-echo updating dotted free-form key must NOT fire changed.meta=true.
+    emitValue!('#222222');
+    host.value = '#222222';
+    host.meta = { 'theme.color': '#222222', sibling: 'ok' };
+    await host.updateComplete;
+    expect(metaChanges).toEqual([]);
+
+    // Reusing host on a new categoryId re-emits dynamic ui override differing from descriptor baseline.
+    const secondMount = new Promise<void>((r) => host.addEventListener('editor-mounted', () => r(), { once: true }));
+    host.categoryId = 42;
+    await secondMount;
+    expect(uiEvents).toEqual([true, true]);
+  });
 });

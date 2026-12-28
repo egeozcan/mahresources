@@ -1116,6 +1116,41 @@ export class SchemaFormMode extends LitElement {
     return cur;
   }
 
+  private _matchEditorForField(
+    fullPath: string,
+    rawSchema: JSONSchema | null,
+    resolvedSchema: JSONSchema | null,
+    value: any,
+    rawEmpty: boolean,
+  ): PluginMetaEditorDescriptor | null {
+    if (this._pluginEditors.length === 0) return null;
+    const isCombinator = Boolean(
+      resolvedSchema &&
+        ((Array.isArray(resolvedSchema.oneOf) && !isLabeledEnum(resolvedSchema)) ||
+          Array.isArray(resolvedSchema.anyOf)),
+    );
+    if (isCombinator) {
+      const explicit =
+        (typeof rawSchema?.['x-editor'] === 'string' && rawSchema['x-editor'].trim()) ||
+        (typeof resolvedSchema?.['x-editor'] === 'string' && resolvedSchema['x-editor'].trim()) ||
+        '';
+      if (!explicit || !explicit.startsWith('plugin:')) {
+        return null;
+      }
+      return this._pluginEditors.find((e) => e.type === explicit) ?? null;
+    }
+    return resolveMetaEditor(this._pluginEditors, {
+      path: fullPath,
+      rawSchema,
+      schema: resolvedSchema,
+      value,
+      rawEmpty,
+      entityType: this.entityType,
+      categoryId: this.categoryId,
+      mode: this.editorMode,
+    });
+  }
+
   private _renderObject(schema: JSONSchema, data: any, onChange: (val: any) => void, rootSchema: JSONSchema, parentPath?: string, parentRequired?: boolean, isRequired?: boolean, optionalObjectProperty = false): TemplateResult {
     // For optional nested objects whose data is undefined, show an
     // "Initialize" button instead of auto-creating {}. This prevents
@@ -1194,22 +1229,13 @@ export class SchemaFormMode extends LitElement {
           const resolvedProp = this._pluginEditors.length > 0
             ? onFreshRefPath(() => this._resolveSchemaForEditorMatch(propSchema, rootSchema))
             : propSchema;
-          const isCombinator =
-            (Array.isArray(resolvedProp.oneOf) && !isLabeledEnum(resolvedProp)) ||
-            Array.isArray(resolvedProp.anyOf);
-          const matchedEditor = this._pluginEditors.length > 0
-            ? resolveMetaEditor(this._pluginEditors, {
-                path: fullPath,
-                rawSchema: propSchema,
-                schema: isCombinator
-                  ? { ...(resolvedProp['x-editor'] ? { 'x-editor': resolvedProp['x-editor'] } : {}) }
-                  : resolvedProp,
-                value: isCombinator ? undefined : propData,
-                entityType: this.entityType,
-                categoryId: this.categoryId,
-                mode: this.editorMode,
-              })
-            : null;
+          const matchedEditor = this._matchEditorForField(
+            fullPath,
+            propSchema,
+            resolvedProp,
+            propData,
+            propData === undefined || propData === null,
+          );
           const isRawOverride = this._rawOverridePaths.has(fullPath);
           const failedLabel = this._failedEditorPaths.get(fullPath);
           const concreteBadge = propConcrete
@@ -1219,9 +1245,10 @@ export class SchemaFormMode extends LitElement {
           if (matchedEditor && !isRawOverride && !failedLabel) {
             const effectiveUI = this._resolvedUI.get(fullPath) ?? matchedEditor.ui;
             const labelId = !effectiveUI.hide_label ? `${fieldId}-label` : '';
-            const showDesc = Boolean(propSchema.description && !effectiveUI.hide_description);
+            const descText = propSchema.description || resolvedProp.description;
+            const showDesc = Boolean(descText && !effectiveUI.hide_description);
             const descriptionId = showDesc ? `${fieldId}-desc` : '';
-            const fieldLabel = String(propSchema.title || key);
+            const fieldLabel = String(propSchema.title || resolvedProp.title || key);
 
             return html`
               <div data-concrete=${propConcrete ? 'true' : 'false'} data-field-path=${fullPath}>
@@ -1231,7 +1258,7 @@ export class SchemaFormMode extends LitElement {
                   </span>
                 ` : nothing}
                 ${showDesc
-                  ? html`<p class="text-xs text-gray-500" id=${descriptionId}>${propSchema.description}</p>`
+                  ? html`<p class="text-xs text-gray-500" id=${descriptionId}>${descText}</p>`
                   : nothing}
                 <div data-field-body>
                   <plugin-meta-editor-host
@@ -1462,25 +1489,16 @@ export class SchemaFormMode extends LitElement {
         ? withTypedKeywords(additionalPropsSchema)
         : null;
     const resolvedAddl = addlSchemaObj ? onFreshRefPath(() => this._resolveSchemaForEditorMatch(addlSchemaObj, rootSchema)) : null;
-    const isAddlCombinator = Boolean(
-      resolvedAddl &&
-        ((Array.isArray(resolvedAddl.oneOf) && !isLabeledEnum(resolvedAddl)) ||
-          Array.isArray(resolvedAddl.anyOf)),
+    const addlHasType = Boolean(resolvedAddl?.type);
+    const matchedEditor = this._matchEditorForField(
+      fullPath,
+      addlSchemaObj,
+      resolvedAddl,
+      propData,
+      addlHasType
+        ? propData === null || propData === undefined
+        : propData === '' || propData === null || propData === undefined,
     );
-    const matchedEditor = this._pluginEditors.length > 0
-      ? resolveMetaEditor(this._pluginEditors, {
-          path: fullPath,
-          rawSchema: addlSchemaObj,
-          schema: isAddlCombinator
-            ? { ...(resolvedAddl?.['x-editor'] ? { 'x-editor': resolvedAddl['x-editor'] } : {}) }
-            : resolvedAddl,
-          value: isAddlCombinator ? undefined : propData,
-          rawEmpty: propData === '' || propData === null || propData === undefined,
-          entityType: this.entityType,
-          categoryId: this.categoryId,
-          mode: this.editorMode,
-        })
-      : null;
     const isRawOverride = this._rawOverridePaths.has(fullPath);
     const failedLabel = this._failedEditorPaths.get(fullPath);
 
@@ -1693,26 +1711,19 @@ export class SchemaFormMode extends LitElement {
             const itemPath = parentPath ? `${parentPath}.${index}` : `${index}`;
             const rawItemSchema = this._pluginEditors.length > 0 ? withTypedKeywords(schema.items || inferSchema(item)) : null;
             const resolvedItemSchema = rawItemSchema ? onFreshRefPath(() => this._resolveSchemaForEditorMatch(rawItemSchema, rootSchema)) : null;
-            const isItemCombinator = Boolean(
-              resolvedItemSchema &&
-                ((Array.isArray(resolvedItemSchema.oneOf) && !isLabeledEnum(resolvedItemSchema)) ||
-                  Array.isArray(resolvedItemSchema.anyOf)),
-            );
             const itemFieldId = generateFieldId('field', itemPath);
-            const itemLabel = `${rawItemSchema?.title || schema.title || 'Item'} ${index + 1}`;
+            const itemLabel = `${rawItemSchema?.title || resolvedItemSchema?.title || schema.title || 'Item'} ${index + 1}`;
+            const itemHasType = Boolean(resolvedItemSchema?.type);
             const matchedItemEditor = resolvedItemSchema
-              ? resolveMetaEditor(this._pluginEditors, {
-                  path: itemPath,
-                  rawSchema: rawItemSchema,
-                  schema: isItemCombinator
-                    ? { ...(resolvedItemSchema['x-editor'] ? { 'x-editor': resolvedItemSchema['x-editor'] } : {}) }
-                    : resolvedItemSchema,
-                  value: isItemCombinator ? undefined : item,
-                  rawEmpty: item === undefined || item === null || item === '',
-                  entityType: this.entityType,
-                  categoryId: this.categoryId,
-                  mode: this.editorMode,
-                })
+              ? this._matchEditorForField(
+                  itemPath,
+                  rawItemSchema,
+                  resolvedItemSchema,
+                  item,
+                  itemHasType
+                    ? item === undefined || item === null
+                    : item === undefined || item === null || item === '',
+                )
               : null;
             const isItemRaw = this._rawOverridePaths.has(itemPath);
             const itemFailed = this._failedEditorPaths.get(itemPath);

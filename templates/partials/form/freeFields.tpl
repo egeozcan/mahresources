@@ -23,7 +23,7 @@
             </template>
         </datalist>
     </template>
-    <template x-for="(field, index) in fields" :key="field._uid">
+    <template x-for="(field, index) in fields" :key="field._uid ?? index">
         <div class="w-full mb-2" role="group" :aria-label="'Field ' + (index + 1)">
             <template x-if="field.name && field.value && !isJsonOutput">
                 <input type="hidden" :name="name + '.' + index" :value="generateParamNameForMeta(field)">
@@ -37,7 +37,7 @@
                         list="listData_{{ id }}"
                         type="text"
                         :aria-label="'Field ' + (index + 1) + ' name'"
-                        :id="'{{ id }}-field-' + field._uid + '-name'"
+                        :id="'{{ id }}-field-' + (field._uid ?? index) + '-name'"
                         class="flex-shrink w-full focus:ring-1 focus:ring-amber-600 focus:border-amber-600 text-sm border-stone-300 rounded mt-1"
                     >
                     <template x-if="isStackedRow(field) && isJsonOutput">
@@ -53,7 +53,7 @@
                     <select
                             x-model="field.operation"
                             :aria-label="'Field ' + (index + 1) + ' comparison operator'"
-                            :id="'{{ id }}-field-' + field._uid + '-op'"
+                            :id="'{{ id }}-field-' + (field._uid ?? index) + '-op'"
                             class="flex-shrink w-full focus:ring-1 focus:ring-amber-600 focus:border-amber-600 text-sm border-stone-300 rounded mt-1"
                     >
                         <option value="EQ" aria-label="equals">=</option>
@@ -87,7 +87,7 @@
                                 @input="onRawValueInput(field)"
                                 data-freefield-raw-value="1"
                                 :aria-label="'Field ' + (index + 1) + ' value'"
-                                :id="'{{ id }}-field-' + field._uid + '-value'"
+                                :id="'{{ id }}-field-' + (field._uid ?? index) + '-value'"
                                 class="focus:ring-1 focus:ring-amber-600 focus:border-amber-600 block text-sm border-stone-300 rounded mt-1"
                                 :class="isJsonOutput && 'w-full'"
                             >

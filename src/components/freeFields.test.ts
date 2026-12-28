@@ -131,5 +131,15 @@ describe('freeFields lifecycle', () => {
 
     // Escaped JSON strings round-trip without losing escapes.
     expect(getJSONOrObjValue('"a\\"b\\nc"')).toBe('a"b\nc');
+
+    // setFields normalizes external rows (e.g. mrqlBar sync) so every row gets a distinct _uid.
+    field.setFields([
+      { name: 'a', operation: 'EQ', value: '1' },
+      { name: 'b', operation: 'EQ', value: '2' },
+    ]);
+    expect(field.fields).toHaveLength(2);
+    expect(field.fields[0]._uid).toBeTypeOf('number');
+    expect(field.fields[1]._uid).toBeTypeOf('number');
+    expect(field.fields[0]._uid).not.toBe(field.fields[1]._uid);
   });
 });

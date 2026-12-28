@@ -108,9 +108,18 @@ function capMetaForPost(meta: Record<string, unknown> | null | undefined): Recor
   return trimmed;
 }
 
-function stripPath(meta: Record<string, unknown> | null | undefined, path: string): Record<string, unknown> {
+function stripPath(
+  meta: Record<string, unknown> | null | undefined,
+  path: string,
+  flatOnly = false,
+): Record<string, unknown> {
   if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return {};
   if (!path) return meta;
+  if (flatOnly || Object.prototype.hasOwnProperty.call(meta, path)) {
+    const copy: Record<string, unknown> = { ...meta };
+    delete copy[path];
+    return copy;
+  }
   const segments = path.split('.');
   const cloneAt = (obj: unknown, idx: number): unknown => {
     if (!obj || typeof obj !== 'object') return obj;
@@ -219,12 +228,17 @@ export class PluginMetaEditorHost extends LitElement {
         registerFreeFormHost(form, this);
       }
     }
+
+    if (this.editor && !this._renderKey) {
+      this.requestUpdate();
+    }
   }
 
   override disconnectedCallback() {
     this._abortController?.abort();
     this._abortController = null;
     this._fetchVersion++;
+    this._renderKey = '';
     this._destroyInstance();
     this._mountContainer.removeEventListener('mah-meta-editor-change', this._onDeclarativeChange);
     this._mountContainer.removeEventListener('mah-meta-editor-validate', this._onDeclarativeValidate);
@@ -341,7 +355,7 @@ export class PluginMetaEditorHost extends LitElement {
   private _syncExternalChanges(): void {
     const isEcho = this._hasEmitted && sameValue(this.value, this._lastEmittedValue);
     const valueChanged = !isEcho && !sameValue(this.value, this._lastSyncedValue);
-    const siblingMeta = stripPath(this.meta, this.fieldPath);
+    const siblingMeta = stripPath(this.meta, this.fieldPath, this.mode === 'free');
     const metaChanged = !sameValue(siblingMeta, this._lastSyncedSiblingMeta);
     const requiredChanged = this.required !== this._lastSyncedRequired;
     const concreteChanged = this.concrete !== this._lastSyncedConcrete;
@@ -481,14 +495,16 @@ export class PluginMetaEditorHost extends LitElement {
         min_height: sanitizeMinHeight(payload.ui?.min_height ?? this._ui.min_height),
       };
 
+      const uiDiffers = (a: PluginMetaEditorUI, b: PluginMetaEditorUI): boolean =>
+        a.layout !== b.layout ||
+        a.hide_label !== b.hide_label ||
+        a.hide_description !== b.hide_description ||
+        a.allow_raw_toggle !== b.allow_raw_toggle ||
+        a.accent_color !== b.accent_color ||
+        a.min_height !== b.min_height;
+
       const prevEmitted = this._lastEmittedUI ?? this._ui;
-      const uiChanged =
-        mergedUI.layout !== prevEmitted.layout ||
-        mergedUI.hide_label !== prevEmitted.hide_label ||
-        mergedUI.hide_description !== prevEmitted.hide_description ||
-        mergedUI.allow_raw_toggle !== prevEmitted.allow_raw_toggle ||
-        mergedUI.accent_color !== prevEmitted.accent_color ||
-        mergedUI.min_height !== prevEmitted.min_height;
+      const uiChanged = uiDiffers(mergedUI, prevEmitted) || uiDiffers(mergedUI, this._ui);
 
       this._ui = mergedUI;
       if (uiChanged) {
@@ -507,7 +523,7 @@ export class PluginMetaEditorHost extends LitElement {
         Boolean(this._mountContainer.querySelector('[data-me-read-only="true"]'));
 
       this._lastSyncedValue = this.value;
-      this._lastSyncedSiblingMeta = stripPath(this.meta, this.fieldPath);
+      this._lastSyncedSiblingMeta = stripPath(this.meta, this.fieldPath, this.mode === 'free');
       this._lastSyncedRequired = this.required;
       this._lastSyncedConcrete = this.concrete;
 
