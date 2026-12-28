@@ -340,7 +340,7 @@
       function handlePaste(ev) {
         if (readOnly || !latInput || !lngInput) return;
         var text = (ev.clipboardData && ev.clipboardData.getData('text')) || '';
-        var match = /^\s*([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)\s*$/.exec(text);
+        var match = /^\s*([+-]?(?:\d+\.?\d*|\.\d+))\s*,\s*([+-]?(?:\d+\.?\d*|\.\d+))\s*$/.exec(text);
         if (match) {
           ev.preventDefault();
           latInput.value = match[1];

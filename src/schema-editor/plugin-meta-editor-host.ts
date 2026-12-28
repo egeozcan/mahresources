@@ -250,6 +250,19 @@ export class PluginMetaEditorHost extends LitElement {
   }
 
   override willUpdate(changed: PropertyValues) {
+    if (changed.has('mode')) {
+      if (this.mode === 'preview' && this._boundForm) {
+        unregisterFreeFormHost(this._boundForm, this);
+        this._boundForm = null;
+      } else if (this.mode !== 'preview' && !this._boundForm && this.isConnected && !this.closest('schema-form-mode')) {
+        const form = this.closest('form');
+        if (form instanceof HTMLFormElement) {
+          this._boundForm = form;
+          registerFreeFormHost(form, this);
+        }
+      }
+    }
+
     if (!this.editor) return;
 
     const nextKey = this._computeRenderKey();
@@ -486,14 +499,17 @@ export class PluginMetaEditorHost extends LitElement {
       await loadPluginEditorAssets(editor.type, scripts, styles);
       if (version !== this._fetchVersion || !this.isConnected) return;
 
-      const mergedUI: PluginMetaEditorUI = {
-        layout: payload.ui?.layout || this._ui.layout || 'inline',
-        hide_label: payload.ui?.hide_label ?? this._ui.hide_label ?? false,
-        hide_description: payload.ui?.hide_description ?? this._ui.hide_description ?? false,
-        allow_raw_toggle: payload.ui?.allow_raw_toggle ?? this._ui.allow_raw_toggle ?? true,
-        accent_color: sanitizeAccentColor(payload.ui?.accent_color ?? this._ui.accent_color),
-        min_height: sanitizeMinHeight(payload.ui?.min_height ?? this._ui.min_height),
-      };
+      const hasPayloadUI = Boolean(payload.ui && typeof payload.ui === 'object');
+      const mergedUI: PluginMetaEditorUI = hasPayloadUI
+        ? {
+            layout: payload.ui!.layout || this._ui.layout || 'inline',
+            hide_label: Boolean(payload.ui!.hide_label),
+            hide_description: Boolean(payload.ui!.hide_description),
+            allow_raw_toggle: payload.ui!.allow_raw_toggle !== false,
+            accent_color: sanitizeAccentColor(payload.ui!.accent_color),
+            min_height: sanitizeMinHeight(payload.ui!.min_height),
+          }
+        : { ...this._ui };
 
       const uiDiffers = (a: PluginMetaEditorUI, b: PluginMetaEditorUI): boolean =>
         a.layout !== b.layout ||

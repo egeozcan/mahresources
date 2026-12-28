@@ -2,11 +2,14 @@ package plugin_system
 
 import (
 	"context"
+	"regexp"
 	"strings"
 	"testing"
 
 	"mahresources/auth"
 )
+
+var htmlButtonTagRE = regexp.MustCompile(`(?i)<button\b[^>]*>`)
 
 func TestBundledMetaEditors_EscapeXSSPayloads(t *testing.T) {
 	pm := enableAllBundledPlugins(t)
@@ -54,8 +57,10 @@ func TestBundledMetaEditors_EscapeXSSPayloads(t *testing.T) {
 				}
 			}
 			// Every button inside a metadata editor must carry type="button" so it never submits the entity form.
-			if strings.Contains(res.HTML, "<button ") && strings.Contains(res.HTML, "<button class=") {
-				t.Errorf("rendered HTML for %s contains a <button> without type=\"button\"", tc.editorType)
+			for _, tag := range htmlButtonTagRE.FindAllString(res.HTML, -1) {
+				if !strings.Contains(strings.ToLower(tag), `type="button"`) {
+					t.Errorf("rendered HTML for %s contains a <button> without type=\"button\": %s", tc.editorType, tag)
+				}
 			}
 		})
 	}

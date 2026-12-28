@@ -38,11 +38,11 @@ type PluginMetaEditorMatch struct {
 // PluginMetaEditorUI controls how the host presents a custom metadata editor.
 type PluginMetaEditorUI struct {
 	Layout          string `json:"layout"`
-	HideLabel       bool   `json:"hide_label,omitempty"`
-	HideDescription bool   `json:"hide_description,omitempty"`
+	HideLabel       bool   `json:"hide_label"`
+	HideDescription bool   `json:"hide_description"`
 	AllowRawToggle  bool   `json:"allow_raw_toggle"`
-	AccentColor     string `json:"accent_color,omitempty"`
-	MinHeight       string `json:"min_height,omitempty"`
+	AccentColor     string `json:"accent_color"`
+	MinHeight       string `json:"min_height"`
 }
 
 // PluginMetaEditor holds a plugin-defined custom metadata editor registration.

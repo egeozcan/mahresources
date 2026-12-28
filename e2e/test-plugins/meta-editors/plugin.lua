@@ -8,7 +8,7 @@ plugin = {
     capabilities = { "inject", "render" },
     name = "meta-editors",
     version = "1.0",
-    description = "17 interactive shortcodes for editing entity meta fields inline.",
+    description = "17 interactive shortcodes and 4 automatic metadata editors for entity forms.",
 }
 
 -- ---------------------------------------------------------------------------
@@ -1418,7 +1418,7 @@ function init()
             local parts = {}
             parts[#parts + 1] = string.format('<div class="pme-geo-root"%s>', ro_attr)
             parts[#parts + 1] = '<div class="pme-geo-header">'
-            parts[#parts + 1] = string.format('<h3 class="pme-geo-title">%s%s</h3>', title, req_mark)
+            parts[#parts + 1] = string.format('<div class="pme-geo-title">%s%s</div>', title, req_mark)
             parts[#parts + 1] = '<a class="pme-geo-map-link" href="https://www.openstreetmap.org/" target="_blank" rel="noopener noreferrer" hidden>View on OpenStreetMap</a>'
             parts[#parts + 1] = '</div>'
             parts[#parts + 1] = '<div class="pme-geo-grid">'

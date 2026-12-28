@@ -494,9 +494,11 @@ describe('PluginMetaEditorHost & SchemaFormMode integration', () => {
     sdk.register('plugin:demo:dotted', {
       mount(_root, ctx) {
         emitValue = ctx.setValue;
-      },
-      update(ctx) {
-        metaChanges.push(ctx.changed.meta);
+        return {
+          update(nextCtx) {
+            metaChanges.push(nextCtx.changed.meta);
+          },
+        };
       },
     });
 
@@ -541,10 +543,102 @@ describe('PluginMetaEditorHost & SchemaFormMode integration', () => {
     await host.updateComplete;
     expect(metaChanges).toEqual([]);
 
+    // Changing an actual sibling key MUST fire update() with changed.meta=true.
+    host.meta = { 'theme.color': '#222222', sibling: 'updated' };
+    await host.updateComplete;
+    expect(metaChanges).toEqual([true]);
+
     // Reusing host on a new categoryId re-emits dynamic ui override differing from descriptor baseline.
     const secondMount = new Promise<void>((r) => host.addEventListener('editor-mounted', () => r(), { once: true }));
     host.categoryId = 42;
     await secondMount;
     expect(uiEvents).toEqual([true, true]);
+  });
+
+  it('activates value_types-restricted editors on unset schema fields via schema type fallback', async () => {
+    const numOnlyDesc = descriptor({
+      type: 'plugin:demo:score',
+      editorName: 'score',
+      label: 'Score Slider',
+      match: { paths: ['score'], value_types: ['number'] },
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+        if (String(input) === '/v1/plugin/metaEditors') {
+          return { ok: true, json: async () => [numOnlyDesc] };
+        }
+        return {
+          ok: true,
+          json: async () => ({ html: '<input type="range">', scripts: [], styles: [] }),
+        };
+      }),
+    );
+
+    const fm = document.createElement('schema-form-mode') as SchemaFormMode;
+    fm.schema = {
+      type: 'object',
+      properties: {
+        score: { type: 'number', title: 'Score' },
+      },
+    };
+    fm.value = {};
+    fm.entityType = 'group';
+    document.body.append(fm);
+    await fm.updateComplete;
+    await new Promise((r) => setTimeout(r, 25));
+    await fm.updateComplete;
+
+    expect(fm.querySelector('[data-field-path="score"] plugin-meta-editor-host')).not.toBeNull();
+  });
+
+  it('clears registered ui defaults (hide_label, accent_color, min_height) when dynamic render ui omits or zeroes them', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          html: '<input type="text">',
+          scripts: [],
+          styles: [],
+          // Server-merged UI clearing hide_label, accent_color, and min_height
+          ui: { layout: 'card', allow_raw_toggle: true },
+        }),
+      }),
+    );
+
+    const host = document.createElement('plugin-meta-editor-host') as PluginMetaEditorHost;
+    host.editor = descriptor({
+      type: 'plugin:demo:clearable',
+      editorName: 'clearable',
+      ui: {
+        layout: 'card',
+        hide_label: true,
+        hide_description: true,
+        allow_raw_toggle: true,
+        accent_color: '#0f766e',
+        min_height: '120px',
+      },
+    });
+    host.fieldPath = 'note';
+
+    const emitted: any[] = [];
+    host.addEventListener('editor-ui-change', (e: Event) => {
+      emitted.push((e as CustomEvent).detail.ui);
+    });
+
+    const mounted = new Promise<void>((r) => host.addEventListener('editor-mounted', () => r(), { once: true }));
+    document.body.append(host);
+    await mounted;
+
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]).toEqual({
+      layout: 'card',
+      hide_label: false,
+      hide_description: false,
+      allow_raw_toggle: true,
+      accent_color: '',
+      min_height: '',
+    });
   });
 });

@@ -1234,7 +1234,7 @@ export class SchemaFormMode extends LitElement {
             propSchema,
             resolvedProp,
             propData,
-            propData === undefined || propData === null,
+            false,
           );
           const isRawOverride = this._rawOverridePaths.has(fullPath);
           const failedLabel = this._failedEditorPaths.get(fullPath);
@@ -1495,9 +1495,7 @@ export class SchemaFormMode extends LitElement {
       addlSchemaObj,
       resolvedAddl,
       propData,
-      addlHasType
-        ? propData === null || propData === undefined
-        : propData === '' || propData === null || propData === undefined,
+      !addlHasType && propData === '',
     );
     const isRawOverride = this._rawOverridePaths.has(fullPath);
     const failedLabel = this._failedEditorPaths.get(fullPath);
@@ -1720,9 +1718,7 @@ export class SchemaFormMode extends LitElement {
                   rawItemSchema,
                   resolvedItemSchema,
                   item,
-                  itemHasType
-                    ? item === undefined || item === null
-                    : item === undefined || item === null || item === '',
+                  !itemHasType && item === '',
                 )
               : null;
             const isItemRaw = this._rawOverridePaths.has(itemPath);

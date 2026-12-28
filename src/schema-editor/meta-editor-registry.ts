@@ -199,10 +199,10 @@ function matchesRuntimeValueType(
   schema: JSONSchema | null | undefined,
   mode: 'schema' | 'free' | 'preview' | undefined,
 ): boolean {
-  if (rawEmpty || value === null) {
+  if (value === null) {
     return allowed.includes('null');
   }
-  if (value === undefined) {
+  if (rawEmpty || value === undefined) {
     if (mode === 'free') {
       return allowed.includes('null');
     }
