@@ -409,8 +409,9 @@ func unscopedTx(tx *gorm.DB) *gorm.DB {
 // removed from them first: the grant's config is the only marker saying which
 // keys are private, and it goes with the grant. Every path that drops an app
 // block (block delete, note delete, a replace import) reaches this function.
-func DeleteNoteAppRowsForBlock(db *gorm.DB, blockID uint) error {
-	return db.Transaction(func(tx *gorm.DB) error {
+func DeleteNoteAppRowsForBlock(db *gorm.DB, blockID uint) ([]uint, error) {
+	var strippedNoteIDs []uint
+	err := db.Transaction(func(tx *gorm.DB) error {
 		// The lock order every note app write follows: the note row, the block
 		// row, then the grant rows. An approval holds the first two before it
 		// touches a grant, so a delete that took grants first would deadlock
@@ -431,9 +432,11 @@ func DeleteNoteAppRowsForBlock(db *gorm.DB, blockID uint) error {
 		wide := unscopedTx(tx)
 		for _, g := range stored {
 			if c := g.Grant.Collection; c != nil && len(c.PrivateFieldNames()) > 0 {
-				if err := StripNoteAppEntryMetaKeys(wide, g.Row.ID, c.PrivateFieldNames()); err != nil {
+				stripped, err := StripNoteAppEntryMetaKeys(wide, g.Row.ID, c.PrivateFieldNames())
+				if err != nil {
 					return err
 				}
+				strippedNoteIDs = append(strippedNoteIDs, stripped...)
 			}
 		}
 		if len(ids) > 0 {
@@ -449,6 +452,10 @@ func DeleteNoteAppRowsForBlock(db *gorm.DB, blockID uint) error {
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return strippedNoteIDs, nil
 }
 
 // noteAppGrantEnv adapts a MahresourcesContext to AppGrantEnv. It answers for
@@ -770,10 +777,10 @@ func (ctx *MahresourcesContext) noteAppReleaseReservation(resID uint) error {
 // always migrates them) has no entries to remove, and on Postgres a statement
 // against a missing table would abort the surrounding transaction, so the
 // catalog is asked first. A positive answer is remembered.
-func (ctx *MahresourcesContext) deleteNoteAppRowsForNote(db *gorm.DB, noteID uint) error {
+func (ctx *MahresourcesContext) deleteNoteAppRowsForNote(db *gorm.DB, noteID uint) ([]uint, error) {
 	if ctx.noteAppTables == nil || !ctx.noteAppTables.Load() {
 		if !db.Migrator().HasTable(&models.AppEntry{}) {
-			return nil
+			return nil, nil
 		}
 		if ctx.noteAppTables != nil {
 			ctx.noteAppTables.Store(true)
@@ -781,10 +788,10 @@ func (ctx *MahresourcesContext) deleteNoteAppRowsForNote(db *gorm.DB, noteID uin
 	}
 	// The note row first, as every note app write takes it (see LockNoteRow).
 	if err := LockNoteRow(unscopedTx(db), noteID); err != nil {
-		return err
+		return nil, err
 	}
 	if err := db.Where("note_id = ?", noteID).Delete(&models.AppEntry{}).Error; err != nil {
-		return err
+		return nil, err
 	}
 	return ctx.deleteNoteAppBlockRows(db, noteID)
 }
@@ -792,11 +799,12 @@ func (ctx *MahresourcesContext) deleteNoteAppRowsForNote(db *gorm.DB, noteID uin
 // deleteNoteAppBlockRows removes the note-app rows that hang off the note's app
 // blocks (grants, published code, pause, health, checks and their entry rows),
 // for a path that deletes the blocks without deleting the note: a replace import
-// does. The entry notes stay.
-func (ctx *MahresourcesContext) deleteNoteAppBlockRows(db *gorm.DB, noteID uint) error {
+// does. The entry notes stay. Returns the IDs of entry notes whose private meta
+// keys were stripped so callers can re-evaluate concrete conflicts post-commit.
+func (ctx *MahresourcesContext) deleteNoteAppBlockRows(db *gorm.DB, noteID uint) ([]uint, error) {
 	if ctx.noteAppTables == nil || !ctx.noteAppTables.Load() {
 		if !db.Migrator().HasTable(&models.AppEntry{}) {
-			return nil
+			return nil, nil
 		}
 		if ctx.noteAppTables != nil {
 			ctx.noteAppTables.Store(true)
@@ -804,14 +812,17 @@ func (ctx *MahresourcesContext) deleteNoteAppBlockRows(db *gorm.DB, noteID uint)
 	}
 	var blockIDs []uint
 	if err := db.Model(&models.NoteBlock{}).Where("note_id = ? AND type = ?", noteID, "app").Order("id ASC").Pluck("id", &blockIDs).Error; err != nil {
-		return err
+		return nil, err
 	}
+	var strippedNoteIDs []uint
 	for _, id := range blockIDs {
-		if err := DeleteNoteAppRowsForBlock(db, id); err != nil {
-			return err
+		stripped, err := DeleteNoteAppRowsForBlock(db, id)
+		if err != nil {
+			return nil, err
 		}
+		strippedNoteIDs = append(strippedNoteIDs, stripped...)
 	}
-	return nil
+	return strippedNoteIDs, nil
 }
 
 // NoteAppEntryRow is one entry with its note, for the owner's entries view.
@@ -857,10 +868,11 @@ func ListNoteAppEntryNoteIDs(db *gorm.DB, grantID uint, source string) ([]uint, 
 // for the grant's private fields to go with it: once the grant is gone nothing
 // marks those keys private, so they must not stay on notes a query can read. It
 // reads and writes in batches by note id, on db (the caller's transaction).
-func StripNoteAppEntryMetaKeys(db *gorm.DB, grantID uint, keys []string) error {
+func StripNoteAppEntryMetaKeys(db *gorm.DB, grantID uint, keys []string) ([]uint, error) {
 	if len(keys) == 0 {
-		return nil
+		return nil, nil
 	}
+	var strippedIDs []uint
 	var after uint
 	for {
 		var rows []struct {
@@ -870,7 +882,7 @@ func StripNoteAppEntryMetaKeys(db *gorm.DB, grantID uint, keys []string) error {
 		if err := noteAppEntryScope(db, grantID, "").
 			Select("notes.id AS id, notes.meta AS meta").Where("notes.id > ?", after).
 			Order("notes.id ASC").Limit(appDescriptionBatch).Scan(&rows).Error; err != nil {
-			return err
+			return nil, err
 		}
 		for _, r := range rows {
 			after = r.ID
@@ -887,14 +899,15 @@ func StripNoteAppEntryMetaKeys(db *gorm.DB, grantID uint, keys []string) error {
 			}
 			raw, err := json.Marshal(meta)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if err := db.Model(&models.Note{}).Where("id = ?", r.ID).Update("meta", types.JSON(raw)).Error; err != nil {
-				return err
+				return nil, err
 			}
+			strippedIDs = append(strippedIDs, r.ID)
 		}
 		if len(rows) < appDescriptionBatch {
-			return nil
+			return strippedIDs, nil
 		}
 	}
 }

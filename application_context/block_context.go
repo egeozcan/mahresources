@@ -406,13 +406,16 @@ func (ctx *MahresourcesContext) DeleteBlock(blockID uint) error {
 	isText := block.Type == "text"
 
 	// Use transaction to ensure atomicity of deletion and description sync
+	var strippedNoteIDs []uint
 	err := ctx.WithTransaction(func(txCtx *MahresourcesContext) error {
 		tx := txCtx.db
 		if block.Type == "app" {
 			// Explicit, not a cascade: Postgres migrates with foreign keys
 			// disabled. The entry notes themselves stay.
-			if err := DeleteNoteAppRowsForBlock(tx, block.ID); err != nil {
-				return err
+			var stripErr error
+			strippedNoteIDs, stripErr = DeleteNoteAppRowsForBlock(tx, block.ID)
+			if stripErr != nil {
+				return stripErr
 			}
 		}
 		if err := tx.Delete(&block).Error; err != nil {
@@ -438,6 +441,9 @@ func (ctx *MahresourcesContext) DeleteBlock(blockID uint) error {
 
 	if err != nil {
 		return err
+	}
+	if len(strippedNoteIDs) > 0 {
+		ctx.reevaluateStrippedNotesAfterCommit(strippedNoteIDs)
 	}
 
 	// Sync mention relations after block deletion

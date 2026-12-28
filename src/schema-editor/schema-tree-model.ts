@@ -22,6 +22,8 @@ export interface SchemaNode {
   ref?: string;
   /** For $defs: each def is a child of a virtual $defs node */
   isDef?: boolean;
+  /** True only on the virtual $defs folder container node (not individual defs) */
+  isDefsFolder?: boolean;
   /** Unique ID for tree rendering (assigned at parse time) */
   id: string;
 }
@@ -167,6 +169,7 @@ export function schemaToTree(schema: JSONSchema, name = '', parentRequired: stri
       required: false,
       schema: {},
       isDef: true,
+      isDefsFolder: true,
       children: Object.entries(defs).map(([key, defSchema]) => {
         const child = schemaToTree(defSchema as JSONSchema, key);
         child.isDef = true;

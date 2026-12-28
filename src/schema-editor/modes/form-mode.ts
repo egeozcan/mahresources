@@ -28,6 +28,7 @@ import {
   countSchemaWork,
   sameValue,
   valueKey,
+  hasConcreteRules,
 } from '../schema-core';
 import { isLeafSchema, stripStaleKeys } from '../form-mode-helpers';
 import { schemaFallback, guardSchemaAction, schemaActionError, clearSchemaActionError } from '../schema-fallback';
@@ -233,10 +234,12 @@ export class SchemaFormMode extends LitElement {
         // On form submit, validate all schema-managed inputs and set errors in
         // reactive _errors state. We don't use native `required` to avoid the
         // browser blocking the submit event before our handler fires.
-        // Walk every input inside schema-form-mode and compute errors directly.
+        // Walk every input, textarea, and select inside schema-form-mode and compute errors directly.
+        const schemaHasConcrete = hasConcreteRules(this.schema);
         const newErrors = new Map<string, string>();
-        this.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
-          'input:not([type="hidden"]),textarea'
+        let hasBlockingError = false;
+        this.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
+          'input:not([type="hidden"]),textarea,select'
         ).forEach((el) => {
           const id = el.id;
           if (!id) return;
@@ -248,9 +251,10 @@ export class SchemaFormMode extends LitElement {
           const val = el.value;
           let errorText = '';
           const isNumberInput = el instanceof HTMLInputElement && el.type === 'number';
+          const isSelect = el instanceof HTMLSelectElement;
           if (isReq && val === '') {
             errorText = 'This field is required';
-          } else if (val !== '') {
+          } else if (val !== '' && !isSelect) {
             if (isNumberInput) {
               const num = parseFloat(val);
               if (isNaN(num)) {
@@ -286,10 +290,16 @@ export class SchemaFormMode extends LitElement {
           errorText ||= this._errors.get(id) || '';
           if (errorText) {
             newErrors.set(id, errorText);
+            const nearestConcrete = el.closest('[data-concrete]');
+            if (!schemaHasConcrete || nearestConcrete?.getAttribute('data-concrete') === 'true') {
+              hasBlockingError = true;
+            }
           }
         });
         if (newErrors.size > 0) {
           this._errors = newErrors;
+        }
+        if (hasBlockingError) {
           ev.preventDefault();
           ev.stopPropagation();
         }
@@ -925,22 +935,33 @@ export class SchemaFormMode extends LitElement {
       }
     };
 
+    const errorId = fieldId ? `${fieldId}-error` : undefined;
+    const currentError = fieldId ? (this._errors.get(fieldId) || '') : '';
+    const ariaDescParts = [describedBy, errorId].filter(Boolean).join(' ');
+
     return html`
-      <select class="shadow-sm focus:ring-indigo-500 focus:border-indigo-500 block w-full sm:text-sm border-gray-300 rounded-md mt-1"
-        id=${fieldId || nothing}
-        aria-label=${schema.title ? `Select ${schema.title}` : 'Select value'}
-        aria-describedby=${describedBy || nothing}
-        ?required=${!!isRequired}
-        aria-required=${isRequired ? 'true' : nothing}
-        @change=${this._act(onSelectChange)}>
-        ${isNull ? html`<option value="" selected>-- select --</option>` : nothing}
-        ${choices.map((_, index) => html`
-          <option value=${keys[index]} ?selected=${index === selected}>${labels[index]}</option>
-        `)}
-        ${showCurrent ? html`
-          <option value=${CURRENT_CHOICE_KEY} selected>${optionText(data)} (current)</option>
-        ` : nothing}
-      </select>
+      <div>
+        <select class=${`shadow-sm focus:ring-indigo-500 focus:border-indigo-500 block w-full sm:text-sm rounded-md mt-1 ${currentError ? 'border-red-500' : 'border-gray-300'}`}
+          id=${fieldId || nothing}
+          aria-label=${schema.title ? `Select ${schema.title}` : 'Select value'}
+          aria-describedby=${ariaDescParts || nothing}
+          aria-invalid=${currentError ? 'true' : nothing}
+          ?required=${!!isRequired}
+          aria-required=${isRequired ? 'true' : nothing}
+          @change=${this._act((e: Event) => {
+            onSelectChange(e);
+            if (fieldId) this._clearError(fieldId);
+          })}>
+          ${isNull ? html`<option value="" selected>-- select --</option>` : nothing}
+          ${choices.map((_, index) => html`
+            <option value=${keys[index]} ?selected=${index === selected}>${labels[index]}</option>
+          `)}
+          ${showCurrent ? html`
+            <option value=${CURRENT_CHOICE_KEY} selected>${optionText(data)} (current)</option>
+          ` : nothing}
+        </select>
+        ${currentError ? html`<span class="schema-form-error block text-sm text-red-500 mt-1" id=${errorId || nothing} role="alert">${currentError}</span>` : nothing}
+      </div>
     `;
   }
 
@@ -1055,11 +1076,12 @@ export class SchemaFormMode extends LitElement {
           // stops where the data does, as at base. A reference repeated at
           // the same position (no property in between) is still a cycle.
           const renderChild = () => this._renderFieldWithAttributes(propSchema, propData, childChange(onChange, key, (val: any) => ({ ...data, [key]: val })), rootSchema, fieldId, propSchema.description ? `${fieldId}-desc` : null, isRequired, fullPath, childParentRequired);
+          const propConcrete = this._isPropertyConcrete(rootSchema, parentPath, key, propSchemaIn);
 
           return html`
-            <div>
+            <div data-concrete=${propConcrete ? 'true' : 'false'}>
               <label class="block text-sm font-medium text-gray-700" for=${fieldId}>
-                ${propSchema.title || key}${isRequired ? html`<span class="text-red-500 ml-1" aria-hidden="true">*</span>` : nothing}
+                ${propSchema.title || key}${isRequired ? html`<span class="text-red-500 ml-1" aria-hidden="true">*</span>` : nothing}${propConcrete ? html`<span class="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-100 text-amber-800 border border-amber-300">Concrete</span>` : nothing}
               </label>
               ${propSchema.description && propSchema.type !== 'object'
                 ? html`<p class="text-xs text-gray-500" id="${fieldId}-desc">${propSchema.description}</p>`
@@ -1074,6 +1096,58 @@ export class SchemaFormMode extends LitElement {
         ${schema.additionalProperties !== false ? this._renderAdditionalProperties(data, extraKeys, onChange, rootSchema) : nothing}
       </div>
     `;
+  }
+
+  /**
+   * Computes whether property `key` under `parentPath` is effectively concrete
+   * by inheriting `x-concrete` along the path from `rootSchema` and honoring
+   * explicit `x-concrete` overrides on the property or its $ref target.
+   */
+  private _isPropertyConcrete(rootSchema: JSONSchema, parentPath: string | undefined, key: string, propSchema: JSONSchema): boolean {
+    let curr: JSONSchema | null = rootSchema;
+    let effective = ownValue(curr, 'x-concrete') === true;
+    const segments = parentPath ? parentPath.split('.') : [];
+    for (const seg of segments) {
+      if (!curr || typeof curr !== 'object') break;
+      if (typeof curr.$ref === 'string') {
+        const target = resolveRef(curr.$ref, rootSchema);
+        if (target) {
+          const refFlag = ownValue(target, 'x-concrete');
+          if (refFlag === true) effective = true;
+          else if (refFlag === false) effective = false;
+          curr = target;
+        }
+      }
+      let next: any = ownValue(curr.properties, seg);
+      if ((!next || typeof next !== 'object') && /^\d+$/.test(seg)) {
+        const idx = Number(seg);
+        if (Array.isArray(curr.prefixItems) && idx < curr.prefixItems.length) {
+          next = curr.prefixItems[idx];
+        } else if (Array.isArray(curr.items)) {
+          next = idx < curr.items.length ? curr.items[idx] : curr.additionalItems;
+        } else if (curr.items && typeof curr.items === 'object') {
+          next = curr.items;
+        }
+      }
+      if (!next || typeof next !== 'object') {
+        curr = null;
+        break;
+      }
+      const flag = ownValue(next, 'x-concrete');
+      if (flag === true) effective = true;
+      else if (flag === false) effective = false;
+      curr = next;
+    }
+    const ownFlag = ownValue(propSchema, 'x-concrete');
+    if (ownFlag === true) return true;
+    if (ownFlag === false) return false;
+    if (typeof propSchema?.$ref === 'string') {
+      const target = resolveRef(propSchema.$ref, rootSchema);
+      const refFlag = ownValue(target, 'x-concrete');
+      if (refFlag === true) return true;
+      if (refFlag === false) return false;
+    }
+    return effective;
   }
 
   /**

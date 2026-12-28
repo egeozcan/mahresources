@@ -15,6 +15,7 @@ import (
 	"mahresources/models"
 	"mahresources/models/query_models"
 	"mahresources/plugin_system"
+	"mahresources/schemaconcrete"
 	"mahresources/server/http_utils"
 )
 
@@ -29,6 +30,10 @@ func versionErrorStatus(err error) int {
 	// the plugin's wording, as in statusCodeForError.
 	var abort *plugin_system.PluginAbortError
 	if errors.As(err, &abort) {
+		return http.StatusBadRequest
+	}
+	var ve *schemaconcrete.ViolationError
+	if errors.As(err, &ve) {
 		return http.StatusBadRequest
 	}
 	msg := strings.ToLower(err.Error())

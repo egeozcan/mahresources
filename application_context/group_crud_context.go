@@ -78,6 +78,12 @@ func (ctx *MahresourcesContext) prepareGroupCreate(groupQuery *query_models.Grou
 // writeGroup is the part of CreateGroup after its before-hook: the transaction,
 // the log entry and after_group_create.
 func (ctx *MahresourcesContext) writeGroup(groupQuery *query_models.GroupCreator) (*models.Group, error) {
+	if groupQuery.Meta == "" {
+		groupQuery.Meta = "{}"
+	}
+	if err := ValidateMeta(groupQuery.Meta); err != nil {
+		return nil, err
+	}
 	var groupUrl *types.URL
 	if groupQuery.URL != "" {
 		parsedURL, err := url.Parse(groupQuery.URL)
@@ -106,19 +112,26 @@ func (ctx *MahresourcesContext) writeGroup(groupQuery *query_models.GroupCreator
 	// which every caller then dereferences. db.Transaction rolls back and lets
 	// the panic continue to the recovery middleware.
 	if err := ctx.db.Transaction(func(tx *gorm.DB) error {
+		if groupQuery.CategoryId != 0 {
+			lockedCats, err := lockCarriersForShareTx(tx, models.TemplateCarrierCategory, []uint{groupQuery.CategoryId})
+			if err != nil {
+				return err
+			}
+			cat, exists := lockedCats[groupQuery.CategoryId]
+			if !exists {
+				return errors.New("category not found")
+			}
+			if err := ctx.validateMetaAgainstLockedCarrier(cat, models.TemplateCarrierCategory, models.SchemaEntityGroup, 0, group.Meta); err != nil {
+				return err
+			}
+		}
+
 		if groupQuery.OwnerId != 0 {
 			var ownerCheck models.Group
 			if err := tx.Select("id").First(&ownerCheck, groupQuery.OwnerId).Error; err != nil {
 				return errors.New("owner group not found")
 			}
 			group.OwnerId = &groupQuery.OwnerId
-		}
-
-		if groupQuery.CategoryId != 0 {
-			var catCheck models.Category
-			if err := tx.Select("id").First(&catCheck, groupQuery.CategoryId).Error; err != nil {
-				return errors.New("category not found")
-			}
 		}
 
 		if err := tx.Create(&group).Error; err != nil {
@@ -335,6 +348,23 @@ func (ctx *MahresourcesContext) UpdateGroup(groupQuery *query_models.GroupEditor
 			}
 			ownerUnchanged = sameOwner()
 		}
+		// Step 2 (Carrier FOR SHARE) MUST happen BEFORE Association("Owner").Clear()
+		// or any Group row lock/write, preserving global lock order:
+		// Group Tree -> Carrier -> Entities -> SchemaConflict.
+		if groupQuery.CategoryId != 0 {
+			lockedCats, err := lockCarriersForShareTx(tx, models.TemplateCarrierCategory, []uint{groupQuery.CategoryId})
+			if err != nil {
+				return err
+			}
+			cat, exists := lockedCats[groupQuery.CategoryId]
+			if !exists {
+				return errors.New("category not found")
+			}
+			if err := ctx.validateMetaAgainstLockedCarrier(cat, models.TemplateCarrierCategory, models.SchemaEntityGroup, group.ID, group.Meta); err != nil {
+				return err
+			}
+		}
+
 		if ownerUnchanged {
 			if current.OwnerId != nil && !ownerHidden() {
 				owner := *current.OwnerId
@@ -385,13 +415,6 @@ func (ctx *MahresourcesContext) UpdateGroup(groupQuery *query_models.GroupEditor
 			return err
 		}
 
-		if groupQuery.CategoryId != 0 {
-			var catCheck models.Category
-			if err := tx.Select("id").First(&catCheck, groupQuery.CategoryId).Error; err != nil {
-				return errors.New("category not found")
-			}
-		}
-
 		columns := []string{"Name", "Description", "Meta", "URL", "CategoryId"}
 		if !ownerUnchanged {
 			columns = append(columns, "OwnerId", "Owner")
@@ -400,6 +423,9 @@ func (ctx *MahresourcesContext) UpdateGroup(groupQuery *query_models.GroupEditor
 			if isForeignKeyError(err) {
 				return errors.New("referenced category or owner does not exist")
 			}
+			return err
+		}
+		if err := clearEntitySchemaConflictsTx(tx, models.SchemaEntityGroup, []uint{group.ID}); err != nil {
 			return err
 		}
 
@@ -817,7 +843,10 @@ func (ctx *MahresourcesContext) DeleteGroup(groupID uint) error {
 		}
 		txCtx.db = rescoped
 		event, err = txCtx.deleteGroupInTransaction(groupID)
-		return err
+		if err != nil {
+			return err
+		}
+		return clearEntitySchemaConflictsTx(txCtx.db, models.SchemaEntityGroup, []uint{groupID})
 	})
 	if err != nil {
 		return err

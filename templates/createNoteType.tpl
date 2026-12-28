@@ -21,6 +21,12 @@
   <p class="text-sm font-medium text-red-800"><strong>Could not save:</strong> {{ queryValues.error.0 }}</p>
 </div>
 {% endif %}
+{% if noteType.ID && schemaConflicts && schemaConflicts.TotalConflicts > 0 %}
+<div class="mb-4 border border-amber-200 border-l-4 border-l-amber-500 rounded-r-md bg-amber-50 p-3 text-sm text-amber-950" role="status" data-testid="carrier-edit-conflict-notice">
+  {{ schemaConflicts.TotalConflicts }} existing note{% if schemaConflicts.TotalConflicts != 1 %}s{% endif %} currently conflict with this note type's concrete schema.
+  <a href="/noteType?id={{ noteType.ID }}" class="font-medium underline decoration-amber-400 hover:decoration-amber-900 rounded focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600">View conflicts</a>.
+</div>
+{% endif %}
 {% if noteType.ID && queryValues.loadRevision.0 %}
 <p id="revision-preload-status" role="status" data-testid="revision-preload-status" class="mb-4 border-l-4 border-t-4 border-green-700 bg-green-50 p-3 text-sm text-green-900">Loading revision #{{ queryValues.loadRevision.0 }}. The form is locked until it arrives.</p>
 <noscript><p class="mb-4 text-sm">Loading a revision needs JavaScript. <a href="/noteType/edit?id={{ noteType.ID }}">Open the editor without it</a>.</p></noscript>

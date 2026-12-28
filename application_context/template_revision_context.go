@@ -388,6 +388,7 @@ func (ctx *MahresourcesContext) RestoreTemplateRevision(carrierType string, carr
 	}
 
 	var recorded *models.TemplateRevision
+	var checkPlan carrierCheckPlan
 	err := ctx.db.Transaction(func(tx *gorm.DB) error {
 		carrier = newTemplateCarrier(carrierType)
 		if err := lockTemplateCarrier(tx, carrier, carrierID); err != nil {
@@ -427,6 +428,13 @@ func (ctx *MahresourcesContext) RestoreTemplateRevision(carrierType string, carr
 		if err := saveExisting(tx, carrier); err != nil {
 			return err
 		}
+		oldMetaSchema, _ := before["MetaSchema"].(string)
+		newMetaSchema, _ := after["MetaSchema"].(string)
+		plan, err := ctx.prepareCarrierSchemaCheckTx(tx, carrierType, carrierID, carrierName(carrier), oldMetaSchema, newMetaSchema, false)
+		if err != nil {
+			return err
+		}
+		checkPlan = plan
 		restoredFrom := number
 		recorded, err = models.RecordTemplateRevision(tx, models.RecordTemplateRevisionInput{
 			Kind:         models.RevisionKindRestore,
@@ -442,6 +450,8 @@ func (ctx *MahresourcesContext) RestoreTemplateRevision(carrierType string, carr
 	if err != nil {
 		return nil, err
 	}
+
+	ctx.scheduleCarrierSchemaCheck(checkPlan)
 
 	id := carrierID
 	ctx.Logger().Info(models.LogActionUpdate, carrierType, &id, carrierName(carrier),

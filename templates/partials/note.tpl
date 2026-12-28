@@ -20,6 +20,11 @@
                     {% process_shortcodes entity.NoteType.CustomCardTitle entity as cardTitle %}
                     <a href="/note?id={{ entity.ID }}">{% if cardTitle|validReplacement:"title" %}{{ cardTitle|safe }}{% else %}{{ entity.Name }}{% endif %}</a>
                 </h{{ cardHeadingLevel|default:2 }}>
+                {% if inConflictMap(conflictIDs, entity.ID) %}
+                <div class="mt-1">
+                    <span class="inline-flex items-center px-1.5 py-0.5 rounded text-[11px] font-medium bg-amber-100 text-amber-900 border border-amber-300" data-testid="schema-conflict-badge">Schema conflict</span>
+                </div>
+                {% endif %}
                 {# cardInDetailPanel is set by the detail-page panels (seeAll.tpl, the series and similar-resource panels); there CustomPanelSummary wins when set, everywhere else CustomSummary renders. #}
                 {% if cardInDetailPanel && entity.NoteType.CustomPanelSummary %}{% process_shortcodes entity.NoteType.CustomPanelSummary entity %}{% else %}{% process_shortcodes entity.NoteType.CustomSummary entity %}{% endif %}
             </div>

@@ -204,6 +204,16 @@ func finishResourceDeletion(db *gorm.DB, op string, between ...func() error) err
 	if err := scrubDeletedResourcesFromBlocks(db, op, between...); err != nil {
 		return err
 	}
+	// Step 6: Clear schema_conflicts rows for all deleted resources in this op
+	// before purging the staged ids.
+	if hasConcreteTable(db, &models.SchemaConflict{}, "schema_conflicts") {
+		if err := unscopedTx(db).Exec(
+			"DELETE FROM schema_conflicts WHERE entity_type = ? AND entity_id IN (SELECT resource_id FROM reduction_deleted_ids WHERE op = ?)",
+			models.SchemaEntityResource, op,
+		).Error; err != nil {
+			return err
+		}
+	}
 	return purgeDeletedIDs(db, op)
 }
 

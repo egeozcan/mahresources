@@ -321,10 +321,16 @@ func (ctx *MahresourcesContext) PutNoteAppGrants(in PutNoteAppGrantsInput) (*Put
 			refusal = ownerCreateError(err)
 			return errNoteAppRefusal
 		}
+		var strippedNoteIDs []uint
 		for _, s := range strips {
-			if err := StripNoteAppEntryMetaKeys(tx.unscopedDB(), s.grantID, s.keys); err != nil {
+			stripped, err := StripNoteAppEntryMetaKeys(tx.unscopedDB(), s.grantID, s.keys)
+			if err != nil {
 				return err
 			}
+			strippedNoteIDs = append(strippedNoteIDs, stripped...)
+		}
+		if len(strippedNoteIDs) > 0 {
+			tx.reevaluateStrippedNotesAfterCommit(strippedNoteIDs)
 		}
 		noteAppHook("put-grants:before-write")
 		if err := ReplaceNoteAppGrants(tx.unscopedDB(), block.ID, grants); err != nil {

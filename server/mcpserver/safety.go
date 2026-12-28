@@ -241,6 +241,9 @@ var mutating = map[string]bool{
 	"createOrUpdateCategory": true, "editCategoryDescription": true, "editCategoryName": true,
 	"generateCategoryTemplate": true, "finishCategoryTemplateRun": true,
 	"labelCategoryRevision": true, "restoreCategoryRevision": true,
+	"checkCategorySchemaConflicts":         true,
+	"checkResourceCategorySchemaConflicts": true,
+	"checkNoteTypeSchemaConflicts":         true,
 
 	"retryDownloadHistory": true,
 

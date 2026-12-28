@@ -12,6 +12,7 @@ import (
 	"mahresources/models/query_models"
 	"mahresources/models/types"
 	"mahresources/mrql"
+	"mahresources/schemaconcrete"
 	"path"
 	"sort"
 	"strings"
@@ -330,60 +331,157 @@ func (ctx *MahresourcesContext) BulkAddMetaToResources(query *query_models.BulkE
 		return err
 	}
 
-	// Verify all resource IDs exist
-	var count int64
-	if err := ctx.db.Model(&models.Resource{}).Where("id IN ?", query.ID).Count(&count).Error; err != nil {
-		return err
-	}
-	if int(count) != len(deduplicateUints(query.ID)) {
-		return fmt.Errorf("one or more resources not found")
-	}
+	uniqueIDs := deduplicateUints(query.ID)
+	sort.Slice(uniqueIDs, func(i, j int) bool { return uniqueIDs[i] < uniqueIDs[j] })
 
-	var resource models.Resource
+	isPG := ctx.Config.DbType == constants.DbTypePosgres
+	nullKeys := nullValuedMetaKeys(query.Meta)
+	mergeSQL, extra := metaMergeExpr(isPG, "meta", nullKeys)
+	ownMergeSQL, ownExtra := metaMergeExpr(isPG, "own_meta", nullKeys)
+	metaExpr := gorm.Expr(mergeSQL, append([]any{query.Meta}, extra...)...)
+	ownMetaExpr := gorm.Expr(ownMergeSQL, append([]any{query.Meta}, ownExtra...)...)
 
-	var metaExpr, ownMetaExpr clause.Expr
+	// Universal lock order: Carrier FOR SHARE (Step 2) -> Series FOR UPDATE (Step 4)
+	// -> Resources FOR UPDATE (Step 5) -> SchemaConflict (Step 6).
+	err := ctx.withResourceSeriesRetry("bulk add meta", func(txCtx *MahresourcesContext) error {
+		tx := txCtx.db
+		type resDiscRow struct {
+			ID                 uint
+			Name               string
+			ResourceCategoryId uint
+			SeriesID           *uint
+			Meta               types.JSON
+		}
+		var discovered []resDiscRow
+		for _, chunk := range chunkUints(uniqueIDs, resourceSeriesLockChunkSize) {
+			var rows []resDiscRow
+			if err := tx.Model(&models.Resource{}).Select("id", "resource_category_id", "series_id").Where("id IN ?", chunk).Order("id ASC").Find(&rows).Error; err != nil {
+				return err
+			}
+			discovered = append(discovered, rows...)
+		}
+		if len(discovered) != len(uniqueIDs) {
+			return fmt.Errorf("one or more resources not found")
+		}
+		discByID := make(map[uint]resDiscRow, len(discovered))
+		catIDs := make([]uint, 0, len(discovered))
+		seriesIDs := make([]uint, 0, len(discovered))
+		for _, r := range discovered {
+			discByID[r.ID] = r
+			if r.ResourceCategoryId != 0 {
+				catIDs = append(catIDs, r.ResourceCategoryId)
+			}
+			if r.SeriesID != nil && *r.SeriesID != 0 {
+				seriesIDs = append(seriesIDs, *r.SeriesID)
+			}
+		}
 
-	if ctx.Config.DbType == constants.DbTypePosgres {
-		// The COALESCE/NULLIF wrapper is not decoration: both engines return NULL
-		// for a NULL input, so a bare `meta || ?` / `json_patch(meta, ?)` blows
-		// the column away on a row whose meta is SQL NULL. Every other meta path
-		// in the tree already has the wrapper; this one was the odd one out.
-		metaExpr = gorm.Expr("COALESCE(NULLIF(meta,'null'::jsonb),'{}'::jsonb) || ?", query.Meta)
-		ownMetaExpr = gorm.Expr("COALESCE(NULLIF(own_meta,'null'::jsonb),'{}'::jsonb) || ?", query.Meta)
-	} else {
-		metaExpr = gorm.Expr("json_patch(COALESCE(NULLIF(meta,'null'),'{}'), ?)", query.Meta)
-		ownMetaExpr = gorm.Expr("json_patch(COALESCE(NULLIF(own_meta,'null'),'{}'), ?)", query.Meta)
-	}
-
-	// One transaction around the update AND the series-null fixup. The fixup
-	// used to run on ctx.db after the update, outside any transaction, so a
-	// crash between them left a key gone from meta and un-suppressed in
-	// own_meta — it silently reappeared.
-	err := ctx.WithTransaction(func(txCtx *MahresourcesContext) error {
-		if err := txCtx.db.
-			Model(&resource).
-			Where("id in ?", query.ID).
-			Updates(map[string]interface{}{
-				"Meta":    metaExpr,
-				"OwnMeta": ownMetaExpr,
-			}).Error; err != nil {
+		// Step 2: Lock ResourceCategories FOR SHARE ascending.
+		lockedCats, err := lockCarriersForShareTx(tx, models.TemplateCarrierResourceCategory, catIDs)
+		if err != nil {
 			return err
 		}
 
-		// For resources in a series, json_patch (SQLite) / jsonb || (Postgres)
-		// removes null-valued keys from OwnMeta instead of storing them. We need
-		// explicit null entries in OwnMeta so that mergeMeta knows to suppress
-		// series-inherited keys.
-		nullKeys := nullValuedMetaKeys(query.Meta)
-		if len(nullKeys) == 0 {
-			return nil
-		}
-		for _, chunk := range chunkUints(deduplicateUints(query.ID), massEditChunkSize) {
-			if err := applySeriesNullOverrides(txCtx, chunk, nullKeys); err != nil {
+		// Step 4: Lock Series FOR UPDATE ascending.
+		seriesIDs = deduplicateUints(seriesIDs)
+		sort.Slice(seriesIDs, func(i, j int) bool { return seriesIDs[i] < seriesIDs[j] })
+		for _, chunk := range chunkUints(seriesIDs, resourceSeriesLockChunkSize) {
+			if err := lockSeriesIDsForWrite(tx, chunk...); err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return errResourceSeriesChanged
+				}
 				return err
 			}
 		}
-		return nil
+
+		// Step 5: Lock target Resources FOR UPDATE ascending on Postgres and check drift.
+		var lockedCount int
+		for _, chunk := range chunkUints(uniqueIDs, resourceSeriesLockChunkSize) {
+			q := tx.Model(&models.Resource{}).Select("id", "resource_category_id", "series_id").Where("id IN ?", chunk).Order("id ASC")
+			if tx.Dialector.Name() == "postgres" {
+				q = q.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate})
+			}
+			var rows []resDiscRow
+			if err := q.Find(&rows).Error; err != nil {
+				return err
+			}
+			lockedCount += len(rows)
+			for _, r := range rows {
+				orig := discByID[r.ID]
+				if r.ResourceCategoryId != orig.ResourceCategoryId || !sameOptionalUint(r.SeriesID, orig.SeriesID) {
+					return errResourceSeriesChanged
+				}
+			}
+		}
+		if lockedCount != len(uniqueIDs) {
+			return fmt.Errorf("one or more resources not found")
+		}
+
+		for _, chunk := range chunkUints(uniqueIDs, massEditChunkSize) {
+			if err := tx.
+				Model(&models.Resource{}).
+				Where("id IN ?", chunk).
+				Updates(map[string]interface{}{
+					"Meta":    metaExpr,
+					"OwnMeta": ownMetaExpr,
+				}).Error; err != nil {
+				return err
+			}
+		}
+
+		// For resources in a series, json_patch (SQLite) / jsonb - key (Postgres)
+		// removes null-valued keys from OwnMeta instead of storing them. We need
+		// explicit null entries in OwnMeta so that mergeMeta knows to suppress
+		// series-inherited keys.
+		if len(nullKeys) > 0 {
+			for _, chunk := range chunkUints(uniqueIDs, massEditChunkSize) {
+				if err := applySeriesNullOverrides(txCtx, chunk, nullKeys); err != nil {
+					return err
+				}
+			}
+		}
+
+		// Post-UPDATE read-back validation against locked concrete schemas.
+		if len(lockedCats) > 0 {
+			var entityViolations []schemaconcrete.EntityViolation
+			for _, chunk := range chunkUints(uniqueIDs, massEditChunkSize) {
+				var updated []resDiscRow
+				if err := tx.Model(&models.Resource{}).Select("id", "name", "resource_category_id", "meta").Where("id IN ?", chunk).Order("id ASC").Find(&updated).Error; err != nil {
+					return err
+				}
+				for _, row := range updated {
+					if row.ResourceCategoryId == 0 {
+						continue
+					}
+					cat, ok := lockedCats[row.ResourceCategoryId]
+					if !ok {
+						continue
+					}
+					if vErr := txCtx.validateMetaAgainstLockedCarrier(cat, models.TemplateCarrierResourceCategory, models.SchemaEntityResource, row.ID, row.Meta); vErr != nil {
+						var ve *schemaconcrete.ViolationError
+						if errors.As(vErr, &ve) {
+							entityViolations = append(entityViolations, schemaconcrete.EntityViolation{
+								EntityType: models.SchemaEntityResource,
+								EntityID:   row.ID,
+								EntityName: row.Name,
+								Violations: ve.Violations,
+							})
+							continue
+						}
+						return vErr
+					}
+				}
+			}
+			if len(entityViolations) > 0 {
+				return &schemaconcrete.ViolationError{
+					EntityType:       models.SchemaEntityResource,
+					EntityViolations: entityViolations,
+				}
+			}
+		}
+
+		// Step 6: Clear schema conflicts for all conforming updated resources.
+		return clearEntitySchemaConflictsTx(tx, models.SchemaEntityResource, uniqueIDs)
 	})
 
 	if err != nil {
@@ -900,6 +998,20 @@ func (ctx *MahresourcesContext) MergeResourcesLocking(winnerId uint, loserIds []
 				return err
 			}
 		}
+		// Step 2: Discover and lock the winner's ResourceCategory FOR SHARE AFTER
+		// hooks.BeforeLocks (Step 1) and BEFORE lockResourcesAfterSeriesWith (Steps 4-5).
+		var preWinner struct{ ResourceCategoryId uint }
+		if preErr := tx.Model(&models.Resource{}).Select("resource_category_id").Where("id = ?", winnerId).Take(&preWinner).Error; preErr != nil && !errors.Is(preErr, gorm.ErrRecordNotFound) {
+			return preErr
+		}
+		var lockedWinnerCats map[uint]carrierMetaSchema
+		if preWinner.ResourceCategoryId != 0 {
+			var lockCatErr error
+			lockedWinnerCats, lockCatErr = lockCarriersForShareTx(tx, models.TemplateCarrierResourceCategory, []uint{preWinner.ResourceCategoryId})
+			if lockCatErr != nil {
+				return lockCatErr
+			}
+		}
 		participants, err := lockResourcesAfterSeriesWith(tx, participantIDs, optionalIDs)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			err = fmt.Errorf("%w: %w", ErrMergeParticipantUnavailable, err)
@@ -920,6 +1032,9 @@ func (ctx *MahresourcesContext) MergeResourcesLocking(winnerId uint, loserIds []
 			return gorm.ErrRecordNotFound
 		}
 		winner := *winnerRow
+		if winner.ResourceCategoryId != preWinner.ResourceCategoryId {
+			return errResourceSeriesChanged
+		}
 
 		// The caller's check, here and not before the call: these are the rows the
 		// merge is about to delete, read inside the transaction that deletes them
@@ -1050,6 +1165,20 @@ func (ctx *MahresourcesContext) MergeResourcesLocking(winnerId uint, loserIds []
 			return err
 		}
 
+		// Validate the merged winner Meta (including backups under the shared
+		// root-backups exemption) against the locked ResourceCategory concrete subset.
+		if winner.ResourceCategoryId != 0 {
+			if cat, ok := lockedWinnerCats[winner.ResourceCategoryId]; ok {
+				var mergedWinner struct{ Meta types.JSON }
+				if err := tx.Model(&models.Resource{}).Select("meta").Where("id = ?", winner.ID).Take(&mergedWinner).Error; err != nil {
+					return err
+				}
+				if err := transactionCtx.validateMetaAgainstLockedCarrier(cat, models.TemplateCarrierResourceCategory, models.SchemaEntityResource, winner.ID, mergedWinner.Meta); err != nil {
+					return err
+				}
+			}
+		}
+
 		// Delete the Losers in chunks, walk the affected Reduction Clusters once, scrub
 		// the note blocks once, drop the staged ids. All before InTx, so a claimed
 		// Cluster InTx writes is locked in the hook's ascending order.
@@ -1061,6 +1190,12 @@ func (ctx *MahresourcesContext) MergeResourcesLocking(winnerId uint, loserIds []
 			return err
 		}
 		if err := finishResourceDeletion(tx, deleteOp, renew); err != nil {
+			return err
+		}
+
+		// Step 6: Clear any existing concrete schema conflict on the conforming winner
+		// (loser conflicts were cleared inside finishResourceDeletion).
+		if err := clearEntitySchemaConflictsTx(tx, models.SchemaEntityResource, []uint{winner.ID}); err != nil {
 			return err
 		}
 

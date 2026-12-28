@@ -85,6 +85,10 @@ var savedSQLTables = map[string]bool{
 	"app_entries":        false, // visitor cookie hashes and opaque entry ids
 	// Template history: snapshots the API does not expose.
 	"template_revisions": false,
+	// Concrete schema conflict tracking: internal scan state and conflict rows
+	// (read via scoped conflict endpoints and the HasSchemaConflict list filter).
+	"schema_conflicts":    false,
+	"schema_check_states": false,
 	// Plugin state: settings hold secrets in plaintext.
 	"plugin_states":                             false,
 	"plugin_kvs":                                false,

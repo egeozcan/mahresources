@@ -10,7 +10,8 @@
     "group-import-apply": "Import",
     "similarity-recompute": "Similarity rebuild",
     "resource-reduction-compute": "Resource Reduction",
-    "job-summary-export": "Job summary export"
+    "job-summary-export": "Job summary export",
+    "schema-conflict-check": "Schema conflict check"
   },
   "origins": {
     "api": "Web page or API",

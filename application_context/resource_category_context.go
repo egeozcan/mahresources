@@ -178,23 +178,32 @@ func (ctx *MahresourcesContext) UpdateResourceCategory(query *query_models.Resou
 	}
 
 	var resourceCategory models.ResourceCategory
+	var checkPlan carrierCheckPlan
 	err := ctx.db.Transaction(func(tx *gorm.DB) error {
 		// Lock first, then read the pre-save state under the lock.
 		if err := lockTemplateCarrier(tx, &resourceCategory, query.ID); err != nil {
 			return err
 		}
+		oldMetaSchema := resourceCategory.MetaSchema
 		before := models.NewTemplateSnapshot(models.TemplateCarrierResourceCategory, &resourceCategory)
 		applyResourceCategoryEditor(&resourceCategory, query)
 		if err := saveExisting(tx, &resourceCategory); err != nil {
 			return friendlyUniqueError("resource category", err)
 		}
-		_, err := ctx.recordTemplateRevision(tx, models.RevisionKindUpdate, models.TemplateCarrierResourceCategory, resourceCategory.ID,
+		plan, err := ctx.prepareCarrierSchemaCheckTx(tx, models.TemplateCarrierResourceCategory, resourceCategory.ID, resourceCategory.Name, oldMetaSchema, resourceCategory.MetaSchema, false)
+		if err != nil {
+			return err
+		}
+		checkPlan = plan
+		_, err = ctx.recordTemplateRevision(tx, models.RevisionKindUpdate, models.TemplateCarrierResourceCategory, resourceCategory.ID,
 			before, models.NewTemplateSnapshot(models.TemplateCarrierResourceCategory, &resourceCategory), query.RevisionApplied)
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
+
+	ctx.scheduleCarrierSchemaCheck(checkPlan)
 
 	ctx.Logger().Info(models.LogActionUpdate, "resourceCategory", &resourceCategory.ID, resourceCategory.Name, "Updated resource category", nil)
 
@@ -290,18 +299,65 @@ func (ctx *MahresourcesContext) DeleteResourceCategory(resourceCategoryId uint) 
 	resourceCategoryName := resourceCategory.Name
 
 	// Wrap in a transaction so that if the reassignment fails, nothing changes.
+	// Strictly follows global lock order:
+	// Step 2: lock {resourceCategoryId, DefaultResourceCategoryID} FOR UPDATE asc
+	// Step 3: update/delete SchemaCheckState in asc carrier_id order
+	// Step 5: reassign resources to DefaultResourceCategoryID
+	// Step 6: delete SchemaConflict rows for deleted category
+	var defaultCheckPlan carrierCheckPlan
 	err := ctx.db.Transaction(func(tx *gorm.DB) error {
-		var locked models.ResourceCategory
-		if err := lockTemplateCarrier(tx, &locked, resourceCategoryId); err != nil {
+		lockIDs := []uint{resourceCategoryId}
+		if ctx.DefaultResourceCategoryID != 0 {
+			lockIDs = append(lockIDs, ctx.DefaultResourceCategoryID)
+		}
+		lockedCarriers, err := lockCarriersForUpdateTx(tx, models.TemplateCarrierResourceCategory, lockIDs)
+		if err != nil {
 			return err
 		}
-		if err := models.DeleteTemplateRevisions(tx, models.TemplateCarrierResourceCategory, resourceCategoryId); err != nil {
+		if _, exists := lockedCarriers[resourceCategoryId]; !exists {
+			return gorm.ErrRecordNotFound
+		}
+
+		defaultCarrier, hasDefault := lockedCarriers[ctx.DefaultResourceCategoryID]
+		defaultConcreteHash := ""
+		if hasDefault {
+			defaultConcreteHash = ctx.concreteHashOf(defaultCarrier.MetaSchema)
+		}
+
+		// Step 3: mutate SchemaCheckState rows in ascending carrier_id order.
+		step3IDs := []uint{resourceCategoryId}
+		if hasDefault && defaultConcreteHash != "" {
+			step3IDs = append(step3IDs, ctx.DefaultResourceCategoryID)
+		}
+		if len(step3IDs) == 2 && step3IDs[0] > step3IDs[1] {
+			step3IDs[0], step3IDs[1] = step3IDs[1], step3IDs[0]
+		}
+		for _, cid := range step3IDs {
+			if cid == resourceCategoryId {
+				if err := deleteCarrierSchemaCheckStateTx(tx, models.TemplateCarrierResourceCategory, resourceCategoryId); err != nil {
+					return err
+				}
+			} else {
+				plan, err := ctx.prepareCarrierSchemaCheckTx(tx, models.TemplateCarrierResourceCategory, defaultCarrier.ID, defaultCarrier.Name, "", defaultCarrier.MetaSchema, true)
+				if err != nil {
+					return err
+				}
+				defaultCheckPlan = plan
+			}
+		}
+
+		// Step 5: Reassign resources to the default category instead of setting NULL.
+		// Done explicitly since SQLite FK constraints don't fire reliably.
+		if err := tx.Model(&models.Resource{}).Where("resource_category_id = ?", resourceCategoryId).Update("resource_category_id", ctx.DefaultResourceCategoryID).Error; err != nil {
 			return err
 		}
 
-		// Reassign resources to the default category instead of setting NULL.
-		// Done explicitly since SQLite FK constraints don't fire reliably.
-		if err := tx.Model(&models.Resource{}).Where("resource_category_id = ?", resourceCategoryId).Update("resource_category_id", ctx.DefaultResourceCategoryID).Error; err != nil {
+		// Step 6: Delete SchemaConflict rows for the deleted category after entity updates.
+		if err := clearCarrierSchemaConflictsTx(tx, models.TemplateCarrierResourceCategory, resourceCategoryId); err != nil {
+			return err
+		}
+
+		if err := models.DeleteTemplateRevisions(tx, models.TemplateCarrierResourceCategory, resourceCategoryId); err != nil {
 			return err
 		}
 
@@ -309,6 +365,7 @@ func (ctx *MahresourcesContext) DeleteResourceCategory(resourceCategoryId uint) 
 	})
 
 	if err == nil {
+		ctx.scheduleCarrierSchemaCheck(defaultCheckPlan)
 		ctx.Logger().Info(models.LogActionDelete, "resourceCategory", &resourceCategoryId, resourceCategoryName, "Deleted resource category", nil)
 		ctx.InvalidateSearchCacheByType(EntityTypeResourceCategory)
 	}

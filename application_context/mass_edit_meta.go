@@ -2,7 +2,9 @@ package application_context
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"gorm.io/gorm"
@@ -10,6 +12,7 @@ import (
 	"mahresources/models"
 	"mahresources/models/query_models"
 	"mahresources/models/types"
+	"mahresources/schemaconcrete"
 )
 
 // This file holds the mass-edit meta ops and the series/OwnMeta logic.
@@ -389,6 +392,269 @@ func applySeriesNullOverrides(txCtx *MahresourcesContext, ids []uint, nullKeys [
 			if err := txCtx.db.Model(&models.Resource{}).Where("id = ?", res.ID).Update("own_meta", newOwnMeta).Error; err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// discoverAndLockMassEditCarriers discovers the carrier IDs (and SeriesIDs for
+// resources) of ids, locks distinct Carriers FOR SHARE ascending (Step 2), and
+// for resources locks distinct Series FOR UPDATE ascending (Step 4) BEFORE
+// lockMassEditInputs locks entities (Step 5).
+func (ctx *MahresourcesContext) discoverAndLockMassEditCarriers(spec massEditSpec, ids []uint) (map[uint]uint, map[uint]*uint, map[uint]carrierMetaSchema, error) {
+	carrierByID := make(map[uint]uint, len(ids))
+	var seriesByID map[uint]*uint
+	var carrierIDs []uint
+	var seriesIDs []uint
+
+	switch spec.entity {
+	case "group":
+		for _, chunk := range chunkUints(ids, massEditChunkSize) {
+			var rows []struct {
+				ID         uint
+				CategoryId *uint
+			}
+			if err := ctx.db.Model(&models.Group{}).Select("id", "category_id").Where("id IN ?", chunk).Order("id ASC").Find(&rows).Error; err != nil {
+				return nil, nil, nil, err
+			}
+			for _, r := range rows {
+				var cid uint
+				if r.CategoryId != nil {
+					cid = *r.CategoryId
+				}
+				carrierByID[r.ID] = cid
+				if cid != 0 {
+					carrierIDs = append(carrierIDs, cid)
+				}
+			}
+		}
+	case "note":
+		for _, chunk := range chunkUints(ids, massEditChunkSize) {
+			var rows []struct {
+				ID         uint
+				NoteTypeId *uint
+			}
+			if err := ctx.db.Model(&models.Note{}).Select("id", "note_type_id").Where("id IN ?", chunk).Order("id ASC").Find(&rows).Error; err != nil {
+				return nil, nil, nil, err
+			}
+			for _, r := range rows {
+				var tid uint
+				if r.NoteTypeId != nil {
+					tid = *r.NoteTypeId
+				}
+				carrierByID[r.ID] = tid
+				if tid != 0 {
+					carrierIDs = append(carrierIDs, tid)
+				}
+			}
+		}
+	case "resource":
+		seriesByID = make(map[uint]*uint, len(ids))
+		for _, chunk := range chunkUints(ids, massEditChunkSize) {
+			var rows []struct {
+				ID                 uint
+				ResourceCategoryId uint
+				SeriesID           *uint
+			}
+			if err := ctx.db.Model(&models.Resource{}).Select("id", "resource_category_id", "series_id").Where("id IN ?", chunk).Order("id ASC").Find(&rows).Error; err != nil {
+				return nil, nil, nil, err
+			}
+			for _, r := range rows {
+				carrierByID[r.ID] = r.ResourceCategoryId
+				if r.ResourceCategoryId != 0 {
+					carrierIDs = append(carrierIDs, r.ResourceCategoryId)
+				}
+				seriesByID[r.ID] = r.SeriesID
+				if r.SeriesID != nil && *r.SeriesID != 0 {
+					seriesIDs = append(seriesIDs, *r.SeriesID)
+				}
+			}
+		}
+	}
+
+	carrierType := carrierTypeForEntity(spec.entity)
+	lockedCarriers, err := lockCarriersForShareTx(ctx.db, carrierType, carrierIDs)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
+	if spec.entity == "resource" && len(seriesIDs) > 0 {
+		seriesIDs = deduplicateUints(seriesIDs)
+		sort.Slice(seriesIDs, func(i, j int) bool { return seriesIDs[i] < seriesIDs[j] })
+		for _, chunk := range chunkUints(seriesIDs, massEditChunkSize) {
+			if err := lockSeriesIDsForWrite(ctx.db, chunk...); err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return nil, nil, nil, errConcreteLockDrift
+				}
+				return nil, nil, nil, err
+			}
+		}
+	}
+
+	return carrierByID, seriesByID, lockedCarriers, nil
+}
+
+// verifyMassEditCarriersLocked verifies that no target entity changed its
+// carrier (or series for resources) between unlocked discovery and Phase 1
+// entity locking. Returns errConcreteLockDrift on mismatch so massEdit rolls
+// back cleanly before Phase 2/3 and retries.
+func (ctx *MahresourcesContext) verifyMassEditCarriersLocked(spec massEditSpec, ids []uint, discoveredCarriers map[uint]uint, discoveredSeries map[uint]*uint) error {
+	switch spec.entity {
+	case "group":
+		for _, chunk := range chunkUints(ids, massEditChunkSize) {
+			var rows []struct {
+				ID         uint
+				CategoryId *uint
+			}
+			if err := ctx.db.Model(&models.Group{}).Select("id", "category_id").Where("id IN ?", chunk).Order("id ASC").Find(&rows).Error; err != nil {
+				return err
+			}
+			for _, r := range rows {
+				var cid uint
+				if r.CategoryId != nil {
+					cid = *r.CategoryId
+				}
+				if cid != discoveredCarriers[r.ID] {
+					return errConcreteLockDrift
+				}
+			}
+		}
+	case "note":
+		for _, chunk := range chunkUints(ids, massEditChunkSize) {
+			var rows []struct {
+				ID         uint
+				NoteTypeId *uint
+			}
+			if err := ctx.db.Model(&models.Note{}).Select("id", "note_type_id").Where("id IN ?", chunk).Order("id ASC").Find(&rows).Error; err != nil {
+				return err
+			}
+			for _, r := range rows {
+				var tid uint
+				if r.NoteTypeId != nil {
+					tid = *r.NoteTypeId
+				}
+				if tid != discoveredCarriers[r.ID] {
+					return errConcreteLockDrift
+				}
+			}
+		}
+	case "resource":
+		for _, chunk := range chunkUints(ids, massEditChunkSize) {
+			var rows []struct {
+				ID                 uint
+				ResourceCategoryId uint
+				SeriesID           *uint
+			}
+			if err := ctx.db.Model(&models.Resource{}).Select("id", "resource_category_id", "series_id").Where("id IN ?", chunk).Order("id ASC").Find(&rows).Error; err != nil {
+				return err
+			}
+			for _, r := range rows {
+				if r.ResourceCategoryId != discoveredCarriers[r.ID] || !sameOptionalUint(r.SeriesID, discoveredSeries[r.ID]) {
+					return errConcreteLockDrift
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// validateMassEditMeta reads back updated Meta in ascending chunks and validates
+// every target entity against its locked concrete carrier schema. Runs right
+// after metaOp and before ownerOp so scoped reads still see every target.
+func (ctx *MahresourcesContext) validateMassEditMeta(spec massEditSpec, ids []uint, lockedCarriers map[uint]carrierMetaSchema) error {
+	carrierType := carrierTypeForEntity(spec.entity)
+	var entityViolations []schemaconcrete.EntityViolation
+
+	checkRow := func(id uint, name string, carrierID uint, meta types.JSON) error {
+		if carrierID == 0 {
+			return nil
+		}
+		carrier, ok := lockedCarriers[carrierID]
+		if !ok {
+			return nil
+		}
+		if vErr := ctx.validateMetaAgainstLockedCarrier(carrier, carrierType, spec.entity, id, meta); vErr != nil {
+			var ve *schemaconcrete.ViolationError
+			if errors.As(vErr, &ve) {
+				entityViolations = append(entityViolations, schemaconcrete.EntityViolation{
+					EntityType: spec.entity,
+					EntityID:   id,
+					EntityName: name,
+					Violations: ve.Violations,
+				})
+				return nil
+			}
+			return vErr
+		}
+		return nil
+	}
+
+	switch spec.entity {
+	case "group":
+		for _, chunk := range chunkUints(ids, massEditChunkSize) {
+			var rows []struct {
+				ID         uint
+				Name       string
+				CategoryId *uint
+				Meta       types.JSON
+			}
+			if err := ctx.db.Model(&models.Group{}).Select("id", "name", "category_id", "meta").Where("id IN ?", chunk).Order("id ASC").Find(&rows).Error; err != nil {
+				return err
+			}
+			for _, r := range rows {
+				var cid uint
+				if r.CategoryId != nil {
+					cid = *r.CategoryId
+				}
+				if err := checkRow(r.ID, r.Name, cid, r.Meta); err != nil {
+					return err
+				}
+			}
+		}
+	case "note":
+		for _, chunk := range chunkUints(ids, massEditChunkSize) {
+			var rows []struct {
+				ID         uint
+				Name       string
+				NoteTypeId *uint
+				Meta       types.JSON
+			}
+			if err := ctx.db.Model(&models.Note{}).Select("id", "name", "note_type_id", "meta").Where("id IN ?", chunk).Order("id ASC").Find(&rows).Error; err != nil {
+				return err
+			}
+			for _, r := range rows {
+				var tid uint
+				if r.NoteTypeId != nil {
+					tid = *r.NoteTypeId
+				}
+				if err := checkRow(r.ID, r.Name, tid, r.Meta); err != nil {
+					return err
+				}
+			}
+		}
+	case "resource":
+		for _, chunk := range chunkUints(ids, massEditChunkSize) {
+			var rows []struct {
+				ID                 uint
+				Name               string
+				ResourceCategoryId uint
+				Meta               types.JSON
+			}
+			if err := ctx.db.Model(&models.Resource{}).Select("id", "name", "resource_category_id", "meta").Where("id IN ?", chunk).Order("id ASC").Find(&rows).Error; err != nil {
+				return err
+			}
+			for _, r := range rows {
+				if err := checkRow(r.ID, r.Name, r.ResourceCategoryId, r.Meta); err != nil {
+					return err
+				}
+			}
+		}
+	}
+
+	if len(entityViolations) > 0 {
+		return &schemaconcrete.ViolationError{
+			EntityType:       spec.entity,
+			EntityViolations: entityViolations,
 		}
 	}
 	return nil

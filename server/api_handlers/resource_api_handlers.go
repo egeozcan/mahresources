@@ -12,6 +12,7 @@ import (
 	"mahresources/models"
 	"mahresources/models/database_scopes"
 	"mahresources/models/query_models"
+	"mahresources/schemaconcrete"
 	"mahresources/server/http_utils"
 	"net/http"
 	"net/url"
@@ -24,8 +25,10 @@ import (
 
 // uploadErrorDetail describes a single error from a multi-file upload request.
 type uploadErrorDetail struct {
-	Error      string `json:"error"`
-	ResourceID uint   `json:"existingResourceId,omitempty"`
+	Error      string                     `json:"error"`
+	Code       string                     `json:"code,omitempty"`
+	ResourceID uint                       `json:"existingResourceId,omitempty"`
+	Violations []schemaconcrete.Violation `json:"violations,omitempty"`
 }
 
 func validateResourceSortBy(sortBy []string) error {
@@ -358,10 +361,16 @@ func GetResourceUploadHandler(ctx contracts.ResourceCreator, maxUploadSize func(
 				detail := uploadErrorDetail{Error: err.Error()}
 				var resErr *application_context.ResourceExistsError
 				var imgErr *application_context.InvalidImageError
+				var concreteErr *schemaconcrete.ViolationError
 				if errors.As(err, &resErr) {
 					detail.ResourceID = resErr.ResourceID
 					allBadRequest = false
 				} else if errors.As(err, &imgErr) {
+					allConflict = false
+					// allBadRequest stays true
+				} else if errors.As(err, &concreteErr) {
+					detail.Code = "concrete_schema_violation"
+					detail.Violations = concreteErr.Violations
 					allConflict = false
 					// allBadRequest stays true
 				} else {
@@ -392,10 +401,17 @@ func GetResourceUploadHandler(ctx contracts.ResourceCreator, maxUploadSize func(
 			if !http_utils.RequestAcceptsHTML(request) {
 				writer.Header().Set("Content-Type", constants.JSON)
 				writer.WriteHeader(statusCode)
-				_ = json.NewEncoder(writer).Encode(map[string]any{
+				payload := map[string]any{
 					"error":   aggregateError.Error(),
 					"details": details,
-				})
+				}
+				if len(details) == 1 && details[0].Code != "" {
+					payload["code"] = details[0].Code
+					if len(details[0].Violations) > 0 {
+						payload["violations"] = details[0].Violations
+					}
+				}
+				_ = json.NewEncoder(writer).Encode(payload)
 				return
 			}
 

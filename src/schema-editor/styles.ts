@@ -31,6 +31,8 @@ export const sharedStyles = css`
   .badge-ref { background: #f3f4f6; color: #6b7280; }
   .badge-def { background: #f1f5f9; color: #475569; }
   .badge-conditional { background: #fff1f2; color: #9f1239; }
+  .badge-concrete { background: #fef3c7; color: #92400e; border: 1px solid #f59e0b; }
+  .badge-advisory { background: #f3f4f6; color: #4b5563; border: 1px dashed #9ca3af; }
 
   /* ─── Form elements ───────────────────────── */
   input, select, textarea {

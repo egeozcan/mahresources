@@ -164,7 +164,7 @@ func TestApplyOneResource_SharedPreviewExportIDSurvivesNonRasterDrop(t *testing.
 			}
 			for _, it := range items {
 				if err := db.Transaction(func(tx *gorm.DB) error {
-					return s.applyOneResource(tx, it.id, it.rp, &batchAccumulator{})
+					return s.applyOneResource(tx, it.id, it.rp, &batchAccumulator{}, nil)
 				}); err != nil {
 					t.Fatalf("apply %s: %v", it.id, err)
 				}

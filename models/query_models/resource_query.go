@@ -127,6 +127,9 @@ type ResourceSearchQuery struct {
 	TimelineBucket      string
 	TimelineBucketStart string
 	TimelineBucketEnd   string
+
+	// HasSchemaConflict restricts results to resources currently recorded in schema_conflicts.
+	HasSchemaConflict bool
 }
 
 type ResourceThumbnailQuery struct {

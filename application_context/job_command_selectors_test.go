@@ -35,8 +35,8 @@ func TestRegisteredKindCommandSelectorsMatchCommands(t *testing.T) {
 
 	seedSelectorJobs(t, ctx, &owner.ID, &otherOwner.ID)
 	registrations := ctx.JobService().Registrations()
-	if len(registrations) != 11 {
-		t.Fatalf("registered Kind/version count = %d, want 11 (including downloads, plugin commands, and summary export)", len(registrations))
+	if len(registrations) != 12 {
+		t.Fatalf("registered Kind/version count = %d, want 12 (including downloads, plugin commands, summary export, and schema conflict check)", len(registrations))
 	}
 	for _, registration := range registrations {
 		if _, ok := registration.Adapter.(jobs.CommandFilterAdapter); !ok {
@@ -193,6 +193,14 @@ func seedSelectorJobs(t *testing.T, ctx *MahresourcesContext, ownerID, otherOwne
 	seed(JobKindReductionCompute, jobReductionKindVersion, jobs.StateQueued, ownerID, reductionInput)
 	seed(JobKindSimilarityRecompute, jobMaintenanceKindVersion, jobs.StateFailed, ownerID, maintenanceJobInputJSON())
 	seed(JobKindSimilarityRecompute, jobMaintenanceKindVersion, jobs.StateQueued, ownerID, maintenanceJobInputJSON())
+	schemaCheckInput, err := json.Marshal(schemaConflictCheckInput{
+		CarrierType: models.TemplateCarrierCategory, CarrierID: 1, SchemaHash: "abc123", Generation: 1,
+	})
+	if err != nil {
+		t.Fatalf("build schema conflict check input: %v", err)
+	}
+	seed(JobKindSchemaConflictCheck, jobSchemaConflictCheckVersion, jobs.StateFailed, ownerID, schemaCheckInput)
+	seed(JobKindSchemaConflictCheck, jobSchemaConflictCheckVersion, jobs.StateQueued, ownerID, schemaCheckInput)
 
 	seedPluginIn := func(state jobs.State, subtype, action, schedule string, owner *uint, replayable bool) jobs.Snapshot {
 		t.Helper()

@@ -102,6 +102,7 @@ func SchemaExtensionReference() string {
 	b.WriteString("  Types: href, host and hostname are strings; latitude, longitude, lat, lng, width and height are numbers; start and end are ISO 8601 date strings (YYYY-MM-DD or a date-time).\n")
 	b.WriteString("  An object value with one of these shapes is drawn that way without x-display. " + quoteJoin(DisplayOptOutValues, " or ") + " opts out of that and shows a plain key/value grid. A value that lacks the shape is drawn as a plain object.\n")
 	b.WriteString("  An x-display that is not a string is ignored. A value starting with plugin: names an enabled plugin's renderer; the request lists them when there are any.\n")
+	b.WriteString("- \"x-concrete\" (boolean) marks a schema node and its descendants as concrete (enforced on writes); setting \"x-concrete\": false on a descendant opts that branch back out to advisory. Unmarked schemas remain advisory.\n")
 	b.WriteString("- \"format\" with its own input and display: " + strings.Join(schemaFormatsWithUI, ", ") + ". Other formats validate only.\n")
 	b.WriteString("- Labeled enum: \"oneOf\" whose every entry is {\"const\": value, \"title\": label} with an optional \"x-color\" (a hex color) and \"description\". An entry that also has any of " + strings.Join(LabeledEnumComplexKeys, ", ") + " is a plain subschema and loses its labels. Use \"enum\" for choices without labels.\n")
 	b.WriteString("- Property names are meta paths and MRQL fields: use letters, digits and underscores only (a dot means nesting).\n")
@@ -283,6 +284,11 @@ func (l *schemaLinter) walk(node any, path string, local bool, depth int) {
 	// An empty string is unset for both consumers, which then auto-detect.
 	if v, present := obj["x-display"]; present && v != "" {
 		l.lintDisplay(obj, v, path, local)
+	}
+	if v, present := obj["x-concrete"]; present {
+		if _, isBool := v.(bool); !isBool {
+			l.warn("%s: \"x-concrete\" must be a boolean (true or false); non-boolean values are rejected on save.", path)
+		}
 	}
 	l.lintLabeledEnum(obj, path)
 

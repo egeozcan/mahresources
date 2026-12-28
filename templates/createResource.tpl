@@ -14,6 +14,7 @@
   {% endif %}
 </div>
 {% endif %}
+{% include "/partials/entitySchemaConflictBanner.tpl" %}
 {% include "/partials/formGuideMount.tpl" with guideType="resource" guideField="ResourceCategoryId" guideCarrier=resourceCategories.0 %}
 {# The initial URL travels as a data attribute rather than being interpolated  #}
 {# into the x-data expression. queryValues is the raw query string, Pongo2      #}
@@ -238,15 +239,8 @@
                     </div>
                 </div>
 
-                {% set initialResourceSchema = "" %}
-                {% if resource.ResourceCategory %}
-                    {% set initialResourceSchema = resource.ResourceCategory.MetaSchema %}
-                {% elif resourceCategories && resourceCategories.0 %}
-                    {% set initialResourceSchema = resourceCategories.0.MetaSchema %}
-                {% endif %}
-
-                <div data-initial-schema="{{ initialResourceSchema }}"
-                    data-initial-meta='{{ resource.Meta|json }}'
+                <div data-initial-schema="{{ initialSchema }}"
+                    data-initial-meta="{{ initialMeta|json }}"
                     x-data="schemaMetaFields({ field: 'ResourceCategoryId' })"
                     class="w-full"
                 >
@@ -263,7 +257,7 @@
                     </template>
                     <template x-if="!currentSchema">
                         <div @value-change="handleMetaChange($event)" :data-current-meta="metaEdited ? JSON.stringify(currentMeta) : ''">
-                            {% include "/partials/form/freeFields.tpl" with name="Meta" url='/v1/resources/meta/keys' fromJSON=resource.Meta jsonOutput="true" id=getNextId("freeField") %}
+                            {% include "/partials/form/freeFields.tpl" with name="Meta" url='/v1/resources/meta/keys' fromJSON=initialMeta jsonOutput="true" id=getNextId("freeField") %}
                         </div>
                     </template>
                 </div>

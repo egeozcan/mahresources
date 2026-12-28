@@ -8,6 +8,7 @@ import (
 	"html"
 	"io"
 	"mahresources/constants"
+	"mahresources/schemaconcrete"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -293,6 +294,11 @@ func HandleError(err error, writer http.ResponseWriter, request *http.Request, r
 		err = errScopeUnavailable
 		responseCode = http.StatusInternalServerError
 	}
+	var ve *schemaconcrete.ViolationError
+	isViolation := errors.As(err, &ve)
+	if isViolation {
+		responseCode = http.StatusBadRequest
+	}
 
 	if RequestAcceptsHTML(request) {
 		// BH-WS3 (findings 16/92, 56/91, 34, 119): a rejected form POST used to
@@ -335,6 +341,35 @@ func HandleError(err error, writer http.ResponseWriter, request *http.Request, r
 
 	writer.Header().Set("Content-Type", constants.JSON)
 	writer.WriteHeader(responseCode)
+	if isViolation {
+		payload := map[string]any{
+			"error": err.Error(),
+			"code":  "concrete_schema_violation",
+		}
+		if ve.CarrierType != "" {
+			payload["carrierType"] = ve.CarrierType
+		}
+		if ve.CarrierID != 0 {
+			payload["carrierId"] = ve.CarrierID
+		}
+		if ve.CarrierName != "" {
+			payload["carrierName"] = ve.CarrierName
+		}
+		if ve.EntityType != "" {
+			payload["entityType"] = ve.EntityType
+		}
+		if ve.EntityID != 0 {
+			payload["entityId"] = ve.EntityID
+		}
+		if len(ve.Violations) > 0 {
+			payload["violations"] = ve.Violations
+		}
+		if len(ve.EntityViolations) > 0 {
+			payload["entityViolations"] = ve.EntityViolations
+		}
+		_ = json.NewEncoder(writer).Encode(payload)
+		return
+	}
 	_ = json.NewEncoder(writer).Encode(map[string]string{"error": err.Error()})
 }
 

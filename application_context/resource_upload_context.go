@@ -361,12 +361,31 @@ func (ctx *MahresourcesContext) AddRemoteResource(reqCtx context.Context, resour
 				group := models.Group{CategoryId: &category.ID, Name: resourceQuery.GroupName}
 
 				if err := ctx.db.Where(&group).First(&group).Error; err != nil {
-					if valErr := ValidateMeta(resourceQuery.GroupMeta); valErr != nil {
+					groupMeta := resourceQuery.GroupMeta
+					if groupMeta == "" {
+						groupMeta = "{}"
+					}
+					if valErr := ValidateMeta(groupMeta); valErr != nil {
 						setError(valErr)
 						return
 					}
-					group.Meta = []byte(resourceQuery.GroupMeta)
-					if err := ctx.db.Create(&group).Error; err != nil {
+					group.Meta = []byte(groupMeta)
+					if err := ctx.db.Transaction(func(tx *gorm.DB) error {
+						if category.ID != 0 {
+							lockedCats, lockErr := lockCarriersForShareTx(tx, models.TemplateCarrierCategory, []uint{category.ID})
+							if lockErr != nil {
+								return lockErr
+							}
+							cat, exists := lockedCats[category.ID]
+							if !exists {
+								return errors.New("category not found")
+							}
+							if vErr := ctx.validateMetaAgainstLockedCarrier(cat, models.TemplateCarrierCategory, models.SchemaEntityGroup, 0, group.Meta); vErr != nil {
+								return vErr
+							}
+						}
+						return tx.Create(&group).Error
+					}); err != nil {
 						setError(err)
 						return
 					}
@@ -658,6 +677,35 @@ func (ctx *MahresourcesContext) AddLocalResource(fileName string, resourceQuery 
 		}
 	}()
 
+	// Step 2: Lock ResourceCategory FOR SHARE before Series or Resource writes.
+	// If the category was auto-resolved (not explicitly requested) and disappeared
+	// concurrently, fall back to DefaultResourceCategoryID.
+	lockedCategory, catErr := ctx.lockUploadResourceCategoryTx(tx, res, resourceQuery.ResourceCategoryId != 0)
+	if catErr != nil {
+		tx.Rollback()
+		return nil, catErr
+	}
+
+	// Step 4: Lock Series FOR UPDATE before creating Resource / locking associations.
+	var lockedSeries *models.Series
+	var seriesIsCreator bool
+	if resourceQuery.SeriesId != 0 {
+		var series models.Series
+		if err := seriesWriteQuery(tx).First(&series, resourceQuery.SeriesId).Error; err != nil {
+			tx.Rollback()
+			return nil, fmt.Errorf("series with id %d not found: %w", resourceQuery.SeriesId, err)
+		}
+		lockedSeries = &series
+	} else if resourceQuery.SeriesSlug != "" {
+		series, isCreator, err := ctx.GetOrCreateSeriesForResource(tx, resourceQuery.SeriesSlug)
+		if err != nil {
+			tx.Rollback()
+			return nil, err
+		}
+		lockedSeries = series
+		seriesIsCreator = isCreator
+	}
+
 	if err := tx.Create(res).Error; err != nil {
 		tx.Rollback()
 		return nil, err
@@ -692,23 +740,15 @@ func (ctx *MahresourcesContext) AddLocalResource(fileName string, resourceQuery 
 		}
 	}
 
-	if resourceQuery.SeriesId != 0 {
-		var series models.Series
-		if err := seriesWriteQuery(tx).First(&series, resourceQuery.SeriesId).Error; err != nil {
-			tx.Rollback()
-			return nil, fmt.Errorf("series with id %d not found: %w", resourceQuery.SeriesId, err)
-		}
-		if err := ctx.AssignResourceToSeries(tx, res, &series, false); err != nil {
+	if lockedSeries != nil {
+		if err := ctx.AssignResourceToSeries(tx, res, lockedSeries, seriesIsCreator); err != nil {
 			tx.Rollback()
 			return nil, err
 		}
-	} else if resourceQuery.SeriesSlug != "" {
-		series, isCreator, err := ctx.GetOrCreateSeriesForResource(tx, resourceQuery.SeriesSlug)
-		if err != nil {
-			tx.Rollback()
-			return nil, err
-		}
-		if err := ctx.AssignResourceToSeries(tx, res, series, isCreator); err != nil {
+	}
+
+	if lockedCategory.ID != 0 {
+		if err := ctx.validateMetaAgainstLockedCarrier(lockedCategory, models.TemplateCarrierResourceCategory, models.SchemaEntityResource, 0, res.Meta); err != nil {
 			tx.Rollback()
 			return nil, err
 		}
@@ -816,6 +856,39 @@ func (ctx *MahresourcesContext) withUploadTxRetry(run func() error) error {
 	}
 }
 
+// lockUploadResourceCategoryTx locks res.ResourceCategoryId FOR SHARE (Step 2).
+// If the category was auto-resolved (explicit == false) and concurrently deleted,
+// it falls back to DefaultResourceCategoryID and updates res.ResourceCategoryId.
+func (ctx *MahresourcesContext) lockUploadResourceCategoryTx(tx *gorm.DB, res *models.Resource, explicit bool) (carrierMetaSchema, error) {
+	if res.ResourceCategoryId == 0 {
+		return carrierMetaSchema{}, nil
+	}
+	lockedCats, err := lockCarriersForShareTx(tx, models.TemplateCarrierResourceCategory, []uint{res.ResourceCategoryId})
+	if err != nil {
+		return carrierMetaSchema{}, err
+	}
+	if cat, ok := lockedCats[res.ResourceCategoryId]; ok {
+		return cat, nil
+	}
+	if explicit {
+		return carrierMetaSchema{}, errors.New("resource category not found")
+	}
+	fallbackID := ctx.DefaultResourceCategoryID
+	if fallbackID == 0 || fallbackID == res.ResourceCategoryId {
+		return carrierMetaSchema{}, nil
+	}
+	res.ResourceCategoryId = fallbackID
+	lockedFallback, err := lockCarriersForShareTx(tx, models.TemplateCarrierResourceCategory, []uint{fallbackID})
+	if err != nil {
+		return carrierMetaSchema{}, err
+	}
+	cat, ok := lockedFallback[fallbackID]
+	if !ok {
+		return carrierMetaSchema{}, nil
+	}
+	return cat, nil
+}
+
 // insertUploadedResource is AddResource's write transaction: the resource row,
 // its associations, its series membership and its initial version.
 //
@@ -837,6 +910,33 @@ func (ctx *MahresourcesContext) insertUploadedResource(res *models.Resource, res
 			err = fmt.Errorf("panic while writing the uploaded resource: %v", r)
 		}
 	}()
+
+	// Step 2: Lock ResourceCategory FOR SHARE BEFORE Series or Resource writes.
+	lockedCategory, catErr := ctx.lockUploadResourceCategoryTx(tx, res, resourceQuery.ResourceCategoryId != 0)
+	if catErr != nil {
+		tx.Rollback()
+		return catErr
+	}
+
+	// Step 4: Lock Series FOR UPDATE before creating Resource / locking associations.
+	var lockedSeries *models.Series
+	var seriesIsCreator bool
+	if resourceQuery.SeriesId != 0 {
+		var series models.Series
+		if err := seriesWriteQuery(tx).First(&series, resourceQuery.SeriesId).Error; err != nil {
+			tx.Rollback()
+			return fmt.Errorf("series with id %d not found: %w", resourceQuery.SeriesId, err)
+		}
+		lockedSeries = &series
+	} else if resourceQuery.SeriesSlug != "" {
+		series, isCreator, err := ctx.GetOrCreateSeriesForResource(tx, resourceQuery.SeriesSlug)
+		if err != nil {
+			tx.Rollback()
+			return err
+		}
+		lockedSeries = series
+		seriesIsCreator = isCreator
+	}
 
 	if err := tx.Create(res).Error; err != nil {
 		tx.Rollback()
@@ -875,24 +975,17 @@ func (ctx *MahresourcesContext) insertUploadedResource(res *models.Resource, res
 		}
 	}
 
-	// Series assignment
-	if resourceQuery.SeriesId != 0 {
-		var series models.Series
-		if err := seriesWriteQuery(tx).First(&series, resourceQuery.SeriesId).Error; err != nil {
-			tx.Rollback()
-			return fmt.Errorf("series with id %d not found: %w", resourceQuery.SeriesId, err)
-		}
-		if err := ctx.AssignResourceToSeries(tx, res, &series, false); err != nil {
+	if lockedSeries != nil {
+		if err := ctx.AssignResourceToSeries(tx, res, lockedSeries, seriesIsCreator); err != nil {
 			tx.Rollback()
 			return err
 		}
-	} else if resourceQuery.SeriesSlug != "" {
-		series, isCreator, err := ctx.GetOrCreateSeriesForResource(tx, resourceQuery.SeriesSlug)
-		if err != nil {
-			tx.Rollback()
-			return err
-		}
-		if err := ctx.AssignResourceToSeries(tx, res, series, isCreator); err != nil {
+	}
+
+	// Validate final effective Meta (including any series inheritance) against
+	// the locked ResourceCategory's concrete schema subset.
+	if lockedCategory.ID != 0 {
+		if err := ctx.validateMetaAgainstLockedCarrier(lockedCategory, models.TemplateCarrierResourceCategory, models.SchemaEntityResource, 0, res.Meta); err != nil {
 			tx.Rollback()
 			return err
 		}
@@ -1429,6 +1522,29 @@ func (ctx *MahresourcesContext) addResourceWithOptions(file contracts.File, file
 		return nil, lookupErr
 	}
 
+	// Normalize and pre-validate Meta BEFORE Phase 2 writes bytes to storage.
+	// Dedup (Phase 1) already ran above so hash collisions keep their existing
+	// behavior; standalone uploads that clearly violate the concrete schema fail
+	// fast here before touching targetFs. Series-joined uploads still validate
+	// authoritatively in Phase 3 after series merge under the carrier FOR SHARE lock.
+	if resourceQuery.Meta == "" {
+		resourceQuery.Meta = "{}"
+	}
+	if err := ValidateMeta(resourceQuery.Meta); err != nil {
+		return nil, err
+	}
+	if resolvedCategoryID != 0 && resourceQuery.SeriesId == 0 && resourceQuery.SeriesSlug == "" {
+		var preCat models.ResourceCategory
+		if preErr := ctx.unscopedDB().Select("id", "name", "meta_schema").First(&preCat, resolvedCategoryID).Error; preErr == nil {
+			if vErr := ctx.validateMetaAgainstLockedCarrier(
+				carrierMetaSchema{ID: preCat.ID, Name: preCat.Name, MetaSchema: preCat.MetaSchema},
+				models.TemplateCarrierResourceCategory, models.SchemaEntityResource, 0, []byte(resourceQuery.Meta),
+			); vErr != nil {
+				return nil, vErr
+			}
+		}
+	}
+
 	// ---------------------------------------------------------------------
 	// Phase 2: write the file, also OUTSIDE any transaction.
 	//
@@ -1613,6 +1729,21 @@ func (ctx *MahresourcesContext) addResourceWithOptions(file contracts.File, file
 		}
 		return ctx.insertUploadedResource(res, resourceQuery, receipt)
 	}); insertErr != nil {
+		// If Phase 2 wrote a brand-new file and Phase 3 rolled back (e.g. due to
+		// concrete schema violation on a series-joined upload or concurrent schema
+		// tightening), close the handle and remove the unreferenced file while we
+		// still hold ResourceHashLock (using the locked helper to avoid self-deadlock).
+		if !fileExists {
+			_ = savedFile.Close()
+			var storageLoc *string
+			if resourceQuery.PathName != "" {
+				pn := resourceQuery.PathName
+				storageLoc = &pn
+			}
+			ctx.removeIfUnreferencedLocked(hash, storageLoc, filePath, func() {
+				_ = targetFs.Remove(filePath)
+			})
+		}
 		return nil, insertErr
 	}
 	releaseHashLock()

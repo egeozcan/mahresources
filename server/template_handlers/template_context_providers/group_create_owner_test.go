@@ -7,12 +7,17 @@ import (
 	"gorm.io/gorm"
 
 	"mahresources/auth"
+	"mahresources/contracts"
 	"mahresources/models"
 )
 
 // ownerLookupContext serves one group whose owner row is gone.
 type ownerLookupContext struct {
 	GroupPageContext
+}
+
+func (ownerLookupContext) GetEntitySchemaConflict(string, uint) (*contracts.SchemaConflictRecord, error) {
+	return nil, nil
 }
 
 func (ownerLookupContext) GetGroup(id uint) (*models.Group, error) {

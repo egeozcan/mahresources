@@ -172,6 +172,24 @@ func (ctx *MahresourcesContext) insertForkedResource(res *models.Resource, resou
 		}
 	}()
 
+	// Step 2: Lock ResourceCategory FOR SHARE and validate Meta BEFORE locking
+	// ResourceVersion or inserting the forked Resource (universal lock order).
+	// If the inherited category was concurrently deleted, fall back to
+	// DefaultResourceCategoryID (matching lockUploadResourceCategoryTx).
+	if res.ResourceCategoryId != 0 {
+		lockedCat, catErr := ctx.lockUploadResourceCategoryTx(tx, res, false)
+		if catErr != nil {
+			tx.Rollback()
+			return catErr
+		}
+		if lockedCat.ID != 0 {
+			if err := ctx.validateMetaAgainstLockedCarrier(lockedCat, models.TemplateCarrierResourceCategory, models.SchemaEntityResource, 0, res.Meta); err != nil {
+				tx.Rollback()
+				return err
+			}
+		}
+	}
+
 	if found, err := lockIDs(tx, &models.ResourceVersion{}, []uint{versionID}); err != nil {
 		tx.Rollback()
 		return err

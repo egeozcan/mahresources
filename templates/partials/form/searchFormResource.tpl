@@ -44,6 +44,7 @@
         {% include "/partials/form/textInput.tpl" with name='MaxHeight' label='Max Height' value=queryValues.MaxHeight.0 %}
         {% include "/partials/form/checkboxInput.tpl" with name='ShowWithSimilar' label='Show Only With Existing Similar Images' value=parsedQuery.ShowWithSimilar id=getNextId("ShowWithSimilar") %}
         {% include "/partials/form/checkboxInput.tpl" with name='Untagged' label='Only Untagged' value=parsedQuery.Untagged id=getNextId("Untagged") %}
+        {% include "/partials/form/checkboxInput.tpl" with name='HasSchemaConflict' label='Has Schema Conflict' value=parsedQuery.HasSchemaConflict id=getNextId("HasSchemaConflict") %}
     </div>
     </div>
     {% include "/partials/form/searchButton.tpl" %}

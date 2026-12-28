@@ -29,6 +29,7 @@ func TestJobKindInventory(t *testing.T) {
 		"plugin-command":             1,
 		"plugin-command-import":      1,
 		"job-summary-export":         1,
+		"schema-conflict-check":      1,
 	}
 
 	var ctx application_context.MahresourcesContext

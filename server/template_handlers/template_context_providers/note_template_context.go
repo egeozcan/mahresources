@@ -127,6 +127,11 @@ func NoteListContextProvider(context NotePageContext) func(request *http.Request
 			listHeaderCarrier = &noteTypes[0]
 		}
 
+		noteIDs := make([]uint, 0, len(cards))
+		for i := range cards {
+			noteIDs = append(noteIDs, cards[i].ID)
+		}
+
 		return pongo2.Context{
 			"pageTitle":  "Notes",
 			"notes":      cards,
@@ -158,7 +163,7 @@ func NoteListContextProvider(context NotePageContext) func(request *http.Request
 				{Title: "List", Link: "/notes"},
 				{Title: "Timeline", Link: "/notes/timeline"},
 			}),
-		}.Update(baseContext)
+		}.Update(batchConflictContext(context, models.SchemaEntityNote, noteIDs)).Update(baseContext)
 	}
 }
 
@@ -264,6 +269,7 @@ func NoteCreateContextProvider(context NotePageContext) func(request *http.Reque
 			var noteQuery query_models.NoteQuery
 			err := decoder.Decode(&noteQuery, request.URL.Query())
 
+			initialSchema := ""
 			if err == nil {
 				tplContext["note"] = noteQuery
 
@@ -278,11 +284,16 @@ func NoteCreateContextProvider(context NotePageContext) func(request *http.Reque
 				if noteQuery.NoteTypeId != 0 {
 					noteTypes, _ := context.GetNoteTypesWithIds([]uint{noteQuery.NoteTypeId})
 					tplContext["noteType"] = noteTypes
+					if len(noteTypes) > 0 {
+						initialSchema = noteTypes[0].MetaSchema
+					}
 				}
 
 				tplContext["groups"] = groups
 				tplContext["tags"] = tags
 			}
+			tplContext["initialSchema"] = initialSchema
+			tplContext["initialMeta"] = resolveSubmittedMeta(request.URL.Query().Get("Meta"), nil)
 
 			return tplContext
 		}
@@ -304,6 +315,7 @@ func NoteCreateContextProvider(context NotePageContext) func(request *http.Reque
 		tplContext["pageTitle"] = "Edit Note"
 		tplContext["tags"] = &note.Tags
 		tplContext["groups"] = &note.Groups
+		tplContext["entitySchemaConflict"] = entityConflictRecord(context, models.SchemaEntityNote, note.ID)
 
 		if note.OwnerId != nil {
 			ownerEntity, err := context.GetGroup(*note.OwnerId)
@@ -313,12 +325,21 @@ func NoteCreateContextProvider(context NotePageContext) func(request *http.Reque
 			}
 		}
 
-		if note.NoteTypeId != nil {
+		initialSchema := ""
+		if submittedNTID := http_utils.GetUIntQueryParameter(request, "NoteTypeId", 0); submittedNTID != 0 {
+			if noteType, ntErr := context.GetNoteType(submittedNTID); ntErr == nil {
+				tplContext["noteType"] = []*models.NoteType{noteType}
+				initialSchema = noteType.MetaSchema
+			}
+		} else if note.NoteTypeId != nil {
 			noteType, err := context.GetNoteType(*note.NoteTypeId)
 			if err == nil {
 				tplContext["noteType"] = []*models.NoteType{noteType}
+				initialSchema = noteType.MetaSchema
 			}
 		}
+		tplContext["initialSchema"] = initialSchema
+		tplContext["initialMeta"] = resolveSubmittedMeta(request.URL.Query().Get("Meta"), note.Meta)
 
 		return tplContext
 	}
@@ -407,14 +428,15 @@ func NoteContextProvider(context NotePageContext) func(request *http.Request) po
 				Name: "Delete",
 				Url:  fmt.Sprintf("/v1/note/delete?Id=%v", note.ID),
 			},
-			"mainEntity":         note,
-			"mainEntityType":     "note",
-			"shareEnabled":       shareEnabled,
-			"shareConfigured":    shareConfigured,
-			"shareBaseUrl":       shareBaseUrl,
-			"shareUrlConfigured": shareUrlConfigured,
-			"canShare":           canShare,
-			"canWrite":           canWrite,
+			"mainEntity":           note,
+			"mainEntityType":       "note",
+			"entitySchemaConflict": entityConflictRecord(context, models.SchemaEntityNote, note.ID),
+			"shareEnabled":         shareEnabled,
+			"shareConfigured":      shareConfigured,
+			"shareBaseUrl":         shareBaseUrl,
+			"shareUrlConfigured":   shareUrlConfigured,
+			"canShare":             canShare,
+			"canWrite":             canWrite,
 		}.Update(baseContext)
 	}
 }
@@ -490,6 +512,7 @@ func NoteTypeCreateContextProvider(context NotePageContext) func(request *http.R
 
 		tplContext["pageTitle"] = "Edit Note Type"
 		tplContext["noteType"] = noteType
+		tplContext.Update(carrierConflictContext(context, models.TemplateCarrierNoteType, noteType.ID, auth.PrincipalFromContext(request.Context()).CanEditorWrite()))
 
 		return tplContext
 	}
@@ -524,6 +547,11 @@ func NoteTypeContextProvider(context NotePageContext) func(request *http.Request
 			return addErrContext(err, baseContext)
 		}
 
+		noteIDs := make([]uint, 0, len(notes))
+		for i := range notes {
+			noteIDs = append(noteIDs, notes[i].ID)
+		}
+
 		return pongo2.Context{
 			"pageTitle":  "Note Type: " + noteType.Name,
 			"prefix":     "Note Type",
@@ -544,6 +572,8 @@ func NoteTypeContextProvider(context NotePageContext) func(request *http.Request
 			},
 			"mainEntity":     noteType,
 			"mainEntityType": "noteType",
-		}.Update(baseContext)
+		}.Update(batchConflictContext(context, models.SchemaEntityNote, noteIDs)).
+			Update(carrierConflictContext(context, models.TemplateCarrierNoteType, noteType.ID, auth.PrincipalFromContext(request.Context()).CanEditorWrite())).
+			Update(baseContext)
 	}
 }

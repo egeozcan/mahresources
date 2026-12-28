@@ -49,6 +49,46 @@ The `metaSchema` field stores a standard JSON Schema document as a string:
 }
 ```
 
+## Concrete Schemas (Enforced Parts & Conflict Detection)
+
+By default, a `metaSchema` is **advisory**: it guides form inputs and display formatting without rejecting arbitrary API writes. You can mark the whole schema — or only specific properties and nested subtrees — as **concrete** using `"x-concrete": true`:
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": ["draft", "published"],
+      "x-concrete": true
+    },
+    "notes": {
+      "type": "string"
+    }
+  },
+  "required": ["status"]
+}
+```
+
+### Inheritance and Opt-Out
+
+- Setting `"x-concrete": true` on a node enforces that node and all of its descendants on every write path (forms, REST API, inline `[meta editable]`, bulk `addMeta`, mass edit, series updates, merges, uploads, imports, plugins, and MCP).
+- Unmarked sibling fields (like `notes` above) stay advisory and accept any value.
+- Setting `"x-concrete": false` on a descendant inside a concrete parent opts that branch back out to advisory.
+- In the **Visual Schema Editor**, toggle **Concrete (enforce on writes)** on the root or any property to manage `"x-concrete"` without editing raw JSON.
+
+### Rejected Writes
+
+Non-conforming writes are rejected atomically with **HTTP 400** and a structured JSON payload (`code: "concrete_schema_violation"`, `violations: [{ path, keyword, message }]`).
+
+### Existing-Record Conflict Detection
+
+When a Category, Resource Category, or Note Type adds or tightens concrete rules (or restores a template revision), Mahresources checks existing records automatically — inline for smaller collections and as a canonical background Job for larger ones:
+
+- **Carrier detail pages** show a **Concrete Schema Conflicts** panel listing conflicting records, field-level violations, direct **Fix** links, a **Filter conflicting ...** link, and a **Recheck** button (for authorized roles).
+- **Entity detail and edit pages** display a conflict callout listing the failing paths and messages; saving conforming metadata (or re-categorizing / relaxing the schema) clears the conflict automatically.
+- **List pages & API** support `HasSchemaConflict=true` (and batch-loaded **Schema conflict** card badges) while strictly respecting RBAC and group-subtree scoping.
+
 ## Common Schema Patterns
 
 ### Contact Information (Person Category)

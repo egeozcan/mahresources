@@ -150,6 +150,10 @@ func NoteQuery(query *query_models.NoteQuery, ignoreSort bool, originalDB *gorm.
 			}
 		}
 
+		if query.HasSchemaConflict {
+			dbQuery = dbQuery.Where("EXISTS (SELECT 1 FROM schema_conflicts sc WHERE sc.entity_type = 'note' AND sc.entity_id = notes.id)")
+		}
+
 		return dbQuery
 	}
 }
