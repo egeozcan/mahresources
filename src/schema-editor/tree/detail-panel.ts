@@ -66,7 +66,9 @@ export class SchemaDetailPanel extends LitElement {
   private _renderEditorOverrideField() {
     if (!this.node || this.isRoot || this.node.isDefsFolder) return nothing;
     const raw = this.node.schema?.['x-editor'];
-    const current = typeof raw === 'string' ? raw : '';
+    const rawStr = typeof raw === 'string' ? raw.trim() : '';
+    const isOptOut = rawStr === 'raw' || rawStr === 'none' || rawStr === 'default';
+    const current = isOptOut ? 'raw' : rawStr;
     const known = new Set(['', 'raw', ...this._pluginEditors.map((e) => e.type)]);
     const hasUnknown = current !== '' && !known.has(current);
 

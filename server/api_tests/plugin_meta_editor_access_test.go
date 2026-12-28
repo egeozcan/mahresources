@@ -95,6 +95,7 @@ func TestPluginMetaEditors_CatalogueAndRenderAccess(t *testing.T) {
 	code, body = renderPost(guest, "opened", `{"type":"ed","value":4}`)
 	require.Equal(t, http.StatusOK, code, body)
 	require.Contains(t, body, `data-ro=\"ro\"`, "guest render must receive read_only=true")
+	require.Contains(t, body, `"read_only":true`, "guest render JSON must expose read_only=true for JS controllers")
 
 	for label, bearer := range map[string]string{"scoped": scoped, "guest": guest} {
 		code, body = renderPost(bearer, "closed", `{"type":"ed","value":4}`)

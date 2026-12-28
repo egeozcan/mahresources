@@ -1096,6 +1096,26 @@ export class SchemaFormMode extends LitElement {
 
   // ─── object ─────────────────────────────────────────────────────────────
 
+  private _resolveSchemaForEditorMatch(schema: JSONSchema, rootSchema: JSONSchema): JSONSchema {
+    let cur = withTypedKeywords(schema);
+    if (cur.$ref && !onRefPath(cur)) {
+      const target = resolveRef(cur.$ref, rootSchema);
+      if (target) {
+        const siblings: JSONSchema = { ...cur };
+        delete siblings.$ref;
+        const merged = mergeSchemas(withTypedKeywords(target), siblings);
+        return followingSteps([expansionStep(cur)], () => this._resolveSchemaForEditorMatch(merged, rootSchema));
+      }
+    }
+    if (cur.allOf && Array.isArray(cur.allOf)) {
+      const { merged, followed } = mergeAllOf(cur, rootSchema);
+      return followingSteps(followed, () => this._resolveSchemaForEditorMatch(merged, rootSchema));
+    }
+    // Deliberately keep oneOf / anyOf unflattened so a single matching variant
+    // never hijacks a multi-variant combinator at the parent property level.
+    return cur;
+  }
+
   private _renderObject(schema: JSONSchema, data: any, onChange: (val: any) => void, rootSchema: JSONSchema, parentPath?: string, parentRequired?: boolean, isRequired?: boolean, optionalObjectProperty = false): TemplateResult {
     // For optional nested objects whose data is undefined, show an
     // "Initialize" button instead of auto-creating {}. This prevents
@@ -1172,14 +1192,19 @@ export class SchemaFormMode extends LitElement {
           const childParentRequired = isRequired || hasData;
           const propConcrete = this._isPropertyConcrete(rootSchema, parentPath, key, propSchemaIn);
           const resolvedProp = this._pluginEditors.length > 0
-            ? onFreshRefPath(() => resolveSchema(propSchema, rootSchema) || propSchema)
+            ? onFreshRefPath(() => this._resolveSchemaForEditorMatch(propSchema, rootSchema))
             : propSchema;
+          const isCombinator =
+            (Array.isArray(resolvedProp.oneOf) && !isLabeledEnum(resolvedProp)) ||
+            Array.isArray(resolvedProp.anyOf);
           const matchedEditor = this._pluginEditors.length > 0
             ? resolveMetaEditor(this._pluginEditors, {
                 path: fullPath,
                 rawSchema: propSchema,
-                schema: resolvedProp,
-                value: propData,
+                schema: isCombinator
+                  ? { ...(resolvedProp['x-editor'] ? { 'x-editor': resolvedProp['x-editor'] } : {}) }
+                  : resolvedProp,
+                value: isCombinator ? undefined : propData,
                 entityType: this.entityType,
                 categoryId: this.categoryId,
                 mode: this.editorMode,
@@ -1436,17 +1461,26 @@ export class SchemaFormMode extends LitElement {
       additionalPropsSchema && typeof additionalPropsSchema === 'object' && !Array.isArray(additionalPropsSchema)
         ? withTypedKeywords(additionalPropsSchema)
         : null;
-    const resolvedAddl = addlSchemaObj ? onFreshRefPath(() => resolveSchema(addlSchemaObj, rootSchema) || addlSchemaObj) : null;
-    const matchedEditor = resolveMetaEditor(this._pluginEditors, {
-      path: fullPath,
-      rawSchema: addlSchemaObj,
-      schema: resolvedAddl,
-      value: propData,
-      rawEmpty: !addlSchemaObj && propData === '',
-      entityType: this.entityType,
-      categoryId: this.categoryId,
-      mode: this.editorMode,
-    });
+    const resolvedAddl = addlSchemaObj ? onFreshRefPath(() => this._resolveSchemaForEditorMatch(addlSchemaObj, rootSchema)) : null;
+    const isAddlCombinator = Boolean(
+      resolvedAddl &&
+        ((Array.isArray(resolvedAddl.oneOf) && !isLabeledEnum(resolvedAddl)) ||
+          Array.isArray(resolvedAddl.anyOf)),
+    );
+    const matchedEditor = this._pluginEditors.length > 0
+      ? resolveMetaEditor(this._pluginEditors, {
+          path: fullPath,
+          rawSchema: addlSchemaObj,
+          schema: isAddlCombinator
+            ? { ...(resolvedAddl?.['x-editor'] ? { 'x-editor': resolvedAddl['x-editor'] } : {}) }
+            : resolvedAddl,
+          value: isAddlCombinator ? undefined : propData,
+          rawEmpty: propData === '' || propData === null || propData === undefined,
+          entityType: this.entityType,
+          categoryId: this.categoryId,
+          mode: this.editorMode,
+        })
+      : null;
     const isRawOverride = this._rawOverridePaths.has(fullPath);
     const failedLabel = this._failedEditorPaths.get(fullPath);
 
@@ -1511,7 +1545,7 @@ export class SchemaFormMode extends LitElement {
             <div data-field-body>
               <plugin-meta-editor-host
                 .editor=${matchedEditor}
-                .value=${!addlSchemaObj && propData === '' ? undefined : propData}
+                .value=${propData === '' || propData === null ? undefined : propData}
                 .schema=${resolvedAddl}
                 .fieldPath=${fullPath}
                 .fieldLabel=${key}
@@ -1527,7 +1561,8 @@ export class SchemaFormMode extends LitElement {
                 .descriptionId=${''}
                 @editor-value-change=${this._act((e: CustomEvent) => {
                   const nextVal = e.detail?.value;
-                  onChange({ ...data, [key]: nextVal === undefined ? '' : nextVal });
+                  const addlIsString = !resolvedAddl || resolvedAddl.type === 'string';
+                  onChange({ ...data, [key]: nextVal === undefined ? (addlIsString ? '' : null) : nextVal });
                 })}
                 @editor-fallback=${this._act((e: CustomEvent) => {
                   if (e.detail?.error) {
@@ -1657,15 +1692,23 @@ export class SchemaFormMode extends LitElement {
           ${data.map((item: any, index: number) => {
             const itemPath = parentPath ? `${parentPath}.${index}` : `${index}`;
             const rawItemSchema = this._pluginEditors.length > 0 ? withTypedKeywords(schema.items || inferSchema(item)) : null;
-            const resolvedItemSchema = rawItemSchema ? onFreshRefPath(() => resolveSchema(rawItemSchema, rootSchema) || rawItemSchema) : null;
+            const resolvedItemSchema = rawItemSchema ? onFreshRefPath(() => this._resolveSchemaForEditorMatch(rawItemSchema, rootSchema)) : null;
+            const isItemCombinator = Boolean(
+              resolvedItemSchema &&
+                ((Array.isArray(resolvedItemSchema.oneOf) && !isLabeledEnum(resolvedItemSchema)) ||
+                  Array.isArray(resolvedItemSchema.anyOf)),
+            );
             const itemFieldId = generateFieldId('field', itemPath);
             const itemLabel = `${rawItemSchema?.title || schema.title || 'Item'} ${index + 1}`;
             const matchedItemEditor = resolvedItemSchema
               ? resolveMetaEditor(this._pluginEditors, {
                   path: itemPath,
                   rawSchema: rawItemSchema,
-                  schema: resolvedItemSchema,
-                  value: item,
+                  schema: isItemCombinator
+                    ? { ...(resolvedItemSchema['x-editor'] ? { 'x-editor': resolvedItemSchema['x-editor'] } : {}) }
+                    : resolvedItemSchema,
+                  value: isItemCombinator ? undefined : item,
+                  rawEmpty: item === undefined || item === null || item === '',
                   entityType: this.entityType,
                   categoryId: this.categoryId,
                   mode: this.editorMode,
@@ -1673,7 +1716,7 @@ export class SchemaFormMode extends LitElement {
               : null;
             const isItemRaw = this._rawOverridePaths.has(itemPath);
             const itemFailed = this._failedEditorPaths.get(itemPath);
-            const itemNullable = Array.isArray(resolvedItemSchema?.type) && resolvedItemSchema!.type.includes('null');
+            const itemIsString = resolvedItemSchema?.type === 'string';
 
             return html`
             <div class="flex gap-2 items-start" data-field-path=${itemPath}>
@@ -1698,7 +1741,7 @@ export class SchemaFormMode extends LitElement {
                     @editor-value-change=${this._act((e: CustomEvent) => {
                       const nextVal = e.detail?.value;
                       const updated = [...data];
-                      updated[index] = nextVal === undefined ? (itemNullable ? null : '') : nextVal;
+                      updated[index] = nextVal === undefined ? (itemIsString ? '' : null) : nextVal;
                       onChange(updated);
                     })}
                     @editor-fallback=${this._act((e: CustomEvent) => {

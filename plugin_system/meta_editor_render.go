@@ -43,10 +43,11 @@ type MetaEditorRenderContext struct {
 // MetaEditorRenderResult is returned by RenderMetaEditor after an authorized
 // plugin render succeeds.
 type MetaEditorRenderResult struct {
-	HTML    string             `json:"html"`
-	Scripts []string           `json:"scripts,omitempty"`
-	Styles  []string           `json:"styles,omitempty"`
-	UI      PluginMetaEditorUI `json:"ui"`
+	HTML     string             `json:"html"`
+	Scripts  []string           `json:"scripts,omitempty"`
+	Styles   []string           `json:"styles,omitempty"`
+	UI       PluginMetaEditorUI `json:"ui"`
+	ReadOnly bool               `json:"read_only,omitempty"`
 }
 
 // RenderMetaEditor executes the Lua render function for a plugin metadata
@@ -161,10 +162,11 @@ func (pm *PluginManager) RenderMetaEditor(reqCtx context.Context, pluginName, fu
 	}
 
 	return &MetaEditorRenderResult{
-		HTML:    htmlStr,
-		Scripts: append([]string(nil), me.Scripts...),
-		Styles:  append([]string(nil), me.Styles...),
-		UI:      effectiveUI,
+		HTML:     htmlStr,
+		Scripts:  append([]string(nil), me.Scripts...),
+		Styles:   append([]string(nil), me.Styles...),
+		UI:       effectiveUI,
+		ReadOnly: !canWrite,
 	}, nil
 }
 

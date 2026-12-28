@@ -181,6 +181,7 @@ export class PluginMetaEditorHost extends LitElement {
   private _lastSyncedSiblingMeta: Record<string, unknown> = {};
   private _lastSyncedRequired = false;
   private _lastSyncedConcrete = false;
+  private _lastEmittedUI: PluginMetaEditorUI | null = null;
   private _customError = '';
   private _boundForm: HTMLFormElement | null = null;
 
@@ -454,6 +455,7 @@ export class PluginMetaEditorHost extends LitElement {
         scripts?: unknown;
         styles?: unknown;
         ui?: Partial<PluginMetaEditorUI>;
+        read_only?: unknown;
       };
 
       if (typeof payload?.html !== 'string') {
@@ -479,16 +481,18 @@ export class PluginMetaEditorHost extends LitElement {
         min_height: sanitizeMinHeight(payload.ui?.min_height ?? this._ui.min_height),
       };
 
+      const prevEmitted = this._lastEmittedUI ?? this._ui;
       const uiChanged =
-        mergedUI.layout !== this._ui.layout ||
-        mergedUI.hide_label !== this._ui.hide_label ||
-        mergedUI.hide_description !== this._ui.hide_description ||
-        mergedUI.allow_raw_toggle !== this._ui.allow_raw_toggle ||
-        mergedUI.accent_color !== this._ui.accent_color ||
-        mergedUI.min_height !== this._ui.min_height;
+        mergedUI.layout !== prevEmitted.layout ||
+        mergedUI.hide_label !== prevEmitted.hide_label ||
+        mergedUI.hide_description !== prevEmitted.hide_description ||
+        mergedUI.allow_raw_toggle !== prevEmitted.allow_raw_toggle ||
+        mergedUI.accent_color !== prevEmitted.accent_color ||
+        mergedUI.min_height !== prevEmitted.min_height;
 
       this._ui = mergedUI;
       if (uiChanged) {
+        this._lastEmittedUI = mergedUI;
         this.dispatchEvent(
           new CustomEvent('editor-ui-change', {
             detail: { path: this.fieldPath, ui: mergedUI },
@@ -498,9 +502,9 @@ export class PluginMetaEditorHost extends LitElement {
       }
 
       this._mountContainer.innerHTML = payload.html;
-      this._readOnly = Boolean(
-        this._mountContainer.querySelector('[data-me-read-only="true"]'),
-      );
+      this._readOnly =
+        payload.read_only === true ||
+        Boolean(this._mountContainer.querySelector('[data-me-read-only="true"]'));
 
       this._lastSyncedValue = this.value;
       this._lastSyncedSiblingMeta = stripPath(this.meta, this.fieldPath);
@@ -560,7 +564,7 @@ export class PluginMetaEditorHost extends LitElement {
     if (!err && this._customError) {
       err = this._customError;
     }
-    if (!err && !this._instance?.validate && this.required && isEmptyForRequired(this.value)) {
+    if (!err && this.required && isEmptyForRequired(this.value)) {
       err = 'This field is required';
     }
     this._error = err;

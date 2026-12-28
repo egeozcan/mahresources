@@ -306,4 +306,103 @@ describe('PluginMetaEditorHost & SchemaFormMode integration', () => {
       expect(sel!.value).toBe('plugin:offline:legacy');
     });
   });
+
+  it('does not flatten oneOf/anyOf combinators before editor matching (keeps non-matching variant reachable)', async () => {
+    const geoDesc = descriptor({
+      type: 'plugin:demo:coords',
+      editorName: 'coords',
+      label: 'Geo Coordinates',
+      match: { object_keys: ['lat', 'lng'] },
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({ ok: true, json: async () => [geoDesc] }),
+    );
+
+    const fm = document.createElement('schema-form-mode') as SchemaFormMode;
+    fm.schema = {
+      type: 'object',
+      properties: {
+        where: {
+          title: 'Where',
+          oneOf: [
+            {
+              title: 'Coordinates',
+              type: 'object',
+              properties: { lat: { type: 'number' }, lng: { type: 'number' } },
+            },
+            {
+              title: 'Address',
+              type: 'string',
+            },
+          ],
+        },
+      },
+    };
+    fm.value = { where: '123 Main St' };
+    fm.entityType = 'group';
+    document.body.append(fm);
+    await fm.updateComplete;
+    await new Promise((r) => setTimeout(r, 20));
+    await fm.updateComplete;
+
+    // Must NOT hijack the oneOf property with geo-coords; variant selector and string value stay intact.
+    expect(fm.querySelector('plugin-meta-editor-host')).toBeNull();
+    expect(fm.querySelector('select[aria-label*="Select variant"]')).not.toBeNull();
+    const textInput = fm.querySelector<HTMLInputElement>('input[type="text"]');
+    expect(textInput?.value).toBe('123 Main St');
+  });
+
+  it('passes server JSON read_only=true to JS controllers and emits editor-ui-change when reverting dynamic ui', async () => {
+    const sdk = initMahMetaEditorsSDK();
+    let seenReadOnly = false;
+    sdk.register('plugin:demo:swatch', {
+      mount(_root, ctx) {
+        seenReadOnly = ctx.readOnly;
+      },
+    });
+
+    let call = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async () => {
+        call++;
+        return {
+          ok: true,
+          json: async () => ({
+            html: '<input type="text">',
+            scripts: [],
+            styles: [],
+            read_only: true,
+            ui:
+              call === 1
+                ? { layout: 'card', hide_label: true, allow_raw_toggle: true }
+                : { layout: 'card', hide_label: false, allow_raw_toggle: true },
+          }),
+        };
+      }),
+    );
+
+    const host = document.createElement('plugin-meta-editor-host') as PluginMetaEditorHost;
+    host.editor = descriptor({ ui: { layout: 'card', hide_label: false, allow_raw_toggle: true } });
+    host.fieldPath = 'color';
+    host.schema = { type: 'string', minLength: 1 };
+
+    const uiEvents: boolean[] = [];
+    host.addEventListener('editor-ui-change', (e: Event) => {
+      uiEvents.push(Boolean((e as CustomEvent).detail.ui.hide_label));
+    });
+
+    const firstMount = new Promise<void>((r) => host.addEventListener('editor-mounted', () => r(), { once: true }));
+    document.body.append(host);
+    await firstMount;
+    expect(seenReadOnly).toBe(true);
+    expect(uiEvents).toEqual([true]);
+
+    // Trigger a re-render with a schema change that reverts hide_label back to false.
+    const secondMount = new Promise<void>((r) => host.addEventListener('editor-mounted', () => r(), { once: true }));
+    host.schema = { type: 'string', minLength: 3 };
+    await secondMount;
+    expect(uiEvents).toEqual([true, false]);
+  });
 });

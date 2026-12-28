@@ -223,17 +223,20 @@ export function freeFields({ fields, name, url, jsonOutput, id, title, fromJSON 
       }
       this._keyTimers[row._uid] = setTimeout(() => {
         delete this._keyTimers[row._uid];
-        this.resolveRowEditor(row, true);
+        this.resolveRowEditor(row, { focusIfTargetValue: true });
       }, 200);
     },
 
-    onKeyBlur(row) {
+    onKeyBlur(row, event) {
       if (!this.isJsonOutput || !this.entityType) return;
       if (this._keyTimers[row._uid]) {
         clearTimeout(this._keyTimers[row._uid]);
         delete this._keyTimers[row._uid];
       }
-      this.resolveRowEditor(row, false);
+      this.resolveRowEditor(row, {
+        focusIfTargetValue: true,
+        relatedTarget: event?.relatedTarget || null,
+      });
     },
 
     onRawValueInput(row) {
@@ -243,7 +246,7 @@ export function freeFields({ fields, name, url, jsonOutput, id, title, fromJSON 
 
     resolveAllRowEditors() {
       for (const row of this.fields) {
-        this.resolveRowEditor(row, false);
+        this.resolveRowEditor(row);
       }
     },
 
@@ -253,11 +256,11 @@ export function freeFields({ fields, name, url, jsonOutput, id, title, fromJSON 
         row._rawOverride = false;
         row._failedLabel = '';
         row._dynamicUI = null;
-        this.resolveRowEditor(row, false);
+        this.resolveRowEditor(row);
       }
     },
 
-    resolveRowEditor(row, fromDebounce) {
+    resolveRowEditor(row, { focusIfTargetValue = false, relatedTarget = null } = {}) {
       if (!this.isJsonOutput || !this.entityType) return;
       const key = (row.name || '').trim();
       const keyChanged = key !== row._resolvedKey;
@@ -272,10 +275,29 @@ export function freeFields({ fields, name, url, jsonOutput, id, title, fromJSON 
         row._latchedEditor = null;
         return;
       }
+      const valueInputId = `${this.id}-field-${row._uid}-value`;
+      const isRawValueInput = (el) => {
+        if (!el || el.id !== valueInputId) return false;
+        // Guard against matching an already-mounted plugin editor element that reused fieldId.
+        if (typeof Element !== 'undefined' && el instanceof Element) {
+          return el.getAttribute('data-freefield-raw-value') === '1';
+        }
+        return true;
+      };
+      const activeIsValue =
+        typeof document !== 'undefined' && isRawValueInput(document.activeElement);
+      const relatedIsValue = isRawValueInput(relatedTarget);
+
       // Once latched for this (key, categoryId), keep the editor mounted across
       // intermediate edits/clears so shape-matched editors (e.g. geo-coords) never
-      // unmount mid-edit.
-      if (row._latchedEditor) return;
+      // unmount mid-edit. If blur arrives before Alpine has swapped out the raw
+      // value input, still flag focus handoff for when the custom editor mounts.
+      if (row._latchedEditor) {
+        if (focusIfTargetValue && !row._rawOverride && !row._failedLabel && (activeIsValue || relatedIsValue)) {
+          row._focusOnMount = true;
+        }
+        return;
+      }
 
       const rawEmpty = row.value === '' || row._untouchedEmpty || row._cleared;
       const parsedVal = rawEmpty ? undefined : getJSONOrObjValue(row.value);
@@ -290,12 +312,7 @@ export function freeFields({ fields, name, url, jsonOutput, id, title, fromJSON 
         mode: 'free',
       });
       if (matched) {
-        const valueInputId = `${this.id}-field-${row._uid}-value`;
-        const valueInputFocused =
-          typeof document !== 'undefined' &&
-          document.activeElement &&
-          document.activeElement.id === valueInputId;
-        if (fromDebounce && valueInputFocused) {
+        if (focusIfTargetValue && (activeIsValue || relatedIsValue)) {
           row._focusOnMount = true;
         }
         row._latchedEditor = matched;

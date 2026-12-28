@@ -288,14 +288,19 @@ test.describe('Plugin pattern-matched custom metadata editors', () => {
       await expect(colorHost.locator('.pme-color-hex')).toBeVisible();
       await colorHost.locator('.pme-swatch-btn[data-color="#dc2626"]').click();
 
-      // Add a newly empty "rating" row — activates star-rating via empty-row null matching!
+      // Add a newly empty "rating" row and press Tab immediately (before the 200ms debounce):
+      // focus must land inside the mounted star-rating widget, never on document.body!
       await page.getByRole('button', { name: 'Add new field' }).click();
       const ratingKey = page.locator('input[aria-label="Field 3 name"]');
+      await ratingKey.focus();
       await ratingKey.fill('rating');
-      await ratingKey.blur();
+      await page.keyboard.press('Tab');
 
       const starHost = page.locator('[data-plugin-meta-editor="plugin:meta-editors:star-rating"]');
       await expect(starHost.locator('.pme-star-btn')).toHaveCount(5);
+      await expect
+        .poll(() => page.evaluate(() => document.activeElement?.className || ''))
+        .toContain('pme-star-btn');
       await starHost.locator('.pme-star-btn').nth(3).click();
 
       if (SCREENSHOT_DIR) {

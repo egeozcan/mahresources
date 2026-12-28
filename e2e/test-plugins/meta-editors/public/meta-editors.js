@@ -456,10 +456,10 @@
         }
       }
 
-      function removeAt(idx) {
+      function removeAt(idx, keepInputFocus) {
         if (readOnly) return;
         chips.splice(idx, 1);
-        commitChips(idx);
+        commitChips(keepInputFocus ? undefined : idx);
       }
 
       if (inputEl) {
@@ -470,7 +470,7 @@
             addFromInput();
           } else if (ev.key === 'Backspace' && inputEl.value === '' && chips.length > 0) {
             ev.preventDefault();
-            removeAt(chips.length - 1);
+            removeAt(chips.length - 1, true);
           }
         });
       }

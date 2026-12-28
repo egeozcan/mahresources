@@ -2311,13 +2311,13 @@ Scripts registered via `config.scripts` can attach rich interactive behavior thr
 - `ctx.setValue(nextValue)` commits structured JSON values directly to the form (`undefined` clears an optional field).
 - `ctx.setError(message | null)` displays or clears an inline `role="alert"` error.
 - `ctx.requestRawFallback()` switches the field to the built-in default editor.
-- Returning `{ update(nextCtx), validate(value, ctx), focus(), destroy() }` integrates with external updates (`nextCtx.changed`), form submit validation, keyboard focus restoration, and cleanup.
+- Returning `{ update(nextCtx), validate(value, ctx), focus(), destroy() }` integrates with external updates (`nextCtx.changed`), form submit validation (if `validate` returns empty on a `required` field whose value is still unset/`null`/`""`, the host enforces a required fallback error), keyboard focus restoration, and cleanup.
 - HTML-only editors can alternatively dispatch bubbling `mah-meta-editor-change` (`{ detail: { value } }`) and `mah-meta-editor-validate` (`{ detail: { valid, error } }`) events inside the editor container.
 
 ### HTTP Endpoints
 
 - `GET /v1/plugin/metaEditors`: lists registered metadata editors accessible to the current principal.
-- `POST /v1/plugins/{pluginName}/meta-editor/render`: renders `{ html, scripts, styles, ui }` for `{ type: "<editorName>", ... }` (5-second timeout, CSRF-protected).
+- `POST /v1/plugins/{pluginName}/meta-editor/render`: renders `{ html, scripts, styles, ui, read_only }` for `{ type: "<editorName>", ... }` (5-second timeout, CSRF-protected).
 
 ## mah.shortcode -- Custom Shortcodes
 

@@ -33,8 +33,7 @@
                     <input
                         x-model="field.name"
                         @input="onKeyInput(field)"
-                        @blur="onKeyBlur(field)"
-                        @change="onKeyBlur(field)"
+                        @blur="onKeyBlur(field, $event)"
                         list="listData_{{ id }}"
                         type="text"
                         :aria-label="'Field ' + (index + 1) + ' name'"
@@ -86,6 +85,7 @@
                                 type="text"
                                 x-model="field.value"
                                 @input="onRawValueInput(field)"
+                                data-freefield-raw-value="1"
                                 :aria-label="'Field ' + (index + 1) + ' value'"
                                 :id="'{{ id }}-field-' + field._uid + '-value'"
                                 class="focus:ring-1 focus:ring-amber-600 focus:border-amber-600 block text-sm border-stone-300 rounded mt-1"
