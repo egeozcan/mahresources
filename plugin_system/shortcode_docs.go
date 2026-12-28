@@ -42,6 +42,9 @@ type AuthoringSnapshot struct {
 	// DisplayTypes are the x-display values (plugin:<plugin>:<type>) of the
 	// active plugins' display renderers, sorted.
 	DisplayTypes []string
+	// MetaEditors are the x-editor values (plugin:<plugin>:<type>) of the
+	// active plugins' metadata editors, sorted.
+	MetaEditors []string
 }
 
 // AuthoringPluginInfo is the plugin metadata needed by authoring clients. It
@@ -124,6 +127,15 @@ func (pm *PluginManager) AuthoringSnapshot() AuthoringSnapshot {
 		}
 	}
 	sort.Strings(snapshot.DisplayTypes)
+	for pluginName, editors := range pm.metaEditors {
+		if !active[pluginName] {
+			continue
+		}
+		for _, me := range editors {
+			snapshot.MetaEditors = append(snapshot.MetaEditors, me.TypeName)
+		}
+	}
+	sort.Strings(snapshot.MetaEditors)
 	return snapshot
 }
 

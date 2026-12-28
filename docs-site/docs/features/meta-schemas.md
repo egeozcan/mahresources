@@ -330,6 +330,30 @@ Add `x-display` to any schema property to control how it renders in the detail v
 
 When `x-display` is set on an object property, the object is NOT flattened into individual fields. Instead, the entire object is passed to the renderer as a whole.
 
+### The `x-editor` Schema Annotation & Automatic Plugin Editors
+
+Plugins can register custom metadata editors via `mah.meta_editor` that activate automatically on Resource, Note, and Group create/edit forms whenever a field matches their pattern rules (by path glob, regex, object shape, schema type/format, or category).
+
+To force a specific plugin editor or disable automatic activation on a schema property, set `x-editor` (or choose it from the **Editor (`x-editor`)** dropdown in the Visual Schema Editor):
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "accent": {
+      "type": "string",
+      "x-editor": "plugin:meta-editors:color-swatch"
+    },
+    "raw_color": {
+      "type": "string",
+      "x-editor": "raw"
+    }
+  }
+}
+```
+
+Use `"raw"`, `"none"`, or `"default"` to opt a field out of automatic plugin editors. Every active custom editor also provides a **Default editor** toggle (unless disabled by the plugin) so you can inspect or edit the raw value without losing unsaved changes. See [Plugin Lua API](./plugin-lua-api.md#mahmeta_editor----pattern-matched-custom-metadata-editors) for details.
+
 ### The `x-color` Schema Annotation
 
 A labeled-enum entry (`oneOf` plus `const` plus `title`) may carry `x-color`, a CSS color, to set the color of its pill in the structured metadata panel. The visual editor writes and round-trips it through a color picker, so hand-written values should be hex.

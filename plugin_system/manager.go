@@ -212,6 +212,7 @@ type PluginManager struct {
 	apiEndpoints   map[string]map[string]*APIEndpoint // pluginName -> "METHOD:path" -> handler
 	blockTypes     map[string][]*PluginBlockType      // pluginName -> block types
 	displayTypes   map[string][]*PluginDisplayType    // pluginName -> display types
+	metaEditors    map[string][]*PluginMetaEditor     // pluginName -> custom metadata editors
 	shortcodes     map[string][]*PluginShortcode      // pluginName -> shortcodes
 	docs           map[string][]*PluginDoc            // pluginName -> general doc entries
 	schedules      map[string][]ScheduleRegistration  // pluginName -> recurring work
@@ -363,6 +364,7 @@ func NewPluginManager(dir string) (*PluginManager, error) {
 		apiEndpoints:           make(map[string]map[string]*APIEndpoint),
 		blockTypes:             make(map[string][]*PluginBlockType),
 		displayTypes:           make(map[string][]*PluginDisplayType),
+		metaEditors:            make(map[string][]*PluginMetaEditor),
 		shortcodes:             make(map[string][]*PluginShortcode),
 		docs:                   make(map[string][]*PluginDoc),
 		schedules:              make(map[string][]ScheduleRegistration),
@@ -1564,6 +1566,32 @@ func (pm *PluginManager) registerMahModule(L *lua.LState, pluginNamePtr *string,
 		return 0
 	})
 
+	setIf(CapRender, "meta_editor", func(L *lua.LState) int {
+		tbl := L.CheckTable(1)
+		me, err := parseMetaEditorTable(L, tbl, *pluginNamePtr)
+		if err != nil {
+			L.ArgError(1, err.Error())
+			return 0
+		}
+		me.State = mainState(L)
+
+		pm.mu.Lock()
+		if !pm.stateMayRegisterLocked(L) {
+			pm.mu.Unlock()
+			return 0
+		}
+		for _, existing := range pm.metaEditors[*pluginNamePtr] {
+			if existing.TypeName == me.TypeName {
+				pm.mu.Unlock()
+				L.ArgError(1, fmt.Sprintf("duplicate meta editor %q", me.TypeName))
+				return 0
+			}
+		}
+		pm.metaEditors[*pluginNamePtr] = append(pm.metaEditors[*pluginNamePtr], me)
+		pm.mu.Unlock()
+		return 0
+	})
+
 	setIf(CapRender, "shortcode", func(L *lua.LState) int {
 		tbl := L.CheckTable(1)
 		sc, err := parseShortcodeTable(L, tbl, *pluginNamePtr)
@@ -2378,6 +2406,18 @@ func (pm *PluginManager) unregisterPluginLocked(name string, state *lua.LState) 
 		pm.displayTypes[name] = filteredDisplays
 	}
 
+	var filteredMetaEditors []*PluginMetaEditor
+	for _, me := range pm.metaEditors[name] {
+		if me.State != state {
+			filteredMetaEditors = append(filteredMetaEditors, me)
+		}
+	}
+	if len(filteredMetaEditors) == 0 {
+		delete(pm.metaEditors, name)
+	} else {
+		pm.metaEditors[name] = filteredMetaEditors
+	}
+
 	var filteredShortcodes []*PluginShortcode
 	for _, sc := range pm.shortcodes[name] {
 		if sc.State != state {
@@ -3166,6 +3206,7 @@ func (pm *PluginManager) Close() {
 	pm.actions = make(map[string][]ActionRegistration)
 	pm.blockTypes = make(map[string][]*PluginBlockType)
 	pm.displayTypes = make(map[string][]*PluginDisplayType)
+	pm.metaEditors = make(map[string][]*PluginMetaEditor)
 	pm.shortcodes = make(map[string][]*PluginShortcode)
 	pm.docs = make(map[string][]*PluginDoc)
 	pm.schedules = make(map[string][]ScheduleRegistration)

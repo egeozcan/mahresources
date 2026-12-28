@@ -1,0 +1,309 @@
+// @vitest-environment happy-dom
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  loadPluginEditorAssets,
+  resetPluginEditorAssetsForTests,
+} from '../utils/pluginEditorAssets';
+import {
+  resetMetaEditorsCacheForTests,
+  type PluginMetaEditorDescriptor,
+} from './meta-editor-registry';
+import { initMahMetaEditorsSDK } from './plugin-meta-editor-sdk';
+import './plugin-meta-editor-host';
+import './modes/form-mode';
+import './tree/detail-panel';
+import type { PluginMetaEditorHost } from './plugin-meta-editor-host';
+import type { SchemaFormMode } from './modes/form-mode';
+
+function descriptor(overrides: Partial<PluginMetaEditorDescriptor> = {}): PluginMetaEditorDescriptor {
+  return {
+    type: 'plugin:demo:swatch',
+    pluginName: 'demo',
+    editorName: 'swatch',
+    label: 'Color Swatch',
+    priority: 10,
+    match: { paths: ['color'], value_types: ['string', 'null'] },
+    ui: { layout: 'card', accent_color: '#b45309', allow_raw_toggle: true },
+    ...overrides,
+  };
+}
+
+afterEach(() => {
+  document.body.replaceChildren();
+  document.head.querySelectorAll('script[src*="/plugins/"], link[href*="/plugins/"]').forEach((el) => el.remove());
+  resetMetaEditorsCacheForTests();
+  resetPluginEditorAssetsForTests();
+  window.MahMetaEditors?.unregister('plugin:demo:swatch');
+  window.MahMetaEditors?.unregister('plugin:demo:coords');
+  vi.restoreAllMocks();
+});
+
+describe('loadPluginEditorAssets', () => {
+  it('rejects out-of-scope, remote, traversal, query, and wrong-extension asset URLs', async () => {
+    const badScripts = [
+      'https://evil.example/a.js',
+      '/plugins/other/public/a.js',
+      '/plugins/demo/public/../secret.js',
+      '/plugins/demo/public/a.js?x=1',
+      '/plugins/demo/public/a.js#h',
+      '/plugins/demo/public/a.css',
+      '/plugins/demo/public/a\\b.js',
+    ];
+    for (const s of badScripts) {
+      await expect(loadPluginEditorAssets('plugin:demo:swatch', [s], [])).rejects.toThrow(/Invalid plugin meta editor asset/);
+    }
+
+    const badStyles = [
+      'https://evil.example/a.css',
+      '/plugins/other/public/a.css',
+      '/plugins/demo/public/a.js',
+    ];
+    for (const c of badStyles) {
+      await expect(loadPluginEditorAssets('plugin:demo:swatch', [], [c])).rejects.toThrow(/Invalid plugin meta editor asset/);
+    }
+  });
+});
+
+describe('PluginMetaEditorHost & SchemaFormMode integration', () => {
+  it('mounts SDK controller, preserves persistent DOM on error, uses square accent border corners, and suppresses self-echoes', async () => {
+    const sdk = initMahMetaEditorsSDK();
+    const updates: any[] = [];
+    let destroyed = false;
+
+    sdk.register('plugin:demo:swatch', {
+      mount(root, ctx) {
+        const input = root.querySelector<HTMLInputElement>('input')!;
+        input.value = String(ctx.value || '');
+        input.addEventListener('input', () => ctx.setValue(input.value));
+        return {
+          update(nextCtx) {
+            updates.push(nextCtx.changed);
+          },
+          validate(val) {
+            return val === 'bad' ? 'Invalid hex color' : null;
+          },
+          focus() {
+            input.focus();
+          },
+          destroy() {
+            destroyed = true;
+          },
+        };
+      },
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          html: '<input type="text" class="demo-hex">',
+          scripts: [],
+          styles: [],
+          ui: { layout: 'card', accent_color: '#b45309', allow_raw_toggle: true },
+        }),
+      }),
+    );
+
+    const host = document.createElement('plugin-meta-editor-host') as PluginMetaEditorHost;
+    host.editor = descriptor();
+    host.value = '#112233';
+    host.fieldPath = 'color';
+    host.fieldLabel = 'Color';
+    host.meta = { color: '#112233', title: 'A' };
+
+    const emitted: unknown[] = [];
+    const mountedPromise = new Promise<void>((resolve) =>
+      host.addEventListener('editor-mounted', () => resolve(), { once: true }),
+    );
+    host.addEventListener('editor-value-change', (e: Event) => {
+      emitted.push((e as CustomEvent).detail.value);
+    });
+
+    document.body.append(host);
+    await mountedPromise;
+    await host.updateComplete;
+
+    // Card with accent border keeps left corners square.
+    const group = host.querySelector('[role="group"]')!;
+    expect(group.className).toContain('border-l-4');
+    expect(group.className).toContain('rounded-l-none');
+    expect(group.className).toContain('rounded-r-md');
+
+    const inputBefore = host.querySelector<HTMLInputElement>('input.demo-hex')!;
+    inputBefore.value = 'bad';
+    inputBefore.dispatchEvent(new Event('input'));
+    expect(emitted).toEqual(['bad']);
+
+    // Echoing back a freshly parsed object (same value) must NOT trigger update().
+    host.value = 'bad';
+    host.meta = { color: 'bad', title: 'A' };
+    await host.updateComplete;
+    expect(updates).toEqual([]);
+
+    // Triggering validation error must keep the exact same input DOM node alive.
+    expect(host.runValidation()).toBe('Invalid hex color');
+    await host.updateComplete;
+    expect(host.querySelector('input.demo-hex')).toBe(inputBefore);
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Invalid hex color');
+
+    // Sibling meta change fires update with changed.meta=true, changed.value=false.
+    host.meta = { color: 'bad', title: 'B' };
+    await host.updateComplete;
+    expect(updates).toEqual([{ value: false, meta: true, required: false, concrete: false }]);
+
+    host.remove();
+    expect(destroyed).toBe(true);
+  });
+
+  it('falls back cleanly on HTTP 500 render error and preserves entity saving in schema-form-mode', async () => {
+    const desc = descriptor();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url === '/v1/plugin/metaEditors') {
+          return Promise.resolve({ ok: true, json: async () => [desc] });
+        }
+        return Promise.resolve({ ok: false, status: 500, json: async () => ({ error: 'boom' }) });
+      }),
+    );
+
+    const form = document.createElement('form');
+    const fm = document.createElement('schema-form-mode') as SchemaFormMode;
+    fm.schema = {
+      type: 'object',
+      properties: {
+        color: { type: 'string', title: 'Accent', description: 'Pick accent' },
+      },
+    };
+    fm.value = { color: '#abcdef' };
+    fm.entityType = 'group';
+    form.append(fm);
+    document.body.append(form);
+
+    await vi.waitFor(() => {
+      const status = fm.querySelector('[role="status"]');
+      expect(status?.textContent).toContain('Custom editor Color Swatch could not load');
+    });
+
+    // Built-in default input is present with the preserved value.
+    const fallbackInput = fm.querySelector<HTMLInputElement>('input[type="text"]');
+    expect(fallbackInput?.value).toBe('#abcdef');
+  });
+
+  it('skips plugin-owned Light-DOM controls in schema-form-mode submit, respects concrete rules, and cleans up _boundForm on disconnect', async () => {
+    const sdk = initMahMetaEditorsSDK();
+    let invalid = true;
+    sdk.register('plugin:demo:swatch', {
+      mount(root) {
+        const input = root.querySelector<HTMLInputElement>('input')!;
+        return {
+          validate() {
+            return invalid ? 'Must be valid hex' : null;
+          },
+          focus() {
+            input.focus();
+          },
+        };
+      },
+    });
+
+    const desc = descriptor();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url === '/v1/plugin/metaEditors') {
+          return Promise.resolve({ ok: true, json: async () => [desc] });
+        }
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            html: '<input id="internal-plugin-input" type="text" aria-required="true" value="">',
+            scripts: [],
+            styles: [],
+            ui: desc.ui,
+          }),
+        });
+      }),
+    );
+
+    const form = document.createElement('form');
+    const fm = document.createElement('schema-form-mode') as SchemaFormMode;
+    fm.schema = {
+      type: 'object',
+      properties: {
+        color: { type: 'string', title: 'Color', 'x-concrete': true },
+      },
+    };
+    fm.value = {};
+    fm.entityType = 'resource';
+    form.append(fm);
+    document.body.append(form);
+
+    await vi.waitFor(() => {
+      expect(fm.querySelector('#internal-plugin-input')).not.toBeNull();
+    });
+
+    const submitEv1 = new Event('submit', { cancelable: true });
+    form.dispatchEvent(submitEv1);
+    expect(submitEv1.defaultPrevented).toBe(true);
+    const hostEl = fm.querySelector('plugin-meta-editor-host') as PluginMetaEditorHost;
+    await hostEl.updateComplete;
+    expect(fm.querySelector('[role="alert"]')?.textContent).toBe('Must be valid hex');
+
+    // Removing schema-form-mode cleanly unhooks _boundForm even though closest('form') is null on disconnect.
+    fm.remove();
+    expect(form.noValidate).toBe(false);
+    const submitEv2 = new Event('submit', { cancelable: true });
+    form.dispatchEvent(submitEv2);
+    expect(submitEv2.defaultPrevented).toBe(false);
+
+    invalid = false;
+  });
+
+  it('does not attach outer form validation in preview mode', async () => {
+    const form = document.createElement('form');
+    const fm = document.createElement('schema-form-mode') as SchemaFormMode;
+    fm.editorMode = 'preview';
+    fm.schema = { type: 'object', required: ['title'], properties: { title: { type: 'string' } } };
+    fm.value = {};
+    form.append(fm);
+    document.body.append(form);
+    await fm.updateComplete;
+
+    expect(form.noValidate).toBe(false);
+    const submitEv = new Event('submit', { cancelable: true });
+    form.dispatchEvent(submitEv);
+    expect(submitEv.defaultPrevented).toBe(false);
+  });
+
+  it('renders Editor (x-editor) selector on non-root, non-$defs detail-panel nodes and preserves unknown values', async () => {
+    const desc = descriptor();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({ ok: true, json: async () => [desc] }),
+    );
+
+    const panel = document.createElement('schema-detail-panel') as any;
+    panel.isRoot = true;
+    panel.node = { id: 'root', name: 'root', type: 'object', schema: { type: 'object' }, required: false };
+    document.body.append(panel);
+    await panel.updateComplete;
+    expect(panel.shadowRoot?.querySelector('#prop-x-editor')).toBeNull();
+
+    panel.isRoot = false;
+    panel.node = {
+      id: 'n1',
+      name: 'color',
+      type: 'string',
+      schema: { type: 'string', 'x-editor': 'plugin:offline:legacy' },
+      required: false,
+    };
+    await panel.updateComplete;
+    await vi.waitFor(() => {
+      const sel = panel.shadowRoot?.querySelector('#prop-x-editor') as HTMLSelectElement | null;
+      expect(sel).not.toBeNull();
+      expect(sel!.value).toBe('plugin:offline:legacy');
+    });
+  });
+});

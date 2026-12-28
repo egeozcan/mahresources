@@ -1,0 +1,352 @@
+/* Scoped styles for mahresources bundled plugin:meta-editors custom editors.
+ * All selectors are scoped under [data-plugin-meta-editor^="plugin:meta-editors:"]
+ * and use transparent outlines + focus-visible rings for forced-colors compatibility. */
+
+[data-plugin-meta-editor="plugin:meta-editors:star-rating"] .pme-stars-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:star-rating"] .pme-stars-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.125rem;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:star-rating"] .pme-star-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 0.375rem;
+  background: transparent;
+  cursor: pointer;
+  color: #d6d3d1;
+  transition: transform 0.1s ease, color 0.1s ease;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:star-rating"] .pme-star-btn:hover:not(:disabled) {
+  transform: scale(1.12);
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:star-rating"] .pme-star-btn:focus-visible {
+  border-color: #b45309;
+  box-shadow: 0 0 0 2px rgba(217, 119, 6, 0.35);
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:star-rating"] .pme-star-btn[data-filled="true"] {
+  color: #d97706;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:star-rating"] .pme-star-btn:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:star-rating"] .pme-star-readout {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.75rem;
+  color: #57534e;
+  min-width: 3.5rem;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:star-rating"] .pme-star-clear {
+  font-size: 0.75rem;
+  color: #57534e;
+  background: #f5f5f4;
+  border: 1px solid #d6d3d1;
+  border-radius: 0.25rem;
+  padding: 0.125rem 0.5rem;
+  cursor: pointer;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:star-rating"] .pme-star-clear:hover:not(:disabled) {
+  background: #e7e5e4;
+  color: #1c1917;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:star-rating"] .pme-star-clear:focus-visible {
+  box-shadow: 0 0 0 2px #b45309;
+}
+
+/* Color swatch editor */
+[data-plugin-meta-editor="plugin:meta-editors:color-swatch"] .pme-color-root {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:color-swatch"] .pme-color-palette {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:color-swatch"] .pme-swatch-btn {
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 9999px;
+  border: 2px solid #e7e5e4;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.1s ease, border-color 0.1s ease;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:color-swatch"] .pme-swatch-btn:hover:not(:disabled) {
+  transform: scale(1.1);
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:color-swatch"] .pme-swatch-btn[aria-pressed="true"] {
+  border-color: #1c1917;
+  box-shadow: 0 0 0 2px rgba(180, 83, 9, 0.35);
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:color-swatch"] .pme-swatch-btn:focus-visible {
+  box-shadow: 0 0 0 2px #b45309;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:color-swatch"] .pme-color-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:color-swatch"] .pme-color-preview {
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.375rem;
+  border: 1px solid #d6d3d1;
+  background-color: #f5f5f4;
+  flex-shrink: 0;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:color-swatch"] .pme-color-picker {
+  width: 2.25rem;
+  height: 2rem;
+  padding: 0.125rem;
+  border: 1px solid #d6d3d1;
+  border-radius: 0.375rem;
+  background: #ffffff;
+  cursor: pointer;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:color-swatch"] .pme-color-picker:focus-visible {
+  box-shadow: 0 0 0 2px #b45309;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:color-swatch"] .pme-color-hex {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.875rem;
+  padding: 0.3125rem 0.5rem;
+  border: 1px solid #d6d3d1;
+  border-radius: 0.375rem;
+  width: 9rem;
+  color: #1c1917;
+  background: #ffffff;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:color-swatch"] .pme-color-hex:focus-visible {
+  border-color: #b45309;
+  box-shadow: 0 0 0 2px rgba(180, 83, 9, 0.25);
+}
+
+/* Geo coordinates editor */
+[data-plugin-meta-editor="plugin:meta-editors:geo-coords"] .pme-geo-root {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:geo-coords"] .pme-geo-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:geo-coords"] .pme-geo-title {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #1c1917;
+  margin: 0;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:geo-coords"] .pme-geo-map-link {
+  font-size: 0.75rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: #0f766e;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  border-radius: 0.25rem;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:geo-coords"] .pme-geo-map-link:focus-visible {
+  box-shadow: 0 0 0 2px #0f766e;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:geo-coords"] .pme-geo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.625rem;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:geo-coords"] .pme-geo-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:geo-coords"] .pme-geo-label {
+  font-size: 0.75rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: #57534e;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:geo-coords"] .pme-geo-input {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.875rem;
+  padding: 0.375rem 0.5rem;
+  border: 1px solid #d6d3d1;
+  border-radius: 0.375rem;
+  background: #ffffff;
+  color: #1c1917;
+  width: 100%;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:geo-coords"] .pme-geo-input:focus-visible {
+  border-color: #0f766e;
+  box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.25);
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:geo-coords"] .pme-geo-hint {
+  font-size: 0.75rem;
+  color: #57534e;
+  margin: 0;
+}
+
+/* Tag chips editor */
+[data-plugin-meta-editor="plugin:meta-editors:tag-chips"] .pme-chips-root {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  background: #ffffff;
+  border: 1px solid #d6d3d1;
+  border-radius: 0.375rem;
+  padding: 0.5rem;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:tag-chips"] .pme-chips-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  min-height: 1.5rem;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:tag-chips"] .pme-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  background: #fef3c7;
+  color: #78350f;
+  border: 1px solid #fcd34d;
+  border-radius: 9999px;
+  padding: 0.125rem 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:tag-chips"] .pme-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.125rem;
+  height: 1.125rem;
+  border: none;
+  border-radius: 9999px;
+  background: transparent;
+  color: #92400e;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0;
+  outline: 2px solid transparent;
+  outline-offset: 1px;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:tag-chips"] .pme-chip-remove:hover:not(:disabled) {
+  background: #fde68a;
+  color: #7c2d12;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:tag-chips"] .pme-chip-remove:focus-visible {
+  box-shadow: 0 0 0 2px #b45309;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:tag-chips"] .pme-chips-input-row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:tag-chips"] .pme-chips-input {
+  flex: 1;
+  min-width: 8rem;
+  font-size: 0.875rem;
+  padding: 0.3125rem 0.5rem;
+  border: 1px solid #d6d3d1;
+  border-radius: 0.375rem;
+  color: #1c1917;
+  background: #ffffff;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:tag-chips"] .pme-chips-input:focus-visible {
+  border-color: #b45309;
+  box-shadow: 0 0 0 2px rgba(180, 83, 9, 0.25);
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:tag-chips"] .pme-chips-add {
+  font-size: 0.75rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  padding: 0.375rem 0.625rem;
+  border: 1px solid #d6d3d1;
+  border-radius: 0.375rem;
+  background: #fafaf9;
+  color: #1c1917;
+  cursor: pointer;
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:tag-chips"] .pme-chips-add:hover:not(:disabled) {
+  background: #f5f5f4;
+}
+
+[data-plugin-meta-editor="plugin:meta-editors:tag-chips"] .pme-chips-add:focus-visible {
+  box-shadow: 0 0 0 2px #b45309;
+}

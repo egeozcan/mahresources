@@ -13346,6 +13346,22 @@ paths:
             summary: Install a plugin from a git repository
             tags:
                 - plugins
+    /v1/plugin/metaEditors:
+        get:
+            description: Returns registered plugin metadata editors with their match patterns and default UI options, filtered by the caller's per-plugin access.
+            operationId: getPluginMetaEditors
+            responses:
+                "200":
+                    content:
+                        application/json: {}
+                    description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
+            summary: List plugin metadata editors available to the caller
+            tags:
+                - plugins
     /v1/plugin/purge-data:
         post:
             operationId: purgePluginData
@@ -13648,6 +13664,29 @@ paths:
                 "403":
                     $ref: '#/components/responses/Forbidden'
             summary: Render a plugin display fragment
+            tags:
+                - plugins
+    /v1/plugins/{pluginName}/meta-editor/render:
+        post:
+            description: Invokes the named plugin's metadata editor renderer and returns JSON with HTML markup, ordered plugin-scoped script/style URLs, and effective UI configuration.
+            operationId: renderPluginMetaEditor
+            parameters:
+                - description: The plugin name
+                  in: path
+                  name: pluginName
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    content:
+                        application/json: {}
+                    description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
+            summary: Render a plugin metadata editor
             tags:
                 - plugins
     /v1/plugins/block/render-batch:

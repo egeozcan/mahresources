@@ -191,8 +191,12 @@ func isPluginRenderPost(rawPath string) bool {
 	if !ok {
 		return false
 	}
-	name, ok := strings.CutSuffix(rest, "/display/render")
-	return ok && name != "" && !strings.Contains(name, "/")
+	for _, suffix := range []string{"/display/render", "/meta-editor/render"} {
+		if name, matched := strings.CutSuffix(rest, suffix); matched {
+			return name != "" && !strings.Contains(name, "/")
+		}
+	}
+	return false
 }
 
 // isSystemPath matches admin-only system surfaces: settings, server/data stats,

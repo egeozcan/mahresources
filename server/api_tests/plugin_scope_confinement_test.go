@@ -33,6 +33,7 @@ func TestPluginEndpoints_ConfinedPrincipalsDenied(t *testing.T) {
 		{http.MethodPost, "/v1/plugins/foo/some/action", `{}`},
 		{http.MethodGet, "/v1/plugins/foo/some/action", ""},
 		{http.MethodPost, "/v1/plugins/foo/display/render", `{"type":"x"}`},
+		{http.MethodPost, "/v1/plugins/foo/meta-editor/render", `{"type":"x"}`},
 		{http.MethodGet, "/v1/plugins/foo/block/render?blockId=1&mode=view", ""},
 		// Only the exact batch route spans plugins; its variants still name
 		// "block" as the plugin and are gated as one.

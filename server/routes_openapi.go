@@ -3745,6 +3745,20 @@ func registerPluginRoutes(r *openapi.Registry) {
 		ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeHTML},
 	})
 
+	r.Register(openapi.RouteInfo{
+		Method:      http.MethodPost,
+		Path:        "/v1/plugins/{pluginName}/meta-editor/render",
+		OperationID: "renderPluginMetaEditor",
+		Summary:     "Render a plugin metadata editor",
+		Description: "Invokes the named plugin's metadata editor renderer and returns JSON with HTML markup, ordered plugin-scoped script/style URLs, and effective UI configuration.",
+		Tags:        []string{"plugins"},
+		PathParams: []openapi.PathParam{
+			{Name: "pluginName", Type: "string", Description: "The plugin name"},
+		},
+		RequestContentTypes:  []openapi.ContentType{openapi.ContentTypeJSON},
+		ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeJSON},
+	})
+
 	// Plugin management routes
 	r.Register(openapi.RouteInfo{
 		Method:               http.MethodGet,
@@ -3760,6 +3774,16 @@ func registerPluginRoutes(r *openapi.Registry) {
 		Path:                 "/v1/plugin/displayTypes",
 		OperationID:          "getPluginDisplayTypes",
 		Summary:              "List plugin display types available for x-display",
+		Tags:                 []string{"plugins"},
+		ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeJSON},
+	})
+
+	r.Register(openapi.RouteInfo{
+		Method:               http.MethodGet,
+		Path:                 "/v1/plugin/metaEditors",
+		OperationID:          "getPluginMetaEditors",
+		Summary:              "List plugin metadata editors available to the caller",
+		Description:          "Returns registered plugin metadata editors with their match patterns and default UI options, filtered by the caller's per-plugin access.",
 		Tags:                 []string{"plugins"},
 		ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeJSON},
 	})

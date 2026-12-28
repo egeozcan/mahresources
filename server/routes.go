@@ -1248,6 +1248,7 @@ func registerRoutes(router *mux.Router, appContext *application_context.Mahresou
 	// principal can only target entities inside its subtree.
 	router.Methods(http.MethodGet).Path("/v1/plugin/actions").HandlerFunc(api_handlers.GetPluginActionsHandler(appContext))
 	router.Methods(http.MethodGet).Path("/v1/plugin/displayTypes").HandlerFunc(api_handlers.GetPluginDisplayTypesHandler(appContext))
+	router.Methods(http.MethodGet).Path("/v1/plugin/metaEditors").HandlerFunc(api_handlers.GetPluginMetaEditorsHandler(appContext))
 	router.Methods(http.MethodPost).Path("/v1/jobs/action/run").HandlerFunc(legacyJobHandler(scopedAPI(appContext, api_handlers.GetActionRunHandler)))
 	router.Methods(http.MethodGet).Path("/v1/jobs/action/job").HandlerFunc(legacyJobHandler(scopedAPI(appContext, api_handlers.GetActionJobHandler)))
 
@@ -1329,6 +1330,11 @@ func registerRoutes(router *mux.Router, appContext *application_context.Mahresou
 	// Plugin display render endpoint (must be before the catch-all)
 	router.Methods(http.MethodPost).Path("/v1/plugins/{pluginName}/display/render").HandlerFunc(
 		api_handlers.GetPluginDisplayRenderHandler(appContext),
+	)
+
+	// Plugin metadata editor render endpoint (must be before the catch-all)
+	router.Methods(http.MethodPost).Path("/v1/plugins/{pluginName}/meta-editor/render").HandlerFunc(
+		api_handlers.GetPluginMetaEditorRenderHandler(appContext),
 	)
 
 	// Plugin JSON API endpoints (handler validates methods and returns JSON errors)

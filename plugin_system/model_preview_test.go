@@ -37,6 +37,7 @@ var previewRefusedCases = map[string]string{
 	"shortcode":     `mah.shortcode({name = "x", label = "X", render = function() return "" end})`,
 	"block_type":    `mah.block_type({type = "x", label = "X", render_view = function() return "" end, render_edit = function() return "" end})`,
 	"display_type":  `mah.display_type({type = "x", label = "X", render = function() return "" end})`,
+	"meta_editor":   `mah.meta_editor({type = "x", label = "X", render = function() return "" end})`,
 	"on":            `mah.on("after_note_create", function() end)`,
 	"menu":          `mah.menu("m", "/m")`,
 	"kv_set":        `mah.kv.set("k", "v")`,

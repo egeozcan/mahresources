@@ -29,9 +29,18 @@ import {
   sameValue,
   valueKey,
   hasConcreteRules,
+  resolveSchema,
 } from '../schema-core';
 import { isLeafSchema, stripStaleKeys } from '../form-mode-helpers';
 import { schemaFallback, guardSchemaAction, schemaActionError, clearSchemaActionError } from '../schema-fallback';
+import {
+  loadMetaEditors,
+  resolveMetaEditor,
+  type PluginMetaEditorDescriptor,
+  type PluginMetaEditorUI,
+} from '../meta-editor-registry';
+import '../plugin-meta-editor-host';
+import type { PluginMetaEditorHost } from '../plugin-meta-editor-host';
 
 function generateFieldId(prefix: string, path: string): string {
   // Injective encoding: every non-alphanumeric character is replaced with
@@ -190,18 +199,30 @@ export class SchemaFormMode extends LitElement {
   @property({ type: Object }) schema: JSONSchema = {};
   @property({ type: Object }) value: any = {};
   @property({ type: String }) name = 'Meta';
+  @property({ type: String, attribute: 'entity-type' }) entityType = '';
+  @property({ type: Number, attribute: 'entity-id' }) entityId = 0;
+  @property({ type: Number, attribute: 'category-id' }) categoryId = 0;
+  @property({ type: String, attribute: 'editor-mode' }) editorMode: 'schema' | 'preview' = 'schema';
 
   @state() private _data: any = {};
   // BH-009: reactive map of fieldId → error message; drives aria-invalid in templates
   @state() private _errors: Map<string, string> = new Map();
+  @state() private _pluginEditors: PluginMetaEditorDescriptor[] = [];
+  @state() private _rawOverridePaths: Set<string> = new Set();
+  @state() private _failedEditorPaths: Map<string, string> = new Map();
+  @state() private _resolvedUI: Map<string, PluginMetaEditorUI> = new Map();
 
   // Light DOM hidden input for form submission
   private _hiddenInput: HTMLInputElement | null = null;
 
-  // Bound submit handler so we can remove it on disconnect
+  // Bound form and submit handler captured on connect so disconnect can clean
+  // up reliably even after Alpine x-if detaches this element from the DOM.
+  private _boundForm: HTMLFormElement | null = null;
   private _submitHandler: ((e: Event) => void) | null = null;
   // Whether we set noValidate on the ancestor form (so we can restore it)
   private _setNoValidate = false;
+  private _lastSchemaSig = '';
+  private _pendingFocusRestore: { path: string; fieldId: string; target: 'raw' | 'custom' } | null = null;
 
   // Render in light DOM to inherit Tailwind styles from the host page
   override createRenderRoot() {
@@ -210,11 +231,24 @@ export class SchemaFormMode extends LitElement {
 
   override connectedCallback() {
     super.connectedCallback();
+    void loadMetaEditors().then(this._act((editors) => {
+      if (this.isConnected && editors.length > 0) {
+        this._pluginEditors = editors;
+      }
+    }));
+
     this._hiddenInput = document.createElement('input');
     this._hiddenInput.type = 'hidden';
     this._hiddenInput.name = this.name;
     this._hiddenInput.value = JSON.stringify(this.value ?? {});
     this.appendChild(this._hiddenInput);
+
+    // Preview Form sits inside Category/NoteType/ResourceCategory edit forms:
+    // never mutate the enclosing taxonomy form's noValidate or attach submit
+    // validators to it.
+    if (this.editorMode === 'preview') {
+      return;
+    }
 
     // BH-009: Hook the ancestor <form>'s submit event so validation errors
     // surface even when the user never blurred the field.
@@ -227,6 +261,7 @@ export class SchemaFormMode extends LitElement {
       this._setNoValidate = true;
     }
     if (form) {
+      this._boundForm = form;
       this._submitHandler = this._act((ev: Event) => {
         // Errors are recomputed from the fields as they are now; one left by a
         // field that has since been replaced must not block submission.
@@ -238,9 +273,12 @@ export class SchemaFormMode extends LitElement {
         const schemaHasConcrete = hasConcreteRules(this.schema);
         const newErrors = new Map<string, string>();
         let hasBlockingError = false;
+        let hasNativeBlockingError = false;
         this.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
           'input:not([type="hidden"]),textarea,select'
         ).forEach((el) => {
+          // Plugin metadata editors own validation for their Light-DOM controls.
+          if (el.closest('plugin-meta-editor-host')) return;
           const id = el.id;
           if (!id) return;
           // Dispatch blur so onBlur handlers also fire (for user-typed values)
@@ -293,15 +331,36 @@ export class SchemaFormMode extends LitElement {
             const nearestConcrete = el.closest('[data-concrete]');
             if (!schemaHasConcrete || nearestConcrete?.getAttribute('data-concrete') === 'true') {
               hasBlockingError = true;
+              hasNativeBlockingError = true;
             }
           }
         });
+
+        let firstBlockingPluginHost: PluginMetaEditorHost | null = null;
+        this.querySelectorAll<PluginMetaEditorHost>('plugin-meta-editor-host').forEach((host) => {
+          const pluginErr = host.runValidation();
+          if (pluginErr) {
+            const key = host.fieldId || host.fieldPath;
+            if (key) newErrors.set(key, pluginErr);
+            const nearestConcrete = host.closest('[data-concrete]');
+            if (!schemaHasConcrete || nearestConcrete?.getAttribute('data-concrete') === 'true') {
+              hasBlockingError = true;
+              if (!firstBlockingPluginHost) {
+                firstBlockingPluginHost = host;
+              }
+            }
+          }
+        });
+
         if (newErrors.size > 0) {
           this._errors = newErrors;
         }
         if (hasBlockingError) {
           ev.preventDefault();
           ev.stopPropagation();
+          if (!hasNativeBlockingError && firstBlockingPluginHost) {
+            (firstBlockingPluginHost as PluginMetaEditorHost).focusEditor();
+          }
         }
       });
       form.addEventListener('submit', this._submitHandler);
@@ -313,8 +372,9 @@ export class SchemaFormMode extends LitElement {
       this.removeChild(this._hiddenInput);
     }
     this._hiddenInput = null;
-    // Clean up the form submit listener and restore noValidate if we set it
-    const form = this.closest('form');
+    // Clean up the form submit listener and restore noValidate using the form
+    // captured on connect (this.closest('form') is null once detached).
+    const form = this._boundForm || this.closest('form');
     if (this._submitHandler) {
       if (form) {
         form.removeEventListener('submit', this._submitHandler);
@@ -325,6 +385,7 @@ export class SchemaFormMode extends LitElement {
       form.noValidate = false;
       this._setNoValidate = false;
     }
+    this._boundForm = null;
     super.disconnectedCallback();
   }
 
@@ -338,6 +399,27 @@ export class SchemaFormMode extends LitElement {
       } catch {
         this.schema = {};
       }
+    }
+    // Reset plugin editor toggle/failure/dynamic-UI state only when the schema
+    // actually changes canonically or when categoryId changes (not on benign
+    // Alpine re-binds of an identical schema string).
+    let schemaActuallyChanged = false;
+    if (changed.has('schema')) {
+      let nextSig = '';
+      try {
+        nextSig = JSON.stringify(this.schema ?? {});
+      } catch {
+        nextSig = String(Math.random());
+      }
+      if (this._lastSchemaSig && nextSig !== this._lastSchemaSig) {
+        schemaActuallyChanged = true;
+      }
+      this._lastSchemaSig = nextSig;
+    }
+    if (schemaActuallyChanged || (changed.has('categoryId') && changed.get('categoryId') !== undefined && changed.get('categoryId') !== this.categoryId)) {
+      if (this._rawOverridePaths.size > 0) this._rawOverridePaths = new Set();
+      if (this._failedEditorPaths.size > 0) this._failedEditorPaths = new Map();
+      if (this._resolvedUI.size > 0) this._resolvedUI = new Map();
     }
     // A new schema is a fresh start for the loop guard on automatic assignments.
     if (changed.has('schema')) this._resetAutomaticStates();
@@ -440,14 +522,33 @@ export class SchemaFormMode extends LitElement {
 
   override updated(changed: Map<string, unknown>) {
     super.updated(changed);
-    if (this._revalidate.size === 0) return;
-    const ids = this._revalidate;
-    this._revalidate = new Set();
-    this._validatedFields = new Set();
-    for (const id of ids) {
-      // The field's own blur check, against the new schema; a field the new
-      // schema no longer has is simply gone.
-      [...this.querySelectorAll('[id]')].find(el => el.id === id)?.dispatchEvent(new Event('blur'));
+    if (this._revalidate.size > 0) {
+      const ids = this._revalidate;
+      this._revalidate = new Set();
+      this._validatedFields = new Set();
+      for (const id of ids) {
+        // The field's own blur check, against the new schema; a field the new
+        // schema no longer has is simply gone.
+        [...this.querySelectorAll('[id]')].find(el => el.id === id)?.dispatchEvent(new Event('blur'));
+      }
+    }
+    if (this._pendingFocusRestore) {
+      const pending = this._pendingFocusRestore;
+      if (pending.target === 'raw') {
+        this._pendingFocusRestore = null;
+        const direct = [...this.querySelectorAll<HTMLElement>('[id]')].find((el) => el.id === pending.fieldId);
+        if (direct && typeof direct.focus === 'function') {
+          direct.focus();
+        } else {
+          const wrappers = [...this.querySelectorAll<HTMLElement>('[data-field-path]')];
+          const wrapper = wrappers.find((el) => el.getAttribute('data-field-path') === pending.path);
+          const body = wrapper?.querySelector<HTMLElement>('[data-field-body]') ?? wrapper;
+          const focusable = body?.querySelector<HTMLElement>(
+            'input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]):not([data-meta-editor-toggle])'
+          );
+          focusable?.focus();
+        }
+      }
     }
   }
 
@@ -579,14 +680,14 @@ export class SchemaFormMode extends LitElement {
   // ─── Recursive field renderer (port of generateFormElement) ──────────────
 
   /** _renderFieldUnguarded behind the last-resort nesting limit. */
-  private _renderField(schema: JSONSchema, data: any, onChange: (val: any) => void, rootSchema: JSONSchema, fieldId?: string, parentPath?: string, describedBy?: string | null, isRequired?: boolean, parentRequired?: boolean): TemplateResult | typeof nothing {
+  private _renderField(schema: JSONSchema, data: any, onChange: (val: any) => void, rootSchema: JSONSchema, fieldId?: string, parentPath?: string, describedBy?: string | null, isRequired?: boolean, parentRequired?: boolean, optionalObjectProperty = false): TemplateResult | typeof nothing {
     if (this._renderDepth >= MAX_FORM_DEPTH) {
       return html`<div class="text-red-500 text-xs">Unresolvable reference: the schema refers to itself</div>`;
     }
     countSchemaWork();
     this._renderDepth++;
     try {
-      return this._renderFieldUnguarded(schema, data, onChange, rootSchema, fieldId, parentPath, describedBy, isRequired, parentRequired);
+      return this._renderFieldUnguarded(schema, data, onChange, rootSchema, fieldId, parentPath, describedBy, isRequired, parentRequired, optionalObjectProperty);
     } finally {
       this._renderDepth--;
     }
@@ -594,7 +695,7 @@ export class SchemaFormMode extends LitElement {
 
   private _renderDepth = 0;
 
-  private _renderFieldUnguarded(schema: JSONSchema, data: any, onChange: (val: any) => void, rootSchema: JSONSchema, fieldId?: string, parentPath?: string, describedBy?: string | null, isRequired?: boolean, parentRequired?: boolean): TemplateResult | typeof nothing {
+  private _renderFieldUnguarded(schema: JSONSchema, data: any, onChange: (val: any) => void, rootSchema: JSONSchema, fieldId?: string, parentPath?: string, describedBy?: string | null, isRequired?: boolean, parentRequired?: boolean, optionalObjectProperty = false): TemplateResult | typeof nothing {
     schema = withTypedKeywords(schema);
     // Handle $ref
     if (schema.$ref) {
@@ -605,7 +706,7 @@ export class SchemaFormMode extends LitElement {
         delete siblings.$ref;
         const mergedSchema = mergeSchemas(resolved, siblings);
         const render = () => {
-          return this._renderField(mergedSchema, data, onChange, rootSchema, fieldId, parentPath, describedBy, isRequired, parentRequired);
+          return this._renderField(mergedSchema, data, onChange, rootSchema, fieldId, parentPath, describedBy, isRequired, parentRequired, optionalObjectProperty);
         };
         return followingSteps([expansionStep(schema)], render);
       }
@@ -626,7 +727,7 @@ export class SchemaFormMode extends LitElement {
     if (schema.allOf && Array.isArray(schema.allOf)) {
       const { merged, followed } = mergeAllOf(schema, rootSchema);
       const render = () => {
-        return this._renderField(merged, data, onChange, rootSchema, fieldId, parentPath, describedBy, isRequired, parentRequired);
+        return this._renderField(merged, data, onChange, rootSchema, fieldId, parentPath, describedBy, isRequired, parentRequired, optionalObjectProperty);
       };
       return followingSteps(followed, render);
     }
@@ -638,7 +739,7 @@ export class SchemaFormMode extends LitElement {
 
     // Handle if/then/else
     if (schema.if) {
-      return this._renderConditional(schema, data, onChange, rootSchema);
+      return this._renderConditional(schema, data, onChange, rootSchema, parentPath);
     }
 
     // Handle enum
@@ -681,7 +782,7 @@ export class SchemaFormMode extends LitElement {
 
     // Object type
     if (type === 'object') {
-      return this._renderObject(schema, data, onChange, rootSchema, parentPath, parentRequired, isRequired);
+      return this._renderObject(schema, data, onChange, rootSchema, parentPath, parentRequired, isRequired, optionalObjectProperty);
     }
 
     // Array type
@@ -767,7 +868,7 @@ export class SchemaFormMode extends LitElement {
         <div>
           ${this._renderField(renderSchema, data, (val: any) => {
             onChange(val);
-          }, rootSchema)}
+          }, rootSchema, undefined, path)}
         </div>
       </div>
     `;
@@ -843,7 +944,7 @@ export class SchemaFormMode extends LitElement {
         <div>
           ${this._renderField(renderSchema, data, (val: any) => {
             onChange(val);
-          }, rootSchema)}
+          }, rootSchema, undefined, path)}
         </div>
       </div>
     `;
@@ -851,7 +952,7 @@ export class SchemaFormMode extends LitElement {
 
   // ─── if/then/else ───────────────────────────────────────────────────────
 
-  private _renderConditional(schema: JSONSchema, data: any, onChange: (val: any) => void, rootSchema: JSONSchema): TemplateResult {
+  private _renderConditional(schema: JSONSchema, data: any, onChange: (val: any) => void, rootSchema: JSONSchema, parentPath?: string): TemplateResult {
     const baseSchema: JSONSchema = { ...schema };
     delete baseSchema.if;
     delete baseSchema.then;
@@ -893,7 +994,7 @@ export class SchemaFormMode extends LitElement {
       }
     }
 
-    return html`<div>${this._renderField(applicable, data, onChange, rootSchema)}</div>`;
+    return html`<div>${this._renderField(applicable, data, onChange, rootSchema, undefined, parentPath)}</div>`;
   }
 
   // ─── enum ───────────────────────────────────────────────────────────────
@@ -995,14 +1096,13 @@ export class SchemaFormMode extends LitElement {
 
   // ─── object ─────────────────────────────────────────────────────────────
 
-  private _renderObject(schema: JSONSchema, data: any, onChange: (val: any) => void, rootSchema: JSONSchema, parentPath?: string, parentRequired?: boolean, isRequired?: boolean): TemplateResult {
+  private _renderObject(schema: JSONSchema, data: any, onChange: (val: any) => void, rootSchema: JSONSchema, parentPath?: string, parentRequired?: boolean, isRequired?: boolean, optionalObjectProperty = false): TemplateResult {
     // For optional nested objects whose data is undefined, show an
     // "Initialize" button instead of auto-creating {}. This prevents
     // submitting invalid partial payloads like { address: {} } when the
     // address schema requires city/state but the parent doesn't require address.
-    // Root-level objects (no parentPath) and required objects always auto-create.
-    const isRoot = !parentPath;
-    if (data === undefined && !isRoot && !isRequired) {
+    // Root-level objects, combinator variants, and required objects always auto-create.
+    if (data === undefined && optionalObjectProperty && !isRequired) {
       return html`
         <div class="mt-1 flex items-center text-sm text-gray-500 italic">
           <span>Not set</span>
@@ -1070,30 +1170,145 @@ export class SchemaFormMode extends LitElement {
           const propData = ownValue(data, key);
           const hasData = propData !== undefined && propData !== null;
           const childParentRequired = isRequired || hasData;
+          const propConcrete = this._isPropertyConcrete(rootSchema, parentPath, key, propSchemaIn);
+          const resolvedProp = this._pluginEditors.length > 0
+            ? onFreshRefPath(() => resolveSchema(propSchema, rootSchema) || propSchema)
+            : propSchema;
+          const matchedEditor = this._pluginEditors.length > 0
+            ? resolveMetaEditor(this._pluginEditors, {
+                path: fullPath,
+                rawSchema: propSchema,
+                schema: resolvedProp,
+                value: propData,
+                entityType: this.entityType,
+                categoryId: this.categoryId,
+                mode: this.editorMode,
+              })
+            : null;
+          const isRawOverride = this._rawOverridePaths.has(fullPath);
+          const failedLabel = this._failedEditorPaths.get(fullPath);
+          const concreteBadge = propConcrete
+            ? html`<span class="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-100 text-amber-800 border border-amber-300">Concrete</span>`
+            : nothing;
+
+          if (matchedEditor && !isRawOverride && !failedLabel) {
+            const effectiveUI = this._resolvedUI.get(fullPath) ?? matchedEditor.ui;
+            const labelId = !effectiveUI.hide_label ? `${fieldId}-label` : '';
+            const showDesc = Boolean(propSchema.description && !effectiveUI.hide_description);
+            const descriptionId = showDesc ? `${fieldId}-desc` : '';
+            const fieldLabel = String(propSchema.title || key);
+
+            return html`
+              <div data-concrete=${propConcrete ? 'true' : 'false'} data-field-path=${fullPath}>
+                ${!effectiveUI.hide_label ? html`
+                  <span id=${labelId} class="block text-sm font-medium text-gray-700">
+                    ${fieldLabel}${isRequired ? html`<span class="text-red-500 ml-1" aria-hidden="true">*</span>` : nothing}${concreteBadge}
+                  </span>
+                ` : nothing}
+                ${showDesc
+                  ? html`<p class="text-xs text-gray-500" id=${descriptionId}>${propSchema.description}</p>`
+                  : nothing}
+                <div data-field-body>
+                  <plugin-meta-editor-host
+                    .editor=${matchedEditor}
+                    .value=${propData}
+                    .schema=${resolvedProp}
+                    .fieldPath=${fullPath}
+                    .fieldLabel=${fieldLabel}
+                    .required=${isRequired}
+                    .concrete=${propConcrete}
+                    .entityType=${this.entityType}
+                    .entityId=${this.entityId}
+                    .categoryId=${this.categoryId}
+                    .meta=${this._data}
+                    .mode=${this.editorMode}
+                    .fieldId=${fieldId}
+                    .labelId=${labelId}
+                    .descriptionId=${descriptionId}
+                    @editor-value-change=${this._act((e: CustomEvent) => {
+                      const nextVal = e.detail?.value;
+                      if (nextVal === undefined && !isRequired) {
+                        const nextObj = { ...data };
+                        delete nextObj[key];
+                        onChange(nextObj);
+                      } else {
+                        onChange({ ...data, [key]: nextVal });
+                      }
+                    })}
+                    @editor-ui-change=${this._act((e: CustomEvent) => {
+                      if (e.detail?.ui) {
+                        const next = new Map(this._resolvedUI);
+                        next.set(fullPath, e.detail.ui);
+                        this._resolvedUI = next;
+                      }
+                    })}
+                    @editor-fallback=${this._act((e: CustomEvent) => {
+                      if (e.detail?.error) {
+                        const next = new Map(this._failedEditorPaths);
+                        next.set(fullPath, matchedEditor.label);
+                        this._failedEditorPaths = next;
+                      } else {
+                        if (e.detail?.restoreFocus) {
+                          this._pendingFocusRestore = { path: fullPath, fieldId, target: 'raw' };
+                        }
+                        const next = new Set(this._rawOverridePaths);
+                        next.add(fullPath);
+                        this._rawOverridePaths = next;
+                      }
+                    })}
+                    @editor-mounted=${this._act((e: CustomEvent) => {
+                      if (this._pendingFocusRestore?.path === fullPath && this._pendingFocusRestore.target === 'custom') {
+                        this._pendingFocusRestore = null;
+                        (e.currentTarget as PluginMetaEditorHost).focusEditor();
+                      }
+                    })}
+                  ></plugin-meta-editor-host>
+                </div>
+              </div>
+            `;
+          }
+
           // Each property starts a fresh reference path: descending into a
           // property is progress, and the form offers Initialize for an absent
           // optional object instead of expanding it, so a recursive schema
           // stops where the data does, as at base. A reference repeated at
           // the same position (no property in between) is still a cycle.
           const renderChild = () => this._renderFieldWithAttributes(propSchema, propData, childChange(onChange, key, (val: any) => ({ ...data, [key]: val })), rootSchema, fieldId, propSchema.description ? `${fieldId}-desc` : null, isRequired, fullPath, childParentRequired);
-          const propConcrete = this._isPropertyConcrete(rootSchema, parentPath, key, propSchemaIn);
 
           return html`
-            <div data-concrete=${propConcrete ? 'true' : 'false'}>
-              <label class="block text-sm font-medium text-gray-700" for=${fieldId}>
-                ${propSchema.title || key}${isRequired ? html`<span class="text-red-500 ml-1" aria-hidden="true">*</span>` : nothing}${propConcrete ? html`<span class="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-100 text-amber-800 border border-amber-300">Concrete</span>` : nothing}
-              </label>
+            <div data-concrete=${propConcrete ? 'true' : 'false'} data-field-path=${fullPath}>
+              <div class="flex items-center justify-between gap-2">
+                <label class="block text-sm font-medium text-gray-700" for=${fieldId}>
+                  ${propSchema.title || key}${isRequired ? html`<span class="text-red-500 ml-1" aria-hidden="true">*</span>` : nothing}${concreteBadge}
+                </label>
+                ${matchedEditor && isRawOverride ? html`
+                  <button
+                    type="button"
+                    data-meta-editor-toggle="custom"
+                    class="text-xs font-mono text-amber-700 hover:text-amber-900 underline underline-offset-2 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600 rounded px-1 shrink-0"
+                    @click=${this._act(() => {
+                      this._pendingFocusRestore = { path: fullPath, fieldId, target: 'custom' };
+                      const next = new Set(this._rawOverridePaths);
+                      next.delete(fullPath);
+                      this._rawOverridePaths = next;
+                    })}
+                  >Use ${matchedEditor.label}</button>
+                ` : nothing}
+              </div>
               ${propSchema.description && propSchema.type !== 'object'
                 ? html`<p class="text-xs text-gray-500" id="${fieldId}-desc">${propSchema.description}</p>`
                 : nothing}
-              <div>
+              <div data-field-body>
                 ${onFreshRefPath(renderChild)}
               </div>
+              ${failedLabel ? html`
+                <p role="status" class="text-xs text-amber-800 mt-1">Custom editor ${failedLabel} could not load — using default editor.</p>
+              ` : nothing}
             </div>
           `;
         }) : nothing}
 
-        ${schema.additionalProperties !== false ? this._renderAdditionalProperties(data, extraKeys, onChange, rootSchema) : nothing}
+        ${schema.additionalProperties !== false ? this._renderAdditionalProperties(data, extraKeys, onChange, rootSchema, parentPath, schema.additionalProperties) : nothing}
       </div>
     `;
   }
@@ -1174,12 +1389,12 @@ export class SchemaFormMode extends LitElement {
     // Container fields: render without id/required/aria-describedby on any child input.
     // Pass childParentRequired (which accounts for data existence on optional objects)
     // so nested objects enforce their required constraints when data has been provided.
-    return this._renderField(schema, data, onChange, rootSchema, undefined, parentPath, undefined, undefined, childParentRequired !== undefined ? childParentRequired : required) as TemplateResult;
+    return this._renderField(schema, data, onChange, rootSchema, undefined, parentPath, undefined, undefined, childParentRequired !== undefined ? childParentRequired : required, Boolean(parentPath)) as TemplateResult;
   }
 
   // ─── additional properties ──────────────────────────────────────────────
 
-  private _renderAdditionalProperties(data: any, extraKeys: string[], onChange: (val: any) => void, rootSchema: JSONSchema): TemplateResult {
+  private _renderAdditionalProperties(data: any, extraKeys: string[], onChange: (val: any) => void, rootSchema: JSONSchema, parentPath?: string, additionalPropsSchema?: any): TemplateResult {
     const onAddField = () => {
       let newKey = 'newField';
       let counter = 1;
@@ -1202,7 +1417,7 @@ export class SchemaFormMode extends LitElement {
           </div>
         ` : nothing}
 
-        ${extraKeys.map(key => this._renderExtraProperty(key, data, onChange, rootSchema))}
+        ${extraKeys.map(key => this._renderExtraProperty(key, data, onChange, rootSchema, parentPath, additionalPropsSchema))}
 
         <button type="button"
           aria-label="Add new custom field"
@@ -1212,9 +1427,28 @@ export class SchemaFormMode extends LitElement {
     `;
   }
 
-  private _renderExtraProperty(key: string, data: any, onChange: (val: any) => void, rootSchema: JSONSchema): TemplateResult {
+  private _renderExtraProperty(key: string, data: any, onChange: (val: any) => void, rootSchema: JSONSchema, parentPath?: string, additionalPropsSchema?: any): TemplateResult {
     const propData = data[key];
-    const errorId = generateFieldId('key-error', key);
+    const fullPath = parentPath ? `${parentPath}.${key}` : key;
+    const fieldId = generateFieldId('extra', fullPath);
+    const errorId = generateFieldId('key-error', fullPath);
+    const addlSchemaObj =
+      additionalPropsSchema && typeof additionalPropsSchema === 'object' && !Array.isArray(additionalPropsSchema)
+        ? withTypedKeywords(additionalPropsSchema)
+        : null;
+    const resolvedAddl = addlSchemaObj ? onFreshRefPath(() => resolveSchema(addlSchemaObj, rootSchema) || addlSchemaObj) : null;
+    const matchedEditor = resolveMetaEditor(this._pluginEditors, {
+      path: fullPath,
+      rawSchema: addlSchemaObj,
+      schema: resolvedAddl,
+      value: propData,
+      rawEmpty: !addlSchemaObj && propData === '',
+      entityType: this.entityType,
+      categoryId: this.categoryId,
+      mode: this.editorMode,
+    });
+    const isRawOverride = this._rawOverridePaths.has(fullPath);
+    const failedLabel = this._failedEditorPaths.get(fullPath);
 
     const onKeyChange = (e: Event) => {
       const input = e.target as HTMLInputElement;
@@ -1272,11 +1506,75 @@ export class SchemaFormMode extends LitElement {
             @input=${this._act(onKeyInput)}>
           <span id=${errorId} class="block text-sm text-red-500 mt-1" role="alert"></span>
         </div>
-        <div class="flex-grow">
-          ${typeof propData === 'object' && propData !== null
-            ? this._renderField(inferSchema(propData), propData, childChange(onChange, key, (val: any) => ({ ...data, [key]: val })), rootSchema)
-            : this._renderExtraValueInput(key, propData, data, onChange)
-          }
+        <div class="flex-grow" data-field-path=${fullPath}>
+          ${matchedEditor && !isRawOverride && !failedLabel ? html`
+            <div data-field-body>
+              <plugin-meta-editor-host
+                .editor=${matchedEditor}
+                .value=${!addlSchemaObj && propData === '' ? undefined : propData}
+                .schema=${resolvedAddl}
+                .fieldPath=${fullPath}
+                .fieldLabel=${key}
+                .required=${false}
+                .concrete=${false}
+                .entityType=${this.entityType}
+                .entityId=${this.entityId}
+                .categoryId=${this.categoryId}
+                .meta=${this._data}
+                .mode=${this.editorMode}
+                .fieldId=${fieldId}
+                .labelId=${''}
+                .descriptionId=${''}
+                @editor-value-change=${this._act((e: CustomEvent) => {
+                  const nextVal = e.detail?.value;
+                  onChange({ ...data, [key]: nextVal === undefined ? '' : nextVal });
+                })}
+                @editor-fallback=${this._act((e: CustomEvent) => {
+                  if (e.detail?.error) {
+                    const next = new Map(this._failedEditorPaths);
+                    next.set(fullPath, matchedEditor.label);
+                    this._failedEditorPaths = next;
+                  } else {
+                    if (e.detail?.restoreFocus) {
+                      this._pendingFocusRestore = { path: fullPath, fieldId, target: 'raw' };
+                    }
+                    const next = new Set(this._rawOverridePaths);
+                    next.add(fullPath);
+                    this._rawOverridePaths = next;
+                  }
+                })}
+                @editor-mounted=${this._act((e: CustomEvent) => {
+                  if (this._pendingFocusRestore?.path === fullPath && this._pendingFocusRestore.target === 'custom') {
+                    this._pendingFocusRestore = null;
+                    (e.currentTarget as PluginMetaEditorHost).focusEditor();
+                  }
+                })}
+              ></plugin-meta-editor-host>
+            </div>
+          ` : html`
+            <div data-field-body>
+              ${typeof propData === 'object' && propData !== null
+                ? this._renderField(inferSchema(propData), propData, childChange(onChange, key, (val: any) => ({ ...data, [key]: val })), rootSchema, undefined, fullPath)
+                : this._renderExtraValueInput(key, propData, data, onChange)
+              }
+            </div>
+            ${matchedEditor && isRawOverride ? html`
+              <button
+                type="button"
+                data-meta-editor-toggle="custom"
+                class="mt-1 text-xs font-mono text-amber-700 hover:text-amber-900 underline underline-offset-2 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600 rounded px-1"
+                @click=${this._act(() => {
+                  this._pendingFocusRestore = { path: fullPath, fieldId, target: 'custom' };
+                  const next = new Set(this._rawOverridePaths);
+                  next.delete(fullPath);
+                  this._rawOverridePaths = next;
+                })}
+              >Use ${matchedEditor.label}</button>
+            ` : nothing}
+            ${failedLabel ? html`
+              <p role="status" class="text-xs text-amber-800 mt-1">Custom editor ${failedLabel} could not load — using default editor.</p>
+            ` : nothing}
+          `}
         </div>
         <button type="button" class="text-red-600 font-bold px-2 py-1 border rounded hover:bg-red-50 self-start mt-0.5"
           title="Remove field"
@@ -1358,14 +1656,95 @@ export class SchemaFormMode extends LitElement {
         <div class="space-y-2">
           ${data.map((item: any, index: number) => {
             const itemPath = parentPath ? `${parentPath}.${index}` : `${index}`;
+            const rawItemSchema = this._pluginEditors.length > 0 ? withTypedKeywords(schema.items || inferSchema(item)) : null;
+            const resolvedItemSchema = rawItemSchema ? onFreshRefPath(() => resolveSchema(rawItemSchema, rootSchema) || rawItemSchema) : null;
+            const itemFieldId = generateFieldId('field', itemPath);
+            const itemLabel = `${rawItemSchema?.title || schema.title || 'Item'} ${index + 1}`;
+            const matchedItemEditor = resolvedItemSchema
+              ? resolveMetaEditor(this._pluginEditors, {
+                  path: itemPath,
+                  rawSchema: rawItemSchema,
+                  schema: resolvedItemSchema,
+                  value: item,
+                  entityType: this.entityType,
+                  categoryId: this.categoryId,
+                  mode: this.editorMode,
+                })
+              : null;
+            const isItemRaw = this._rawOverridePaths.has(itemPath);
+            const itemFailed = this._failedEditorPaths.get(itemPath);
+            const itemNullable = Array.isArray(resolvedItemSchema?.type) && resolvedItemSchema!.type.includes('null');
+
             return html`
-            <div class="flex gap-2 items-start">
-              <div class="flex-grow">
-                ${onFreshRefPath(() => this._renderField(schema.items || inferSchema(item), item, childChange(onChange, index, (val: any) => {
-                  const updated = [...data];
-                  updated[index] = val;
-                  return updated;
-                }), rootSchema, undefined, itemPath))}
+            <div class="flex gap-2 items-start" data-field-path=${itemPath}>
+              <div class="flex-grow" data-field-body>
+                ${matchedItemEditor && !isItemRaw && !itemFailed ? html`
+                  <plugin-meta-editor-host
+                    .editor=${matchedItemEditor}
+                    .value=${item}
+                    .schema=${resolvedItemSchema}
+                    .fieldPath=${itemPath}
+                    .fieldLabel=${itemLabel}
+                    .required=${false}
+                    .concrete=${false}
+                    .entityType=${this.entityType}
+                    .entityId=${this.entityId}
+                    .categoryId=${this.categoryId}
+                    .meta=${this._data}
+                    .mode=${this.editorMode}
+                    .fieldId=${itemFieldId}
+                    .labelId=${''}
+                    .descriptionId=${''}
+                    @editor-value-change=${this._act((e: CustomEvent) => {
+                      const nextVal = e.detail?.value;
+                      const updated = [...data];
+                      updated[index] = nextVal === undefined ? (itemNullable ? null : '') : nextVal;
+                      onChange(updated);
+                    })}
+                    @editor-fallback=${this._act((e: CustomEvent) => {
+                      if (e.detail?.error) {
+                        const next = new Map(this._failedEditorPaths);
+                        next.set(itemPath, matchedItemEditor.label);
+                        this._failedEditorPaths = next;
+                      } else {
+                        if (e.detail?.restoreFocus) {
+                          this._pendingFocusRestore = { path: itemPath, fieldId: itemFieldId, target: 'raw' };
+                        }
+                        const next = new Set(this._rawOverridePaths);
+                        next.add(itemPath);
+                        this._rawOverridePaths = next;
+                      }
+                    })}
+                    @editor-mounted=${this._act((e: CustomEvent) => {
+                      if (this._pendingFocusRestore?.path === itemPath && this._pendingFocusRestore.target === 'custom') {
+                        this._pendingFocusRestore = null;
+                        (e.currentTarget as PluginMetaEditorHost).focusEditor();
+                      }
+                    })}
+                  ></plugin-meta-editor-host>
+                ` : html`
+                  ${onFreshRefPath(() => this._renderField(schema.items || inferSchema(item), item, childChange(onChange, index, (val: any) => {
+                    const updated = [...data];
+                    updated[index] = val;
+                    return updated;
+                  }), rootSchema, undefined, itemPath))}
+                  ${matchedItemEditor && isItemRaw ? html`
+                    <button
+                      type="button"
+                      data-meta-editor-toggle="custom"
+                      class="mt-1 text-xs font-mono text-amber-700 hover:text-amber-900 underline underline-offset-2 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-amber-600 rounded px-1"
+                      @click=${this._act(() => {
+                        this._pendingFocusRestore = { path: itemPath, fieldId: itemFieldId, target: 'custom' };
+                        const next = new Set(this._rawOverridePaths);
+                        next.delete(itemPath);
+                        this._rawOverridePaths = next;
+                      })}
+                    >Use ${matchedItemEditor.label}</button>
+                  ` : nothing}
+                  ${itemFailed ? html`
+                    <p role="status" class="text-xs text-amber-800 mt-1">Custom editor ${itemFailed} could not load — using default editor.</p>
+                  ` : nothing}
+                `}
               </div>
               <button type="button"
                 title="Remove item"

@@ -1,8 +1,10 @@
 import { LitElement, html, css, nothing } from 'lit';
-import { customElement, property } from 'lit/decorators.js';
+import { customElement, property, state } from 'lit/decorators.js';
+import { live } from 'lit/directives/live.js';
 import { sharedStyles } from '../styles';
 import type { SchemaNode } from '../schema-tree-model';
 import { isLabeledEnum, safeColor, inputText, typeChoice } from '../schema-core';
+import { loadMetaEditors, type PluginMetaEditorDescriptor } from '../meta-editor-registry';
 import type { EnumEntry } from './node-editors/enum-editor';
 
 // Import all node editors (registers them as custom elements)
@@ -49,6 +51,48 @@ export class SchemaDetailPanel extends LitElement {
   @property({ type: Boolean }) isRoot = false;
   @property({ type: Boolean }) inheritedConcrete = false;
   @property({ type: Boolean }) insideCombinator = false;
+
+  @state() private _pluginEditors: PluginMetaEditorDescriptor[] = [];
+
+  override connectedCallback() {
+    super.connectedCallback();
+    void loadMetaEditors().then((editors) => {
+      if (this.isConnected) {
+        this._pluginEditors = editors;
+      }
+    });
+  }
+
+  private _renderEditorOverrideField() {
+    if (!this.node || this.isRoot || this.node.isDefsFolder) return nothing;
+    const raw = this.node.schema?.['x-editor'];
+    const current = typeof raw === 'string' ? raw : '';
+    const known = new Set(['', 'raw', ...this._pluginEditors.map((e) => e.type)]);
+    const hasUnknown = current !== '' && !known.has(current);
+
+    return html`
+      <div class="grid-full">
+        <label for="prop-x-editor">Editor (x-editor)</label>
+        <select
+          id="prop-x-editor"
+          .value=${live(current)}
+          @change=${(e: Event) => {
+            const val = (e.target as HTMLSelectElement).value;
+            this._dispatchChange('x-editor', val === '' ? undefined : val);
+          }}
+        >
+          <option value="" ?selected=${current === ''}>(Auto-match)</option>
+          <option value="raw" ?selected=${current === 'raw'}>Default / Raw (disable auto)</option>
+          ${this._pluginEditors.map(
+            (ed) => html`<option value=${ed.type} ?selected=${current === ed.type}>${ed.label} (${ed.type})</option>`,
+          )}
+          ${hasUnknown
+            ? html`<option value=${current} ?selected=${true}>${current} (unavailable)</option>`
+            : nothing}
+        </select>
+      </div>
+    `;
+  }
   @property({ type: Number }) revision = 0;
 
   private _dispatchChange(field: string, value: any) {
@@ -110,6 +154,7 @@ export class SchemaDetailPanel extends LitElement {
           <label for="prop-desc">Description</label>
           <input id="prop-desc" .value=${inputText(schema.description)} @change=${(e: Event) => this._dispatchChange('description', (e.target as HTMLInputElement).value)}>
         </div>
+        ${this._renderEditorOverrideField()}
       </div>
 
       <div class="flags">
@@ -244,6 +289,7 @@ export class SchemaDetailPanel extends LitElement {
           <label for="prop-desc">Description</label>
           <input id="prop-desc" .value=${inputText(schema.description)} @change=${(e: Event) => this._dispatchChange('description', (e.target as HTMLInputElement).value)}>
         </div>
+        ${this._renderEditorOverrideField()}
       </div>
 
       <div class="flags">

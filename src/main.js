@@ -1,6 +1,8 @@
 // CSRF token wiring — imported first so window.fetch is wrapped before any
 // other module can capture a reference to it.
 import './csrf.js';
+import { initMahMetaEditorsSDK } from './schema-editor/plugin-meta-editor-sdk.ts';
+import './schema-editor/plugin-meta-editor-host.ts';
 import { bulkAction } from './components/bulkAction.js';
 import { mountSingleEntitySelector } from './selector/mountEntitySelector.js';
 
@@ -323,6 +325,7 @@ Alpine.data('bulkAction', bulkAction);
 // Expose Alpine globally for debugging and morph usage
 window.Alpine = Alpine;
 window.mahSelectors = { mountSingle: mountSingleEntitySelector };
+initMahMetaEditorsSDK();
 
 // Keep every category stylesheet in the head once it arrives, before Alpine renders anything
 // that could carry or replace one.

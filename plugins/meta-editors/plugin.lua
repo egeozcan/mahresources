@@ -1278,4 +1278,200 @@ function init()
             "The textarea is vertically resizable.",
         },
     })
+
+    -- -----------------------------------------------------------------------
+    -- Pattern-matched automatic metadata editors (mah.meta_editor)
+    -- -----------------------------------------------------------------------
+    local EDITOR_SCRIPTS = { "meta-editors.js" }
+    local EDITOR_STYLES = { "meta-editors.css" }
+    local SWATCH_COLORS = {
+        "#b45309", "#dc2626", "#d97706", "#16a34a",
+        "#0f766e", "#2563eb", "#7c3aed", "#db2777",
+        "#57534e", "#1c1917",
+    }
+
+    mah.meta_editor({
+        type = "star-rating",
+        label = "Star Rating",
+        description = "Interactive keyboard-accessible star rating control.",
+        priority = 10,
+        match = {
+            paths = { "rating", "*.rating" },
+            value_types = { "number", "integer", "null" },
+        },
+        ui = {
+            layout = "inline",
+            allow_raw_toggle = true,
+        },
+        scripts = EDITOR_SCRIPTS,
+        styles = EDITOR_STYLES,
+        render = function(ctx)
+            local max = 5
+            if type(ctx.schema) == "table" and type(ctx.schema.maximum) == "number" then
+                local m = math.floor(ctx.schema.maximum)
+                if m >= 1 and m <= 10 then max = m end
+            end
+            local label = html_escape(ctx.field_label or ctx.field_path or "Rating")
+            local ro_attr = ctx.read_only and ' data-me-read-only="true"' or ''
+            local dis_attr = ctx.read_only and ' disabled' or ''
+            local parts = {}
+            parts[#parts + 1] = string.format('<div class="pme-stars-wrap"%s>', ro_attr)
+            parts[#parts + 1] = string.format('<div class="pme-stars-group" role="radiogroup" aria-label="%s">', label)
+            for i = 1, max do
+                parts[#parts + 1] = string.format(
+                    '<button type="button" class="pme-star-btn" role="radio" aria-checked="false" aria-label="%d of %d stars" tabindex="%d"%s>'
+                    .. '<svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">'
+                    .. '<path d="M10 1.5l2.5 5.1 5.6.8-4.05 3.95.96 5.58L10 14.3l-5.01 2.63.96-5.58L1.9 7.4l5.6-.8L10 1.5z"/>'
+                    .. '</svg></button>',
+                    i, max, i == 1 and 0 or -1, dis_attr
+                )
+            end
+            parts[#parts + 1] = '</div>'
+            parts[#parts + 1] = '<span class="pme-star-readout" aria-live="polite">Not rated</span>'
+            parts[#parts + 1] = string.format('<button type="button" class="pme-star-clear" hidden%s>Clear</button>', dis_attr)
+            parts[#parts + 1] = '</div>'
+            return table.concat(parts, "\n")
+        end,
+    })
+
+    mah.meta_editor({
+        type = "color-swatch",
+        label = "Color Swatch",
+        description = "Curated swatch palette paired with native color picker and validated hex input.",
+        priority = 10,
+        match = {
+            paths = { "color", "*.color", "*_color", "accent_color" },
+            value_types = { "string", "null" },
+        },
+        ui = {
+            layout = "card",
+            accent_color = "#b45309",
+            allow_raw_toggle = true,
+        },
+        scripts = EDITOR_SCRIPTS,
+        styles = EDITOR_STYLES,
+        render = function(ctx)
+            local ro_attr = ctx.read_only and ' data-me-read-only="true"' or ''
+            local dis_attr = ctx.read_only and ' disabled' or ''
+            local ro_input = ctx.read_only and ' readonly' or ''
+            local eid = html_escape(ctx.editor_id or "pme_color")
+            local label = html_escape(ctx.field_label or ctx.field_path or "Color")
+            local cur = type(ctx.value) == "string" and html_escape(ctx.value) or ""
+
+            local parts = {}
+            parts[#parts + 1] = string.format('<div class="pme-color-root"%s>', ro_attr)
+            parts[#parts + 1] = '<div class="pme-color-palette" role="group" aria-label="Color presets">'
+            for _, c in ipairs(SWATCH_COLORS) do
+                parts[#parts + 1] = string.format(
+                    '<button type="button" class="pme-swatch-btn" data-color="%s" aria-label="Choose color %s" aria-pressed="false" style="background-color:%s"%s>'
+                    .. '<svg style="display:none" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="3" aria-hidden="true"><path d="M5 13l4 4L19 7"/></svg>'
+                    .. '</button>',
+                    c, c, c, dis_attr
+                )
+            end
+            parts[#parts + 1] = '</div>'
+            parts[#parts + 1] = '<div class="pme-color-controls">'
+            parts[#parts + 1] = '<span class="pme-color-preview" aria-hidden="true"></span>'
+            parts[#parts + 1] = string.format(
+                '<input type="color" class="pme-color-picker" aria-label="%s color picker" value="#b45309"%s>',
+                label, dis_attr
+            )
+            parts[#parts + 1] = string.format(
+                '<input type="text" id="%s-hex" class="pme-color-hex" value="%s" placeholder="#b45309" autocomplete="off" aria-label="%s hex value"%s>',
+                eid, cur, label, ro_input
+            )
+            parts[#parts + 1] = '</div>'
+            parts[#parts + 1] = '</div>'
+            return table.concat(parts, "\n")
+        end,
+    })
+
+    mah.meta_editor({
+        type = "geo-coords",
+        label = "Geo Coordinates",
+        description = "Coordinate pair editor with paste support, OpenStreetMap link, and bounds validation.",
+        priority = 20,
+        match = {
+            object_keys = { "lat", "lng" },
+        },
+        ui = {
+            layout = "card",
+            hide_label = true,
+            accent_color = "#0f766e",
+            min_height = "116px",
+            allow_raw_toggle = true,
+        },
+        scripts = EDITOR_SCRIPTS,
+        styles = EDITOR_STYLES,
+        render = function(ctx)
+            local ro_attr = ctx.read_only and ' data-me-read-only="true"' or ''
+            local ro_input = ctx.read_only and ' readonly' or ''
+            local eid = html_escape(ctx.editor_id or "pme_geo")
+            local title = html_escape(ctx.field_label or ctx.field_path or "Location")
+            local req_mark = ctx.required and '<span class="text-red-500 ml-1" aria-hidden="true">*</span>' or ''
+            local lat_str, lng_str = "", ""
+            if type(ctx.value) == "table" then
+                if ctx.value.lat ~= nil then lat_str = html_escape(tostring(ctx.value.lat)) end
+                if ctx.value.lng ~= nil then lng_str = html_escape(tostring(ctx.value.lng)) end
+            end
+
+            local parts = {}
+            parts[#parts + 1] = string.format('<div class="pme-geo-root"%s>', ro_attr)
+            parts[#parts + 1] = '<div class="pme-geo-header">'
+            parts[#parts + 1] = string.format('<h3 class="pme-geo-title">%s%s</h3>', title, req_mark)
+            parts[#parts + 1] = '<a class="pme-geo-map-link" href="https://www.openstreetmap.org/" target="_blank" rel="noopener noreferrer" hidden>View on OpenStreetMap</a>'
+            parts[#parts + 1] = '</div>'
+            parts[#parts + 1] = '<div class="pme-geo-grid">'
+            parts[#parts + 1] = string.format(
+                '<div class="pme-geo-field"><label class="pme-geo-label" for="%s-lat">Latitude (-90 to 90)</label>'
+                .. '<input type="text" inputmode="decimal" id="%s-lat" class="pme-geo-input pme-geo-lat" value="%s" placeholder="48.8566" autocomplete="off"%s></div>',
+                eid, eid, lat_str, ro_input
+            )
+            parts[#parts + 1] = string.format(
+                '<div class="pme-geo-field"><label class="pme-geo-label" for="%s-lng">Longitude (-180 to 180)</label>'
+                .. '<input type="text" inputmode="decimal" id="%s-lng" class="pme-geo-input pme-geo-lng" value="%s" placeholder="2.3522" autocomplete="off"%s></div>',
+                eid, eid, lng_str, ro_input
+            )
+            parts[#parts + 1] = '</div>'
+            parts[#parts + 1] = '<p class="pme-geo-hint">Tip: paste a &quot;lat, lng&quot; pair into either field.</p>'
+            parts[#parts + 1] = '</div>'
+            return table.concat(parts, "\n")
+        end,
+    })
+
+    mah.meta_editor({
+        type = "tag-chips",
+        label = "Keyword Chips",
+        description = "Interactive chip list for editing string arrays with keyboard focus management.",
+        priority = 10,
+        match = {
+            paths = { "keywords", "*.keywords" },
+            value_types = { "array", "null" },
+        },
+        ui = {
+            layout = "full",
+            allow_raw_toggle = true,
+        },
+        scripts = EDITOR_SCRIPTS,
+        styles = EDITOR_STYLES,
+        render = function(ctx)
+            local ro_attr = ctx.read_only and ' data-me-read-only="true"' or ''
+            local dis_attr = ctx.read_only and ' disabled' or ''
+            local eid = html_escape(ctx.editor_id or "pme_chips")
+            local label = html_escape(ctx.field_label or ctx.field_path or "Keywords")
+
+            local parts = {}
+            parts[#parts + 1] = string.format('<div class="pme-chips-root"%s>', ro_attr)
+            parts[#parts + 1] = string.format('<div class="pme-chips-list" role="list" aria-label="%s items"></div>', label)
+            parts[#parts + 1] = '<div class="pme-chips-input-row">'
+            parts[#parts + 1] = string.format(
+                '<input type="text" id="%s-add" class="pme-chips-input" placeholder="Add keyword and press Enter…" autocomplete="off" aria-label="Add item to %s"%s>',
+                eid, label, dis_attr
+            )
+            parts[#parts + 1] = string.format('<button type="button" class="pme-chips-add"%s>Add</button>', dis_attr)
+            parts[#parts + 1] = '</div>'
+            parts[#parts + 1] = '</div>'
+            return table.concat(parts, "\n")
+        end,
+    })
 end

@@ -47,6 +47,8 @@ export class SchemaEditor extends LitElement {
    */
   @property({ type: String, attribute: 'entity-type' }) entityType = '';
   @property({ type: Number, attribute: 'entity-id' }) entityId = 0;
+  @property({ type: Number, attribute: 'category-id' }) categoryId = 0;
+  @property({ type: String, attribute: 'editor-mode' }) editorMode: '' | 'schema' | 'preview' = '';
   @property({ type: String, attribute: 'meta-query' }) metaQuery = '';
   @property({ type: String, attribute: 'field-name' }) fieldName = 'MetaQuery';
 
@@ -172,6 +174,10 @@ export class SchemaEditor extends LitElement {
           .schema=${this._parsedSchema}
           .value=${this.value}
           .name=${this.name}
+          .entityType=${this.entityType}
+          .entityId=${this.entityId}
+          .categoryId=${this.categoryId}
+          .editorMode=${this.editorMode || (this.entityType ? 'schema' : 'preview')}
           @value-change=${(e: CustomEvent) => {
             // A value too deep to serialise keeps the last text; the form
             // already shows its fallback for it.

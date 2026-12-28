@@ -93,7 +93,7 @@ function init() end
 		"mah.db.mrql_query", "mah.db.get_resource_data", "mah.db.list_tags",
 		"mah.db.list_saved_mrql_queries", "mah.db.get_saved_mrql_query",
 		"mah.db.list_relation_types", "mah.db.get_relation_type",
-		"mah.shortcode", "mah.block_type", "mah.display_type",
+		"mah.shortcode", "mah.block_type", "mah.display_type", "mah.meta_editor",
 		// Always installed: none of these reads or writes anything outside the
 		// plugin itself.
 		"mah.json", "mah.json.encode", "mah.util", "mah.util.now", "mah.util.today", "mah.log",
@@ -1231,6 +1231,11 @@ func assertNoOrphanRegistrations(t *testing.T, pm *PluginManager) {
 			bad("display type "+name+"/"+dt.TypeName, dt.State)
 		}
 	}
+	for name, editors := range pm.metaEditors {
+		for _, me := range editors {
+			bad("meta editor "+name+"/"+me.TypeName, me.State)
+		}
+	}
 	for name, codes := range pm.shortcodes {
 		for _, sc := range codes {
 			bad("shortcode "+name+"/"+sc.TypeName, sc.State)
@@ -1262,6 +1267,7 @@ func TestNoRegistrationOutlivesItsVM(t *testing.T) {
     mah.block_type({ type = "card", label = "Card",
         render_view = function(ctx) return "" end,
         render_edit = function(ctx) return "" end })
+    mah.meta_editor({ type = "me", label = "ME", render = function(ctx) return "" end })
     mah.on("after_note_create", function(ctx) end)
     mah.inject("head", function(ctx) return "" end)
     mah.action({ id = "a1", label = "A", entity = "resource", handler = function() return {} end })

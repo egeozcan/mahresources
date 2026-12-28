@@ -85,6 +85,7 @@ var excluded = map[string]string{
 	"renderPluginBlock":        "HTML fragment for the browser",
 	"renderPluginBlocks":       "HTML fragments for the browser",
 	"renderPluginDisplay":      "HTML fragment for the browser",
+	"renderPluginMetaEditor":   "HTML fragment for the browser",
 	"renderDeferredShortcode":  "HTML fragment for the browser",
 	"browseEntities":           "browser entity-picker widget",
 	"resolvePickerEntities":    "browser entity-picker widget",
