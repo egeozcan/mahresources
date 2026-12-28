@@ -178,6 +178,13 @@ type PluginEnableContext interface {
 	SetPluginEnabledWithOptions(pluginName string, enabled bool, opts application_context.PluginEnableOptions) error
 }
 
+// PluginMetaEditorsContext is the narrow seam for enumerating registered plugin
+// metadata editors filtered by the caller's per-plugin scoped access.
+type PluginMetaEditorsContext interface {
+	PluginManagerProvider
+	PluginAllowsScopedPrincipals(pluginName string) bool
+}
+
 // PluginAPIContext serves the plugin admin and host-function endpoints.
 type PluginAPIContext interface {
 	PluginManagerProvider

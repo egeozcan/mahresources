@@ -1053,7 +1053,12 @@ export function mrqlBar({ entity = 'resource', value = '', error = '', namePrefi
                 .find((root) => window.Alpine.$data(root).name === 'MetaQuery');
             if (freeRoot) {
                 const data = window.Alpine.$data(freeRoot);
-                data.fields = metadataRowsForFreeForm(metadata);
+                const rows = metadataRowsForFreeForm(metadata);
+                if (typeof data.setFields === 'function') {
+                    data.setFields(rows);
+                } else {
+                    data.fields = rows;
+                }
             }
             const schema = this.filterForm.querySelector('schema-search-mode');
             schema?.setMetaQueryEntries?.(metadata);

@@ -2263,6 +2263,62 @@ function init()
 end
 ```
 
+## mah.meta_editor -- Pattern-Matched Custom Metadata Editors
+
+Register a custom metadata editor that automatically activates on Resource, Note, and Group create/edit forms (both schema-driven and free-form metadata) when a field matches its declarative rules, or when selected explicitly via `"x-editor": "plugin:<pluginName>:<type>"`. Call during `init()` (requires the `render` capability).
+
+### mah.meta_editor(config)
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `config.type` | string | Yes | Editor name (lowercase, alphanumeric and hyphens, max 50 chars). Namespaced as `plugin:<pluginName>:<type>` |
+| `config.label` | string | Yes | Human-readable label shown in headers, toggles, and the Visual Schema Editor picker |
+| `config.render` | function | Yes | Lua function returning an HTML string or `{ html = "...", ui = { ... } }` |
+| `config.description` | string | No | Short description of the editor |
+| `config.priority` | number | No | Integer priority in `[-1000, 1000]` (default `0`); higher wins when multiple editors match |
+| `config.match` | table | No | Declarative auto-activation rules (omit or leave empty for explicit `x-editor` only) |
+| `config.ui` | table | No | Presentation and chrome options (`layout`, `hide_label`, `hide_description`, `allow_raw_toggle`, `accent_color`, `min_height`) |
+| `config.scripts` | table | No | Ordered relative `.js` paths under this plugin's `public/` directory (max 16) |
+| `config.styles` | table | No | Ordered relative `.css` paths under this plugin's `public/` directory (max 16) |
+
+### Match Rules (`config.match`)
+
+All specified rules in `match` are AND-joined. Within list fields (except `object_keys`, which requires every listed key), any entry matches:
+
+- `paths`: array of dot-path glob patterns (`"rating"`, `"*.color"`, `"*_color"`, `"**.rating"`).
+- `path_regex`: portable regex matched against the dot-path (optional leading `(?i)` and `(?:...)` non-capturing groups; Go-only flags, `(?P<...>)`, `\A`, `\z`, and POSIX classes are rejected).
+- `entity_types`: subset of `{"resource", "note", "group"}`.
+- `category_ids`: array of positive Category / Resource Category / Note Type IDs.
+- `schema_types`: JSON Schema types (`"string"`, `"number"`, `"integer"`, `"boolean"`, `"object"`, `"array"`, `"null"`).
+- `schema_formats`: JSON Schema `format` values (e.g. `{"color"}`).
+- `object_keys`: keys that must all exist on `schema.properties` or the runtime object value (enables shape-based matching in both schema and free-form modes).
+- `value_types`: runtime JSON value types (empty newly-added free-form rows match `"null"`).
+
+### Presentation Options (`config.ui`)
+
+- `layout`: `"inline"` (default), `"full"`, `"card"`, or `"seamless"`.
+- `hide_label` / `hide_description`: booleans letting the plugin render its own heading/description inside its HTML.
+- `allow_raw_toggle`: boolean (default `true`) controlling the keyboard-accessible **Default editor** fallback toggle.
+- `accent_color`: `#RGB` or `#RRGGBB` hex accent color on `card` borders.
+- `min_height`: bounded CSS length (`px` <= 600, `rem`/`em` <= 40) to prevent layout shift while loading.
+
+`render(ctx)` receives `{ value, schema, field_path, field_label, required, concrete, entity_type, entity_id, category_id, meta, mode, editor_id, field_id, label_id, description_id, error_id, can_write, read_only, settings }`. Always escape untrusted values with `mah.html_escape(...)`, put `type="button"` on every `<button>` inside editor markup, scope CSS selectors under `[data-plugin-meta-editor="plugin:<name>:<type>"]`, and rely on JS `validate()` + ARIA attributes rather than native HTML `required`/`pattern`/`min`/`max` attributes.
+
+### Client-Side SDK & Events
+
+Scripts registered via `config.scripts` can attach rich interactive behavior through `window.MahMetaEditors.register("plugin:<name>:<type>", { mount(root, ctx) })`:
+
+- `ctx.setValue(nextValue)` commits structured JSON values directly to the form (`undefined` clears an optional field).
+- `ctx.setError(message | null)` displays or clears an inline `role="alert"` error.
+- `ctx.requestRawFallback()` switches the field to the built-in default editor.
+- Returning `{ update(nextCtx), validate(value, ctx), focus(), destroy() }` integrates with external updates (`nextCtx.changed`), form submit validation (if `validate` returns empty on a `required` field whose value is still unset/`null`/`""`, the host enforces a required fallback error), keyboard focus restoration, and cleanup.
+- HTML-only editors can alternatively dispatch bubbling `mah-meta-editor-change` (`{ detail: { value } }`) and `mah-meta-editor-validate` (`{ detail: { valid, error } }`) events inside the editor container.
+
+### HTTP Endpoints
+
+- `GET /v1/plugin/metaEditors`: lists registered metadata editors accessible to the current principal.
+- `POST /v1/plugins/{pluginName}/meta-editor/render`: renders `{ html, scripts, styles, ui, read_only }` for `{ type: "<editorName>", ... }` (5-second timeout, CSRF-protected).
+
 ## mah.shortcode -- Custom Shortcodes
 
 Register a custom shortcode that can be used in category Custom render locations. Call during `init()`.

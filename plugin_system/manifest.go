@@ -41,7 +41,7 @@ const (
 	CapMedia   = "media"   // mah.media
 	CapHooks   = "hooks"   // mah.on
 	CapInject  = "inject"  // mah.inject
-	CapRender  = "render"  // mah.shortcode, mah.block_type, mah.display_type
+	CapRender  = "render"  // mah.shortcode, mah.block_type, mah.display_type, mah.meta_editor
 	CapPages   = "pages"   // mah.page, mah.menu
 	CapAPI     = "api"     // mah.api
 	CapActions = "actions" // mah.action
@@ -86,7 +86,7 @@ var CapabilityLabels = map[string]string{
 	CapMedia:     "Read and cut the video and audio in your library",
 	CapHooks:     "React to entity changes, and veto them",
 	CapInject:    "Inject HTML and scripts into every page",
-	CapRender:    "Render shortcodes, note blocks and metadata displays",
+	CapRender:    "Render shortcodes, note blocks, metadata displays and custom metadata editors",
 	CapPages:     "Serve its own pages and add menu entries (every plugin also has an auto-generated docs page)",
 	CapAPI:       "Serve its own JSON endpoints",
 	CapActions:   "Add actions to resources, notes and groups",
@@ -108,7 +108,7 @@ var CapabilitySurfaces = map[string]string{
 	CapMedia:     "mah.media",
 	CapHooks:     "mah.on",
 	CapInject:    "mah.inject",
-	CapRender:    "mah.shortcode, mah.block_type, mah.display_type",
+	CapRender:    "mah.shortcode, mah.block_type, mah.display_type, mah.meta_editor",
 	CapPages:     "mah.page, mah.menu",
 	CapAPI:       "mah.api",
 	CapActions:   "mah.action, and the job_* reporters an async action needs",

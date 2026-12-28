@@ -275,4 +275,8 @@ test.describe('Meta-editors plugin shortcodes', () => {
     await apiClient.deleteGroup(grp2.ID);
     await apiClient.deleteCategory(cat2.ID);
   });
+
+  test.afterAll(async ({ apiClient }) => {
+    await apiClient.disablePlugin('meta-editors');
+  });
 });

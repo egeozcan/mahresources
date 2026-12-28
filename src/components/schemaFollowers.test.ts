@@ -180,4 +180,33 @@ describe('schemaSearchFields', () => {
 
         expect(searchEditor.setAttribute).not.toHaveBeenCalled();
     });
+
+    test('schemaMetaFields updates currentCategoryId and notifies freeFields on category changes', () => {
+        const owner = form();
+        const dispatched: CustomEvent[] = [];
+        const fields = schemaMetaFields({ field: 'categoryId' }) as any;
+        fields.$el = {
+            closest: (s: string) => (s === 'form' ? owner : null),
+            dataset: {
+                initialSchema: '',
+                initialMeta: '{}',
+                entityType: 'group',
+                entityId: '12',
+                initialCategoryId: '3',
+            },
+            dispatchEvent: (ev: CustomEvent) => { dispatched.push(ev); return true; },
+        };
+        fields.init();
+        expect(fields.entityType).toBe('group');
+        expect(fields.entityId).toBe(12);
+        expect(fields.currentCategoryId).toBe(3);
+
+        selectorRegistry.notifyChange(owner, 'categoryId', change([{ ID: 8, Name: 'Other' }]));
+        expect(fields.currentCategoryId).toBe(8);
+        expect(dispatched).toHaveLength(1);
+        expect(dispatched[0].type).toBe('meta-category-changed');
+        expect(dispatched[0].detail).toEqual({ categoryId: 8 });
+
+        fields.destroy();
+    });
 });

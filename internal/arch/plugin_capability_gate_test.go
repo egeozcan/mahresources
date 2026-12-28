@@ -94,6 +94,7 @@ var setIfRegistrations = map[string]string{
 	"action":       "CapActions",
 	"block_type":   "CapRender",
 	"display_type": "CapRender",
+	"meta_editor":  "CapRender",
 	"shortcode":    "CapRender",
 	"api":          "CapAPI",
 	"start_job":    "CapJobs",
@@ -1319,7 +1320,7 @@ func registeringFunctions() map[string]bool {
 // shutdown must both account for every one of them.
 var registryFields = []string{
 	"hooks", "injections", "pages", "menuItems", "actions",
-	"blockTypes", "displayTypes", "shortcodes", "docs", "apiEndpoints", "schedules",
+	"blockTypes", "displayTypes", "metaEditors", "shortcodes", "docs", "apiEndpoints", "schedules",
 }
 
 // TestEveryRegistryIsTornDownAndReset pins the structural invariant the

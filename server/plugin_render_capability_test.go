@@ -14,6 +14,7 @@ func TestPluginRenderPostsAreReads(t *testing.T) {
 	reads := []string{
 		"/v1/plugins/block/render-batch",
 		"/v1/plugins/x/display/render",
+		"/v1/plugins/x/meta-editor/render",
 	}
 	for _, p := range reads {
 		if got := requiredCapability(http.MethodPost, p); got != capRead {
@@ -28,6 +29,10 @@ func TestPluginRenderPostsAreReads(t *testing.T) {
 		"/v1/plugins/x/y/display/render",
 		"/v1/plugins//display/render",
 		"/v1/plugins/x/display/render/extra",
+		"/v1/plugins/x/meta-editor/render.json",
+		"/v1/plugins/x/y/meta-editor/render",
+		"/v1/plugins//meta-editor/render",
+		"/v1/plugins/x/meta-editor/render/extra",
 	}
 	for _, p := range writes {
 		if got := requiredCapability(http.MethodPost, p); got != capWrite {
@@ -39,7 +44,7 @@ func TestPluginRenderPostsAreReads(t *testing.T) {
 // Render Lua can reach mah.db writers, so the render POSTs keep their CSRF check
 // even though they are classified as reads.
 func TestPluginRenderPostsAreNotCSRFExempt(t *testing.T) {
-	for _, p := range []string{"/v1/plugins/block/render-batch", "/v1/plugins/x/display/render"} {
+	for _, p := range []string{"/v1/plugins/block/render-batch", "/v1/plugins/x/display/render", "/v1/plugins/x/meta-editor/render"} {
 		if csrfExempt(httptest.NewRequest(http.MethodPost, p, nil)) {
 			t.Errorf("POST %s must not be CSRF-exempt", p)
 		}

@@ -151,6 +151,7 @@ Design notes for individual subsystems are in `docs/architecture/`. Each records
 - `plugin-handler-stops.md`: cancel, disable and shutdown of running handlers, outcome classification and secret redaction.
 - `plugin-schedules.md`: `mah.schedule`, with durable rows, the derived claim TTL, overlap policies and enable/disable reconciliation.
 - `plugin-pages.md`: `mah.page` options and `mah.menu`, listed and context pages, the navigation model behind the Plugins dropdown, page strip, plugin home and `/plugins` directory, the single access filter and why `/plugins` is not a plugin-code path.
+- `plugin-meta-editors.md`: `mah.meta_editor`, automatic pattern matching, plugin-scoped CSS/JS assets, the `<plugin-meta-editor-host>` lifecycle, form validation, accessibility, and per-plugin scoped access.
 - `authentication-and-roles.md`: roles, subtree scoping, per-plugin access for scoped accounts, role-capability guards, login and CSRF.
 - `root-admin-and-attribution.md`: the root admin invariant, the last-admin guard and `CreatedByUserId` stamping.
 - `configuration.md`: every flag and environment variable, alternative file systems and example invocations.

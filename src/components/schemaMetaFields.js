@@ -28,12 +28,19 @@ export function schemaMetaFields({ field }) {
         currentSchema: null,
         currentMeta: {},
         metaEdited: false,
+        entityType: '',
+        entityId: 0,
+        currentCategoryId: 0,
         _unobserveField: null,
 
         init() {
-            this.currentSchema = objectSchemaOrNull(this.$el.dataset.initialSchema);
+            const ds = this.$el?.dataset || {};
+            this.currentSchema = objectSchemaOrNull(ds.initialSchema);
+            this.entityType = ds.entityType || '';
+            this.entityId = Number(ds.entityId) || 0;
+            this.currentCategoryId = Number(ds.initialCategoryId) || 0;
             try {
-                this.currentMeta = JSON.parse(this.$el.dataset.initialMeta || '{}');
+                this.currentMeta = JSON.parse(ds.initialMeta || '{}');
             } catch {
                 this.currentMeta = {};
             }
@@ -44,6 +51,16 @@ export function schemaMetaFields({ field }) {
 
         applySelection(values) {
             this.currentSchema = objectSchemaOrNull(values?.[0]?.MetaSchema);
+            const nextCategoryId = Number(values?.[0]?.ID) || 0;
+            if (nextCategoryId !== this.currentCategoryId) {
+                this.currentCategoryId = nextCategoryId;
+                this.$el?.dispatchEvent?.(
+                    new CustomEvent('meta-category-changed', {
+                        detail: { categoryId: nextCategoryId },
+                        bubbles: false,
+                    }),
+                );
+            }
         },
 
         handleMetaChange(event) {

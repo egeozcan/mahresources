@@ -14,6 +14,7 @@ import (
 	"mahresources/server/http_utils"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -858,6 +859,162 @@ func GetPluginDisplayRenderHandler(ctx PluginAPIContext) func(http.ResponseWrite
 
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(htmlStr))
+	}
+}
+
+// PluginMetaEditorInfo describes one installed plugin metadata editor returned
+// by GET /v1/plugin/metaEditors. Scripts and styles are intentionally omitted
+// here and returned only after an authorized render request.
+type PluginMetaEditorInfo struct {
+	Type        string                              `json:"type"`
+	PluginName  string                              `json:"pluginName"`
+	EditorName  string                              `json:"editorName"`
+	Label       string                              `json:"label"`
+	Description string                              `json:"description,omitempty"`
+	Priority    int                                 `json:"priority"`
+	Match       plugin_system.PluginMetaEditorMatch `json:"match"`
+	UI          plugin_system.PluginMetaEditorUI    `json:"ui"`
+}
+
+// GetPluginMetaEditorsHandler lists registered plugin metadata editors the
+// caller is allowed to reach, filtered per plugin via auth.PluginAccessFor.
+func GetPluginMetaEditorsHandler(ctx PluginMetaEditorsContext) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		result := []PluginMetaEditorInfo{}
+		if pm := ctx.PluginManager(); pm != nil {
+			access := auth.PluginAccessFor(r.Context(), ctx.PluginAllowsScopedPrincipals)
+			for _, me := range pm.GetMetaEditors() {
+				if !access(me.PluginName) {
+					continue
+				}
+				result = append(result, PluginMetaEditorInfo{
+					Type:        me.TypeName,
+					PluginName:  me.PluginName,
+					EditorName:  me.EditorName,
+					Label:       me.Label,
+					Description: me.Description,
+					Priority:    me.Priority,
+					Match:       me.Match,
+					UI:          me.UI,
+				})
+			}
+		}
+		w.Header().Set("Content-Type", constants.JSON)
+		_ = json.NewEncoder(w).Encode(result)
+	}
+}
+
+var validMetaEditorDOMID = regexp.MustCompile(`^[A-Za-z0-9_-]{0,256}$`)
+
+// GetPluginMetaEditorRenderHandler renders a plugin metadata editor's HTML,
+// ordered script/style asset URLs, and effective UI configuration.
+func GetPluginMetaEditorRenderHandler(ctx PluginAPIContext) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		pm := ctx.PluginManager()
+		if pm == nil {
+			http.Error(w, "plugins not available", http.StatusServiceUnavailable)
+			return
+		}
+
+		vars := mux.Vars(r)
+		pluginName := vars["pluginName"]
+		if pluginName == "" {
+			http.Error(w, "plugin name required", http.StatusBadRequest)
+			return
+		}
+
+		var req struct {
+			Type          string         `json:"type"`
+			Value         any            `json:"value"`
+			Schema        map[string]any `json:"schema"`
+			FieldPath     string         `json:"field_path"`
+			FieldLabel    string         `json:"field_label"`
+			Required      bool           `json:"required"`
+			Concrete      bool           `json:"concrete"`
+			EntityType    string         `json:"entity_type"`
+			EntityID      uint           `json:"entity_id"`
+			CategoryID    uint           `json:"category_id"`
+			Meta          map[string]any `json:"meta"`
+			Mode          string         `json:"mode"`
+			EditorID      string         `json:"editor_id"`
+			FieldID       string         `json:"field_id"`
+			LabelID       string         `json:"label_id"`
+			DescriptionID string         `json:"description_id"`
+			ErrorID       string         `json:"error_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			var maxBytesErr *http.MaxBytesError
+			if errors.As(err, &maxBytesErr) {
+				http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+				return
+			}
+			http.Error(w, "invalid request body", http.StatusBadRequest)
+			return
+		}
+		if req.Type == "" {
+			http.Error(w, "type is required", http.StatusBadRequest)
+			return
+		}
+		if req.EntityID > maxSafeJSInteger {
+			http.Error(w, "entity_id is out of range", http.StatusBadRequest)
+			return
+		}
+		if req.CategoryID > maxSafeJSInteger {
+			http.Error(w, "category_id is out of range", http.StatusBadRequest)
+			return
+		}
+		switch req.Mode {
+		case "", "schema", "free", "preview":
+		default:
+			http.Error(w, "invalid mode", http.StatusBadRequest)
+			return
+		}
+		for _, tok := range []string{req.EditorID, req.FieldID, req.LabelID, req.DescriptionID, req.ErrorID} {
+			if !validMetaEditorDOMID.MatchString(tok) {
+				http.Error(w, "invalid DOM identifier", http.StatusBadRequest)
+				return
+			}
+		}
+
+		if !pm.IsEnabled(pluginName) {
+			http.Error(w, "plugin not found", http.StatusNotFound)
+			return
+		}
+
+		fullTypeName := "plugin:" + pluginName + ":" + req.Type
+
+		renderCtx := plugin_system.MetaEditorRenderContext{
+			Value:         req.Value,
+			Schema:        req.Schema,
+			FieldPath:     req.FieldPath,
+			FieldLabel:    req.FieldLabel,
+			Required:      req.Required,
+			Concrete:      req.Concrete,
+			EntityType:    req.EntityType,
+			EntityID:      req.EntityID,
+			CategoryID:    req.CategoryID,
+			Meta:          req.Meta,
+			Mode:          req.Mode,
+			EditorID:      req.EditorID,
+			FieldID:       req.FieldID,
+			LabelID:       req.LabelID,
+			DescriptionID: req.DescriptionID,
+			ErrorID:       req.ErrorID,
+			Settings:      pm.GetPluginSettings(pluginName),
+		}
+
+		res, err := pm.RenderMetaEditor(plugin_system.WithMRQLCache(r.Context()), pluginName, fullTypeName, renderCtx)
+		if err != nil {
+			if errors.Is(err, plugin_system.ErrMetaEditorNotFound) {
+				http.Error(w, err.Error(), http.StatusNotFound)
+				return
+			}
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		w.Header().Set("Content-Type", constants.JSON)
+		_ = json.NewEncoder(w).Encode(res)
 	}
 }
 

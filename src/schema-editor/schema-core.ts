@@ -1389,6 +1389,7 @@ const KEYWORD_TYPES: Record<string, (value: unknown) => boolean> = {
   format: isString,
   type: v => isString(v) || (Array.isArray(v) && v.every(isString)),
   'x-display': isString,
+  'x-editor': isString,
   'x-concrete': v => typeof v === 'boolean',
   'x-color': v => safeColor(v) !== undefined,
 };

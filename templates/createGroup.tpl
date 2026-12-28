@@ -67,6 +67,10 @@
 
                 <div data-initial-schema="{{ initialSchema }}"
                     data-initial-meta="{{ initialMeta|json }}"
+                    data-entity-type="group"
+                    data-entity-id="{{ group.ID|default:0 }}"
+                    data-initial-category-id="{{ category.0.ID|default:0 }}"
+                    :data-category-id="currentCategoryId"
                     x-data="schemaMetaFields({ field: 'categoryId' })"
                     class="w-full"
                 >
@@ -77,6 +81,9 @@
                             <schema-form-mode
                                 :schema="currentSchema"
                                 :value="JSON.stringify(currentMeta)"
+                                :entity-type="entityType"
+                                :entity-id="entityId"
+                                :category-id="currentCategoryId"
                                 name="Meta"
                             ></schema-form-mode>
                         </div>

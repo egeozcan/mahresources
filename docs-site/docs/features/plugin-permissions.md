@@ -70,7 +70,7 @@ An ungranted module is **absent**, not stubbed, so `if mah.kv then` works and a 
 | `media` | `mah.media` |
 | `hooks` | `mah.on` |
 | `inject` | `mah.inject` |
-| `render` | `mah.shortcode`, `mah.block_type`, `mah.display_type` |
+| `render` | `mah.shortcode`, `mah.block_type`, `mah.display_type`, `mah.meta_editor` |
 | `pages` | `mah.page`, `mah.menu` |
 | `api` | `mah.api` |
 | `actions` | `mah.action`, and the `job_*` reporters |
