@@ -22,8 +22,8 @@ import (
 	"mahresources/models"
 	"mahresources/models/block_types"
 	"mahresources/models/types"
-	"mahresources/schemaconcrete"
 	"mahresources/mrql"
+	"mahresources/schemaconcrete"
 )
 
 const applyBatchSize = 500

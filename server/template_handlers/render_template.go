@@ -56,13 +56,13 @@ func RenderTemplate(templateName string, templateContextGenerator func(request *
 			}
 			if err := json.NewEncoder(writer).Encode(discardFields(map[string]bool{
 				// Function-valued fields (cannot serialize to JSON)
-				"partial":     true,
-				"path":        true,
-				"withQuery":   true,
-				"hasQuery":    true,
-				"stringId":    true,
-				"getNextId":   true,
-				"dereference": true,
+				"partial":                true,
+				"path":                   true,
+				"withQuery":              true,
+				"hasQuery":               true,
+				"stringId":               true,
+				"getNextId":              true,
+				"dereference":            true,
 				"bulkActions":            true,
 				"bulkMetaURL":            true,
 				"docsURL":                true,

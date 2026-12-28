@@ -462,32 +462,6 @@ func buildMergedMetaJSON(parts []string, newVal any, metaStr *string) (json.RawM
 	return encoded, nil
 }
 
-// mergeAndWrite parses the current meta, applies setNestedValue, and executes
-// the caller-provided UPDATE statement with the encoded JSON, the new
-// updated_at stamp, and the entity ID — in that parameter order.
-func mergeAndWrite(exec func(string, ...any) (int64, error), updateSQL string, parts []string, newVal any, metaStr *string, id uint) (json.RawMessage, error) {
-	encoded, err := buildMergedMetaJSON(parts, newVal, metaStr)
-	if err != nil {
-		return nil, err
-	}
-
-	// Stamp updated_at from Go's clock rather than SQL's CURRENT_TIMESTAMP.
-	// SQLite renders that as whole-second UTC, while every other write path
-	// stores GORM's nanosecond value — so a row edited in the same second it
-	// was written came back with an UpdatedAt *earlier* than before. Anything
-	// ordering by that column believed the edit was the older state; the
-	// [reload] shortcode used it to discard freshly rendered content as stale.
-	rows, err := exec(updateSQL, string(encoded), time.Now(), id)
-	if err != nil {
-		return nil, err
-	}
-	if rows == 0 {
-		return nil, gorm.ErrRecordNotFound
-	}
-
-	return encoded, nil
-}
-
 // setNestedValue sets a value at a dot-notation path in a map,
 // creating intermediate objects as needed and preserving siblings.
 // If an intermediate key exists as a non-object (scalar, array), it is

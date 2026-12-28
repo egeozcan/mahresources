@@ -3,6 +3,7 @@ package application_context
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -114,19 +115,6 @@ type carrierMetaSchema struct {
 	ID         uint
 	Name       string
 	MetaSchema string
-}
-
-func entityTypeForCarrier(carrierType string) string {
-	switch carrierType {
-	case models.TemplateCarrierCategory:
-		return models.SchemaEntityGroup
-	case models.TemplateCarrierResourceCategory:
-		return models.SchemaEntityResource
-	case models.TemplateCarrierNoteType:
-		return models.SchemaEntityNote
-	default:
-		return ""
-	}
 }
 
 func carrierTypeForEntity(entityType string) string {
@@ -327,16 +315,38 @@ func (ctx *MahresourcesContext) validateMetaAgainstLockedCarrier(carrier carrier
 	}
 }
 
-// isMissingSchemaConflictTableError reports whether err indicates the
-// schema_conflicts / schema_check_states table was not migrated in a minimal
-// unit test DB. Production always migrates both tables in main.go.
-func isMissingSchemaConflictTableError(err error) bool {
-	if err == nil {
+type concreteTableKey struct {
+	db    *sql.DB
+	table string
+}
+
+// concreteTableExistsCache caches confirmed existence of schema_conflicts /
+// schema_check_states per *sql.DB. Only positive results are cached so
+// production pays zero per-call SQL overhead while minimal tests that migrate
+// later still observe the table.
+var concreteTableExistsCache sync.Map
+
+// hasConcreteTable reports whether tableName exists on tx's database.
+// Checking via Migrator().HasTable avoids issuing DML/SELECT against an
+// unmigrated table inside an open Postgres transaction (where SQLSTATE 42P01
+// aborts the entire transaction block even if the caller ignores the error).
+func hasConcreteTable(tx *gorm.DB, model any, tableName string) bool {
+	if tx == nil {
 		return false
 	}
-	msg := strings.ToLower(err.Error())
-	return (strings.Contains(msg, "no such table") || strings.Contains(msg, "does not exist")) &&
-		(strings.Contains(msg, "schema_conflicts") || strings.Contains(msg, "schema_check_states"))
+	sqlDB, err := tx.DB()
+	if err == nil && sqlDB != nil {
+		if _, ok := concreteTableExistsCache.Load(concreteTableKey{db: sqlDB, table: tableName}); ok {
+			return true
+		}
+	}
+	if !unscopedTx(tx).Migrator().HasTable(model) {
+		return false
+	}
+	if err == nil && sqlDB != nil {
+		concreteTableExistsCache.Store(concreteTableKey{db: sqlDB, table: tableName}, true)
+	}
+	return true
 }
 
 // clearEntitySchemaConflictsTx deletes schema_conflicts rows for entityIDs
@@ -344,6 +354,9 @@ func isMissingSchemaConflictTableError(err error) bool {
 // chunked by massEditChunkSize.
 func clearEntitySchemaConflictsTx(tx *gorm.DB, entityType string, entityIDs []uint) error {
 	if len(entityIDs) == 0 {
+		return nil
+	}
+	if !hasConcreteTable(tx, &models.SchemaConflict{}, "schema_conflicts") {
 		return nil
 	}
 	unique := deduplicateUints(entityIDs)
@@ -358,13 +371,9 @@ func clearEntitySchemaConflictsTx(tx *gorm.DB, entityType string, entityIDs []ui
 	}
 	sort.Slice(filtered, func(i, j int) bool { return filtered[i] < filtered[j] })
 	for _, chunk := range chunkUints(filtered, massEditChunkSize) {
-		err := unscopedTx(tx).
+		if err := unscopedTx(tx).
 			Where("entity_type = ? AND entity_id IN ?", entityType, chunk).
-			Delete(&models.SchemaConflict{}).Error
-		if err != nil {
-			if isMissingSchemaConflictTableError(err) {
-				return nil
-			}
+			Delete(&models.SchemaConflict{}).Error; err != nil {
 			return err
 		}
 	}
@@ -374,25 +383,23 @@ func clearEntitySchemaConflictsTx(tx *gorm.DB, entityType string, entityIDs []ui
 // clearCarrierSchemaConflictsTx deletes all schema_conflicts for a carrier
 // (Step 6, always called AFTER Step 5 entity updates).
 func clearCarrierSchemaConflictsTx(tx *gorm.DB, carrierType string, carrierID uint) error {
-	err := unscopedTx(tx).
-		Where("carrier_type = ? AND carrier_id = ?", carrierType, carrierID).
-		Delete(&models.SchemaConflict{}).Error
-	if isMissingSchemaConflictTableError(err) {
+	if !hasConcreteTable(tx, &models.SchemaConflict{}, "schema_conflicts") {
 		return nil
 	}
-	return err
+	return unscopedTx(tx).
+		Where("carrier_type = ? AND carrier_id = ?", carrierType, carrierID).
+		Delete(&models.SchemaConflict{}).Error
 }
 
 // deleteCarrierSchemaCheckStateTx deletes schema_check_states for a carrier
 // (Step 3, called under Carrier FOR UPDATE).
 func deleteCarrierSchemaCheckStateTx(tx *gorm.DB, carrierType string, carrierID uint) error {
-	err := unscopedTx(tx).
-		Where("carrier_type = ? AND carrier_id = ?", carrierType, carrierID).
-		Delete(&models.SchemaCheckState{}).Error
-	if isMissingSchemaConflictTableError(err) {
+	if !hasConcreteTable(tx, &models.SchemaCheckState{}, "schema_check_states") {
 		return nil
 	}
-	return err
+	return unscopedTx(tx).
+		Where("carrier_type = ? AND carrier_id = ?", carrierType, carrierID).
+		Delete(&models.SchemaCheckState{}).Error
 }
 
 // carrierCheckPlan carries the post-commit scan trigger produced by
@@ -425,11 +432,11 @@ func (ctx *MahresourcesContext) prepareCarrierSchemaCheckTx(
 	if !force && oldHash == newHash {
 		return carrierCheckPlan{}, nil
 	}
+	if !hasConcreteTable(tx, &models.SchemaCheckState{}, "schema_check_states") {
+		return carrierCheckPlan{}, nil
+	}
 	nextGen, err := bumpSchemaCheckStateTx(tx, carrierType, carrierID, newHash)
 	if err != nil {
-		if isMissingSchemaConflictTableError(err) {
-			return carrierCheckPlan{}, nil
-		}
 		return carrierCheckPlan{}, err
 	}
 	if newHash == "" {
@@ -987,7 +994,7 @@ func (ctx *MahresourcesContext) runSchemaConflictScan(
 					return err
 				}
 			}
-			if len(passingIDs) > 0 {
+			if len(passingIDs) > 0 && hasConcreteTable(tx, &models.SchemaConflict{}, "schema_conflicts") {
 				// Unlocked passingIDs only clear prior-generation conflicts for THIS carrier,
 				// so a concurrent recategorization to another concrete carrier or a same-generation
 				// conflict written by reevaluateStrippedNotesAfterCommit can never be wiped.
@@ -997,19 +1004,19 @@ func (ctx *MahresourcesContext) runSchemaConflictScan(
 							"carrier_type = ? AND carrier_id = ? AND entity_type = ? AND entity_id IN ? AND (schema_hash <> ? OR schema_generation <> ?)",
 							carrierType, carrierID, entityType, chunk, expectedHash, expectedGen,
 						).
-						Delete(&models.SchemaConflict{}).Error; err != nil && !isMissingSchemaConflictTableError(err) {
+						Delete(&models.SchemaConflict{}).Error; err != nil {
 						return err
 					}
 				}
 			}
-			if len(verifiedFixedIDs) > 0 {
+			if len(verifiedFixedIDs) > 0 && hasConcreteTable(tx, &models.SchemaConflict{}, "schema_conflicts") {
 				for _, chunk := range chunkUints(verifiedFixedIDs, massEditChunkSize) {
 					if err := unscopedTx(tx).
 						Where(
 							"carrier_type = ? AND carrier_id = ? AND entity_type = ? AND entity_id IN ?",
 							carrierType, carrierID, entityType, chunk,
 						).
-						Delete(&models.SchemaConflict{}).Error; err != nil && !isMissingSchemaConflictTableError(err) {
+						Delete(&models.SchemaConflict{}).Error; err != nil {
 						return err
 					}
 				}
@@ -1126,6 +1133,9 @@ func (ctx *MahresourcesContext) reevaluateStrippedNotesAfterCommit(noteIDs []uin
 					return
 				}
 				retryErr := unscoped.Transaction(func(tx *gorm.DB) error {
+					if !hasConcreteTable(tx, &models.SchemaConflict{}, "schema_conflicts") {
+						return nil
+					}
 					lockedTypes, err := lockCarriersForShareTx(tx, models.TemplateCarrierNoteType, candidateTypeIDs)
 					if err != nil {
 						return err
@@ -1137,7 +1147,12 @@ func (ctx *MahresourcesContext) reevaluateStrippedNotesAfterCommit(noteIDs []uin
 						sortedTypeIDs = append(sortedTypeIDs, id)
 					}
 					sort.Slice(sortedTypeIDs, func(i, j int) bool { return sortedTypeIDs[i] < sortedTypeIDs[j] })
+					hasStateTable := hasConcreteTable(tx, &models.SchemaCheckState{}, "schema_check_states")
 					for _, tid := range sortedTypeIDs {
+						if !hasStateTable {
+							stateByType[tid] = models.SchemaCheckState{Generation: 0}
+							continue
+						}
 						var st models.SchemaCheckState
 						sq := tx.Where("carrier_type = ? AND carrier_id = ?", models.TemplateCarrierNoteType, tid)
 						if tx.Dialector.Name() == "postgres" {
@@ -1148,9 +1163,6 @@ func (ctx *MahresourcesContext) reevaluateStrippedNotesAfterCommit(noteIDs []uin
 								// NoteType created concrete from day 1 with no scan yet: Generation = 0.
 								stateByType[tid] = models.SchemaCheckState{Generation: 0}
 								continue
-							}
-							if isMissingSchemaConflictTableError(err) {
-								return nil
 							}
 							return err
 						}
@@ -1219,7 +1231,7 @@ func (ctx *MahresourcesContext) reevaluateStrippedNotesAfterCommit(noteIDs []uin
 								"carrier_type", "carrier_id", "schema_hash",
 								"schema_generation", "violations", "detected_at",
 							}),
-						}).Create(&toUpsert).Error; err != nil && !isMissingSchemaConflictTableError(err) {
+						}).Create(&toUpsert).Error; err != nil {
 							return err
 						}
 					}
@@ -1292,13 +1304,15 @@ func (ctx *MahresourcesContext) GetCarrierSchemaConflicts(carrierType string, ca
 	// Load SchemaCheckState (optional — may not exist yet for freshly created carriers).
 	var state models.SchemaCheckState
 	hasState := false
-	err := unscopedTx(ctx.db).
-		Where("carrier_type = ? AND carrier_id = ?", carrierType, carrierID).
-		First(&state).Error
-	if err == nil {
-		hasState = true
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) && !isMissingSchemaConflictTableError(err) {
-		return nil, err
+	if hasConcreteTable(ctx.db, &models.SchemaCheckState{}, "schema_check_states") {
+		err := unscopedTx(ctx.db).
+			Where("carrier_type = ? AND carrier_id = ?", carrierType, carrierID).
+			First(&state).Error
+		if err == nil {
+			hasState = true
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, err
+		}
 	}
 
 	// Pre-dispatch terminal Job settlement: if state is pending/running with a
@@ -1334,13 +1348,6 @@ func (ctx *MahresourcesContext) GetCarrierSchemaConflicts(carrierType string, ca
 	}
 
 	var totalConflicts int64
-	if err := baseJoin().Count(&totalConflicts).Error; err != nil {
-		if !isMissingSchemaConflictTableError(err) {
-			return nil, err
-		}
-		totalConflicts = 0
-	}
-
 	type joinedRow struct {
 		EntityID   uint       `gorm:"column:entity_id"`
 		EntityName string     `gorm:"column:entity_name"`
@@ -1348,15 +1355,20 @@ func (ctx *MahresourcesContext) GetCarrierSchemaConflicts(carrierType string, ca
 		DetectedAt time.Time  `gorm:"column:detected_at"`
 	}
 	var rows []joinedRow
-	listQ := baseJoin().
-		Select(entityTable+".id AS entity_id, "+entityTable+".name AS entity_name, sc.violations AS violations, sc.detected_at AS detected_at").
-		Order(entityTable + ".id ASC").
-		Limit(limit + 1)
-	if afterID > 0 {
-		listQ = listQ.Where(entityTable+".id > ?", afterID)
-	}
-	if err := listQ.Find(&rows).Error; err != nil && !isMissingSchemaConflictTableError(err) {
-		return nil, err
+	if hasConcreteTable(ctx.db, &models.SchemaConflict{}, "schema_conflicts") {
+		if err := baseJoin().Count(&totalConflicts).Error; err != nil {
+			return nil, err
+		}
+		listQ := baseJoin().
+			Select(entityTable + ".id AS entity_id, " + entityTable + ".name AS entity_name, sc.violations AS violations, sc.detected_at AS detected_at").
+			Order(entityTable + ".id ASC").
+			Limit(limit + 1)
+		if afterID > 0 {
+			listQ = listQ.Where(entityTable+".id > ?", afterID)
+		}
+		if err := listQ.Find(&rows).Error; err != nil {
+			return nil, err
+		}
 	}
 
 	hasMore := len(rows) > limit
@@ -1440,12 +1452,16 @@ func (ctx *MahresourcesContext) GetEntitySchemaConflict(entityType string, entit
 	}
 	entityName := names[0]
 
+	if !hasConcreteTable(ctx.db, &models.SchemaConflict{}, "schema_conflicts") {
+		return nil, nil
+	}
+
 	var conflict models.SchemaConflict
 	err := unscopedTx(ctx.db).
 		Where("entity_type = ? AND entity_id = ?", entityType, entityID).
 		First(&conflict).Error
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) || isMissingSchemaConflictTableError(err) {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
 		}
 		return nil, err
@@ -1477,6 +1493,10 @@ func (ctx *MahresourcesContext) ListEntityConflictIDs(entityType string, entityI
 	unique := deduplicateUints(entityIDs)
 	entityModel := entityModelForType(entityType)
 
+	if !hasConcreteTable(ctx.db, &models.SchemaConflict{}, "schema_conflicts") {
+		return result, nil
+	}
+
 	for _, chunk := range chunkUints(unique, massEditChunkSize) {
 		var foundIDs []uint
 		err := ctx.db.Model(entityModel).
@@ -1484,9 +1504,6 @@ func (ctx *MahresourcesContext) ListEntityConflictIDs(entityType string, entityI
 			Where(entityTable+".id IN ?", chunk).
 			Pluck(entityTable+".id", &foundIDs).Error
 		if err != nil {
-			if isMissingSchemaConflictTableError(err) {
-				return result, nil
-			}
 			return nil, err
 		}
 		for _, id := range foundIDs {

@@ -432,11 +432,11 @@ func NoteContextProvider(context NotePageContext) func(request *http.Request) po
 			"mainEntityType":       "note",
 			"entitySchemaConflict": entityConflictRecord(context, models.SchemaEntityNote, note.ID),
 			"shareEnabled":         shareEnabled,
-			"shareConfigured":    shareConfigured,
-			"shareBaseUrl":       shareBaseUrl,
-			"shareUrlConfigured": shareUrlConfigured,
-			"canShare":           canShare,
-			"canWrite":           canWrite,
+			"shareConfigured":      shareConfigured,
+			"shareBaseUrl":         shareBaseUrl,
+			"shareUrlConfigured":   shareUrlConfigured,
+			"canShare":             canShare,
+			"canWrite":             canWrite,
 		}.Update(baseContext)
 	}
 }

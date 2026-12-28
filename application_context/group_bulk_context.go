@@ -127,229 +127,229 @@ func (ctx *MahresourcesContext) MergeGroups(winnerId uint, loserIds []uint) erro
 				return errConcreteLockDrift
 			}
 
-		// A merge moves every account scoped to a loser onto the winner
-		// (transferUserScopeReferences below). Assigning a scope is admin-only,
-		// so only an admin or the system may cause that move; anyone else gets
-		// the refusal a delete of that group already gives. Checked here, under
-		// the user-management lock and the loser row locks, and before any
-		// transfer runs (the before_group_delete hooks already ran, outside the
-		// locks; this check repeats the pre-dispatch one against current state).
-		if !altCtx.Principal().IsAdmin() {
-			for _, id := range loserIds {
-				if err := rejectGroupDeletionIfUserScope(altCtx.db, id); err != nil {
-					return err
-				}
-			}
-		}
-
-		winner := *lockedGroups[winnerId]
-		losers := make([]*models.Group, 0, len(loserIds))
-		for _, id := range loserIds {
-			losers = append(losers, lockedGroups[id])
-		}
-
-		// Raw SQL below bypasses the GORM scope callbacks, so for a group-limited
-		// principal every transferred association's far endpoint must be confined to
-		// the subtree: a loser's association to an out-of-subtree group/note/resource
-		// is left untouched rather than re-pointed at the (in-scope) winner. The
-		// added filters are no-ops for an unscoped principal (admin/system/editor),
-		// and fail-closed when the subtree could not be resolved (subtreeIDs empty →
-		// IN () matches nothing). subtreeIDs are group IDs; notes/resources are
-		// confined via their owner_id (the same column the read scope uses).
-		subtreeIDs, scopedMerge, _ := altCtx.subtreeScopeIDs()
-		// inSubtree confines col to subtreeIDs: inline (one parameter per id)
-		// while a statement using it twice stays within the inline budget, one
-		// JSON parameter past that, so a subtree of any size fits (#112).
-		inSubtree := func(col string) (string, any) { return idSetCondition(altCtx.db, col, subtreeIDs, 2) }
-
-		// Batch SQL transfers — tags (tags are global, never owner-scoped)
-		if err := altCtx.db.Exec("INSERT INTO group_tags (group_id, tag_id) SELECT ?, tag_id FROM group_tags WHERE group_id IN ? ON CONFLICT DO NOTHING", winnerId, loserIds).Error; err != nil {
-			return err
-		}
-
-		// Batch SQL transfers — related groups (both directions, exclude self-references).
-		// Far endpoint is the other group: out-direction → related_group_id, in-direction → group_id.
-		relGroupsOutFilter, relGroupsInFilter := "", ""
-		relGroupsOutArgs := []any{winnerId, loserIds, winnerId}
-		relGroupsInArgs := []any{winnerId, loserIds, winnerId}
-		if scopedMerge {
-			cond, arg := inSubtree("related_group_id")
-			relGroupsOutFilter = " AND " + cond
-			relGroupsOutArgs = append(relGroupsOutArgs, arg)
-			cond, arg = inSubtree("group_id")
-			relGroupsInFilter = " AND " + cond
-			relGroupsInArgs = append(relGroupsInArgs, arg)
-		}
-		if err := altCtx.db.Exec("INSERT INTO group_related_groups (group_id, related_group_id) SELECT ?, related_group_id FROM group_related_groups WHERE group_id IN ? AND related_group_id != ?"+relGroupsOutFilter+" ON CONFLICT DO NOTHING", relGroupsOutArgs...).Error; err != nil {
-			return err
-		}
-		if err := altCtx.db.Exec("INSERT INTO group_related_groups (group_id, related_group_id) SELECT group_id, ? FROM group_related_groups WHERE related_group_id IN ? AND group_id != ?"+relGroupsInFilter+" ON CONFLICT DO NOTHING", relGroupsInArgs...).Error; err != nil {
-			return err
-		}
-
-		// Batch SQL transfers — related notes (far endpoint is a note; scope by note owner).
-		relNotesFilter := ""
-		relNotesArgs := []any{winnerId, loserIds}
-		if scopedMerge {
-			cond, arg := inSubtree("owner_id")
-			relNotesFilter = " AND note_id IN (SELECT id FROM notes WHERE " + cond + ")"
-			relNotesArgs = append(relNotesArgs, arg)
-		}
-		if err := altCtx.db.Exec("INSERT INTO groups_related_notes (group_id, note_id) SELECT ?, note_id FROM groups_related_notes WHERE group_id IN ?"+relNotesFilter+" ON CONFLICT DO NOTHING", relNotesArgs...).Error; err != nil {
-			return err
-		}
-
-		// Batch SQL transfers — related resources (far endpoint is a resource; scope by resource owner).
-		relResFilter := ""
-		relResArgs := []any{winnerId, loserIds}
-		if scopedMerge {
-			cond, arg := inSubtree("owner_id")
-			relResFilter = " AND resource_id IN (SELECT id FROM resources WHERE " + cond + ")"
-			relResArgs = append(relResArgs, arg)
-		}
-		if err := altCtx.db.Exec("INSERT INTO groups_related_resources (group_id, resource_id) SELECT ?, resource_id FROM groups_related_resources WHERE group_id IN ?"+relResFilter+" ON CONFLICT DO NOTHING", relResArgs...).Error; err != nil {
-			return err
-		}
-
-		// Batch SQL transfers — group_relations (both directions)
-		// group_relations is a full entity with relation_type_id, name, description — transfer all columns.
-		// Far endpoint: out-direction → to_group_id, in-direction → from_group_id.
-		// Rows created by the merge are attributed to the operator running it
-		// (created_by_user_id). The actor bind sits in the SELECT projection, so it
-		// is the 2nd placeholder — before the WHERE binds. Nullable *uint → SQL NULL
-		// when there is no actor; root under no-auth.
-		mergeActor := altCtx.actingUserIDPtr()
-		outFilter, inFilter := "", ""
-		outArgs := []any{winnerId, mergeActor, loserIds, winnerId}
-		inArgs := []any{winnerId, mergeActor, loserIds, winnerId}
-		if scopedMerge {
-			cond, arg := inSubtree("to_group_id")
-			outFilter = " AND " + cond
-			outArgs = append(outArgs, arg)
-			cond, arg = inSubtree("from_group_id")
-			inFilter = " AND " + cond
-			inArgs = append(inArgs, arg)
-		}
-		if err := altCtx.db.Exec("INSERT INTO group_relations (from_group_id, created_by_user_id, to_group_id, relation_type_id, name, description, created_at, updated_at) SELECT ?, ?, to_group_id, relation_type_id, name, description, created_at, updated_at FROM group_relations WHERE from_group_id IN ? AND to_group_id != ?"+outFilter+" ON CONFLICT DO NOTHING", outArgs...).Error; err != nil {
-			return err
-		}
-		if err := altCtx.db.Exec("INSERT INTO group_relations (from_group_id, to_group_id, created_by_user_id, relation_type_id, name, description, created_at, updated_at) SELECT from_group_id, ?, ?, relation_type_id, name, description, created_at, updated_at FROM group_relations WHERE to_group_id IN ? AND from_group_id != ?"+inFilter+" ON CONFLICT DO NOTHING", inArgs...).Error; err != nil {
-			return err
-		}
-
-		// A winner below one of the losers ends up in an ownership cycle once
-		// the losers' children move onto it, and the cycle is broken below by
-		// detaching the winner. For a group-limited caller that would put the
-		// winner, and everything just moved onto it, in nobody's subtree
-		// (#104). The winner takes the place of the highest loser above it
-		// instead: that loser's parent, read before any owner changes.
-		var winnerHeir *uint
-		if altCtx.isScopedPrincipal() {
-			// A visited set, not a depth cap: a cap would stop below a higher
-			// loser and pick a heir that the transfer below puts under the
-			// winner, closing a new cycle. The walk ends at the scope root
-			// (rows above it are filtered out) or at an owner it has seen.
-			//
-			// An ancestry that already loops (it reaches the winner again, or an
-			// owner twice) cannot be repaired by choosing a heir: the heir can be
-			// the winner itself, and the cycle break would then write
-			// winner.owner_id = winner. Refuse it before anything is transferred.
-			seen := map[uint]bool{}
-			current := winner.OwnerId
-			for current != nil {
-				if *current == winnerId || seen[*current] {
-					return fmt.Errorf("group %d has an ownership cycle in its ancestry; fix the ownership before merging", winnerId)
-				}
-				seen[*current] = true
-				if loser, isLoser := lockedGroups[*current]; isLoser && *current != winnerId {
-					winnerHeir = nil
-					if loser.OwnerId != nil {
-						parent := *loser.OwnerId
-						winnerHeir = &parent
+			// A merge moves every account scoped to a loser onto the winner
+			// (transferUserScopeReferences below). Assigning a scope is admin-only,
+			// so only an admin or the system may cause that move; anyone else gets
+			// the refusal a delete of that group already gives. Checked here, under
+			// the user-management lock and the loser row locks, and before any
+			// transfer runs (the before_group_delete hooks already ran, outside the
+			// locks; this check repeats the pre-dispatch one against current state).
+			if !altCtx.Principal().IsAdmin() {
+				for _, id := range loserIds {
+					if err := rejectGroupDeletionIfUserScope(altCtx.db, id); err != nil {
+						return err
 					}
 				}
+			}
+
+			winner := *lockedGroups[winnerId]
+			losers := make([]*models.Group, 0, len(loserIds))
+			for _, id := range loserIds {
+				losers = append(losers, lockedGroups[id])
+			}
+
+			// Raw SQL below bypasses the GORM scope callbacks, so for a group-limited
+			// principal every transferred association's far endpoint must be confined to
+			// the subtree: a loser's association to an out-of-subtree group/note/resource
+			// is left untouched rather than re-pointed at the (in-scope) winner. The
+			// added filters are no-ops for an unscoped principal (admin/system/editor),
+			// and fail-closed when the subtree could not be resolved (subtreeIDs empty →
+			// IN () matches nothing). subtreeIDs are group IDs; notes/resources are
+			// confined via their owner_id (the same column the read scope uses).
+			subtreeIDs, scopedMerge, _ := altCtx.subtreeScopeIDs()
+			// inSubtree confines col to subtreeIDs: inline (one parameter per id)
+			// while a statement using it twice stays within the inline budget, one
+			// JSON parameter past that, so a subtree of any size fits (#112).
+			inSubtree := func(col string) (string, any) { return idSetCondition(altCtx.db, col, subtreeIDs, 2) }
+
+			// Batch SQL transfers — tags (tags are global, never owner-scoped)
+			if err := altCtx.db.Exec("INSERT INTO group_tags (group_id, tag_id) SELECT ?, tag_id FROM group_tags WHERE group_id IN ? ON CONFLICT DO NOTHING", winnerId, loserIds).Error; err != nil {
+				return err
+			}
+
+			// Batch SQL transfers — related groups (both directions, exclude self-references).
+			// Far endpoint is the other group: out-direction → related_group_id, in-direction → group_id.
+			relGroupsOutFilter, relGroupsInFilter := "", ""
+			relGroupsOutArgs := []any{winnerId, loserIds, winnerId}
+			relGroupsInArgs := []any{winnerId, loserIds, winnerId}
+			if scopedMerge {
+				cond, arg := inSubtree("related_group_id")
+				relGroupsOutFilter = " AND " + cond
+				relGroupsOutArgs = append(relGroupsOutArgs, arg)
+				cond, arg = inSubtree("group_id")
+				relGroupsInFilter = " AND " + cond
+				relGroupsInArgs = append(relGroupsInArgs, arg)
+			}
+			if err := altCtx.db.Exec("INSERT INTO group_related_groups (group_id, related_group_id) SELECT ?, related_group_id FROM group_related_groups WHERE group_id IN ? AND related_group_id != ?"+relGroupsOutFilter+" ON CONFLICT DO NOTHING", relGroupsOutArgs...).Error; err != nil {
+				return err
+			}
+			if err := altCtx.db.Exec("INSERT INTO group_related_groups (group_id, related_group_id) SELECT group_id, ? FROM group_related_groups WHERE related_group_id IN ? AND group_id != ?"+relGroupsInFilter+" ON CONFLICT DO NOTHING", relGroupsInArgs...).Error; err != nil {
+				return err
+			}
+
+			// Batch SQL transfers — related notes (far endpoint is a note; scope by note owner).
+			relNotesFilter := ""
+			relNotesArgs := []any{winnerId, loserIds}
+			if scopedMerge {
+				cond, arg := inSubtree("owner_id")
+				relNotesFilter = " AND note_id IN (SELECT id FROM notes WHERE " + cond + ")"
+				relNotesArgs = append(relNotesArgs, arg)
+			}
+			if err := altCtx.db.Exec("INSERT INTO groups_related_notes (group_id, note_id) SELECT ?, note_id FROM groups_related_notes WHERE group_id IN ?"+relNotesFilter+" ON CONFLICT DO NOTHING", relNotesArgs...).Error; err != nil {
+				return err
+			}
+
+			// Batch SQL transfers — related resources (far endpoint is a resource; scope by resource owner).
+			relResFilter := ""
+			relResArgs := []any{winnerId, loserIds}
+			if scopedMerge {
+				cond, arg := inSubtree("owner_id")
+				relResFilter = " AND resource_id IN (SELECT id FROM resources WHERE " + cond + ")"
+				relResArgs = append(relResArgs, arg)
+			}
+			if err := altCtx.db.Exec("INSERT INTO groups_related_resources (group_id, resource_id) SELECT ?, resource_id FROM groups_related_resources WHERE group_id IN ?"+relResFilter+" ON CONFLICT DO NOTHING", relResArgs...).Error; err != nil {
+				return err
+			}
+
+			// Batch SQL transfers — group_relations (both directions)
+			// group_relations is a full entity with relation_type_id, name, description — transfer all columns.
+			// Far endpoint: out-direction → to_group_id, in-direction → from_group_id.
+			// Rows created by the merge are attributed to the operator running it
+			// (created_by_user_id). The actor bind sits in the SELECT projection, so it
+			// is the 2nd placeholder — before the WHERE binds. Nullable *uint → SQL NULL
+			// when there is no actor; root under no-auth.
+			mergeActor := altCtx.actingUserIDPtr()
+			outFilter, inFilter := "", ""
+			outArgs := []any{winnerId, mergeActor, loserIds, winnerId}
+			inArgs := []any{winnerId, mergeActor, loserIds, winnerId}
+			if scopedMerge {
+				cond, arg := inSubtree("to_group_id")
+				outFilter = " AND " + cond
+				outArgs = append(outArgs, arg)
+				cond, arg = inSubtree("from_group_id")
+				inFilter = " AND " + cond
+				inArgs = append(inArgs, arg)
+			}
+			if err := altCtx.db.Exec("INSERT INTO group_relations (from_group_id, created_by_user_id, to_group_id, relation_type_id, name, description, created_at, updated_at) SELECT ?, ?, to_group_id, relation_type_id, name, description, created_at, updated_at FROM group_relations WHERE from_group_id IN ? AND to_group_id != ?"+outFilter+" ON CONFLICT DO NOTHING", outArgs...).Error; err != nil {
+				return err
+			}
+			if err := altCtx.db.Exec("INSERT INTO group_relations (from_group_id, to_group_id, created_by_user_id, relation_type_id, name, description, created_at, updated_at) SELECT from_group_id, ?, ?, relation_type_id, name, description, created_at, updated_at FROM group_relations WHERE to_group_id IN ? AND from_group_id != ?"+inFilter+" ON CONFLICT DO NOTHING", inArgs...).Error; err != nil {
+				return err
+			}
+
+			// A winner below one of the losers ends up in an ownership cycle once
+			// the losers' children move onto it, and the cycle is broken below by
+			// detaching the winner. For a group-limited caller that would put the
+			// winner, and everything just moved onto it, in nobody's subtree
+			// (#104). The winner takes the place of the highest loser above it
+			// instead: that loser's parent, read before any owner changes.
+			var winnerHeir *uint
+			if altCtx.isScopedPrincipal() {
+				// A visited set, not a depth cap: a cap would stop below a higher
+				// loser and pick a heir that the transfer below puts under the
+				// winner, closing a new cycle. The walk ends at the scope root
+				// (rows above it are filtered out) or at an owner it has seen.
+				//
+				// An ancestry that already loops (it reaches the winner again, or an
+				// owner twice) cannot be repaired by choosing a heir: the heir can be
+				// the winner itself, and the cycle break would then write
+				// winner.owner_id = winner. Refuse it before anything is transferred.
+				seen := map[uint]bool{}
+				current := winner.OwnerId
+				for current != nil {
+					if *current == winnerId || seen[*current] {
+						return fmt.Errorf("group %d has an ownership cycle in its ancestry; fix the ownership before merging", winnerId)
+					}
+					seen[*current] = true
+					if loser, isLoser := lockedGroups[*current]; isLoser && *current != winnerId {
+						winnerHeir = nil
+						if loser.OwnerId != nil {
+							parent := *loser.OwnerId
+							winnerHeir = &parent
+						}
+					}
+					var g models.Group
+					if err := altCtx.db.Select("id", "owner_id").First(&g, *current).Error; err != nil {
+						break // above the scope root, or gone
+					}
+					current = g.OwnerId
+				}
+			}
+
+			if winnerHeir != nil && *winnerHeir == winnerId {
+				return fmt.Errorf("group %d has an ownership cycle in its ancestry; fix the ownership before merging", winnerId)
+			}
+
+			// Batch SQL transfers — ownership updates
+			if err := altCtx.db.Exec("UPDATE groups SET owner_id = ? WHERE owner_id IN ?", winnerId, loserIds).Error; err != nil {
+				return err
+			}
+			if err := altCtx.db.Exec("UPDATE notes SET owner_id = ? WHERE owner_id IN ?", winnerId, loserIds).Error; err != nil {
+				return err
+			}
+			if err := altCtx.db.Exec("UPDATE resources SET owner_id = ? WHERE owner_id IN ?", winnerId, loserIds).Error; err != nil {
+				return err
+			}
+
+			// Re-read the winner — its owner_id may have changed if it was owned by a loser
+			if err := altCtx.db.First(&winner, winnerId).Error; err != nil {
+				return err
+			}
+
+			// Walk up the winner's ancestry chain to detect indirect ownership cycles
+			// introduced by the batch ownership transfer above.
+			visited := map[uint]bool{winnerId: true}
+			current := winner.OwnerId
+			for current != nil {
+				if visited[*current] {
+					if *current != winnerId {
+						// A loop above the winner that does not pass through it
+						// predates the merge (the merge only wrote owners that
+						// point at the winner). It is not this merge's to repair,
+						// and detaching *current would re-parent a group nobody
+						// selected.
+						break
+					}
+					// The merge closed a cycle through the winner. An unscoped
+					// merge breaks it by detaching the winner; a scoped one moves
+					// the winner to winnerHeir.
+					if altCtx.isScopedPrincipal() {
+						if winnerHeir == nil {
+							return ErrScopedOwnerClear
+						}
+						if err := altCtx.db.Exec("UPDATE groups SET owner_id = ? WHERE id = ?", *winnerHeir, *current).Error; err != nil {
+							return err
+						}
+					} else if err := altCtx.db.Exec("UPDATE groups SET owner_id = NULL WHERE id = ?", *current).Error; err != nil {
+						return err
+					}
+					break
+				}
+				visited[*current] = true
 				var g models.Group
 				if err := altCtx.db.Select("id", "owner_id").First(&g, *current).Error; err != nil {
-					break // above the scope root, or gone
+					break
 				}
 				current = g.OwnerId
 			}
-		}
 
-		if winnerHeir != nil && *winnerHeir == winnerId {
-			return fmt.Errorf("group %d has an ownership cycle in its ancestry; fix the ownership before merging", winnerId)
-		}
-
-		// Batch SQL transfers — ownership updates
-		if err := altCtx.db.Exec("UPDATE groups SET owner_id = ? WHERE owner_id IN ?", winnerId, loserIds).Error; err != nil {
-			return err
-		}
-		if err := altCtx.db.Exec("UPDATE notes SET owner_id = ? WHERE owner_id IN ?", winnerId, loserIds).Error; err != nil {
-			return err
-		}
-		if err := altCtx.db.Exec("UPDATE resources SET owner_id = ? WHERE owner_id IN ?", winnerId, loserIds).Error; err != nil {
-			return err
-		}
-
-		// Re-read the winner — its owner_id may have changed if it was owned by a loser
-		if err := altCtx.db.First(&winner, winnerId).Error; err != nil {
-			return err
-		}
-
-		// Walk up the winner's ancestry chain to detect indirect ownership cycles
-		// introduced by the batch ownership transfer above.
-		visited := map[uint]bool{winnerId: true}
-		current := winner.OwnerId
-		for current != nil {
-			if visited[*current] {
-				if *current != winnerId {
-					// A loop above the winner that does not pass through it
-					// predates the merge (the merge only wrote owners that
-					// point at the winner). It is not this merge's to repair,
-					// and detaching *current would re-parent a group nobody
-					// selected.
-					break
-				}
-				// The merge closed a cycle through the winner. An unscoped
-				// merge breaks it by detaching the winner; a scoped one moves
-				// the winner to winnerHeir.
-				if altCtx.isScopedPrincipal() {
-					if winnerHeir == nil {
-						return ErrScopedOwnerClear
-					}
-					if err := altCtx.db.Exec("UPDATE groups SET owner_id = ? WHERE id = ?", *winnerHeir, *current).Error; err != nil {
-						return err
-					}
-				} else if err := altCtx.db.Exec("UPDATE groups SET owner_id = NULL WHERE id = ?", *current).Error; err != nil {
+			backups := make(map[string]types.JSON)
+			for _, loser := range losers {
+				backupData, err := json.Marshal(loser)
+				if err != nil {
 					return err
 				}
-				break
+				backups[fmt.Sprintf("group_%v", loser.ID)] = backupData
 			}
-			visited[*current] = true
-			var g models.Group
-			if err := altCtx.db.Select("id", "owner_id").First(&g, *current).Error; err != nil {
-				break
-			}
-			current = g.OwnerId
-		}
 
-		backups := make(map[string]types.JSON)
-		for _, loser := range losers {
-			backupData, err := json.Marshal(loser)
-			if err != nil {
-				return err
-			}
-			backups[fmt.Sprintf("group_%v", loser.ID)] = backupData
-		}
-
-		// Merge all losers' meta into the winner in a single batched operation,
-		// avoiding the previous N+1 (one UPDATE per loser). Winner keys always
-		// win on conflict; among losers, the lowest-id loser wins, which is
-		// deterministic and consistent across Postgres and SQLite.
-		var err error
-		switch altCtx.Config.DbType {
-		case constants.DbTypePosgres:
-			err = altCtx.db.Exec(`
+			// Merge all losers' meta into the winner in a single batched operation,
+			// avoiding the previous N+1 (one UPDATE per loser). Winner keys always
+			// win on conflict; among losers, the lowest-id loser wins, which is
+			// deterministic and consistent across Postgres and SQLite.
+			var err error
+			switch altCtx.Config.DbType {
+			case constants.DbTypePosgres:
+				err = altCtx.db.Exec(`
 				UPDATE groups SET meta = (
 					SELECT coalesce(jsonb_object_agg(key, value), '{}'::jsonb)
 					FROM (
@@ -365,111 +365,111 @@ func (ctx *MahresourcesContext) MergeGroups(winnerId uint, loserIds []uint) erro
 						ORDER BY key, priority ASC, ord ASC
 					) t
 				) WHERE id = ?`, loserIds, winnerId).Error
-		case constants.DbTypeSqlite:
-			// Aggregate loser meta in Go (lowest-id loser wins on conflict) and
-			// apply with a single json_patch so the winner's keys take precedence.
-			sortedLosers := make([]*models.Group, len(losers))
-			copy(sortedLosers, losers)
-			sort.Slice(sortedLosers, func(i, j int) bool { return sortedLosers[i].ID < sortedLosers[j].ID })
+			case constants.DbTypeSqlite:
+				// Aggregate loser meta in Go (lowest-id loser wins on conflict) and
+				// apply with a single json_patch so the winner's keys take precedence.
+				sortedLosers := make([]*models.Group, len(losers))
+				copy(sortedLosers, losers)
+				sort.Slice(sortedLosers, func(i, j int) bool { return sortedLosers[i].ID < sortedLosers[j].ID })
 
-			mergedLosersMeta := make(map[string]any)
-			for _, loser := range sortedLosers {
-				var m map[string]any
-				if uErr := json.Unmarshal(loser.Meta, &m); uErr == nil {
-					for k, v := range m {
-						if _, exists := mergedLosersMeta[k]; !exists {
-							mergedLosersMeta[k] = v
+				mergedLosersMeta := make(map[string]any)
+				for _, loser := range sortedLosers {
+					var m map[string]any
+					if uErr := json.Unmarshal(loser.Meta, &m); uErr == nil {
+						for k, v := range m {
+							if _, exists := mergedLosersMeta[k]; !exists {
+								mergedLosersMeta[k] = v
+							}
 						}
 					}
 				}
-			}
-			if len(mergedLosersMeta) > 0 {
-				mergedMetaBytes, mErr := json.Marshal(mergedLosersMeta)
-				if mErr != nil {
-					return mErr
+				if len(mergedLosersMeta) > 0 {
+					mergedMetaBytes, mErr := json.Marshal(mergedLosersMeta)
+					if mErr != nil {
+						return mErr
+					}
+					err = altCtx.db.Exec(`UPDATE groups SET meta = json_patch(?, coalesce(nullif(meta, 'null'), '{}')) WHERE id = ?`, string(mergedMetaBytes), winnerId).Error
 				}
-				err = altCtx.db.Exec(`UPDATE groups SET meta = json_patch(?, coalesce(nullif(meta, 'null'), '{}')) WHERE id = ?`, string(mergedMetaBytes), winnerId).Error
+			default:
+				err = errors.New("db doesn't support merging meta")
 			}
-		default:
-			err = errors.New("db doesn't support merging meta")
-		}
-		if err != nil {
-			return err
-		}
-
-		for _, loser := range losers {
-			// Moves rows only for an admin or system caller; any other caller
-			// was refused above if a loser is someone's scope.
-			if err := transferUserScopeReferences(altCtx.db, loser.ID, winner.ID); err != nil {
-				return err
-			}
-			effect, err := altCtx.deleteGroupInTransaction(loser.ID)
 			if err != nil {
 				return err
 			}
-			deleteEffects = append(deleteEffects, effect)
-		}
 
-		// Save backups to winner's meta
-		backupObj := make(map[string]any)
-		backupObj["backups"] = backups
-		backupsBytes, err := json.Marshal(&backupObj)
-		if err != nil {
-			return err
-		}
-
-		if ctx.Config.DbType == constants.DbTypePosgres {
-			if err := altCtx.db.Exec("update groups set meta = COALESCE(nullif(meta, 'null'::jsonb), '{}'::jsonb) || ? where id = ?", backupsBytes, winner.ID).Error; err != nil {
-				return err
-			}
-		} else if ctx.Config.DbType == constants.DbTypeSqlite {
-			if err := altCtx.db.Exec("update groups set meta = json_patch(COALESCE(nullif(meta, 'null'), '{}'), ?) where id = ?", string(backupsBytes), winner.ID).Error; err != nil {
-				return err
-			}
-		}
-
-		// Validate the merged winner Meta (including backups under the shared
-		// root-backups exemption) against the locked Category concrete subset.
-		if winner.CategoryId != nil && *winner.CategoryId != 0 {
-			if cat, ok := lockedWinnerCats[*winner.CategoryId]; ok {
-				var mergedWinner struct{ Meta types.JSON }
-				if err := altCtx.db.Model(&models.Group{}).Select("meta").Where("id = ?", winner.ID).Take(&mergedWinner).Error; err != nil {
+			for _, loser := range losers {
+				// Moves rows only for an admin or system caller; any other caller
+				// was refused above if a loser is someone's scope.
+				if err := transferUserScopeReferences(altCtx.db, loser.ID, winner.ID); err != nil {
 					return err
 				}
-				if err := altCtx.validateMetaAgainstLockedCarrier(cat, models.TemplateCarrierCategory, models.SchemaEntityGroup, winner.ID, mergedWinner.Meta); err != nil {
+				effect, err := altCtx.deleteGroupInTransaction(loser.ID)
+				if err != nil {
+					return err
+				}
+				deleteEffects = append(deleteEffects, effect)
+			}
+
+			// Save backups to winner's meta
+			backupObj := make(map[string]any)
+			backupObj["backups"] = backups
+			backupsBytes, err := json.Marshal(&backupObj)
+			if err != nil {
+				return err
+			}
+
+			if ctx.Config.DbType == constants.DbTypePosgres {
+				if err := altCtx.db.Exec("update groups set meta = COALESCE(nullif(meta, 'null'::jsonb), '{}'::jsonb) || ? where id = ?", backupsBytes, winner.ID).Error; err != nil {
+					return err
+				}
+			} else if ctx.Config.DbType == constants.DbTypeSqlite {
+				if err := altCtx.db.Exec("update groups set meta = json_patch(COALESCE(nullif(meta, 'null'), '{}'), ?) where id = ?", string(backupsBytes), winner.ID).Error; err != nil {
 					return err
 				}
 			}
-		}
 
-		// Clean up any self-referential group relations created during the merge.
-		//
-		// Scoped like every other raw-SQL statement in this closure, and for the
-		// same reason: without the filter this is a database-wide DELETE issued on
-		// behalf of a principal that may see one subtree. AddRelation refuses to
-		// create a self-edge, so the rows actually reachable here are legacy or
-		// imported ones, and one of those outside the subtree is not this caller's
-		// to remove. Filtering either column is equivalent under the equality.
-		selfEdgeFilter := ""
-		selfEdgeArgs := []any{}
-		if scopedMerge {
-			cond, arg := inSubtree("from_group_id")
-			selfEdgeFilter = " AND " + cond
-			selfEdgeArgs = append(selfEdgeArgs, arg)
-		}
-		if err := altCtx.db.Exec(`DELETE FROM group_relations WHERE to_group_id = from_group_id`+selfEdgeFilter, selfEdgeArgs...).Error; err != nil {
-			return err
-		}
+			// Validate the merged winner Meta (including backups under the shared
+			// root-backups exemption) against the locked Category concrete subset.
+			if winner.CategoryId != nil && *winner.CategoryId != 0 {
+				if cat, ok := lockedWinnerCats[*winner.CategoryId]; ok {
+					var mergedWinner struct{ Meta types.JSON }
+					if err := altCtx.db.Model(&models.Group{}).Select("meta").Where("id = ?", winner.ID).Take(&mergedWinner).Error; err != nil {
+						return err
+					}
+					if err := altCtx.validateMetaAgainstLockedCarrier(cat, models.TemplateCarrierCategory, models.SchemaEntityGroup, winner.ID, mergedWinner.Meta); err != nil {
+						return err
+					}
+				}
+			}
 
-		// Step 6: Clear schema conflicts for the conforming winner and deleted losers.
-		clearIDs := make([]uint, 0, 1+len(loserIds))
-		clearIDs = append(clearIDs, winner.ID)
-		clearIDs = append(clearIDs, loserIds...)
-		if err := clearEntitySchemaConflictsTx(altCtx.db, models.SchemaEntityGroup, clearIDs); err != nil {
-			return err
-		}
+			// Clean up any self-referential group relations created during the merge.
+			//
+			// Scoped like every other raw-SQL statement in this closure, and for the
+			// same reason: without the filter this is a database-wide DELETE issued on
+			// behalf of a principal that may see one subtree. AddRelation refuses to
+			// create a self-edge, so the rows actually reachable here are legacy or
+			// imported ones, and one of those outside the subtree is not this caller's
+			// to remove. Filtering either column is equivalent under the equality.
+			selfEdgeFilter := ""
+			selfEdgeArgs := []any{}
+			if scopedMerge {
+				cond, arg := inSubtree("from_group_id")
+				selfEdgeFilter = " AND " + cond
+				selfEdgeArgs = append(selfEdgeArgs, arg)
+			}
+			if err := altCtx.db.Exec(`DELETE FROM group_relations WHERE to_group_id = from_group_id`+selfEdgeFilter, selfEdgeArgs...).Error; err != nil {
+				return err
+			}
 
-		return nil
+			// Step 6: Clear schema conflicts for the conforming winner and deleted losers.
+			clearIDs := make([]uint, 0, 1+len(loserIds))
+			clearIDs = append(clearIDs, winner.ID)
+			clearIDs = append(clearIDs, loserIds...)
+			if err := clearEntitySchemaConflictsTx(altCtx.db, models.SchemaEntityGroup, clearIDs); err != nil {
+				return err
+			}
+
+			return nil
 		})
 		if !errors.Is(err, errConcreteLockDrift) {
 			break

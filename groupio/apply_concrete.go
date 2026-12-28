@@ -2,11 +2,13 @@ package groupio
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"log"
 	"sort"
 	"strings"
+	"sync"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -66,17 +68,37 @@ func validateGroupioMeta(cache *schemaconcrete.CompileCache, carrier groupioCarr
 	}
 }
 
-func isMissingGroupioSchemaConflictTable(err error) bool {
-	if err == nil {
+type groupioTableKey struct {
+	db    *sql.DB
+	table string
+}
+
+var groupioTableExistsCache sync.Map
+
+func hasGroupioSchemaConflictTable(tx *gorm.DB) bool {
+	if tx == nil {
 		return false
 	}
-	msg := strings.ToLower(err.Error())
-	return (strings.Contains(msg, "no such table") || strings.Contains(msg, "does not exist")) &&
-		strings.Contains(msg, "schema_conflicts")
+	sqlDB, err := tx.DB()
+	if err == nil && sqlDB != nil {
+		if _, ok := groupioTableExistsCache.Load(groupioTableKey{db: sqlDB, table: "schema_conflicts"}); ok {
+			return true
+		}
+	}
+	if !tx.Migrator().HasTable(&models.SchemaConflict{}) {
+		return false
+	}
+	if err == nil && sqlDB != nil {
+		groupioTableExistsCache.Store(groupioTableKey{db: sqlDB, table: "schema_conflicts"}, true)
+	}
+	return true
 }
 
 func clearGroupioEntityConflictsTx(tx *gorm.DB, entityType string, entityIDs []uint) error {
 	if len(entityIDs) == 0 {
+		return nil
+	}
+	if !hasGroupioSchemaConflictTable(tx) {
 		return nil
 	}
 	seen := make(map[uint]struct{}, len(entityIDs))
@@ -101,7 +123,7 @@ func clearGroupioEntityConflictsTx(tx *gorm.DB, entityType string, entityIDs []u
 			end = len(unique)
 		}
 		if err := tx.Where("entity_type = ? AND entity_id IN ?", entityType, unique[start:end]).
-			Delete(&models.SchemaConflict{}).Error; err != nil && !isMissingGroupioSchemaConflictTable(err) {
+			Delete(&models.SchemaConflict{}).Error; err != nil {
 			return err
 		}
 	}

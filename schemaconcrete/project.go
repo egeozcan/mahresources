@@ -514,7 +514,7 @@ func checkUnsupportedConstructs(node map[string]any, depth int) error {
 	}
 	if ref, ok := node["$ref"].(string); ok && ref != "" {
 		if !strings.HasPrefix(ref, "#/") && ref != "#" {
-			return fmt.Errorf("%w: $ref %q is not a local JSON pointer (#/...); use #/$defs/...", ErrUnsupportedConcreteConstruct, ref)
+			return fmt.Errorf("%w: $ref %q is not a local JSON pointer (#/...); use local #/$defs references", ErrUnsupportedConcreteConstruct, ref)
 		}
 	}
 	return nil
