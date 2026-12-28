@@ -474,7 +474,7 @@ func validatePortablePathRegex(pattern string) error {
 		ch := rest[i]
 		if escaped {
 			if ch == 'A' || ch == 'z' {
-				return fmt.Errorf("Go-only anchor \\%c is not supported in browser regexes", ch)
+				return fmt.Errorf("anchor \\%c is not supported in browser regexes", ch)
 			}
 			escaped = false
 			continue

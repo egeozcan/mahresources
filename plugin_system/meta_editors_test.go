@@ -278,7 +278,7 @@ mah.meta_editor({ type = "dup", label = "B", render = function() return "" end }
 		{
 			name: "non-portable \\A anchor",
 			body: `mah.meta_editor({ type = "ok", label = "OK", match = { path_regex = "\\Afoo" }, render = function() return "" end })`,
-			want: "Go-only anchor",
+			want: "anchor \\A is not supported",
 		},
 		{
 			name: "invalid entity type",
