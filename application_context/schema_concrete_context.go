@@ -520,7 +520,7 @@ func (ctx *MahresourcesContext) executeCarrierSchemaCheck(plan carrierCheckPlan)
 		}, nil
 	}
 
-	exceedsInline, probeCount, err := ctx.probeCarrierExceedsInlineLimit(plan.carrierType, plan.carrierID)
+	exceedsInline, _, err := ctx.probeCarrierExceedsInlineLimit(plan.carrierType, plan.carrierID)
 	if err != nil {
 		ctx.failSchemaCheckState(plan.carrierType, plan.carrierID, plan.schemaHash, plan.generation, err.Error())
 		return nil, err
@@ -589,7 +589,6 @@ func (ctx *MahresourcesContext) executeCarrierSchemaCheck(plan carrierCheckPlan)
 		CarrierID:   plan.carrierID,
 		Status:      models.SchemaCheckStatusPending,
 		JobID:       &jobID,
-		TotalCount:  probeCount,
 		Inline:      false,
 	}, nil
 }
@@ -913,6 +912,7 @@ func (ctx *MahresourcesContext) runSchemaConflictScan(
 			// Exact bytes.Equal write-skew guard on failing rows (Step 5: Entities FOR SHARE ORDER BY id ASC).
 			now := time.Now().UTC()
 			var toUpsert []models.SchemaConflict
+			var verifiedFixedIDs []uint
 			if len(failing) > 0 {
 				failIDs := make([]uint, len(failing))
 				failByID := make(map[uint]candidateFail, len(failing))
@@ -953,8 +953,8 @@ func (ctx *MahresourcesContext) runSchemaConflictScan(
 							return vErr
 						}
 						if len(vs) == 0 {
-							// Fixed mid-scan: clear any stale conflict instead of writing a phantom!
-							passingIDs = append(passingIDs, lr.ID)
+							// Fixed mid-scan: clear this carrier's stale conflict instead of writing a phantom!
+							verifiedFixedIDs = append(verifiedFixedIDs, lr.ID)
 							continue
 						}
 					}
@@ -988,8 +988,30 @@ func (ctx *MahresourcesContext) runSchemaConflictScan(
 				}
 			}
 			if len(passingIDs) > 0 {
-				if err := clearEntitySchemaConflictsTx(tx, entityType, passingIDs); err != nil {
-					return err
+				// Unlocked passingIDs only clear prior-generation conflicts for THIS carrier,
+				// so a concurrent recategorization to another concrete carrier or a same-generation
+				// conflict written by reevaluateStrippedNotesAfterCommit can never be wiped.
+				for _, chunk := range chunkUints(passingIDs, massEditChunkSize) {
+					if err := unscopedTx(tx).
+						Where(
+							"carrier_type = ? AND carrier_id = ? AND entity_type = ? AND entity_id IN ? AND (schema_hash <> ? OR schema_generation <> ?)",
+							carrierType, carrierID, entityType, chunk, expectedHash, expectedGen,
+						).
+						Delete(&models.SchemaConflict{}).Error; err != nil && !isMissingSchemaConflictTableError(err) {
+						return err
+					}
+				}
+			}
+			if len(verifiedFixedIDs) > 0 {
+				for _, chunk := range chunkUints(verifiedFixedIDs, massEditChunkSize) {
+					if err := unscopedTx(tx).
+						Where(
+							"carrier_type = ? AND carrier_id = ? AND entity_type = ? AND entity_id IN ?",
+							carrierType, carrierID, entityType, chunk,
+						).
+						Delete(&models.SchemaConflict{}).Error; err != nil && !isMissingSchemaConflictTableError(err) {
+						return err
+					}
 				}
 			}
 

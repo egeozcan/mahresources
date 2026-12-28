@@ -539,6 +539,62 @@ func TestConcreteSchema_BackgroundJobDispatchAndReconcile(t *testing.T) {
 	require.Equal(t, jobs.ReconcileSucceed, dec)
 }
 
+func TestConcreteSchema_PassingScanDoesNotWipeAnotherCarriersConflict(t *testing.T) {
+	ctx := createTestContext(t)
+	require.NoError(t, ctx.db.AutoMigrate(&models.SchemaConflict{}, &models.SchemaCheckState{}))
+
+	catA, err := ctx.CreateCategory(&query_models.CategoryCreator{Name: "CatA", MetaSchema: advisoryOnlySchema})
+	require.NoError(t, err)
+	catB, err := ctx.CreateCategory(&query_models.CategoryCreator{Name: "CatB", MetaSchema: advisoryOnlySchema})
+	require.NoError(t, err)
+
+	// Group conforms to CatA's upcoming concrete schema (`status: "draft"`),
+	// but will violate CatB's concrete schema (`required: ["ownerTag"]`).
+	g, err := ctx.CreateGroup(&query_models.GroupCreator{
+		Name:       "MovingGroup",
+		CategoryId: catA.ID,
+		Meta:       `{"status":"draft"}`,
+	})
+	require.NoError(t, err)
+
+	catBConcrete := `{"type":"object","properties":{"ownerTag":{"type":"string","x-concrete":true}},"required":["ownerTag"]}`
+	fired := false
+	schemaConflictScanChunkHook = func(carrierType string, carrierID uint, chunkIdx int) {
+		if fired || carrierType != models.TemplateCarrierCategory || carrierID != catA.ID || chunkIdx != 0 {
+			return
+		}
+		fired = true
+		// Between CatA's unlocked chunk read (where g passed!) and CatA's chunk write tx:
+		// 1. Move g to CatB (still advisory)
+		_, uErr := ctx.UpdateGroup(&query_models.GroupEditor{
+			ID:           g.ID,
+			GroupCreator: query_models.GroupCreator{Name: g.Name, CategoryId: catB.ID, Meta: `{"status":"draft"}`},
+		})
+		require.NoError(t, uErr)
+		// 2. Tighten CatB -> flags g with a valid SchemaConflict owned by CatB.
+		_, cErr := ctx.UpdateCategory(&query_models.CategoryEditor{
+			ID:              catB.ID,
+			CategoryCreator: query_models.CategoryCreator{Name: catB.Name, MetaSchema: catBConcrete},
+		})
+		require.NoError(t, cErr)
+	}
+	t.Cleanup(func() { schemaConflictScanChunkHook = nil })
+
+	// Tighten CatA -> CatA's scan reads g as passing, hook moves g to CatB and flags it,
+	// then CatA's chunk write tx executes. CatB's conflict row MUST survive!
+	_, err = ctx.UpdateCategory(&query_models.CategoryEditor{
+		ID:              catA.ID,
+		CategoryCreator: query_models.CategoryCreator{Name: catA.Name, MetaSchema: concreteCategorySchema},
+	})
+	require.NoError(t, err)
+	require.True(t, fired)
+
+	rec, err := ctx.GetEntitySchemaConflict(models.SchemaEntityGroup, g.ID)
+	require.NoError(t, err)
+	require.NotNil(t, rec, "CatA's passing scan must not wipe CatB's valid conflict row")
+	require.Equal(t, catB.ID, rec.CarrierID)
+}
+
 // nopCloseReader adapts bytes.Reader to contracts.File (io.ReadCloser).
 type nopCloseReader struct{ *bytes.Reader }
 
