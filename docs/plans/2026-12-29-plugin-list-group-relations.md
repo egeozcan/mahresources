@@ -8,9 +8,9 @@ whom.
 ## What it does
 
 `mah.db.list_group_relations(filter)` under `db:read`. Filters, combined with AND:
-`group_id` (either end), `from_group_id`, `to_group_id`, `relation_types` (a list of
-ids), `limit` (20, at most 100), `offset`. Rows have the shape the relation writers
-return, ordered by id.
+`group_id` (either end), `from_group_id`, `to_group_id`, `relation_type_id` (the key a
+row has), `relation_types` (a list of ids), `limit` (20, at most 100), `offset`. Rows
+have the shape the relation writers return, ordered by id.
 
 ## Rules it keeps
 

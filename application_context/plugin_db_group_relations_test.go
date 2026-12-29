@@ -106,6 +106,7 @@ func assertRelationListFilters(t *testing.T, ctx *MahresourcesContext) {
 		{"from_group_id", map[string]any{"from_group_id": id("Mira")},
 			[]string{"Mira>Helga:child", "Mira>Lena:parent", "Mira>Theo:parent"}},
 		{"to_group_id", map[string]any{"to_group_id": id("Theo")}, []string{"Mira>Theo:parent", "Helga>Theo:works"}},
+		{"relation_type_id, the key a row has", map[string]any{"relation_type_id": float64(f.works)}, []string{"Helga>Theo:works"}},
 		{"one type", map[string]any{"relation_types": types(f.works)}, []string{"Helga>Theo:works"}},
 		{"several types", map[string]any{"relation_types": types(f.works, f.childOf)},
 			[]string{"Mira>Helga:child", "Lena>Mira:child", "Theo>Mira:child", "Helga>Theo:works"}},
@@ -199,6 +200,36 @@ func assertRelationListStaysInTheSubtree(t *testing.T, ctx *MahresourcesContext)
 	}
 }
 
+// The subtree is bound twice, once for each end, beside the types: each of them
+// fits into a statement, all together do not.
+func assertRelationListCountsTypesWithTheSubtree(t *testing.T, ctx *MahresourcesContext) {
+	f := newRelationListFixture(t, ctx)
+	mira := f.people["Mira"]
+	category := uint(f.categoryOf(t, "Mira").(float64))
+	for _, name := range []string{"Lena", "Theo"} {
+		_, err := f.admin.PatchGroup(f.people[name], map[string]any{"owner_id": float64(mira)})
+		require.NoError(t, err)
+	}
+	many := make([]models.Group, 14000)
+	for i := range many {
+		many[i] = models.Group{Name: fmt.Sprintf("Relative %d", i), CategoryId: &category, OwnerId: &mira}
+	}
+	require.NoError(t, ctx.db.CreateInBatches(many, 500).Error)
+	user, err := ctx.CreateUser(&UserInput{Username: "wide", Password: "password1", Role: models.RoleUser, ScopeGroupId: &mira})
+	require.NoError(t, err)
+	types := make([]any, 8000)
+	for i := range types {
+		types[i] = float64(f.works + uint(i) + 1)
+	}
+	types[len(types)-1] = float64(f.childOf)
+	a := &pluginDBAdapter{ctx: ctx.WithPrincipal(auth.FromUser(user))}
+	assert.Equal(t, []string{"Lena>Mira:child", "Theo>Mira:child"}, f.edges(t, a, map[string]any{"relation_types": types}))
+}
+
+func TestPluginDBAdapter_ListGroupRelationsCountsTypesWithTheSubtree(t *testing.T) {
+	assertRelationListCountsTypesWithTheSubtree(t, createTestContextWithPlugins(t, t.TempDir()))
+}
+
 func TestPluginDBAdapter_ListGroupRelationsStaysInTheSubtree(t *testing.T) {
 	assertRelationListStaysInTheSubtree(t, createTestContextWithPlugins(t, t.TempDir()))
 }
@@ -209,4 +240,45 @@ func TestPluginDBAdapter_ListGroupRelationsWithoutScopeGroup(t *testing.T) {
 	f := newRelationListFixture(t, ctx)
 	guest := &pluginDBAdapter{ctx: ctx.WithPrincipal(&auth.Principal{UserID: 9, Role: models.RoleGuest})}
 	assert.Empty(t, f.edges(t, guest, map[string]any{}))
+}
+
+// Through real Lua: a plugin that relates two groups in a transaction reads the
+// relation there, by the keys a row has, and nobody finds it after a rollback.
+func TestPluginTransaction_ListGroupRelationsSeesItsWrites(t *testing.T) {
+	const src = `plugin = { name = "kin", version = "1.0", description = "relates and reads" }
+local function run()
+    local _, err = mah.db.transaction(function()
+        local list = mah.db.list_group_relations({})
+        local one = list[1]
+        local made, e = mah.db.create_group_relation({ from_group_id = one.to_group_id, to_group_id = one.from_group_id,
+            relation_type_id = one.relation_type_id, name = "back" })
+        if not made then error(e) end
+        local found = mah.db.list_group_relations({ from_group_id = made.from_group_id, to_group_id = made.to_group_id,
+            relation_type_id = made.relation_type_id })
+        error(#list .. " then " .. #found .. " " .. found[1].name)
+    end)
+    return tostring(err) .. ", after it " .. #mah.db.list_group_relations({})
+end
+function init()
+    mah.inject("page_bottom", function(ctx) return run() end)
+end
+`
+	ctx := newProductionSQLitePluginContext(t, map[string]string{"kin": src})
+	admin := &pluginDBAdapter{ctx: ctx}
+	category, err := admin.CreateCategory(map[string]any{"name": "Person"})
+	require.NoError(t, err)
+	ids := make([]any, 2)
+	for i, name := range []string{"Mira", "Jonas"} {
+		g, err := admin.CreateGroup(map[string]any{"name": name, "category_id": category["id"]})
+		require.NoError(t, err)
+		ids[i] = g["id"]
+	}
+	kind, err := admin.CreateRelationType(map[string]any{"name": "partner of", "from_category": category["id"], "to_category": category["id"]})
+	require.NoError(t, err)
+	_, err = admin.CreateGroupRelation(map[string]any{"from_group_id": ids[0], "to_group_id": ids[1], "relation_type_id": kind["id"]})
+	require.NoError(t, err)
+
+	got := runSlot(ctx, "page_bottom")
+	assert.Contains(t, got, "1 then 1 back")
+	assert.Contains(t, got, ", after it 1")
 }
