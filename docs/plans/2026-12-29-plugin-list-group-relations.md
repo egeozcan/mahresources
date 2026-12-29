@@ -33,4 +33,21 @@ A getter by id and a count (nothing needs them), and new parameters for
 - [x] 1. Failing tests: filters, paging, subtree, guards, capability split; Postgres variants.
 - [x] 2. The listing and its registration.
 - [x] 3. Docs in `plugin-lua-api.md`.
-- [ ] 4. Go, CLI and browser suites; Postgres.
+- [x] 4. Go, CLI and browser suites; Postgres.
+
+## Review
+
+Done as planned, with one addition: `relation_type_id`, so that the keys of a row can be used as
+filters. Without it a plugin that passed one got every relation, silently.
+
+The list of types and the subtree of the caller, which is bound twice, are counted together.
+A test on both engines has 14,000 groups and 8,000 types, each of which fits a statement alone.
+
+Known limits, the same as in the other plugin listings:
+
+- An `offset` above 10,000 is read as 10,000, so a plugin that pages further gets that page
+  again. The docs say to stop there.
+- A list of more than 100,000 ids is cut off.
+
+Suites: Postgres, staticcheck, gofmt, and all browser and CLI specs pass. One browser spec
+(`resource-reduction.spec.ts`, an aborted page load) needed its retry.
