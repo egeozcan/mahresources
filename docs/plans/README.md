@@ -111,6 +111,7 @@ the code wins. For how the system is actually put together see
 - [2026-12-22-plugin-note-block-writers.md](2026-12-22-plugin-note-block-writers.md)
 - [2026-12-23-more-template-slots.md](2026-12-23-more-template-slots.md)
 - [2026-12-23-template-slot-follow-ups.md](2026-12-23-template-slot-follow-ups.md)
+- [2026-12-29-plugin-list-group-relations.md](2026-12-29-plugin-list-group-relations.md)
 
 ## Archive
 

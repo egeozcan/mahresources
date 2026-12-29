@@ -1114,6 +1114,35 @@ local rel, err = mah.db.patch_group_relation({ id = rel.id, name = "patched" })
 local ok, err = mah.db.delete_group_relation(rel.id)
 ```
 
+`mah.db.list_group_relations(filter)` reads them. All filter fields are optional
+and combine with AND:
+
+| Filter Field | Matches |
+|--------------|---------|
+| `group_id` | Relations with this group at either end |
+| `from_group_id`, `to_group_id` | Relations that start or end at this group |
+| `relation_types` | Relations of any of these types: a list of relation type ids |
+| `limit`, `offset` | Default 20 and 0, maximum 100 and 10,000 |
+
+```lua
+-- Everything that ties Helga to somebody, in one read.
+local rows, err = mah.db.list_group_relations({ group_id = helga.id, limit = 100 })
+if err then return nil, err end
+for _, rel in ipairs(rows) do
+    print(rel.from_group_id, rel.relation_type_id, rel.to_group_id, rel.name)
+end
+```
+
+Each row has `id` (number), `name` and `description` (strings), and
+`from_group_id`, `to_group_id` and `relation_type_id` (numbers): the table the
+writers above return. Rows are ordered by id, so `limit` and `offset` page stably.
+
+A relation whose type has a reverse is two rows, one in each direction; only the
+row that was created carries the `name` and `description`. A relation is listed only
+when the acting user can see **both** of its groups. An id of `0` and an empty
+`relation_types` filter nothing, as in the other listings, so check that you have
+an id before you ask for its relations.
+
 ### Relation Type CRUD
 
 ```lua

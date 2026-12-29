@@ -102,6 +102,9 @@ func TestDbApi_RejectsFractionalEmbeddedID(t *testing.T) {
 		{"query filter", `mah.db.query_notes({ owner_id = 2.9 })`},
 		{"count filter", `mah.db.count_notes({ owner_id = 2.9 })`},
 		{"add_tags list", `mah.db.add_tags("resource", 1, {2.9})`},
+		{"relations of a group", `mah.db.list_group_relations({ group_id = 2.9 })`},
+		{"relation types", `mah.db.list_group_relations({ relation_types = {2.9} })`},
+		{"relation types that are no list", `mah.db.list_group_relations({ relation_types = 3 })`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

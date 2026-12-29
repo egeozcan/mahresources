@@ -797,7 +797,7 @@ func (ctx *MahresourcesContext) GetRelationTypesCount(query *query_models.Relati
 func (ctx *MahresourcesContext) GetRelations(offset int, maxResults int, query *query_models.GroupRelationshipQuery) ([]*models.GroupRelation, error) {
 	var groupRelations []*models.GroupRelation
 
-	db, deny, err := ctx.scopeRelationQuery(ctx.db.Scopes(database_scopes.RelationQuery(query)))
+	db, deny, err := ctx.scopeRelationQuery(ctx.db.Scopes(database_scopes.RelationQuery(query)), relationQueryOtherBinds)
 	if err != nil {
 		return nil, err
 	}
@@ -813,7 +813,7 @@ func (ctx *MahresourcesContext) GetRelations(offset int, maxResults int, query *
 
 func (ctx *MahresourcesContext) GetRelationsCount(query *query_models.GroupRelationshipQuery) (int64, error) {
 	var count int64
-	db, deny, err := ctx.scopeRelationQuery(ctx.db.Scopes(database_scopes.RelationQuery(query)))
+	db, deny, err := ctx.scopeRelationQuery(ctx.db.Scopes(database_scopes.RelationQuery(query)), relationQueryOtherBinds)
 	if err != nil {
 		return 0, err
 	}
@@ -821,6 +821,31 @@ func (ctx *MahresourcesContext) GetRelationsCount(query *query_models.GroupRelat
 		return 0, nil
 	}
 	return count, db.Model(&models.GroupRelation{}).Count(&count).Error
+}
+
+// listRelationRows returns the bare relation rows, without the groups and types
+// they point to, ordered by id so that limit and offset page stably. groupID
+// matches either end and typeIDs any of the types; 0 and an empty list filter
+// nothing. Visibility is GetRelations': both ends.
+func (ctx *MahresourcesContext) listRelationRows(query *query_models.GroupRelationshipQuery, groupID uint, typeIDs []uint, offset, limit int) ([]*models.GroupRelation, error) {
+	db := ctx.db.Scopes(database_scopes.RelationQuery(query))
+	otherBinds := relationQueryOtherBinds
+	if groupID != 0 {
+		db = db.Where("(from_group_id = ? OR to_group_id = ?)", groupID, groupID)
+		otherBinds += 2
+	}
+	if len(typeIDs) > 0 {
+		cond, arg := idSetCondition(db, "relation_type_id", typeIDs, 1)
+		db = db.Where(cond, arg)
+		otherBinds += min(len(typeIDs), maxInlinedScopeIDs(db, 1))
+	}
+	db, deny, err := ctx.scopeRelationQuery(db, otherBinds)
+	if err != nil || deny {
+		return nil, err
+	}
+	var rows []*models.GroupRelation
+	err = db.Order("id ASC").Limit(limit).Offset(offset).Find(&rows).Error
+	return rows, err
 }
 
 // scopeRelationQuery confines a group-relation query to relations whose BOTH
@@ -831,14 +856,15 @@ func (ctx *MahresourcesContext) GetRelationsCount(query *query_models.GroupRelat
 // objects are nil-filtered, but the integer FKs are not). Returns deny=true
 // (fail-closed) with the lookup error when the subtree could not be read, and
 // deny=true with no error for a principal that sees nothing. No-op for
-// unscoped/admin.
-func (ctx *MahresourcesContext) scopeRelationQuery(db *gorm.DB) (*gorm.DB, bool, error) {
+// unscoped/admin. otherBinds is how many parameters the query has beside the
+// scope.
+func (ctx *MahresourcesContext) scopeRelationQuery(db *gorm.DB, otherBinds int) (*gorm.DB, bool, error) {
 	ids, isScoped, mustDeny, err := ctx.subtreeScopeIDsChecked()
 	if err != nil || mustDeny {
 		return db, true, err
 	}
 	if isScoped {
-		from, fromArg := idSetConditionCounted(db, "from_group_id", ids, 2, relationQueryOtherBinds)
+		from, fromArg := idSetConditionCounted(db, "from_group_id", ids, 2, otherBinds)
 		// On SQLite two IN lists over unique_rel's leading columns make it probe
 		// every (from, to) pair, the square of the subtree. The unary + keeps
 		// to_group_id a membership check on the rows the from list finds. A
@@ -847,7 +873,7 @@ func (ctx *MahresourcesContext) scopeRelationQuery(db *gorm.DB) (*gorm.DB, bool,
 		if db.Dialector.Name() != "postgres" && len(ids) > relationSeekPairsIDs {
 			toCol = "+" + toCol
 		}
-		to, toArg := idSetConditionCounted(db, toCol, ids, 2, relationQueryOtherBinds)
+		to, toArg := idSetConditionCounted(db, toCol, ids, 2, otherBinds)
 		return db.Where(from+" AND "+to, fromArg, toArg), false, nil
 	}
 	return db, false, nil

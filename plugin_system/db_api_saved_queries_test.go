@@ -60,6 +60,10 @@ func (f *failingQuerier) ListRelationTypes(map[string]any) ([]map[string]any, er
 	return nil, errBoom
 }
 
+func (f *failingQuerier) ListGroupRelations(map[string]any) ([]map[string]any, error) {
+	return nil, errBoom
+}
+
 func (w *savedQueryWriter) GetSavedMRQLQueryData(id uint) (map[string]any, error) {
 	return w.rows[id], nil
 }
@@ -115,6 +119,7 @@ func TestDbApi_SavedMRQLAndRelationTypeReadsReportFailure(t *testing.T) {
 	for _, call := range []string{
 		"mah.db.get_saved_mrql_query(1)", "mah.db.list_saved_mrql_queries({})",
 		"mah.db.get_relation_type(1)", "mah.db.list_relation_types({})",
+		"mah.db.list_group_relations({})",
 	} {
 		got := renderWithQuerier(t, &failingQuerier{}, `
         local v, err = `+call+`
@@ -133,6 +138,7 @@ func TestDbApi_SavedMRQLAndRelationTypeFollowTheCapabilitySplit(t *testing.T) {
 	readers := []string{
 		"mah.db.list_saved_mrql_queries", "mah.db.get_saved_mrql_query",
 		"mah.db.list_relation_types", "mah.db.get_relation_type",
+		"mah.db.list_group_relations",
 	}
 	writers := []string{
 		"mah.db.create_saved_mrql_query", "mah.db.update_saved_mrql_query", "mah.db.delete_saved_mrql_query",

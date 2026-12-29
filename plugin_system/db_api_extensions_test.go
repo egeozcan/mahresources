@@ -316,6 +316,7 @@ func TestDbApi_ListTaxonomy(t *testing.T) {
 		{"list_note_types", "mah.db.list_note_types({})", "Meeting"},
 		{"list_resource_categories", "mah.db.list_resource_categories({})", "Photos"},
 		{"list_relation_types", "mah.db.list_relation_types({})", "parent-of"},
+		{"list_group_relations", "mah.db.list_group_relations({})", "mother"},
 		{"list_saved_mrql_queries", "mah.db.list_saved_mrql_queries({})", "All notes"},
 	}
 	for _, c := range cases {
