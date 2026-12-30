@@ -859,5 +859,5 @@ Known limits, each in the docs for authors or the ADR:
   against a plugin's own page, and with sign-in off against its Lua as well.
 - No browser tells a frame about a mask over it, or about a page that says something else beside it.
 - Only OpenAI was asked with a real key: pictures, a PDF, text, an answer in a form of 14 KB, and a follow-up,
-  through the Family hub and with three models. The other wire formats are checked against their documentation and against
-  `scripts/fake-ai-provider.mjs`.
+  through the Family hub and with three models, and pictures through the format of a server of your own. The other wire formats are
+  checked against their documentation and against `scripts/fake-ai-provider.mjs`.
