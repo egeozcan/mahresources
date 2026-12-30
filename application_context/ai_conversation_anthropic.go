@@ -2,6 +2,7 @@ package application_context
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 )
@@ -11,7 +12,27 @@ import (
 // a Turn (tool_result blocks first, then a trailing instruction text block).
 
 // anthropicSkeleton is the fixed protocol strings of the Messages adapter.
-var anthropicSkeleton = []string{"user", "assistant", "text", "tool_use", "tool_result", "auto", "ephemeral"}
+var anthropicSkeleton = []string{"user", "assistant", "text", "tool_use", "tool_result", "auto", "ephemeral", "image", "document", "base64"}
+
+// anthropicUserContent is a user message's content blocks. A document is its
+// source alone: its Name is not sent.
+func anthropicUserContent(m ConversationMessage) []any {
+	if len(m.Parts) == 0 {
+		return []any{map[string]any{"type": "text", "text": m.Text}}
+	}
+	blocks := make([]any, 0, len(m.Parts))
+	for _, part := range m.Parts {
+		switch part.Type {
+		case ConversationPartImage, ConversationPartDocument:
+			// Both block types are called what the part is called.
+			blocks = append(blocks, map[string]any{"type": part.Type, "source": map[string]string{
+				"type": "base64", "media_type": part.MediaType, "data": base64.StdEncoding.EncodeToString(part.Data)}})
+		default:
+			blocks = append(blocks, map[string]any{"type": "text", "text": part.Text})
+		}
+	}
+	return blocks
+}
 
 func (p *generationConversationProvider) converseAnthropic(ctx context.Context, req ConversationRequest) (ConversationResponse, error) {
 	splice := newRawSplicer()
@@ -56,7 +77,7 @@ func (p *generationConversationProvider) converseAnthropic(ctx context.Context, 
 		default:
 			// Consecutive user turns merge on Anthropic's side anyway, so an
 			// instruction is made a trailing block of the open user message.
-			pending = append(pending, map[string]any{"type": "text", "text": m.Text})
+			pending = append(pending, anthropicUserContent(m)...)
 		}
 	}
 	flush()
@@ -70,9 +91,10 @@ func (p *generationConversationProvider) converseAnthropic(ctx context.Context, 
 	// run because the field is never sent.
 	body := map[string]any{
 		"model": req.Model, "max_tokens": req.MaxTokens, "stream": false, "system": req.System,
-		"messages": messages, "tools": tools,
-		"tool_choice":   map[string]string{"type": "auto"},
-		"cache_control": map[string]string{"type": "ephemeral"},
+		"messages": messages, "cache_control": map[string]string{"type": "ephemeral"},
+	}
+	if len(tools) > 0 {
+		body["tools"], body["tool_choice"] = tools, map[string]string{"type": "auto"}
 	}
 
 	var decoded struct {

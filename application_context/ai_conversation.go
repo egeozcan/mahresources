@@ -2,6 +2,7 @@ package application_context
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 )
@@ -12,6 +13,7 @@ import (
 
 // ConversationRequest is one provider call of a run. System, Tools and the
 // Seed message are byte-stable across the Turns of a run so they are cached.
+// Without Tools the request leaves out every tool field.
 type ConversationRequest struct {
 	System    string
 	Messages  []ConversationMessage
@@ -23,12 +25,35 @@ type ConversationRequest struct {
 
 // ConversationMessage is one message. Role is user, assistant or tool.
 type ConversationMessage struct {
-	Role    string
-	Text    string
+	Role string
+	Text string
+	// Parts is a user message's content in reading order. Text is ignored when
+	// it is set.
+	Parts   []ConversationPart
 	Calls   []ToolCall   // assistant only
 	Results []ToolResult // tool only: every result of a Turn, in call order
 	// Replay is the provider's own assistant payload, resent verbatim.
 	Replay json.RawMessage
+}
+
+// Values of ConversationPart.Type.
+const (
+	ConversationPartText     = "text"
+	ConversationPartImage    = "image"
+	ConversationPartDocument = "document"
+)
+
+// ConversationPart is one piece of a user message: Text of a text part, or
+// Data of the given MediaType. Name is a document's file name, which Chat
+// Completions and Responses send; no adapter sends an image's.
+type ConversationPart struct {
+	Type                  string
+	Text, Name, MediaType string
+	Data                  []byte
+}
+
+func (p ConversationPart) dataURL() string {
+	return "data:" + p.MediaType + ";base64," + base64.StdEncoding.EncodeToString(p.Data)
 }
 
 // ToolSpec declares one Tool. Parameters is a JSON Schema object.

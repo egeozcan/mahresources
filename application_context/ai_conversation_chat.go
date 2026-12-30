@@ -12,7 +12,27 @@ import (
 // chatSkeleton is every string the Chat Completions adapter writes outside the
 // message content, the Tool catalogue and the model identifier: roles, type
 // values and option values. Privacy mode registers them as readable.
-var chatSkeleton = []string{"system", "user", "assistant", "tool", "function", "auto", "disabled", "enabled", "ephemeral"}
+var chatSkeleton = []string{"system", "user", "assistant", "tool", "function", "auto", "disabled", "enabled", "ephemeral", "text", "image_url", "file"}
+
+// chatUserContent is the text alone, as before there were parts, or one content
+// part each.
+func chatUserContent(m ConversationMessage) any {
+	if len(m.Parts) == 0 {
+		return m.Text
+	}
+	content := make([]map[string]any, 0, len(m.Parts))
+	for _, part := range m.Parts {
+		switch part.Type {
+		case ConversationPartImage:
+			content = append(content, map[string]any{"type": "image_url", "image_url": map[string]string{"url": part.dataURL()}})
+		case ConversationPartDocument:
+			content = append(content, map[string]any{"type": "file", "file": map[string]string{"filename": part.Name, "file_data": part.dataURL()}})
+		default:
+			content = append(content, map[string]any{"type": "text", "text": part.Text})
+		}
+	}
+	return content
+}
 
 func (p *generationConversationProvider) converseChat(ctx context.Context, req ConversationRequest) (ConversationResponse, error) {
 	provider := p.transport.provider
@@ -52,7 +72,7 @@ func (p *generationConversationProvider) converseChat(ctx context.Context, req C
 				}
 			}
 		default:
-			err = add(map[string]any{"role": "user", "content": m.Text})
+			err = add(map[string]any{"role": "user", "content": chatUserContent(m)})
 		}
 		if err != nil {
 			return ConversationResponse{}, err
@@ -64,7 +84,10 @@ func (p *generationConversationProvider) converseChat(ctx context.Context, req C
 	}
 	body := map[string]any{
 		"model": req.Model, "stream": false, "max_tokens": req.MaxTokens,
-		"messages": messages, "tools": tools, "tool_choice": "auto",
+		"messages": messages,
+	}
+	if len(tools) > 0 {
+		body["tools"], body["tool_choice"] = tools, "auto"
 	}
 	switch provider {
 	case "deepseek":
@@ -76,7 +99,10 @@ func (p *generationConversationProvider) converseChat(ctx context.Context, req C
 	case "openrouter":
 		// Route only to endpoints that accept tools; an endpoint that would
 		// silently drop them makes the run look like a model that never calls one.
-		body["provider"] = map[string]bool{"require_parameters": true}
+		// Without tools it would only rule out models.
+		if len(tools) > 0 {
+			body["provider"] = map[string]bool{"require_parameters": true}
+		}
 		if req.Thinking {
 			body["reasoning"] = map[string]bool{"enabled": true}
 		}
