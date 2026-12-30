@@ -78,6 +78,15 @@ test.describe('/admin/settings find, filter and navigate', () => {
     await expect(page.locator('#ai-endpoint details[data-more-detail]')).toHaveAttribute('open', '');
   });
 
+  test('the plugin controls are found by their words', async ({ page }) => {
+    await page.goto('/admin/settings');
+    await aiLoaded(page);
+    for (const query of ['requests from plugins', 'also over plain http', 'what this model can read']) {
+      await search(page, query);
+      expect(await shown(page), query).toEqual(['ai-models']);
+    }
+  });
+
   test('"upload size" needs both words and finds the size limits', async ({ page }) => {
     await page.goto('/admin/settings');
     await search(page, 'upload size');

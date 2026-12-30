@@ -1,8 +1,9 @@
 # Runtime AI generation
 
-MRQL drafting and category-template generation select their provider separately.
-Both support `deepseek`, `openrouter`, `openai`, `anthropic` and `custom`, an
-OpenAI-compatible server at an administrator-chosen URL. An administrator
+MRQL drafting, category-template generation and requests from plugins select
+their provider separately. All support `deepseek`, `openrouter`, `openai`,
+`anthropic` and `custom`, an OpenAI-compatible server at an administrator-chosen
+URL. An administrator
 can save credentials, models and call budgets at `/admin/settings` without
 restarting, including on a server started with no credentials. The permissions,
 subtree checks and manual review required to use generation are unchanged.
@@ -17,6 +18,10 @@ runtime-settings service. The names are:
 | `ai_<provider>_api_key` | One write-only credential per provider (optional for `custom`) |
 | `ai_custom_base_url` | API base of the `custom` provider; empty leaves it unconfigured |
 | `ai_mrql_provider`, `ai_template_provider` | Selected provider for each feature |
+| `ai_plugin_provider` | `off` (default) or the provider for requests from plugins |
+| `ai_plugin_also_offer` | Further providers on offer to plugins, separated by commas |
+| `ai_plugin_<provider>_input` | What that model reads: `text`, `images` or `images_pdf` |
+| `ai_plugin_allow_plain_http` | `1` lets plugins ask over plain HTTP; `0` (default) needs https |
 | `ai_<feature>_<provider>_model` | Default model for that feature and provider |
 | `ai_<feature>_<provider>_max_tokens` | Output/completion-token cap; `0` inherits |
 | `ai_<feature>_<provider>_timeout` | Per-call Go duration; `0s` inherits |
@@ -24,7 +29,7 @@ runtime-settings service. The names are:
 | `ai_template_<provider>_<kind>_max_tokens` | Per-kind cap; `0` inherits |
 | `ai_template_<provider>_<kind>_timeout` | Per-kind duration; `0s` inherits |
 
-`<feature>` is `mrql` or `template`; `<kind>` is `slot`, `pair`, `plan`,
+`<feature>` is `mrql`, `template` or `plugin`; `<kind>` is `slot`, `pair`, `plan`,
 `bundle` or `metaschema`. Model IDs are editable strings, up to 256 bytes,
 without whitespace or control characters. They are not checked against a local
 catalogue or tested through a paid provider call when saved. Token caps allow
@@ -33,7 +38,9 @@ inherit sentinel.
 
 Model settings belong to a provider even through single-key API/CLI changes:
 switching OpenAI on cannot reuse a saved DeepSeek model. Switching back restores
-that provider's saved profile. Both feature selections default to DeepSeek.
+that provider's saved profile. MRQL and templates default to DeepSeek. Plugins
+default to `off` and take no boot model, so a server with keys for the other
+features sends nothing for a plugin until an administrator chooses a provider.
 Existing `DEEPSEEK_MODEL`, timeout and per-kind environment values remain its
 boot defaults. Other providers need an explicit model. The four `*_API_KEY`
 environment variables supply credential boot defaults; runtime overrides win.
@@ -77,6 +84,15 @@ Hidden reasoning can consume the output budget before visible JSON; an empty
 token-exhausted template response remains a truncation result, while MRQL
 requires a complete response. Operator overrides can tune budgets and call
 timeouts but do not remove the whole-template deadline.
+
+For plugins every provider, DeepSeek included, defaults to 8192 tokens and 120s.
+`pluginDestinations` (`ai_plugin_destinations.go`) is who a plugin's request can
+go to: the chosen provider, then those in `ai_plugin_also_offer`, and of these
+only the ones with a key (or base URL) and a model. A provider that is neither
+chosen nor ticked is never on it, whatever is saved for it. The profile's
+`destinations` list is the same answer for the admin card. The card is told by
+its own request whether it is served over plain HTTP: browsers send
+`Sec-Fetch-*` only over https and to localhost.
 
 ## Request snapshots and admission
 
@@ -178,7 +194,8 @@ drafts. `ai_custom_provider_test.go` covers the custom provider's URL validation
 configured state, keyless and keyed requests in MRQL, classic and harness mode,
 and its Disclosure.
 Existing DeepSeek tests pin compatibility. `ai_generation_test.go` covers live
-settings, provider-specific profiles, snapshots and shared admission.
+settings, provider-specific profiles, snapshots and shared admission, and
+`ai_plugin_destinations_test.go` who plugins can send to.
 Runtime-settings tests cover masked views, load/set/clear/reset, audit, batch
 rollback and SQL diagnostics; API and browser tests cover authorization, CSRF,
 persistence and accessible controls. These tests use mocks or ephemeral servers,

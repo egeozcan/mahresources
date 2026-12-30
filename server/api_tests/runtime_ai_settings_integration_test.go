@@ -119,3 +119,74 @@ func TestRuntimeAISettings_RouterEnablesIndependentProvidersAfterKeylessStartup(
 		t.Fatalf("want one MRQL and one template call, got %d", calls.Load())
 	}
 }
+
+// The settings page tells an administrator who is here over plain HTTP why
+// plugins cannot ask an AI, since a plugin's page only hides its button.
+// Browsers send Sec-Fetch-* over https and to localhost alone.
+func TestAdminSettingsPage_SaysThatPluginsNeedASecureConnection(t *testing.T) {
+	tc := SetupTestEnv(t)
+	const sentence = "You are here without a secure connection. Plugins cannot ask an AI from here until this is https or the switch is on."
+	for _, c := range []struct {
+		name    string
+		headers map[string]string
+		want    bool
+	}{
+		{"secure", map[string]string{"Sec-Fetch-Site": "none", "Sec-Fetch-Dest": "document"}, false},
+		{"plain HTTP", nil, true},
+		{"one of the two", map[string]string{"Sec-Fetch-Site": "none"}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rec := doReq(tc, http.MethodGet, "/admin/settings", c.headers, nil, nil)
+			page := rec.Body.String()
+			if rec.Code != http.StatusOK || !strings.Contains(page, `id="ai-plugin-plain-http"`) {
+				t.Fatalf("status %d, or no plain-HTTP switch", rec.Code)
+			}
+			if got := strings.Contains(page, sentence); got != c.want {
+				t.Fatalf("sentence shown = %v, want %v", got, c.want)
+			}
+			if got := strings.Contains(page, "ai-plugin-plain-http-here"); got != c.want {
+				t.Fatalf("aria-describedby names the sentence = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestRuntimeAISettings_PluginsAreOffUntilChosen(t *testing.T) {
+	tc := SetupTestEnv(t)
+	tc.AppCtx.InstallAIGeneration(application_context.TemplateGenerationConfig{}, &http.Client{Transport: runtimeSettingsTransport(func(*http.Request) (*http.Response, error) {
+		t.Error("settings called a provider")
+		return nil, fmt.Errorf("no calls")
+	})})
+	put := func(values map[string]string) {
+		t.Helper()
+		body, _ := json.Marshal(map[string]any{"values": values})
+		if rec := doReq(tc, http.MethodPut, "/v1/admin/settings", map[string]string{"Content-Type": "application/json"}, nil, bytes.NewReader(body)); rec.Code != http.StatusOK {
+			t.Fatalf("save status = %d: %s", rec.Code, rec.Body.String())
+		}
+	}
+	profile := func() contracts.AIGenerationProfile {
+		t.Helper()
+		rec := doReq(tc, http.MethodGet, "/v1/admin/settings/ai-profiles", nil, nil, nil)
+		if strings.Contains(rec.Body.String(), "private-key") {
+			t.Fatal("profiles expose a credential")
+		}
+		var profiles contracts.AIGenerationProfiles
+		if err := json.Unmarshal(rec.Body.Bytes(), &profiles); err != nil {
+			t.Fatal(err)
+		}
+		return profiles.Plugin
+	}
+	put(map[string]string{"ai_openai_api_key": "private-key", "ai_mrql_provider": "openai", "ai_mrql_openai_model": "gpt", "ai_plugin_openai_model": "gpt",
+		"ai_custom_base_url": "http://nas.example.org:8080/v1", "ai_plugin_custom_model": "local"})
+	if p := profile(); p.Provider != "off" || p.Configured || len(p.Destinations) != 0 {
+		t.Fatalf("on without a choice: %+v", p)
+	}
+	put(map[string]string{"ai_plugin_provider": "custom"})
+	if p := profile(); !p.Configured || p.MaxTokens != 8192 || p.Timeout != "2m0s" || len(p.Destinations) != 1 || p.Destinations[0].Host != "nas.example.org:8080" {
+		t.Fatalf("the chosen provider is not alone on offer: %+v", p)
+	}
+	put(map[string]string{"ai_plugin_also_offer": "openai"})
+	if p := profile(); len(p.Destinations) != 2 || p.Destinations[1].Provider != "openai" {
+		t.Fatalf("ticked: %+v", p.Destinations)
+	}
+}

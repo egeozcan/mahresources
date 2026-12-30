@@ -62,7 +62,7 @@ type aiCardView struct {
 var aiProviderLabels = "DeepSeek OpenRouter OpenAI Anthropic OpenAI-compatible custom endpoint"
 
 var aiCardSummaries = map[string]string{
-	"ai-models":   "Which provider and model write MRQL queries and category templates for you.",
+	"ai-models":   "Which provider and model write MRQL queries and category templates for you, and which plugins may ask.",
 	"ai-runs":     "Limits for a whole template-generation run: how many steps, how long, how many tokens.",
 	"ai-endpoint": "Point the custom provider at any OpenAI-compatible server, such as a local LLM.",
 	"ai-keys":     "API keys for each provider. Keys are write-only: you can replace or clear them, never read them back.",
@@ -70,7 +70,7 @@ var aiCardSummaries = map[string]string{
 
 // aiCardVisibleText is each card's visible titles and field labels.
 var aiCardVisibleText = map[string]string{
-	"ai-models":   "MRQL generation Template generation Provider Model ID Reason Save profile Reset feature",
+	"ai-models":   "MRQL generation Template generation Requests from plugins Provider Model ID What this model can read Also let people send to Also over plain HTTP Reason Save profile Reset feature",
 	"ai-runs":     "Template generation runs Mode Harness Classic Max Turns Run deadline Token budget Reason Save run settings",
 	"ai-endpoint": "OpenAI-compatible endpoint Base URL Reason Save base URL Reset base URL",
 	"ai-keys":     "Provider API keys DeepSeek OpenRouter OpenAI Anthropic New API key Replace key Clear key Reset key",
@@ -102,8 +102,12 @@ func aiCardDetails(specs map[string]application_context.SettingSpec) map[string]
 			{"Default output token limit", "Most tokens one reply may use, " + aiRange(tokens) + ". 0 = the provider's default."},
 			{"Default call timeout", "Longest one call may take, " + aiRange(timeout) + ", such as 60s or 2m. 0s = the provider's default."},
 			{"Template call profiles", "Template generation can use another model, limit or timeout for each kind of call. An empty model or a 0 limit uses the default above."},
+			{"Requests from plugins", "Off until you choose a provider here, also when the other features have keys. A person sees each request and sends it."},
+			{"What this model can read", "Text, pictures and PDFs differ by model. A provider refuses a request with something its model does not read, and a person is not offered a provider that cannot read what is attached."},
+			{"Also let people send to", "Further providers for plugins. Without a tick only the chosen provider is on offer, whatever keys and models are stored."},
+			{"Also over plain HTTP", "Browsers protect the review window only over https and on localhost. Off, plugins cannot ask an AI over plain http."},
 			{"Template privacy mode", "Not set on this page. Set it with mr admin settings set ai_template_privacy_mode always (or per-run), or through the API."},
-			{"Setting keys", "ai_<feature>_provider and ai_<feature>_<provider>_<field>, such as ai_mrql_openai_model."},
+			{"Setting keys", "ai_<feature>_provider and ai_<feature>_<provider>_<field>, such as ai_mrql_openai_model. For plugins also ai_plugin_<provider>_input, ai_plugin_also_offer and ai_plugin_allow_plain_http."},
 		},
 		"ai-runs": {
 			{"Mode", "Harness lets the model read your data with tools over several turns before it submits a draft. Classic makes one call with repair and fan-out."},
@@ -166,7 +170,7 @@ func buildAICardMap(views []application_context.SettingView) map[string]aiCardVi
 			SearchVisible: strings.ToLower(aiCardSummaries[id] + " " + aiCardVisibleText[id]), SearchMore: strings.ToLower(strings.Join(more, " "))}
 		switch id {
 		case "ai-models":
-			parts = append(parts, "ai generation mrql generation template generation provider model id privacy", aiProviderLabels)
+			parts = append(parts, "ai generation mrql generation template generation plugins provider model id privacy", aiProviderLabels)
 			card.SearchDetails = aiAdvancedSearchText
 		case "ai-runs":
 			parts = append(parts, "template generation runs harness classic")

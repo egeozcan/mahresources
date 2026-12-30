@@ -11,6 +11,22 @@ const PROVIDERS = [
 
 const CUSTOM_BASE_URL = 'ai_custom_base_url';
 
+// Only plugins can be off, and they are until an administrator chooses.
+const OFF = 'off';
+const PLUGIN_OFF = { id: OFF, label: 'Off' };
+const ALSO_OFFER = 'ai_plugin_also_offer';
+const PLAIN_HTTP = 'ai_plugin_allow_plain_http';
+
+const INPUTS = [
+  { id: 'text', label: 'Text only' },
+  { id: 'images', label: 'Text and pictures' },
+  { id: 'images_pdf', label: 'Text, pictures and PDF' },
+];
+
+function defaultProvider(feature) {
+  return feature === 'plugin' ? OFF : 'deepseek';
+}
+
 const KINDS = [
   { id: 'slot', label: 'CSS slot' },
   { id: 'pair', label: 'HTML/CSS pair' },
@@ -21,7 +37,7 @@ const KINDS = [
 
 function emptyProfile(provider = 'deepseek') {
   return {
-    provider, model: '', max_tokens: '0', timeout: '0s', reason: '', error: '', flash: '',
+    provider, model: '', max_tokens: '0', timeout: '0s', input: 'images_pdf', reason: '', error: '', flash: '',
     kinds: Object.fromEntries(KINDS.map(kind => [kind.id, { model: '', max_tokens: '0', timeout: '0s' }])),
   };
 }
@@ -53,9 +69,13 @@ export function aiSettings() {
   return {
     providers: PROVIDERS,
     kinds: KINDS,
-    features: [{ id: 'mrql', label: 'MRQL generation' }, { id: 'template', label: 'Template generation' }],
+    inputs: INPUTS,
+    features: [{ id: 'mrql', label: 'MRQL generation' }, { id: 'template', label: 'Template generation' }, { id: 'plugin', label: 'Requests from plugins' }],
     settings: {},
-    profiles: { mrql: emptyProfile(), template: emptyProfile() },
+    profiles: { mrql: emptyProfile(), template: emptyProfile(), plugin: emptyProfile(OFF) },
+    // What the plugin form edits beside the selected provider's profile:
+    // the ticked further providers and the plain-HTTP switch.
+    pluginAccess: { offer: [], allowPlainHTTP: false },
     credentials: Object.fromEntries(PROVIDERS.map(provider => [provider.id, {
       value: '', configured: false, bootConfigured: false, overridden: false, error: '', flash: '',
     }])),
@@ -92,6 +112,8 @@ export function aiSettings() {
         this._adoptViews(views);
         this._loadProfile('mrql');
         this._loadProfile('template');
+        this._loadProfile('plugin');
+        this._loadPluginAccess();
         this._loadRun();
         this._loadEndpoint();
         this.loaded = true;
@@ -157,7 +179,7 @@ export function aiSettings() {
         : 'Unavailable until the selected provider has a key and model.';
     },
 
-    _loadProfile(feature, provider = this.settings[`ai_${feature}_provider`]?.current || 'deepseek') {
+    _loadProfile(feature, provider = this.settings[`ai_${feature}_provider`]?.current || defaultProvider(feature)) {
       const previous = this.profiles[feature];
       const profile = emptyProfile(provider);
       profile.reason = previous.reason;
@@ -173,7 +195,51 @@ export function aiSettings() {
           }
         }
       }
+      if (feature === 'plugin') {
+        profile.input = this.settings[`ai_plugin_${provider}_input`]?.current || profile.input;
+      }
       this.profiles[feature] = profile;
+    },
+
+    _loadPluginAccess() {
+      this.pluginAccess = {
+        offer: String(this.settings[ALSO_OFFER]?.current || '').split(',').map(id => id.trim()).filter(Boolean),
+        allowPlainHTTP: this.plainHTTPAllowed(),
+      };
+    },
+
+    // The saved switch, not the box in the form.
+    plainHTTPAllowed() {
+      return Number(this.settings[PLAIN_HTTP]?.current) === 1;
+    },
+
+    providerChoices(feature) {
+      return feature === 'plugin' ? [PLUGIN_OFF, ...this.providers] : this.providers;
+    },
+
+    pluginModel(provider) {
+      return this.settings[`ai_plugin_${provider}_model`]?.current || '';
+    },
+
+    // Providers that can stand beside the selected one: those with a key (or,
+    // for the custom one, a base URL) and a saved model for plugins.
+    offerableProviders() {
+      return this.providers.filter(({ id }) => id !== this.profiles.plugin.provider && this.pluginModel(id)
+        && (id === 'custom' ? this.endpoint.saved : this.credentials[id].configured));
+    },
+
+    // Who plugins can send to as the server has it, whatever the form says.
+    destinationsText() {
+      const names = (this.effective.plugin?.destinations || [])
+        .map(to => to.provider === 'custom' ? `${to.label} (${to.host})` : to.label);
+      return `Plugins can send to: ${names.join(', ') || 'nobody'}`;
+    },
+
+    readinessText(feature) {
+      const profile = this.effective[feature];
+      if (profile.provider === OFF) return 'Plugins cannot ask an AI until you choose a provider.';
+      if (!profile.configured) return this.unavailableHint(profile.provider);
+      return feature === 'plugin' ? 'Ready for requests from plugins.' : 'Ready to generate.';
     },
 
     _loadRun() {
@@ -233,7 +299,8 @@ export function aiSettings() {
 
     // The provider and model this feature would use with no overrides.
     startupProfile(feature) {
-      const provider = this.settings[`ai_${feature}_provider`]?.bootDefault || 'deepseek';
+      const provider = this.settings[`ai_${feature}_provider`]?.bootDefault || defaultProvider(feature);
+      if (provider === OFF) return PLUGIN_OFF.label;
       const model = this.settings[`ai_${feature}_${provider}_model`]?.bootDefault || '';
       return `${this.providerLabel(provider)} / ${model || 'no model'}`;
     },
@@ -241,10 +308,11 @@ export function aiSettings() {
     // The startup default of one profile field for the provider selected in the
     // form, worded for people.
     fieldStartupDefault(feature, kind, field) {
-      const provider = this.profiles[feature]?.provider || 'deepseek';
+      const provider = this.profiles[feature]?.provider || defaultProvider(feature);
       const view = this.settings[`ai_${feature}_${provider}_${kind ? kind + '_' : ''}${field}`];
       const value = view?.bootDefault;
       if (field === 'model') return value ? String(value) : '(none)';
+      if (field === 'input') return INPUTS.find(input => input.id === value)?.label || '(none)';
       if (field === 'timeout') {
         const ns = Number(value || 0);
         return ns === 0 ? '0s (provider default)' : `${ns / 1e9}s`;
@@ -261,7 +329,7 @@ export function aiSettings() {
     },
 
     providerLabel(id) {
-      return this.providers.find(provider => provider.id === id)?.label || id;
+      return [PLUGIN_OFF, ...this.providers].find(provider => provider.id === id)?.label || id;
     },
 
     kindLabel(id) {
@@ -327,6 +395,15 @@ export function aiSettings() {
       const profile = this.profiles[feature];
       profile.error = '';
       profile.flash = '';
+      if (profile.provider === OFF) {
+        // The rest of the form is hidden and stays as it is saved.
+        if (await this._apply({ [`ai_${feature}_provider`]: OFF }, [], profile.reason, profile)) {
+          this._loadProfile(feature);
+          this._loadPluginAccess();
+          this.profiles[feature].flash = 'Saved. Plugins cannot ask an AI.';
+        }
+        return;
+      }
       if (!profile.model.trim()) {
         profile.error = 'Enter a model ID for the selected provider.';
         return;
@@ -350,8 +427,21 @@ export function aiSettings() {
           if (!addFields(profile.kinds[kind.id], `${prefix}${kind.id}_`)) return;
         }
       }
+      if (feature === 'plugin') {
+        values[`${prefix}input`] = profile.input;
+        // Only what the form shows a box for: a tick whose provider lost its key
+        // or model must not come back with them.
+        values[ALSO_OFFER] = this.offerableProviders().map(({ id }) => id)
+          .filter(id => this.pluginAccess.offer.includes(id)).join(',');
+        values[PLAIN_HTTP] = this.pluginAccess.allowPlainHTTP ? '1' : '0';
+      }
       if (await this._apply(values, [], profile.reason, profile)) {
         this._loadProfile(feature);
+        if (feature === 'plugin') {
+          this._loadPluginAccess();
+          this.profiles.plugin.flash = this.effective.plugin ? `Saved. ${this.destinationsText()}.` : 'Saved.';
+          return;
+        }
         this.profiles[feature].flash = 'Saved. New generation requests use this profile.';
       }
     },
@@ -362,6 +452,7 @@ export function aiSettings() {
       if (await this._apply({}, keys, profile.reason, profile)) {
         this._loadProfile(feature);
         if (feature === 'template') this._loadRun();
+        if (feature === 'plugin') this._loadPluginAccess();
         this.profiles[feature].flash = 'Reset this feature to its startup defaults.';
       }
     },

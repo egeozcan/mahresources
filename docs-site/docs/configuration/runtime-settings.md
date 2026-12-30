@@ -60,9 +60,10 @@ boot value.
 The **AI generation** section at `/admin/settings` configures DeepSeek,
 OpenRouter, OpenAI, Anthropic and a custom OpenAI-compatible endpoint. Save one
 credential per provider, then select
-the provider and model separately for **MRQL generation** and **Template
-generation**. Changes apply to the next generation operation without a restart,
-even if the server started without a key, and survive a restart. Configuration
+the provider and model separately for **MRQL generation**, **Template
+generation** and [**Requests from plugins**](#requests-from-plugins). Changes
+apply to the next generation operation without a restart, even if the server
+started without a key, and survive a restart. Configuration
 is shared by the deployment and requires an administrator; generation keeps its
 existing feature permissions.
 
@@ -71,6 +72,28 @@ Enter the provider's model ID directly. OpenRouter IDs include their namespace
 model access. Each provider keeps its own saved models, so switching providers
 cannot accidentally inherit another provider's model. A provider needs both a
 key and a default model; otherwise generation returns "not configured".
+
+### Requests from plugins
+
+Plugins with the `agent` permission can prepare requests that a person reviews
+and sends. This is **off until you choose a provider** under **Requests from
+plugins**, also on a server that has keys for the other two features, and no
+model is implied for any provider.
+
+- **What this model can read** says whether the model takes pictures and PDFs.
+  It is saved for each provider. Models differ: a provider refuses a request
+  with something its model does not read.
+- **Also let people send to** puts further providers on offer. Without a tick
+  only the chosen provider gets anything, whatever keys and models are saved.
+  There is a box for each other provider that has a key (the custom one: a base
+  URL) and a saved model for plugins. The line "Plugins can send to: …" above
+  the boxes says what the server does now.
+- **Also over plain HTTP** is off by default. Browsers protect the review window
+  only over `https` and on localhost, so without the switch plugins cannot ask an
+  AI over plain `http`. With it, a plugin written to do so could send without
+  anybody pressing Send. Turn it on only if you trust every plugin that has the
+  permission. When you open the settings page over plain `http`, it says there
+  that plugins cannot ask from that address.
 
 ### Custom OpenAI-compatible endpoint
 
@@ -104,14 +127,18 @@ are `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_API_KEY` and
 
 These keys also work with the existing settings API and CLI. Replace
 `<provider>` with `deepseek`, `openrouter`, `openai`, `anthropic` or `custom`, `<feature>`
-with `mrql` or `template`, and `<kind>` with `slot`, `pair`, `plan`, `bundle` or
-`metaschema`:
+with `mrql`, `template` or `plugin`, and `<kind>` with `slot`, `pair`, `plan`,
+`bundle` or `metaschema`:
 
 | Key | Value |
 | --- | --- |
 | `ai_<provider>_api_key` | Secret string, at most 8192 bytes, no whitespace/control characters; empty clears |
 | `ai_custom_base_url` | API base URL of the custom provider (`http`/`https`, no user info, query or fragment); empty leaves it unconfigured |
 | `ai_mrql_provider`, `ai_template_provider` | One of the five provider IDs; default `deepseek` |
+| `ai_plugin_provider` | `off` (default) or one of the five provider IDs |
+| `ai_plugin_also_offer` | Further provider IDs on offer to plugins, separated by commas; default empty |
+| `ai_plugin_<provider>_input` | What the model reads: `text`, `images` or `images_pdf`; default `images_pdf`, for `deepseek` and `custom` `images` |
+| `ai_plugin_allow_plain_http` | `1` lets plugins ask an AI over plain HTTP; default `0` |
 | `ai_<feature>_<provider>_model` | Model ID, at most 256 bytes, no whitespace/control characters |
 | `ai_<feature>_<provider>_max_tokens` | 1–65536 output/completion tokens; `0` inherits |
 | `ai_<feature>_<provider>_timeout` | Positive Go duration up to `10m`; `0s` inherits |
@@ -149,6 +176,7 @@ setting wins over a feature/provider setting, which wins over shipped defaults
 or DeepSeek boot configuration. OpenRouter, OpenAI and Anthropic default to
 8192 tokens and 60s per MRQL/template call, with 16384 tokens and 120s for a
 single-call bundle. Their whole-template planning/fan-out deadline is 120s.
+For plugins every provider, DeepSeek included, defaults to 8192 tokens and 120s.
 Reasoning uses the model's defaults and counts against the completion budget.
 DeepSeek keeps its existing models, thinking, budgets and timeout defaults;
 see [Template generation](./advanced.md#template-generation).
@@ -162,6 +190,7 @@ changes.
 
 **Reset** for a generation feature atomically removes its provider selection and
 all its provider-specific model/budget/timeout overrides, restoring boot defaults.
+For plugins it also takes back the further providers and the plain-HTTP switch.
 It preserves the credentials. A single-key CLI/API reset only resets that key.
 
 `PUT /v1/admin/settings` saves an atomic batch of string values and resets:
