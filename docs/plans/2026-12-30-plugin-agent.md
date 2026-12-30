@@ -858,5 +858,6 @@ Known limits, each in the docs for authors or the ADR:
 - Over plain HTTP the server cannot tell a page from a script, so the switch that allows it gives up the protection
   against a plugin's own page, and with sign-in off against its Lua as well.
 - No browser tells a frame about a mask over it, or about a page that says something else beside it.
-- No provider was asked with a real key. The four wire formats are checked against their documentation
-  and against `scripts/fake-ai-provider.mjs`.
+- Only OpenAI was asked with a real key: pictures, a PDF, text, an answer in a form of 14 KB, and a follow-up,
+  through the Family hub and with three models. The other wire formats are checked against their documentation and against
+  `scripts/fake-ai-provider.mjs`.

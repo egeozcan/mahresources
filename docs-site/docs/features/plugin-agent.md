@@ -183,6 +183,8 @@ The table it returns goes to the page. Two keys mean something to a form: `field
 
 To ask once more, return `{ ask = { content = …, state = … } }`. The person sees and sends that message like the first. A conversation has at most 6 messages.
 
+An answer that fits the schema can still be a poor one. Try your task with the smallest model somebody may choose: it leaves out fields that are not `required`, puts a value into the wrong one, translates, and gives more items than you asked for. Tell the person what you could not use, and do not drop it in silence.
+
 If `done` fails, the answer is kept. The person can press **Try again**, which runs `done` alone and costs nothing.
 
 ### Both may read, neither may write
