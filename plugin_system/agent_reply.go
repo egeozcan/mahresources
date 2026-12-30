@@ -50,6 +50,10 @@ func (e *AgentReplyMismatch) Error() string {
 // ErrAgentReplyTooLong is an answer with more values than a task is handed.
 var ErrAgentReplyTooLong = errors.New("the answer holds too many values")
 
+// agentReplyMaxWork bounds what the check of an answer may take: 1 for each value and each
+// schema it is held against, and 1 more for every step that leads there.
+const agentReplyMaxWork = 2_000_000
+
 // Read finds the answer's object in text and returns it as plain values.
 func (f *AgentReplyFormat) Read(text string) (map[string]any, error) {
 	object, ok := findJSONObject(text)
@@ -64,6 +68,11 @@ func (f *AgentReplyFormat) Read(text string) (map[string]any, error) {
 	}
 	if !AgentValuesFit(value) {
 		return nil, ErrAgentReplyTooLong
+	}
+	// The schema library cannot be stopped. It goes into every alternative and keeps each error with
+	// its whole place, so a schema that refers to itself makes gigabytes of a few hundred bytes.
+	if left := agentReplyMaxWork; !replyWorkFits(f.schema, value, 0, &left) {
+		return nil, fmt.Errorf("%w for its schema: it is nested too deep, or has too many alternatives", ErrAgentReplyTooLong)
 	}
 	value = tidyReply([]*jsonschema.Schema{f.schema}, value)
 	if err := f.schema.Validate(value); err != nil {
@@ -112,6 +121,68 @@ func findJSONObject(text string) ([]byte, bool) {
 	return longest, longest != nil
 }
 
+// combined is what a schema refers to and what it is made of, for the same value.
+func combined(s *jsonschema.Schema) []*jsonschema.Schema {
+	parts := slices.Concat([]*jsonschema.Schema{s.Ref, s.RecursiveRef, s.If, s.Then, s.Else}, s.AllOf, s.AnyOf, s.OneOf,
+		slices.Collect(maps.Values(s.DependentSchemas)))
+	if s.DynamicRef != nil {
+		parts = append(parts, s.DynamicRef.Ref)
+	}
+	for _, dependency := range s.Dependencies {
+		if part, ok := dependency.(*jsonschema.Schema); ok {
+			parts = append(parts, part)
+		}
+	}
+	return slices.DeleteFunc(parts, func(part *jsonschema.Schema) bool { return part == nil })
+}
+
+// replyWorkFits goes the way the schema library goes, without its results, until left is
+// used up.
+func replyWorkFits(s *jsonschema.Schema, value any, depth int, left *int) bool {
+	if s == nil {
+		return true
+	}
+	if *left -= 1 + depth; *left < 0 {
+		return false
+	}
+	for _, part := range append(combined(s), s.Not) {
+		if !replyWorkFits(part, value, depth+1, left) {
+			return false
+		}
+	}
+	switch v := value.(type) {
+	case map[string]any:
+		for name, item := range v {
+			of := []*jsonschema.Schema{s.Properties[name]}
+			for pattern, property := range s.PatternProperties {
+				if pattern.MatchString(name) {
+					of = append(of, property)
+				}
+			}
+			if rest, ok := s.AdditionalProperties.(*jsonschema.Schema); ok && len(of) == 1 && of[0] == nil {
+				of = append(of, rest)
+			}
+			for _, property := range append(of, s.UnevaluatedProperties) {
+				if !replyWorkFits(property, item, depth+1, left) {
+					return false
+				}
+			}
+			if !replyWorkFits(s.PropertyNames, name, depth+1, left) {
+				return false
+			}
+		}
+	case []any:
+		for i, item := range v {
+			for _, of := range slices.Concat(itemSchemas(s, i), []*jsonschema.Schema{s.Contains, s.UnevaluatedItems}) {
+				if !replyWorkFits(of, item, depth+1, left) {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
 // inPlace collects the schemas that apply to the same value as those given: what
 // they refer to and what they are combined from.
 func inPlace(schemas []*jsonschema.Schema) []*jsonschema.Schema {
@@ -124,18 +195,7 @@ func inPlace(schemas []*jsonschema.Schema) []*jsonschema.Schema {
 		}
 		seen[s] = true
 		all = append(all, s)
-		for _, other := range []*jsonschema.Schema{s.Ref, s.RecursiveRef, s.If, s.Then, s.Else} {
-			add(other)
-		}
-		if s.DynamicRef != nil {
-			add(s.DynamicRef.Ref)
-		}
-		for _, list := range [][]*jsonschema.Schema{s.AllOf, s.AnyOf, s.OneOf} {
-			for _, other := range list {
-				add(other)
-			}
-		}
-		for _, other := range s.DependentSchemas {
+		for _, other := range combined(s) {
 			add(other)
 		}
 	}

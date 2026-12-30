@@ -831,8 +831,31 @@ the window proves and does not), `plugin-lua-api.md`, `plugin-permissions.md` (`
 - [x] 6. Dialog, form attributes, `mahAgent`, action modal
 - [x] 7. Fixture plugins, fake provider, e2e, a11y
 - [x] 8. Docs, ADR, architecture note
-- [ ] 9. Suites
+- [x] 9. Suites, reviews of the finished branch
 
 ## Review
 
-(to be filled in)
+Done as planned. Reviews of the finished branch by people who had not seen it before changed this:
+
+- **An answer is a stranger's text for the server as well.** A number such as `1e10000000` made the schema
+  library fail on a nil pointer in the call's own goroutine, and that ended the process. An answer becomes plain numbers
+  and is counted before the schema sees it, and the call recovers from what else a library may trip over. Over a
+  schema that refers to itself through `anyOf`, 400 bytes of answer took the library gigabytes. What the check
+  will take is counted before it starts.
+- **Lua tables are much larger than the JSON they came from.** `params` and answers are limited to 10,000 values
+  besides their bytes.
+- **`mah.http` is a client like any other.** With sign-in off a hook could forge the headers by which the
+  server knows a page, and press Send by itself. Requests of plugins and downloads never carry `Sec-Fetch-Site` now.
+- **The one that was chosen stays chosen** after a failure or Stop. The window went back to the first one of the list.
+- **"Your own model" is said of a local address only.** Any other server is named with its host.
+
+Changed for every plugin along the way: a table inside itself, one nested more than 200 deep, and one that comes to more
+than 2,000,000 values are errors of `mah.json.encode`, `mah.kv.set`, `ctx.json` and tasks. They used to end the server.
+
+Known limits, each in the docs for authors or the ADR:
+
+- Over plain HTTP the server cannot tell a page from a script, so the switch that allows it gives up the protection
+  against a plugin's own page, and with sign-in off against its Lua as well.
+- No browser tells a frame about a mask over it, or about a page that says something else beside it.
+- No provider was asked with a real key. The four wire formats are checked against their documentation
+  and against `scripts/fake-ai-provider.mjs`.

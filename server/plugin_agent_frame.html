@@ -75,7 +75,7 @@
 {{- end}}
 </details>
 {{- end}}
-<h2 data-must-see>{{if .Earlier}}What is new{{else}}What is sent{{end}}</h2>
+<h2 data-must-see>{{if .Earlier}}What is new{{else}}What is sent{{end}}: {{amount .Message}}</h2>
 {{- range .Message}}{{template "segment" .}}{{end}}
 {{- range .NotSent}}
 <p class="hint">Not sent: {{shown .}}</p>

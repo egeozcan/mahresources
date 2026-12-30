@@ -251,6 +251,7 @@ func (s *PluginAgents) ask(ctx context.Context, job *pluginAgentJob) (answer str
 
 func (job *pluginAgentJob) unread(err error) error {
 	if errors.Is(err, plugin_system.ErrAgentReplyTooLong) {
+		log.Printf("plugin agent: %s/%s: %v", job.plugin, job.task, err)
 		return pluginAgentFailure(fmt.Sprintf("The answer of %s was too long to take.", job.destination.Label))
 	}
 	log.Printf("plugin agent: %s/%s: the answer cannot be read: %v", job.plugin, job.task, err)

@@ -115,8 +115,9 @@ function restore(control, value) {
     else control.value = value;
 }
 
-/** For script that follows the form, such as x-model. */
+/** For script that follows the form, such as x-model. Of radios a browser names only the one that is chosen. */
 function tellOfChange(control) {
+    if (control.type === 'radio' && !control.checked) return;
     control.dispatchEvent(new Event('input', { bubbles: true }));
     control.dispatchEvent(new Event('change', { bubbles: true }));
 }
@@ -130,9 +131,11 @@ const fills = new WeakMap();
  */
 function takeBack(form) {
     for (const [control, { before, after }] of fills.get(form) || []) {
-        if (held(control) !== after || refusal(control)) continue;
+        if (held(control) !== after) continue;
         restore(control, before);
         tellOfChange(control);
+        // No event says that none of the radios is chosen any more.
+        if (control.type === 'radio' && !control.checked) control._x_model?.set('');
     }
     fills.delete(form);
 }
@@ -152,14 +155,15 @@ export function fillForm(form, fields) {
         if (value === null) continue;
         const named = controls.filter((control) => control.name === name);
         const open = named.filter((control) => !refusal(control));
+        const were = open.map(held);
         const { kept, why } = open.length
             ? setControls(open, value)
             : { kept: true, why: named.length ? refusal(named[0]) : 'the form has no such field' };
         if (why) console.warn(`mah-agent: "${name}" of the answer was not ${kept ? '' : 'wholly '}filled in: ${why}.`);
         if (kept) continue;
-        const control = open.find((box) => box.checked) || open[0];
-        filled.add(control);
-        tellOfChange(control);
+        filled.add(open.find((box) => box.checked) || open[0]);
+        const changed = open.filter((control, at) => held(control) !== were[at]);
+        for (const control of changed.length ? changed : [open[0]]) tellOfChange(control);
     }
     fills.set(form, new Map(controls.filter((control) => held(control) !== before.get(control))
         .map((control) => [control, { before: before.get(control), after: held(control) }])));

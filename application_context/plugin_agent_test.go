@@ -662,6 +662,7 @@ func TestPluginAgentPrepareRefusals(t *testing.T) {
 		"no such task":      {PluginAgentPrepare{Task: "nothing"}, PluginAgentNotAvailable, "Reload"},
 		"mah.abort":         {PluginAgentPrepare{Task: "text", Params: map[string]any{"no": true}}, PluginAgentRefused, "Not like this."},
 		"a Lua error":       {PluginAgentPrepare{Task: "text", Params: map[string]any{"broken": true}}, PluginAgentAuthorError, "The Plugin could not prepare this. The server's log says why."},
+		"only blanks":       {PluginAgentPrepare{Task: "text", Params: map[string]any{"q": " \n\t"}}, PluginAgentRefused, "nothing to send"},
 		"nothing to send":   {PluginAgentPrepare{Task: "text", Params: map[string]any{"q": ""}}, PluginAgentRefused, "nothing to send"},
 		"no files taken":    {PluginAgentPrepare{Task: "form", Uploads: []PluginAgentUpload{text}}, PluginAgentRefused, "takes no files"},
 		"too many files":    {PluginAgentPrepare{Task: "text", Uploads: []PluginAgentUpload{text, text, text, text}}, PluginAgentRefused, "at most 3 files, and there are 4"},

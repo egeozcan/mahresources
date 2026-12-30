@@ -162,14 +162,15 @@ func (s *PluginAgents) Prepare(ctx context.Context, scoped *MahresourcesContext,
 	if err := r.take(asked); err != nil {
 		return "", err
 	}
-	if fitting, _ := r.fitting(all); len(fitting) == 0 {
-		return "", r.noneFits(all)
-	}
-
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
 	s.store.mu.Lock()
+	// Under the lock, since another request may add to the conversation meanwhile.
+	if fitting, _ := r.fitting(all); len(fitting) == 0 {
+		defer s.store.mu.Unlock()
+		return "", r.noneFits(all)
+	}
 	r.set(pluginAgentReady, s.store.now())
 	err = s.store.addLocked(r)
 	s.store.mu.Unlock()
@@ -271,7 +272,7 @@ func (s *PluginAgents) readResource(ctx context.Context, scoped *MahresourcesCon
 	if err != nil || scoped.StoredLocationIsPrivate(resource.StorageLocation, resource.Location) {
 		return nil, missing
 	}
-	name := pluginAgentFileName(resource.Name)
+	name := pluginAgentName(resource.Name)
 	fs, err := scoped.GetFsForStorageLocation(resource.StorageLocation)
 	if err != nil {
 		return nil, pluginAgentRefusal("The storage that holds %q cannot be reached.", name)
@@ -351,10 +352,10 @@ func (r *pluginAgentRequest) take(asked *plugin_system.AgentRequest) error {
 	attached := slices.Concat(r.files, r.resources)
 	used := map[*PluginAgentFile]bool{}
 	var message []pluginAgentPart
-	runes := 0
+	runes, says := 0, false
 	add := func(number int) {
 		file := attached[number]
-		used[file] = true
+		used[file], says = true, true
 		runes += utf8.RuneCountInString(file.Text)
 		message = append(message, pluginAgentPart{file: file, number: number + 1})
 	}
@@ -365,6 +366,7 @@ func (r *pluginAgentRequest) take(asked *plugin_system.AgentRequest) error {
 				continue
 			}
 			runes += utf8.RuneCountInString(part.Text)
+			says = says || strings.TrimSpace(part.Text) != ""
 			message = append(message, pluginAgentPart{text: strings.ToValidUTF8(part.Text, "\ufffd"), material: part.Kind == "material", name: pluginAgentName(part.Name)})
 		case "attached":
 			for i := range attached {
@@ -385,7 +387,7 @@ func (r *pluginAgentRequest) take(asked *plugin_system.AgentRequest) error {
 			return r.missingPart(part.Kind)
 		}
 	}
-	if len(message) == 0 {
+	if !says {
 		return pluginAgentRefusal("There is nothing to send yet. Add a file or some text.")
 	}
 	if runes > pluginAgentMaxTextRunes {

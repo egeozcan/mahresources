@@ -3,7 +3,9 @@ package plugin_system
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -89,6 +91,50 @@ func TestAgentReplyNumbersWithoutMeasure(t *testing.T) {
 	}
 	if took := time.Since(started); took > 5*time.Second {
 		t.Errorf("it took %s", took)
+	}
+}
+
+// The library cannot be stopped while it checks, and each of these took it minutes or gigabytes.
+func TestAgentReplyThatIsMoreWorkThanItIsLong(t *testing.T) {
+	tree := `{"type":"object","properties":{"root":{"$ref":"#/$defs/block"}},"$defs":{"block":{"anyOf":[
+		{"type":"object","required":["text"],"properties":{"text":{"type":"string"},"in":{"$ref":"#/$defs/block"}}},
+		{"type":"object","required":["list"],"properties":{"list":{"type":"string"},"in":{"$ref":"#/$defs/block"}}},
+		{"type":"object","required":["title"],"properties":{"title":{"type":"string"},"in":{"$ref":"#/$defs/block"}}}]}}}`
+	nested := func(depth int, leaf string) string {
+		return `{"root":` + strings.Repeat(`{"text":"a","in":`, depth) + leaf + strings.Repeat("}", depth) + "}"
+	}
+	chain := `{"type":"object","anyOf":[{"$ref":"#/$defs/s0"}],"$defs":{"s60":{"required":["x"]}`
+	for i := range 60 {
+		chain += fmt.Sprintf(`,"s%d":{"anyOf":[{"$ref":"#/$defs/s%d"},{"$ref":"#/$defs/s%d"}]}`, i, i+1, i+1)
+	}
+	chain += "}}"
+	many := `{"type":"object","properties":{"all":{"type":"array","items":{"anyOf":[` + strings.Repeat(`{"type":"null"},`, 1000) + `{"type":"null"}]}}}}`
+
+	if _, err := agentFormat(t, tree).Read(nested(5, `{"text":"b"}`)); err != nil {
+		t.Errorf("an ordinary tree: %v", err)
+	}
+	var mismatch *AgentReplyMismatch
+	if _, err := agentFormat(t, tree).Read(nested(5, `{"text":5}`)); !errors.As(err, &mismatch) {
+		t.Errorf("a wrong leaf: %v", err)
+	}
+	for name, c := range map[string][2]string{
+		"alternatives that go on":   {tree, nested(40, `{"text":5}`)},
+		"one inside the other":      {`{"type":"object","properties":{"x":{"$ref":"#"}}}`, strings.Repeat(`{"x":`, 5000) + "1" + strings.Repeat("}", 5000)},
+		"alternatives in a row":     {chain, `{"y":1}`},
+		"many for each":             {many, `{"all":[1` + strings.Repeat(",1", 9000) + `]}`},
+		"a schema that is itself":   {`{"type":"object","anyOf":[{"$ref":"#/$defs/a"}],"$defs":{"a":{"$ref":"#/$defs/b"},"b":{"$ref":"#/$defs/a"}}}`, `{"y":1}`},
+		"nulls with much behind it": {strings.Replace(chain, `"type":"object",`, `"type":"object","properties":{"n":{"$ref":"#/$defs/s0"}},`, 1), `{"n":null}`},
+	} {
+		var before, after runtime.MemStats
+		f, started := agentFormat(t, c[0]), time.Now()
+		runtime.ReadMemStats(&before)
+		_, err := f.Read(c[1])
+		runtime.ReadMemStats(&after)
+		if took := time.Since(started); !errors.Is(err, ErrAgentReplyTooLong) || took > 5*time.Second || after.TotalAlloc-before.TotalAlloc > 1<<30 {
+			t.Errorf("%s: %v after %s and %d MB", name, err, took, (after.TotalAlloc-before.TotalAlloc)>>20)
+		} else {
+			t.Logf("%s: %s, %d MB", name, took, (after.TotalAlloc-before.TotalAlloc)>>20)
+		}
 	}
 }
 

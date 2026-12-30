@@ -143,6 +143,29 @@ describe('filling a form', () => {
         expect(warn).not.toHaveBeenCalled();
     });
 
+    it('tells of every box that changed, and of radios only which one is chosen now, as a browser does', () => {
+        const element = form(`<input type="checkbox" name="day" value="mo" checked><input type="checkbox" name="day" value="tu"><input type="checkbox" name="day" value="we">
+            <input type="radio" name="kind" value="a"><input type="radio" name="kind" value="b"><input name="phone">`);
+        const told: string[] = [];
+        element.addEventListener('change', ({ target }) => { const { value, checked } = target as HTMLInputElement; told.push(`${value}:${checked}`); });
+        fillForm(element, { day: ['tu', 'we'], kind: 'a' });
+        expect(told).toEqual(['mo:false', 'tu:true', 'we:true', 'a:true']);
+        fillForm(element, { kind: 'b' });
+        expect(told.slice(4)).toEqual(['mo:true', 'tu:false', 'we:false', 'b:true']);
+    });
+
+    it('takes back what the first answer put into a field that is hidden by now, and the choice of radios in the model', () => {
+        const element = form('<p><input name="phone"></p><input name="name"><input type="radio" name="kind" value="a"><input type="radio" name="kind" value="b">');
+        const [, , a] = element.querySelectorAll('input');
+        const set = vi.fn();
+        Object.assign(a, { _x_model: { set } });
+        fillForm(element, { phone: '111', name: 'Ann', kind: 'a' });
+        element.querySelector('p')!.hidden = true;
+        fillForm(element, { name: 'Bob' });
+        expect(Object.fromEntries(new FormData(element))).toEqual({ phone: '', name: 'Bob' });
+        expect(set).toHaveBeenCalledExactlyOnceWith('');
+    });
+
     it('sets the options of a select, and leaves it alone where it does not have the value', () => {
         const element = form(`
             <select name="kind"><option value="person">P</option><option value="company">C</option><option value="old" disabled>O</option></select>

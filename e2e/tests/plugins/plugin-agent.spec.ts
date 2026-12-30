@@ -35,6 +35,7 @@ test('a photo fills in a form, and nothing is sent before Send', async ({ page }
   await expect(frame.locator('main')).toContainText('To your own model, fake, 127.0.0.1');
   await expect(frame.locator('main')).toContainText('Met at the fair');
   await expect(frame.locator('.picture img')).toBeVisible();
+  await expect(frame.getByRole('heading', { level: 2 })).toHaveText(/^What is sent: 1 file, \d+ characters$/);
   await expect(frame.locator('main')).toContainText('card.png');
   await expect(sendButton(page)).toHaveAttribute('aria-disabled', 'false');
   expect(ai.requests).toHaveLength(0);

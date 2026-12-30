@@ -44,6 +44,7 @@ var pluginAgentFrame = template.Must(template.New("frame").Funcs(template.FuncMa
 	},
 	"size":    shownSize,
 	"letters": countLetters,
+	"amount":  countAll,
 	"formatLetters": func(d application_context.PluginAgentDestination) string {
 		if d.Tool == nil {
 			return countLetters(d.Format)
@@ -61,6 +62,25 @@ func countLetters(segments []application_context.PluginAgentSegment) string {
 		return fmt.Sprint(n)
 	}
 	return fmt.Sprintf("%d,%03d", n/1000, n%1000)
+}
+
+// countAll says how much a message is, "2 files, 340 characters", since not all of it is
+// in view at once.
+func countAll(message []application_context.PluginAgentSegment) string {
+	files := 0
+	for _, s := range message {
+		if s.File != nil {
+			files++
+		}
+	}
+	text := countLetters(message) + " characters"
+	switch files {
+	case 0:
+		return text
+	case 1:
+		return "1 file, " + text
+	}
+	return fmt.Sprintf("%d files, %s", files, text)
 }
 
 func shownSize(bytes int64) string {
