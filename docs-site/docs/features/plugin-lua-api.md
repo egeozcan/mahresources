@@ -2334,7 +2334,7 @@ All specified rules in `match` are AND-joined. Within list fields (except `objec
 - `hide_label` / `hide_description`: booleans letting the plugin render its own heading/description inside its HTML.
 - `allow_raw_toggle`: boolean (default `true`) controlling the keyboard-accessible **Default editor** fallback toggle.
 - `accent_color`: `#RGB` or `#RRGGBB` hex accent color on `card` borders.
-- `min_height`: bounded CSS length (`px` <= 600, `rem`/`em` <= 40) to prevent layout shift while loading.
+- `min_height`: bounded CSS length (`px` up to 600, `rem`/`em` up to 40) to prevent layout shift while loading.
 
 `render(ctx)` receives `{ value, schema, field_path, field_label, required, concrete, entity_type, entity_id, category_id, meta, mode, editor_id, field_id, label_id, description_id, error_id, can_write, read_only, settings }`. Always escape untrusted values with `mah.html_escape(...)`, put `type="button"` on every `<button>` inside editor markup, scope CSS selectors under `[data-plugin-meta-editor="plugin:<name>:<type>"]`, and rely on JS `validate()` + ARIA attributes rather than native HTML `required`/`pattern`/`min`/`max` attributes.
 
