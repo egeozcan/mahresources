@@ -3,6 +3,7 @@ package plugin_system
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	lua "github.com/yuin/gopher-lua"
@@ -130,8 +131,11 @@ type ActionRegistration struct {
 	// It is off by default for the reason Retryable is. A Job whose handler has
 	// not started yet can always be cancelled, because nothing of it has run;
 	// this is what lets a person cancel one that has.
-	Cancellable bool           `json:"cancellable,omitempty"`
-	Handler     *lua.LFunction `json:"-"`
+	Cancellable bool `json:"cancellable,omitempty"`
+	// Agent is the id of the mah.agent task the action starts, in place of a
+	// Handler: the page opens the review window for it, and no route runs it.
+	Agent   string         `json:"agent,omitempty"`
+	Handler *lua.LFunction `json:"-"`
 
 	// state is the VM that registered this action. Every registration carries
 	// one so teardown can remove exactly what a dying generation registered:
@@ -141,7 +145,8 @@ type ActionRegistration struct {
 }
 
 // parseActionTable parses a Lua table into an ActionRegistration.
-// Required fields: id, label, entity (must be resource/note/group), handler (must be a function).
+// Required fields: id, label, entity (must be resource/note/group), and handler (must be a function)
+// or agent (the id of a mah.agent task).
 // Defaults placement to ["detail"] if empty.
 func parseActionTable(L *lua.LState, tbl *lua.LTable, pluginName string) (*ActionRegistration, error) {
 	a := &ActionRegistration{
@@ -173,8 +178,21 @@ func parseActionTable(L *lua.LState, tbl *lua.LTable, pluginName string) (*Actio
 		a.Entity = entity
 	}
 
-	// Required: handler (must be a function)
-	if v := tbl.RawGetString("handler"); v == lua.LNil {
+	// Required: agent, or handler (must be a function)
+	if v := tbl.RawGetString("agent"); v != lua.LNil {
+		task, ok := v.(lua.LString)
+		if !ok || task == "" {
+			return nil, fmt.Errorf("agent must be the id of a mah.agent task")
+		}
+		// One entity, one person, one window, which is the confirmation and has its
+		// own Stop and Try again.
+		for _, key := range []string{"handler", "async", "bulk_max", "confirm", "retry", "cancel"} {
+			if tbl.RawGetString(key) != lua.LNil {
+				return nil, fmt.Errorf("'%s' cannot stand beside 'agent': the review window takes its place", key)
+			}
+		}
+		a.Agent = string(task)
+	} else if v := tbl.RawGetString("handler"); v == lua.LNil {
 		return nil, fmt.Errorf("missing required field 'handler'")
 	} else if fn, ok := v.(*lua.LFunction); !ok {
 		return nil, fmt.Errorf("'handler' must be a function")
@@ -241,6 +259,9 @@ func parseActionTable(L *lua.LState, tbl *lua.LTable, pluginName string) (*Actio
 	}
 	if len(a.Placement) == 0 {
 		a.Placement = []string{"detail"}
+	}
+	if a.Agent != "" && slices.Contains(a.Placement, "bulk") {
+		return nil, fmt.Errorf("an action with 'agent' cannot be placed in 'bulk': it runs on one entity")
 	}
 
 	// Optional: filters
@@ -567,6 +588,21 @@ func parseActionTable(L *lua.LState, tbl *lua.LTable, pluginName string) (*Actio
 	return a, nil
 }
 
+// checkAgentActions refuses a plugin whose action names a task it does not have.
+// It runs after init(), so a plugin may register the two in any order. Callers
+// must not hold pm.mu.
+func (pm *PluginManager) checkAgentActions(pluginName string, state *lua.LState) error {
+	pm.mu.RLock()
+	actions := slices.Clone(pm.actions[pluginName])
+	pm.mu.RUnlock()
+	for _, a := range actions {
+		if a.state == state && a.Agent != "" && !pm.agentTaskRegistered(pluginName, a.Agent) {
+			return fmt.Errorf("action %q names the agent task %q, which the plugin does not register", a.ID, a.Agent)
+		}
+	}
+	return nil
+}
+
 // parseFiltersTable parses a Lua table into an ActionFilter struct.
 // Used for both action-level and per-param filter parsing.
 // collectFilterIDs appends every id in a Lua array to dst, returning an error
@@ -655,7 +691,47 @@ func parseFiltersTable(tbl *lua.LTable) (ActionFilter, error) {
 
 // GetActions returns all actions matching the given entity type.
 // If entityData is non-nil, actions are further filtered by their filter criteria.
+// An action that asks an AI is left out where it could not work (AgentActionOffered).
 func (pm *PluginManager) GetActions(entity string, entityData map[string]any) []ActionRegistration {
+	result := pm.registeredActions(entity, entityData)
+	// Asked for once, only when needed, and without pm.mu: the answer reads settings.
+	var status *AgentStatus
+	return slices.DeleteFunc(result, func(a ActionRegistration) bool {
+		if a.Agent == "" {
+			return false
+		}
+		if status == nil {
+			current := pm.AgentStatus()
+			status = &current
+		}
+		return !agentActionOffered(*status, entityData)
+	})
+}
+
+// AgentActionOffered reports whether an action that asks an AI could work on an
+// entity: a provider is on offer, and where the entity is a picture or a PDF, one
+// that reads it. entityData has the keys actionMatchesFilters reads; without a
+// content type, as on a list whose cards share one menu, only the first is asked.
+// Any other action is always offered.
+func (pm *PluginManager) AgentActionOffered(a ActionRegistration, entityData map[string]any) bool {
+	return a.Agent == "" || agentActionOffered(pm.AgentStatus(), entityData)
+}
+
+func agentActionOffered(status AgentStatus, entityData map[string]any) bool {
+	if !status.Available {
+		return false
+	}
+	contentType, _ := entityData["content_type"].(string)
+	switch {
+	case strings.HasPrefix(contentType, "image/"):
+		return status.Images
+	case contentType == "application/pdf":
+		return status.PDF
+	}
+	return true
+}
+
+func (pm *PluginManager) registeredActions(entity string, entityData map[string]any) []ActionRegistration {
 	pm.mu.RLock()
 	defer pm.mu.RUnlock()
 

@@ -163,6 +163,58 @@ func TestActionResolver_CopiesTheRegistration(t *testing.T) {
 	assert.Empty(t, button.Confirm)
 }
 
+type agentProviders plugin_system.AgentStatus
+
+func (p agentProviders) AgentStatus() plugin_system.AgentStatus { return plugin_system.AgentStatus(p) }
+
+// The tag looks an action up by name, past the lists that leave it out.
+func TestActionResolver_AnAgentActionOnlyWhereItCanWork(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "asks"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "asks", "plugin.lua"), []byte(`
+plugin = { name = "asks", version = "1.0", api_version = 1, capabilities = { "actions", "agent" } }
+function init()
+    mah.agent.task({ id = "describe", label = "Describe", prepare = function() return { instructions = "i", content = "c" } end })
+    mah.action({ id = "ask", label = "Ask", entity = "resource", agent = "describe" })
+end`), 0o644))
+	pm, err := plugin_system.NewPluginManager(dir)
+	require.NoError(t, err)
+	t.Cleanup(pm.Close)
+	store := &agentConsent{}
+	pm.SetConsentStore(store)
+	store.granted, err = plugin_system.GrantsForEnable(pm.GetDiscoveredPlugin("asks").Manifest, false, plugin_system.Grants{}, plugin_system.OptionalChoice{})
+	require.NoError(t, err)
+	require.NoError(t, pm.EnablePlugin("asks"))
+
+	resolve := BuildActionResolver(pm, allowAll)
+	picture := resourceCtx(&models.Resource{ID: 9, ContentType: "image/png"})
+	_, err = resolve("asks", "ask", nil, picture)
+	assert.ErrorIs(t, err, shortcodes.ErrActionUnavailable, "no provider")
+
+	pm.SetAgentProviders(agentProviders{Available: true})
+	_, err = resolve("asks", "ask", nil, picture)
+	assert.ErrorIs(t, err, shortcodes.ErrActionUnavailable, "nobody reads pictures")
+	button, err := resolve("asks", "ask", nil, resourceCtx(&models.Resource{ID: 9, ContentType: "text/plain"}))
+	require.NoError(t, err)
+	assert.Equal(t, "describe", button.Agent)
+
+	pm.SetAgentProviders(agentProviders{Available: true, Images: true})
+	_, err = resolve("asks", "ask", nil, picture)
+	assert.NoError(t, err)
+}
+
+// agentConsent holds the consent that agent is never given without.
+type agentConsent struct{ granted plugin_system.Grants }
+
+func (c *agentConsent) ConsentFor(string) (plugin_system.Grants, bool, error) {
+	return c.granted, true, nil
+}
+func (c *agentConsent) RecordConsent(_ string, g plugin_system.Grants) error {
+	c.granted = g
+	return nil
+}
+func (c *agentConsent) Persistent() bool { return true }
+
 func TestActionResolver_ParamDefaults(t *testing.T) {
 	pm := enableActionProbePlugin(t)
 	button, err := BuildActionResolver(pm, allowAll)("acts", "typed", nil, resourceCtx(&models.Resource{ID: 9}))

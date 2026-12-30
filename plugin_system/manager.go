@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -216,6 +217,7 @@ type PluginManager struct {
 	shortcodes     map[string][]*PluginShortcode      // pluginName -> shortcodes
 	docs           map[string][]*PluginDoc            // pluginName -> general doc entries
 	schedules      map[string][]ScheduleRegistration  // pluginName -> recurring work
+	agentTasks     map[string][]*agentTask            // pluginName -> requests to an AI it can describe
 	mu             sync.RWMutex
 	vmLocks        map[*lua.LState]*vmMutex
 	generations    map[*lua.LState]uint64
@@ -233,6 +235,7 @@ type PluginManager struct {
 	downloadSubmitter atomic.Value
 	commandSubmitter  atomic.Value
 	exchangeMediator  atomic.Value
+	agentProviders    atomic.Value
 
 	// commandAdmissionMu linearizes command/import admission against plugin
 	// disable. Callers hold the read side until their host submission returns.
@@ -368,6 +371,7 @@ func NewPluginManager(dir string) (*PluginManager, error) {
 		shortcodes:             make(map[string][]*PluginShortcode),
 		docs:                   make(map[string][]*PluginDoc),
 		schedules:              make(map[string][]ScheduleRegistration),
+		agentTasks:             make(map[string][]*agentTask),
 		vmLocks:                make(map[*lua.LState]*vmMutex),
 		generations:            make(map[*lua.LState]uint64),
 		pluginSettings:         make(map[string]map[string]any),
@@ -1093,6 +1097,10 @@ func (pm *PluginManager) loadPlugin(dp DiscoveredPlugin) error {
 			return pm.pluginCallError(dp.Name, "calling init()", err)
 		}
 	}
+	if err := pm.checkAgentActions(header.Name, L); err != nil {
+		abandon()
+		return err
+	}
 	pm.logPageNotices(header.Name)
 
 	pm.mu.Lock()
@@ -1737,6 +1745,9 @@ func (pm *PluginManager) registerMahModule(L *lua.LState, pluginNamePtr *string,
 
 		name := *pluginNamePtr
 		key := method + ":" + path
+		if route, ok := strings.CutPrefix(path, "agent/"); ok && slices.Contains(AgentRouteNames, route) {
+			log.Printf("[plugin] warning: %s: the api path %q belongs to the host and is never reached", name, path)
+		}
 
 		pm.mu.Lock()
 		if !pm.stateMayRegisterLocked(L) {
@@ -2110,6 +2121,9 @@ func (pm *PluginManager) registerMahModule(L *lua.LState, pluginNamePtr *string,
 	if grants.Has(CapDBWrite) {
 		pm.registerDownloadModule(L, mahMod, pluginNamePtr, egress)
 	}
+	if grants.Has(CapAgent) {
+		pm.registerAgentModule(L, mahMod, pluginNamePtr, grants.Has(CapDBRead))
+	}
 	// Always installed: neither reads nor writes anything outside the plugin.
 	pm.registerJsonModule(L, mahMod)
 	pm.registerUtilModule(L, mahMod)
@@ -2386,6 +2400,8 @@ func (pm *PluginManager) unregisterPluginLocked(name string, state *lua.LState) 
 	} else {
 		pm.actions[name] = filteredActions
 	}
+
+	pm.unregisterAgentTasksLocked(name, state)
 
 	// Block types also live in a process-global registry.
 	var filteredBlocks []*PluginBlockType
@@ -3218,6 +3234,7 @@ func (pm *PluginManager) Close() {
 	pm.shortcodes = make(map[string][]*PluginShortcode)
 	pm.docs = make(map[string][]*PluginDoc)
 	pm.schedules = make(map[string][]ScheduleRegistration)
+	pm.agentTasks = make(map[string][]*agentTask)
 	// Settings hold operator secrets (a password-typed setting is an API key),
 	// so they go with everything else rather than outliving the manager.
 	pm.pluginSettings = make(map[string]map[string]any)

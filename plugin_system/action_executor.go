@@ -521,9 +521,17 @@ func ActionFiltersFingerprint(f ActionFilter) string {
 // is not the one the caller validated.
 var errActionChanged = errors.New("the action was reloaded between validation and execution; nothing was run")
 
+// ErrAgentAction is returned for running an action that asks an AI. It has no
+// handler: the page that offers it opens the review window for its task.
+var ErrAgentAction = errors.New("this action asks an AI: start it on the page of its entity, where you see what is sent")
+
 // checkActionUnchanged refuses to run a registration whose filters differ from
 // the ones the caller checked its entities against.
+// An action that became one that asks an AI while its run waited is refused too.
 func checkActionUnchanged(action ActionRegistration, expectFilters string) error {
+	if action.Agent != "" {
+		return ErrAgentAction
+	}
 	if expectFilters == "" {
 		return nil
 	}

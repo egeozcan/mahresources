@@ -47,6 +47,10 @@ type pluginDisplay struct {
 	Optional        []optionalDisplay
 	UnknownOptional []string
 
+	// AgentUnavailable is set for a running plugin that may prepare requests to an
+	// AI while none is set up for plugins: allowed, and yet nothing works.
+	AgentUnavailable bool
+
 	// Network is the declared egress allowlist in canonical display form. An
 	// empty list means "any public host" — the broadest policy, not the absence
 	// of network access.
@@ -346,6 +350,8 @@ func PluginManageContextProvider(appCtx PluginManagePageContext) func(request *h
 			ctx["gitSourceCount"] = len(sources)
 		}
 
+		agentAvailable := pm.AgentStatus().Available
+
 		var plugins []pluginDisplay
 		for _, dp := range discovered {
 			// An unreadable record reads as one that decided nothing.
@@ -388,6 +394,7 @@ func PluginManageContextProvider(appCtx PluginManagePageContext) func(request *h
 			if s, ok := stateMap[dp.Name]; ok {
 				pd.Enabled = s.enabled
 				pd.AllowScopedPrincipals = s.allowScoped
+				pd.AgentUnavailable = s.enabled && !agentAvailable && dp.Manifest.CapabilitiesUnder(record).Has(plugin_system.CapAgent)
 				if s.settings != "" {
 					json.Unmarshal([]byte(s.settings), &pd.Values)
 				}

@@ -94,9 +94,9 @@ func BuildActionResolver(pm *plugin_system.PluginManager, access auth.PluginAcce
 			return shortcodes.ActionButton{}, shortcodes.ErrActionUnavailable
 		}
 		var entityData map[string]any
-		if plugin_system.ActionHasEntityFilters(action) {
+		if action.Agent != "" || plugin_system.ActionHasEntityFilters(action) {
 			entityData = ActionEntityData(ctx.Entity, ctx.EntityType)
-			if !plugin_system.ActionMatchesEntityData(action, entityData) {
+			if !plugin_system.ActionMatchesEntityData(action, entityData) || !pm.AgentActionOffered(action, entityData) {
 				return shortcodes.ActionButton{}, shortcodes.ErrActionUnavailable
 			}
 		}
@@ -123,7 +123,7 @@ func BuildActionResolver(pm *plugin_system.PluginManager, access auth.PluginAcce
 		if err := validateActionTemplateParams(action, params); err != nil {
 			return shortcodes.ActionButton{}, err
 		}
-		return shortcodes.ActionButton{Label: action.Label, Confirm: action.Confirm, Async: action.Async, Params: params}, nil
+		return shortcodes.ActionButton{Label: action.Label, Confirm: action.Confirm, Async: action.Async, Agent: action.Agent, Params: params}, nil
 	}
 }
 
