@@ -104,9 +104,11 @@
 </div>
 <div class="foot" data-row="ready">{{template "row" .}}</div>
 <div class="foot" data-row="sending" hidden>
-<p class="waiting" tabindex="-1" data-waiting>Waiting for <span data-name>{{if .Destinations}}{{shown (index .Destinations 0).Label}}{{end}}</span>… <span aria-hidden="true" data-count></span></p>
-<div class="actions"><button type="button" class="quiet" data-post="stop">Stop</button></div>
-<p class="hint">Keep this page open until the answer is there.</p>
+<div class="actions">
+<p class="waiting" tabindex="-1" data-waiting>Waiting for <span data-name>{{if .Destinations}}{{shown (index .Destinations 0).Label}}{{end}}</span>… <span class="count" aria-hidden="true" data-count></span></p>
+<button type="button" class="quiet" data-post="stop">Stop</button>
+</div>
+<p class="why">Keep this page open until the answer is there.</p>
 </div>
 </main>
 <p class="unseen" role="status" data-said></p>

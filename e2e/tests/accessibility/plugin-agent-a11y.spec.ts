@@ -43,6 +43,7 @@ test('waiting, an error, and a refusal', async ({ page }) => {
   await expect(review(page).locator('.outcome:visible')).toBeFocused();
   await expectNoViolations(page);
   await review(page).getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog(page)).toHaveCount(0);
 
   await page.evaluate(() => { void (window as any).mahAgent.run('test-agent:ask', { params: { refuse: true } }); });
   await expect(dialog(page).getByRole('status')).toHaveText('Ask something shorter.');

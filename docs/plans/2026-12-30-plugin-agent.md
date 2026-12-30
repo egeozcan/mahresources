@@ -694,14 +694,15 @@ models for a parameter that is not sent.
 | Concern | File |
 | --- | --- |
 | Capability, `optional_capabilities`, labels, legacy rule | `plugin_system/manifest.go`, `consent.go`, `manager.go`; `application_context/plugin_state_context.go`, `plugin_source_context.go` (`pluginUpdateDelta`, `restart`); the places that ask a running plugin's manifest; the manage page |
-| `mah.agent`, running `prepare` and `done`, the read-only mark | `plugin_system/agent_api.go`; `model_preview.go` generalized to a second mark |
+| `mah.agent`, running `prepare` and `done`, the read-only mark; the reply and its schema | `plugin_system/agent_api.go`, `agent_reply.go`; `model_preview.go` generalized to a second mark |
 | `agent` on an action, its checks | `plugin_system/actions.go`, `action_executor.go`; `api_handlers/action_handlers.go` (one shared check); `action_resolver.go` |
 | Files and pictures into parts | `application_context/plugin_agent_files.go`, on the display converter |
 | Store, states, tokens, limits | `application_context/plugin_agent_store.go` |
-| Destinations, wording of the request, the call, validation, the repeat | `application_context/plugin_agent.go` |
-| Handlers | `server/api_handlers/plugin_agent_handlers.go` |
+| Prepare and finish; what the window shows; the call, validation, the repeat | `application_context/plugin_agent.go`, `plugin_agent_view.go`, `plugin_agent_call.go` |
+| Destinations | `application_context/ai_plugin_destinations.go` |
+| Handlers | `server/plugin_agent_handlers.go` (beside the frame, which `api_handlers` cannot reach) |
 | Frame document, its script and style | `server/plugin_agent_frame.go`, `.js`, `.css`, `.html` (`html/template`) |
-| Dialog, form attributes, `mahAgent` | `src/components/pluginAgent.js` |
+| Dialog, form attributes, `mahAgent` | `src/components/pluginAgent/` (`agentWindow.js`, `agentForm.js`, `pictures.js`) |
 | Settings | `ai_generation.go`, `contracts`, `aiSettings.js`, `aiSettings.tpl`, `admin_settings_ai_presentation.go` |
 
 `plugin_system` stays free of `auth`, `application_context` and providers: it exposes
@@ -822,14 +823,14 @@ the window proves and does not), `plugin-lua-api.md`, `plugin-permissions.md` (`
 
 ## Steps
 
-- [ ] 1. Adapters: parts, requests without tools
-- [ ] 2. Settings feature `plugin`, profiles, admin card
-- [ ] 3. Capability, `optional_capabilities` with consent and manage page, `mah.agent`, read-only mark, `agent` on actions
-- [ ] 4. Files, store, states, tokens, orchestration
-- [ ] 5. Routes, frame; authz, body limit, MCP, OpenAPI
-- [ ] 6. Dialog, form attributes, `mahAgent`, action modal
-- [ ] 7. Fixture plugins, fake provider, e2e, a11y
-- [ ] 8. Docs, ADR, architecture note
+- [x] 1. Adapters: parts, requests without tools
+- [x] 2. Settings feature `plugin`, profiles, admin card
+- [x] 3. Capability, `optional_capabilities` with consent and manage page, `mah.agent`, read-only mark, `agent` on actions
+- [x] 4. Files, store, states, tokens, orchestration
+- [x] 5. Routes, frame; authz, body limit, MCP, OpenAPI
+- [x] 6. Dialog, form attributes, `mahAgent`, action modal
+- [x] 7. Fixture plugins, fake provider, e2e, a11y
+- [x] 8. Docs, ADR, architecture note
 - [ ] 9. Suites
 
 ## Review

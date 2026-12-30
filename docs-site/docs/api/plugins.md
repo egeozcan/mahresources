@@ -439,6 +439,8 @@ curl "http://localhost:8181/v1/plugin/actions?entity=resource&content_type=image
 ]
 ```
 
+An action with the field `agent` starts a [request to an AI](../features/plugin-agent.md) in place of a handler. It is listed only while a provider is set up for plugins, and this API does not run it: a person has to press Send in the browser, so the routes below `/v1/plugins/{pluginName}/agent/` accept neither an API token nor a request without the browser's own headers.
+
 ### Run an Action
 
 ```

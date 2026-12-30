@@ -5,6 +5,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -128,5 +129,22 @@ func TestPluginAgentTokensAreMintedForTheWindowOnly(t *testing.T) {
 	}
 	if want := []string{"plugin_agent_view.go Review"}; !slices.Equal(got, want) {
 		t.Errorf("tokens are minted by %v, want %v", got, want)
+	}
+}
+
+// The page for authors promises that its example runs; the end-to-end suite runs this file.
+func TestPluginAgentDocsExampleIsTheTestedPlugin(t *testing.T) {
+	root := moduleRoot(t)
+	read := func(name string) string {
+		data, err := os.ReadFile(filepath.Join(root, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	plugin := read("e2e/test-plugins/contacts/plugin.lua")
+	_, example, found := strings.Cut(plugin, "ordinary plugin code.\n")
+	if !found || !strings.Contains(read("docs-site/docs/features/plugin-agent.md"), "```lua\n"+example+"```") {
+		t.Error("the example in docs-site/docs/features/plugin-agent.md differs from e2e/test-plugins/contacts/plugin.lua")
 	}
 }

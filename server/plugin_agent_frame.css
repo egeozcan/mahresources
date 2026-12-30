@@ -42,9 +42,13 @@ button.more { margin-top: .5rem; font-weight: 400; }
 :focus-visible { outline: 3px solid #b45309; outline-offset: 2px; }
 h1:focus, .outcome:focus, .waiting:focus { outline: none; }
 .why { margin: .5rem 0 0; font-size: .875rem; color: #57534e; text-align: right; }
-.waiting { font-weight: 600; }
+/* As high as the row it replaces, and Stop where Cancel was: nothing moves under a finger that just pressed Send. */
+.actions:has(.waiting) { flex-flow: row-reverse; justify-content: flex-start; }
+.actions [data-post="stop"] { flex: none; }
+.waiting { margin: 0; padding: .625rem 0; font-weight: 600; overflow-wrap: anywhere; }
+.count { display: inline-block; min-width: 2.25rem; font-variant-numeric: tabular-nums; }
 .unseen { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* In a low frame a pinned row would hide what it asks about, so it stands behind the content. */
 @media (min-height: 480px) { .foot { position: sticky; bottom: 0; } }
-@media (max-width: 320px) { .content, .foot { padding-left: .75rem; padding-right: .75rem; } .actions > * { flex: 1 1 100%; } }
+@media (max-width: 320px) { .content, .foot { padding-left: .75rem; padding-right: .75rem; } .actions > * { flex: 1 1 100%; } .actions:has(.waiting) { flex-direction: column-reverse; } }
 @media (forced-colors: active) { button.main { border: 2px solid ButtonText; } button.main[aria-disabled="true"] { color: GrayText; border-color: GrayText; } }
