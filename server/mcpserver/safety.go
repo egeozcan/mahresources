@@ -90,6 +90,16 @@ var excluded = map[string]string{
 	"browseEntities":           "browser entity-picker widget",
 	"resolvePickerEntities":    "browser entity-picker widget",
 
+	// A plugin's request to an AI. A person reads it in the browser and presses
+	// Send there; an agent could only press it for them.
+	"preparePluginAgentRequest":  "a person approves it in the browser",
+	"reviewPluginAgentRequest":   "the review window's document, with its one-time tokens",
+	"getPluginAgentRequestState": "a person approves it in the browser",
+	"sendPluginAgentRequest":     "a person's approval; it must not be sendable by an agent",
+	"stopPluginAgentRequest":     "a person approves it in the browser",
+	"finishPluginAgentRequest":   "a person approves it in the browser",
+	"discardPluginAgentRequest":  "a person approves it in the browser",
+
 	// Note apps' owner surface: a document, and a browser-only check.
 	"noteAppFrame":       "returns the sandboxed app document for the owner's preview",
 	"recordNoteAppCheck": "the browser's accessibility result; it must not be sendable by the agent whose draft it judges",

@@ -34,6 +34,9 @@ var routesExcludedFromOpenAPI = map[string]string{
 	// we cannot enumerate them statically. Documented in the spec
 	// description instead.
 	"ANY /v1/plugins/": "dynamic plugin-specific API; routes vary per install",
+	// The other methods of the documented routes of a plugin's requests to an
+	// AI. It answers 405, so that no plugin endpoint takes their place.
+	"ANY /v1/plugins/{pluginName}/agent/{route:prepare|review|send|state|stop|finish|discard}": "answers 405",
 }
 
 // BH-022: Every /v1/ route registered with the mux MUST appear in the

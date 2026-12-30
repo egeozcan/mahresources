@@ -4170,6 +4170,13 @@ components:
                         $ref: '#/components/schemas/SchemaViolationPartial'
                     type: array
             type: object
+        pluginAgentBody:
+            properties:
+                id:
+                    type: string
+                token:
+                    type: string
+            type: object
         schemaConflictIDRequestDoc:
             properties:
                 id:
@@ -13627,6 +13634,217 @@ paths:
                 "403":
                     $ref: '#/components/responses/Forbidden'
             summary: Apply the available update of a git-installed plugin
+            tags:
+                - plugins
+    /v1/plugins/{pluginName}/agent/discard:
+        post:
+            description: Takes id. Stops a running call and forgets the request.
+            operationId: discardPluginAgentRequest
+            parameters:
+                - description: The plugin name
+                  in: path
+                  name: pluginName
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/pluginAgentBody'
+                required: true
+            responses:
+                "200":
+                    content:
+                        application/json: {}
+                    description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
+            summary: Discard a prepared request
+            tags:
+                - plugins
+    /v1/plugins/{pluginName}/agent/finish:
+        post:
+            description: Takes id. Runs the task's done function once and returns its result and the conversation's id, next where the plugin prepared another message for the person to approve, failed where it raised an error, or gone.
+            operationId: finishPluginAgentRequest
+            parameters:
+                - description: The plugin name
+                  in: path
+                  name: pluginName
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/pluginAgentBody'
+                required: true
+            responses:
+                "200":
+                    content:
+                        application/json: {}
+                    description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
+            summary: Hand the AI's answer to the plugin
+            tags:
+                - plugins
+    /v1/plugins/{pluginName}/agent/prepare:
+        post:
+            description: Runs the prepare function of one of the plugin's agent tasks and freezes what it wants to send. Nothing leaves the server. The multipart form holds task, or action with entity (type:id), and optionally conversation, params (a JSON object), resources (ids with commas), file_fields (a JSON list with the form field of each file) and file, repeated. Returns the request's id. Needs a browser session that may write.
+            operationId: preparePluginAgentRequest
+            parameters:
+                - description: The plugin name
+                  in: path
+                  name: pluginName
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    multipart/form-data:
+                        schema:
+                            properties:
+                                file:
+                                    items:
+                                        format: binary
+                                        type: string
+                                    type: array
+                            type: object
+                required: true
+            responses:
+                "200":
+                    content:
+                        application/json: {}
+                    description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
+            summary: Prepare a plugin's request to an AI
+            tags:
+                - plugins
+    /v1/plugins/{pluginName}/agent/review:
+        get:
+            description: 'Returns the sandboxed document in which a person reads what would be sent and presses Send. Answers a browser''s frame of the same origin only: it alone carries the one-time tokens that send takes.'
+            operationId: reviewPluginAgentRequest
+            parameters:
+                - description: The plugin name
+                  in: path
+                  name: pluginName
+                  required: true
+                  schema:
+                    type: string
+                - description: The request's id, from prepare
+                  in: query
+                  name: id
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    content:
+                        text/html:
+                            schema:
+                                type: string
+                    description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
+            summary: Show a prepared request in the review window
+            tags:
+                - plugins
+    /v1/plugins/{pluginName}/agent/send:
+        post:
+            description: 'Takes id and the token that the review window showed for one destination. A token works once, and only in the session that prepared the request. The answer comes later: ask state.'
+            operationId: sendPluginAgentRequest
+            parameters:
+                - description: The plugin name
+                  in: path
+                  name: pluginName
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/pluginAgentBody'
+                required: true
+            responses:
+                "200":
+                    content:
+                        application/json: {}
+                    description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
+            summary: Send a prepared request to the AI
+            tags:
+                - plugins
+    /v1/plugins/{pluginName}/agent/state:
+        get:
+            description: Returns state (ready, sending, answered, done, done_failed or gone) and the seconds since the call began.
+            operationId: getPluginAgentRequestState
+            parameters:
+                - description: The plugin name
+                  in: path
+                  name: pluginName
+                  required: true
+                  schema:
+                    type: string
+                - description: The request's id, from prepare
+                  in: query
+                  name: id
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    content:
+                        application/json: {}
+                    description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
+            summary: How a prepared request stands
+            tags:
+                - plugins
+    /v1/plugins/{pluginName}/agent/stop:
+        post:
+            description: Takes id. The request stays and can be sent again.
+            operationId: stopPluginAgentRequest
+            parameters:
+                - description: The plugin name
+                  in: path
+                  name: pluginName
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/pluginAgentBody'
+                required: true
+            responses:
+                "200":
+                    content:
+                        application/json: {}
+                    description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
+            summary: Stop a running call to the AI
             tags:
                 - plugins
     /v1/plugins/{pluginName}/block/render:

@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"mahresources/plugin_system"
+
 	"github.com/jmoiron/sqlx"
 	"github.com/spf13/afero"
 )
@@ -218,7 +220,7 @@ func TestPluginAgentProvidersStatus(t *testing.T) {
 	t.Cleanup(func() { ctx.DownloadManager().Shutdown() })
 	// Handed over once, before the settings are there, and asked for ever after.
 	providers := ctx.PluginAgentProviders()
-	if got := providers.AgentStatus(); got != (PluginAIStatus{Reason: "off"}) {
+	if got := providers.AgentStatus(); got != (plugin_system.AgentStatus{Reason: "off"}) {
 		t.Fatalf("without settings: %+v", got)
 	}
 	if ctx.PluginAIAllowPlainHTTP() {
@@ -229,7 +231,7 @@ func TestPluginAgentProvidersStatus(t *testing.T) {
 		t.Error("status called a provider")
 		return nil, errors.New("no calls")
 	})})
-	expect := func(want PluginAIStatus) {
+	expect := func(want plugin_system.AgentStatus) {
 		t.Helper()
 		if got := providers.AgentStatus(); got != want {
 			t.Fatalf("status = %+v, want %+v", got, want)
@@ -241,16 +243,16 @@ func TestPluginAgentProvidersStatus(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	expect(PluginAIStatus{Reason: "off"})
+	expect(plugin_system.AgentStatus{Reason: "off"})
 	apply(map[string]string{"ai_plugin_provider": "custom", "ai_plugin_custom_model": "local", "ai_plugin_custom_input": "text"})
-	expect(PluginAIStatus{Reason: "not_configured"})
+	expect(plugin_system.AgentStatus{Reason: "not_configured"})
 	apply(map[string]string{"ai_custom_base_url": "http://nas.example.org/v1"})
-	expect(PluginAIStatus{Available: true, Provider: "custom", Model: "local"})
+	expect(plugin_system.AgentStatus{Available: true, Provider: "custom", Model: "local"})
 	// images and pdf: whether any provider on offer reads them.
 	apply(map[string]string{"ai_openai_api_key": "key", "ai_plugin_openai_model": "gpt"})
-	expect(PluginAIStatus{Available: true, Provider: "custom", Model: "local"})
+	expect(plugin_system.AgentStatus{Available: true, Provider: "custom", Model: "local"})
 	apply(map[string]string{"ai_plugin_also_offer": "openai"})
-	expect(PluginAIStatus{Available: true, Provider: "custom", Model: "local", Images: true, PDF: true})
+	expect(plugin_system.AgentStatus{Available: true, Provider: "custom", Model: "local", Images: true, PDF: true})
 
 	if ctx.PluginAIAllowPlainHTTP() {
 		t.Fatal("plain HTTP is off by default")

@@ -21,6 +21,10 @@ type ConversationRequest struct {
 	Model     string
 	Thinking  bool
 	MaxTokens int
+	// NoReplay says that the caller sends no Replay back with a later request, so
+	// what is needed for that alone is not asked for. OpenAI's models without
+	// reasoning refuse to be asked for it.
+	NoReplay bool
 }
 
 // ConversationMessage is one message. Role is user, assistant or tool.

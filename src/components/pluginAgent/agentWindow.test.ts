@@ -97,6 +97,14 @@ describe('opening', () => {
         expect(agent.count('discard')).toBe(0);
     });
 
+    it('blames the browser where the page is secure all the same', async () => {
+        vi.stubGlobal('isSecureContext', true);
+        agent.answer('prepare', { status: 403, body: { error: 'Asking an AI needs a secure connection.', code: 'plain_http' } });
+        open();
+        await settle();
+        expect(theLine()).toBe('This browser is too old for this.');
+    });
+
     it('says a sentence of its own when the body cannot be made', async () => {
         open({ body: async () => { throw new Error('These files are too large.'); } });
         await settle();

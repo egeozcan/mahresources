@@ -5,6 +5,8 @@ import (
 	"net/url"
 	"slices"
 	"time"
+
+	"mahresources/plugin_system"
 )
 
 // ErrPluginAINotConfigured is returned for a destination that is not set up.
@@ -84,16 +86,6 @@ func (g *runtimeAIGeneration) pluginConversation(d pluginAIDestination) (Templat
 	return conv, nil
 }
 
-// PluginAIStatus says whether plugins can ask an AI on this server. Its fields
-// are those of plugin_system.AgentStatus. Reason is off or not_configured when
-// Available is false; Provider and Model are the first destination's; Images and
-// PDF say whether any destination reads them.
-type PluginAIStatus struct {
-	Available               bool
-	Reason, Provider, Model string
-	Images, PDF             bool
-}
-
 // PluginAIProviders answers from the settings as they are when it is asked, so it
 // can be handed to the plugin manager before they are loaded.
 type PluginAIProviders struct{ ctx *MahresourcesContext }
@@ -102,20 +94,20 @@ func (ctx *MahresourcesContext) PluginAgentProviders() PluginAIProviders {
 	return PluginAIProviders{ctx: ctx}
 }
 
-func (p PluginAIProviders) AgentStatus() PluginAIStatus {
+func (p PluginAIProviders) AgentStatus() plugin_system.AgentStatus {
 	if p.ctx.settings == nil {
-		return PluginAIStatus{Reason: "off"}
+		return plugin_system.AgentStatus{Reason: "off"}
 	}
 	g := p.ctx.aiGeneration()
 	values := g.snapshot()
 	destinations := g.destinationsIn(values)
 	if len(destinations) == 0 {
 		if chosen, _ := values[settingAIPluginProvider].(string); chosen == "" || chosen == aiPluginOff {
-			return PluginAIStatus{Reason: "off"}
+			return plugin_system.AgentStatus{Reason: "off"}
 		}
-		return PluginAIStatus{Reason: "not_configured"}
+		return plugin_system.AgentStatus{Reason: "not_configured"}
 	}
-	status := PluginAIStatus{Available: true, Provider: destinations[0].Provider, Model: destinations[0].Model}
+	status := plugin_system.AgentStatus{Available: true, Provider: destinations[0].Provider, Model: destinations[0].Model}
 	for _, d := range destinations {
 		status.Images = status.Images || d.Images
 		status.PDF = status.PDF || d.PDF

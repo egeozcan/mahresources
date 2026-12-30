@@ -85,8 +85,10 @@ func (p *generationConversationProvider) converseResponses(ctx context.Context, 
 	}
 	body := map[string]any{
 		"model": req.Model, "instructions": req.System, "input": input,
-		"store": false, "include": []string{"reasoning.encrypted_content"},
-		"max_output_tokens": req.MaxTokens, "stream": false,
+		"store": false, "max_output_tokens": req.MaxTokens, "stream": false,
+	}
+	if !req.NoReplay {
+		body["include"] = []string{"reasoning.encrypted_content"}
 	}
 	if len(tools) > 0 {
 		body["tools"], body["tool_choice"] = tools, "auto"

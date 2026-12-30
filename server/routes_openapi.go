@@ -3708,6 +3708,61 @@ func registerImportRoutes(r *openapi.Registry) {
 	})
 }
 
+// registerPluginAgentOpenAPI documents the routes of a plugin's requests to an AI.
+func registerPluginAgentOpenAPI(r *openapi.Registry) {
+	jsonOnly := []openapi.ContentType{openapi.ContentTypeJSON}
+	register := func(route openapi.RouteInfo) {
+		route.Tags = []string{"plugins"}
+		route.PathParams = []openapi.PathParam{{Name: "pluginName", Type: "string", Description: "The plugin name"}}
+		if route.ResponseContentTypes == nil {
+			route.ResponseContentTypes = jsonOnly
+		}
+		r.Register(route)
+	}
+	id := []openapi.QueryParam{{Name: "id", Type: "string", Required: true, Description: "The request's id, from prepare"}}
+	const base = "/v1/plugins/{pluginName}/agent/"
+	register(openapi.RouteInfo{
+		Method: http.MethodPost, Path: base + "prepare", OperationID: "preparePluginAgentRequest",
+		Summary:             "Prepare a plugin's request to an AI",
+		Description:         "Runs the prepare function of one of the plugin's agent tasks and freezes what it wants to send. Nothing leaves the server. The multipart form holds task, or action with entity (type:id), and optionally conversation, params (a JSON object), resources (ids with commas), file_fields (a JSON list with the form field of each file) and file, repeated. Returns the request's id. Needs a browser session that may write.",
+		RequestContentTypes: []openapi.ContentType{openapi.ContentTypeMultipart}, HasFileUpload: true, FileFieldName: "file", MultipleFiles: true,
+	})
+	register(openapi.RouteInfo{
+		Method: http.MethodGet, Path: base + "review", OperationID: "reviewPluginAgentRequest",
+		Summary:          "Show a prepared request in the review window",
+		Description:      "Returns the sandboxed document in which a person reads what would be sent and presses Send. Answers a browser's frame of the same origin only: it alone carries the one-time tokens that send takes.",
+		ExtraQueryParams: id, ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeHTML},
+	})
+	register(openapi.RouteInfo{
+		Method: http.MethodGet, Path: base + "state", OperationID: "getPluginAgentRequestState",
+		Summary:          "How a prepared request stands",
+		Description:      "Returns state (ready, sending, answered, done, done_failed or gone) and the seconds since the call began.",
+		ExtraQueryParams: id,
+	})
+	register(openapi.RouteInfo{
+		Method: http.MethodPost, Path: base + "send", OperationID: "sendPluginAgentRequest",
+		Summary:     "Send a prepared request to the AI",
+		Description: "Takes id and the token that the review window showed for one destination. A token works once, and only in the session that prepared the request. The answer comes later: ask state.",
+		RequestType: reflect.TypeFor[pluginAgentBody](), RequestContentTypes: jsonOnly,
+	})
+	register(openapi.RouteInfo{
+		Method: http.MethodPost, Path: base + "stop", OperationID: "stopPluginAgentRequest",
+		Summary: "Stop a running call to the AI", Description: "Takes id. The request stays and can be sent again.",
+		RequestType: reflect.TypeFor[pluginAgentBody](), RequestContentTypes: jsonOnly,
+	})
+	register(openapi.RouteInfo{
+		Method: http.MethodPost, Path: base + "finish", OperationID: "finishPluginAgentRequest",
+		Summary:     "Hand the AI's answer to the plugin",
+		Description: "Takes id. Runs the task's done function once and returns its result and the conversation's id, next where the plugin prepared another message for the person to approve, failed where it raised an error, or gone.",
+		RequestType: reflect.TypeFor[pluginAgentBody](), RequestContentTypes: jsonOnly,
+	})
+	register(openapi.RouteInfo{
+		Method: http.MethodPost, Path: base + "discard", OperationID: "discardPluginAgentRequest",
+		Summary: "Discard a prepared request", Description: "Takes id. Stops a running call and forgets the request.",
+		RequestType: reflect.TypeFor[pluginAgentBody](), RequestContentTypes: jsonOnly,
+	})
+}
+
 func registerPluginRoutes(r *openapi.Registry) {
 	r.Register(openapi.RouteInfo{
 		Method: http.MethodPost, Path: "/v1/plugins/block/render-batch", OperationID: "renderPluginBlocks",
@@ -3758,6 +3813,8 @@ func registerPluginRoutes(r *openapi.Registry) {
 		RequestContentTypes:  []openapi.ContentType{openapi.ContentTypeJSON},
 		ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeJSON},
 	})
+
+	registerPluginAgentOpenAPI(r)
 
 	// Plugin management routes
 	r.Register(openapi.RouteInfo{

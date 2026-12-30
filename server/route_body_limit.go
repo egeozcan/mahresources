@@ -68,6 +68,8 @@ func routeBodyLimit(path string) int64 {
 		path == "/v1/note/app/pause", path == "/v1/note/app/resume",
 		path == "/v1/note/app/check", path == "/v1/note/share/rotate":
 		return noteAppSmallBodyLimit
+	case isPluginAgentPrepare(path):
+		return pluginAgentPrepareBodyLimit
 	case strings.HasPrefix(path, "/v1/plugins/") && path != "/v1/plugins/block/render-batch":
 		return pluginBodyLimit
 	}
