@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
 // PluginAgentView is everything the review window shows about a request, made of the
 // same segments as the call itself.
 type PluginAgentView struct {
-	ID string
 	// State is ready, sending, answered, done_failed or gone.
 	State                  string
 	Plugin, Label, Purpose string
@@ -27,9 +27,8 @@ type PluginAgentView struct {
 	// Outcome is what became of the last try.
 	Outcome   string
 	StopOther bool
-	// Provider and Seconds belong to a running call.
-	Provider string
-	Seconds  int
+	// Seconds is how long a call has been running.
+	Seconds int
 }
 
 // PluginAgentTurnView is one earlier message with its answer.
@@ -66,7 +65,7 @@ func (s *PluginAgents) Review(owner PluginAgentOwner, plugin, id string, plainHT
 		return nil
 	}
 	v := &PluginAgentView{
-		ID: r.id, Plugin: r.pluginName, Label: r.info.Label, Purpose: r.info.Purpose,
+		Plugin: r.pluginName, Label: r.info.Label, Purpose: r.info.Purpose,
 		Outcome: r.outcome, StopOther: r.stopOther, PlainHTTP: plainHTTP,
 	}
 	state, seconds := s.stateLocked(r)
@@ -76,8 +75,6 @@ func (s *PluginAgents) Review(owner PluginAgentOwner, plugin, id string, plainHT
 		return v
 	case r.state == pluginAgentAnswered && r.doneFailed:
 		v.State = "done_failed"
-	case r.call != nil:
-		v.Provider = r.call.destination.Label
 	}
 
 	v.Instructions = r.instructionSegments()
@@ -91,15 +88,25 @@ func (s *PluginAgents) Review(owner PluginAgentOwner, plugin, id string, plainHT
 			v.Earlier = append(v.Earlier, PluginAgentTurnView{Message: messageSegments(turn.message, turn.code), Answer: turn.answer})
 		}
 	}
-	v.Notes = r.notes()
-
 	destinations := []pluginAIDestination{}
 	switch {
 	case r.call != nil:
 		destinations = append(destinations, r.call.destination)
 	case r.state == pluginAgentReady:
 		destinations, v.NotOffered = r.fitting(all)
+		// The first is the one that is chosen when the window opens. Whoever sent to their
+		// own model and presses Send once more must not send to somebody else.
+		isChosen := func(d pluginAIDestination) bool { return d.Provider == r.chosen.Provider }
+		if at := slices.IndexFunc(destinations, isChosen); at > 0 {
+			chosen := destinations[at]
+			destinations = slices.Insert(slices.Delete(destinations, at, at+1), 0, chosen)
+		} else if r.chosen.Provider != "" && !slices.ContainsFunc(all, isChosen) {
+			v.NotOffered = append(v.NotOffered, r.chosen.Label+", which is no longer set up for plugins")
+		}
 		r.destinations = destinations
+	}
+	if len(destinations) > 0 {
+		v.Notes = r.notes()
 	}
 	var tokens map[string]string
 	if r.state == pluginAgentReady {
@@ -135,7 +142,7 @@ func (r *pluginAgentRequest) notes() []string {
 
 func (r *pluginAgentRequest) destinationNotes(d pluginAIDestination) []string {
 	var notes []string
-	if !d.Encrypted {
+	if d.Unencrypted {
 		notes = append(notes, "This connection is not encrypted.")
 	}
 	if d.Provider == "openrouter" {

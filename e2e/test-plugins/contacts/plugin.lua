@@ -14,7 +14,7 @@ local READ_FORM = [[
 <form data-mah-agent="contacts:business-card" data-mah-agent-fill="#contact">
   <p><label>Business card <input type="file" name="card" accept="image/*,.pdf" multiple required></label></p>
   <p><label>Anything to add? <input name="note"></label></p>
-  <button>Read it</button>
+  <button class="rounded bg-amber-700 px-4 py-2 text-white hover:bg-amber-800">Read it</button>
 </form>]]
 
 local CONTACT_FORM = [[
@@ -22,7 +22,7 @@ local CONTACT_FORM = [[
   <p><label>Name <input name="name" required></label></p>
   <p><label>Phone <input name="phone"></label></p>
   <p><label>Kind <select name="kind"><option value="person">A person</option><option value="company">A company</option></select></label></p>
-  <button>Save</button>
+  <button class="rounded bg-amber-700 px-4 py-2 text-white hover:bg-amber-800">Save</button>
 </form>]]
 
 function init()

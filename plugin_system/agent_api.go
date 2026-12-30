@@ -25,6 +25,7 @@ const (
 	agentMaxInstructions = 8000 // characters
 	agentMaxSchemaBytes  = 24 << 10
 	agentMaxStateBytes   = 64 << 10
+	agentMaxValues       = 10000 // in params or a reply
 	agentMaxFiles        = 10
 	agentMaxLabelRunes   = 120
 	agentMaxPurposeRunes = 500
@@ -517,6 +518,31 @@ func (pm *PluginManager) runAgentTask(ctx context.Context, call AgentCall, stage
 	message := pm.RedactPluginSecrets(call.Plugin, err.Error())
 	log.Printf("[plugin] warning: agent task %q of %q: %s failed: %s", call.Task, call.Plugin, stage, message)
 	return fmt.Errorf("agent task %q of %q: %s failed: %s", call.Task, call.Plugin, stage, message)
+}
+
+// AgentValuesFit says whether a decoded JSON value may be handed to a task. A text is
+// one value whatever its length, but each list and object becomes a Lua table of some
+// kilobytes, however little JSON it was.
+func AgentValuesFit(v any) bool {
+	left := agentMaxValues
+	var count func(any)
+	count = func(v any) {
+		if left--; left < 0 {
+			return
+		}
+		switch val := v.(type) {
+		case map[string]any:
+			for _, item := range val {
+				count(item)
+			}
+		case []any:
+			for _, item := range val {
+				count(item)
+			}
+		}
+	}
+	count(v)
+	return left >= 0
 }
 
 // forLua is a copy of a JSON-like value whose lists stay lists when the plugin hands

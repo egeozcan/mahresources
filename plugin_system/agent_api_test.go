@@ -351,3 +351,19 @@ func TestAgentTaskReadsAndUsesItsOwnStore(t *testing.T) {
 		t.Errorf("parts = %+v", got.Parts)
 	}
 }
+
+func TestAgentValuesFit(t *testing.T) {
+	list := func(n int) []any { return make([]any, n) }
+	for name, c := range map[string]struct {
+		value any
+		fits  bool
+	}{
+		"nothing": {nil, true}, "a long text": {strings.Repeat("x", 1<<20), true},
+		"a long list": {list(agentMaxValues - 1), true}, "a longer one": {list(agentMaxValues), false},
+		"many small ones": {map[string]any{"x": []any{list(agentMaxValues / 2), list(agentMaxValues / 2)}}, false},
+	} {
+		if AgentValuesFit(c.value) != c.fits {
+			t.Errorf("%s: want %v", name, c.fits)
+		}
+	}
+}

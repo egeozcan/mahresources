@@ -231,7 +231,7 @@ export function aiSettings() {
     // Who plugins can send to as the server has it, whatever the form says.
     destinationsText() {
       const names = (this.effective.plugin?.destinations || [])
-        .map(to => to.provider === 'custom' ? `${to.label} (${to.host})` : to.label);
+        .map(to => to.label === 'your own model' ? `${to.label} (${to.host})` : to.label);
       return `Plugins can send to: ${names.join(', ') || 'nobody'}`;
     },
 

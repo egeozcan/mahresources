@@ -53,8 +53,9 @@
 {{- if .Destinations}}
 <section class="to" data-must-see>
 {{- if gt (len .Destinations) 1}}
-<label for="to">To</label> <select id="to" data-to>
-{{- range .Destinations}}<option value="{{.Provider}}" data-token="{{.Token}}" data-name="{{.Label}}">{{plain .Label}}, {{plain .Model}}, {{plain .Host}}</option>{{end}}</select>
+<label for="to">To</label> <select id="to" data-to aria-describedby="to-more">
+{{- range .Destinations}}<option value="{{.Provider}}" data-token="{{.Token}}" data-name="{{.Label}}">{{plain .Label}}</option>{{end}}</select>
+<p id="to-more">{{range $i, $d := .Destinations}}<span data-for="{{.Provider}}" {{if $i}}hidden{{end}}>{{shown .Model}}, {{shown .Host}}</span>{{end}}</p>
 {{- else}}{{with index .Destinations 0}}
 <span class="to-label">To</span> <span data-to data-value="{{.Provider}}" data-token="{{.Token}}" data-name="{{.Label}}"><strong>{{shown .Label}}</strong>, {{shown .Model}}, {{shown .Host}}</span>
 {{- end}}{{end}}

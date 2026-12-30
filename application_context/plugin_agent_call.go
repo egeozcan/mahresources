@@ -215,7 +215,7 @@ func (s *PluginAgents) ask(ctx context.Context, job *pluginAgentJob) (answer str
 	}
 	value, err := format.Read(text)
 	if err == nil {
-		return encodeAnswer(value), value, nil
+		return job.taken(value)
 	}
 	var mismatch *plugin_system.AgentReplyMismatch
 	if !errors.As(err, &mismatch) {
@@ -236,6 +236,13 @@ func (s *PluginAgents) ask(ctx context.Context, job *pluginAgentJob) (answer str
 			log.Printf("plugin agent: %s/%s: the answer does not fit the schema at %s", job.plugin, job.task, strings.Join(mismatch.Paths, ", "))
 		}
 		return "", nil, pluginAgentFailure("The answer did not have the expected form, not even when asked again.")
+	}
+	return job.taken(value)
+}
+
+func (job *pluginAgentJob) taken(value map[string]any) (answer string, reply any, err error) {
+	if !plugin_system.AgentValuesFit(value) {
+		return "", nil, pluginAgentFailure(fmt.Sprintf("The answer of %s was too long to take.", job.destination.Label))
 	}
 	return encodeAnswer(value), value, nil
 }

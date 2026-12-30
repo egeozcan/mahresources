@@ -89,10 +89,11 @@ type pluginAgentRequest struct {
 	pluginName string // as people know it
 	plainHTTP  bool
 
-	params    map[string]any
-	files     []*PluginAgentFile
-	resources []*PluginAgentFile
-	entity    *plugin_system.AgentEntity
+	params     map[string]any
+	paramsSize int64 // as JSON
+	files      []*PluginAgentFile
+	resources  []*PluginAgentFile
+	entity     *plugin_system.AgentEntity
 
 	instructions string
 	schema       json.RawMessage
@@ -109,6 +110,8 @@ type pluginAgentRequest struct {
 	// one-time send tokens it was given for them, by provider.
 	destinations []pluginAIDestination
 	tokens       map[string][32]byte
+	// chosen is who the last Send was for, which the window keeps for the next.
+	chosen pluginAIDestination
 	// outcome is what the window says about the last try, and stopOther that the next
 	// Send stops the account's other running call.
 	outcome   string

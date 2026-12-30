@@ -113,7 +113,7 @@ func TestPluginAIDestinationCarriesItsProfile(t *testing.T) {
 		t.Fatalf("destinations: %+v", d)
 	}
 	// The feature's own defaults, not the short ones of DeepSeek's MRQL calls.
-	if d[0].Label != "DeepSeek" || d[0].Model != "ds" || d[0].Host != "api.deepseek.com" || !d[0].Encrypted ||
+	if d[0].Label != "DeepSeek" || d[0].Model != "ds" || d[0].Host != "api.deepseek.com" || d[0].Unencrypted ||
 		!d[0].Images || d[0].PDF || d[0].MaxTokens != 8192 || d[0].Timeout != 120*time.Second {
 		t.Fatalf("deepseek: %+v", d[0])
 	}
@@ -135,7 +135,7 @@ func TestPluginAIDestinationCarriesItsProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	d = g.pluginDestinations()
-	if len(d) != 1 || d[0].Label != "your own model" || d[0].Host != "nas.example.org:8080" || d[0].Encrypted ||
+	if len(d) != 1 || d[0].Label != "the model at nas.example.org" || d[0].Host != "nas.example.org:8080" || !d[0].Unencrypted ||
 		d[0].Endpoint != "http://nas.example.org:8080/v1/chat/completions" || d[0].Images || d[0].PDF {
 		t.Fatalf("custom: %+v", d)
 	}
@@ -260,5 +260,21 @@ func TestPluginAgentProvidersStatus(t *testing.T) {
 	apply(map[string]string{"ai_plugin_allow_plain_http": "1"})
 	if !ctx.PluginAIAllowPlainHTTP() {
 		t.Fatal("the switch has no effect")
+	}
+}
+
+// Whoever chose "your own model" chose that the letter stays at home.
+func TestCustomDestinationName(t *testing.T) {
+	for host, own := range map[string]bool{
+		"localhost": true, "127.0.0.1": true, "::1": true, "192.168.1.5": true, "10.0.0.2": true, "ollama": true, "nas.local": true, "GPU.lan": true,
+		"api.example.com": false, "8.8.8.8": false, "2001:db8::1": false, "local.example.com": false, "mylan": true, "notlocal.example": false,
+	} {
+		want := "the model at " + host
+		if own {
+			want = "your own model"
+		}
+		if got := customDestinationName(host); got != want {
+			t.Errorf("%s: %q", host, got)
+		}
 	}
 }

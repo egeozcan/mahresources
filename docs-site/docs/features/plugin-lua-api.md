@@ -1788,7 +1788,7 @@ end)
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `headers` | table | Key-value pairs of HTTP headers |
+| `headers` | table | Key-value pairs of HTTP headers. `Sec-Fetch-Site` is left out: it is a browser's word about a page |
 | `timeout` | number | Request timeout in seconds (max 120) |
 | `body` | string | Request body (for `request()` only) |
 
@@ -1862,6 +1862,8 @@ mah.json.encode({1, 2, 3})           -- '[1,2,3]'
 mah.json.encode({a = 1, b = 2})      -- '{"a":1,"b":2}'
 mah.json.encode({1, 2, a = 3})       -- '{"1":1,"2":2,"a":3}' (mixed = object)
 ```
+
+A table that contains itself, and anything nested deeper than 200 tables, is encoded as `null`.
 
 ### mah.json.decode(string)
 

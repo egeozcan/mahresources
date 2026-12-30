@@ -59,6 +59,8 @@
     let started = 0;
     const wait = (seconds) => {
         body.dataset.state = 'sending';
+        // It has gone out to this one.
+        if (to?.tagName === 'SELECT') to.disabled = true;
         for (const row of all('[data-row]')) row.hidden = row.dataset.row !== 'sending';
         // What became of an earlier try is over.
         for (const outcome of all('.outcome')) outcome.hidden = true;

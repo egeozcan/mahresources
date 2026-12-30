@@ -114,7 +114,7 @@
                 <p x-show="effective.plugin" class="text-sm font-medium text-stone-800 break-words" data-testid="ai-plugin-destinations" x-text="destinationsText()"></p>
                 <fieldset x-show="profiles.plugin.provider !== 'off'" class="min-w-0 space-y-1" aria-describedby="ai-plugin-offer-hint" data-testid="ai-plugin-offer">
                   <legend class="text-sm font-medium text-stone-800">Also let people send to</legend>
-                  <p id="ai-plugin-offer-hint" class="text-xs text-stone-600" x-text="offerableProviders().length ? 'The person chooses among these in the review window. Without a tick, a provider gets nothing from plugins.' : 'No other provider has a key and a model saved for plugins.'"></p>
+                  <p id="ai-plugin-offer-hint" class="text-xs text-stone-600" x-text="offerableProviders().length ? 'The person chooses among these in the review window. Without a tick, a provider gets nothing from plugins.' : 'No other provider has a key and a model saved for plugins. To add one, choose it above, name its model and save, then go back to this one.'"></p>
                   <template x-for="provider in offerableProviders()" :key="provider.id">
                     <label class="flex items-center gap-2 text-sm text-stone-800">
                       <input type="checkbox" :value="provider.id" x-model="pluginAccess.offer"

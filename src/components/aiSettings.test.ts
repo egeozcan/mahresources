@@ -604,16 +604,16 @@ describe('requests from plugins', () => {
 
   test('the line says who the server sends to, not what the form says', async () => {
     serve(configured(), { provider: 'custom', model: 'local-example', configured: true, maxTokens: 8192, timeout: '2m0s', destinations: [
-      { provider: 'custom', label: 'your own model', model: 'local-example', host: 'nas.example.org:8080' },
+      { provider: 'custom', label: 'your own model', model: 'local-example', host: 'nas.lan:8080' },
       { provider: 'openai', label: 'OpenAI', model: 'gpt-example', host: 'api.openai.com' },
     ] });
     const component = aiSettings();
     await component.init();
     component.pluginAccess.offer = [];
-    expect(component.destinationsText()).toBe('Plugins can send to: your own model (nas.example.org:8080), OpenAI');
+    expect(component.destinationsText()).toBe('Plugins can send to: your own model (nas.lan:8080), OpenAI');
     expect(component.readinessText('plugin')).toBe('Ready for requests from plugins.');
     await component.saveProfile('plugin');
-    expect(component.profiles.plugin.flash).toBe('Saved. Plugins can send to: your own model (nas.example.org:8080), OpenAI.');
+    expect(component.profiles.plugin.flash).toBe('Saved. Plugins can send to: your own model (nas.lan:8080), OpenAI.');
   });
 
   test('the plain-HTTP switch is saved with the form and read back from the server', async () => {

@@ -133,7 +133,7 @@ func PreparePluginAgentFile(ctx context.Context, field, name string, data []byte
 		file.Text = strings.TrimPrefix(string(data), "\ufeff")
 		return file, nil
 	}
-	return nil, pluginAgentRefusal("%q is neither a picture, a PDF nor a text.", name)
+	return nil, pluginAgentRefusal("%q is neither a picture, a PDF nor a text in the encoding UTF-8.", name)
 }
 
 // isPlainText reports whether data is UTF-8 without the control characters no
@@ -355,7 +355,7 @@ func isProgressiveJPEG(data []byte) bool {
 			continue
 		case marker == 0xc0 || marker == 0xc1:
 			return false
-		case marker == 0xc2:
+		case marker == 0xc2 || marker == 0x00: // decoders read on after 0x00, where this would skip a segment
 			return true
 		case marker == 0x01 || marker >= 0xd0 && marker <= 0xd8:
 			at += 2

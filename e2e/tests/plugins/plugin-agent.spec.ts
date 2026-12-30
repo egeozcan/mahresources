@@ -91,6 +91,36 @@ test('an error of the provider is told, and Send works again with the same file'
   expect(ai.requests).toHaveLength(2);
 });
 
+test('the one that was chosen stays chosen after a failure, and its address is in view on a phone', async ({ page, request, baseURL }) => {
+  const settings = await request.put(`${baseURL}/v1/admin/settings`, {
+    data: { values: { ai_openai_api_key: 'fake-key-for-e2e', ai_plugin_openai_model: 'never-asked', ai_plugin_provider: 'openai', ai_plugin_also_offer: 'custom' } },
+  });
+  expect(settings.ok()).toBeTruthy();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await ask(page, 'Who reads this?');
+  const frame = review(page);
+  const to = frame.getByLabel('To', { exact: true });
+  await expect(sendButton(page)).toHaveText('Send to OpenAI');
+  await expect(to).toHaveAccessibleDescription('never-asked, api.openai.com');
+  await to.selectOption('custom');
+  await expect(sendButton(page)).toHaveText('Send to your own model');
+  await expect(to).toHaveAccessibleDescription(/^fake, 127\.0\.0\.1:/);
+  expect(await frame.locator('.sheet').evaluate((sheet) => sheet.scrollWidth <= sheet.clientWidth)).toBe(true);
+
+  const release = ai.hold();
+  await pressSend(page);
+  await expect(to).toBeDisabled();
+  release('');
+  await expect(frame.locator('.outcome:visible')).toContainText('Your own model');
+  await expect(to).toHaveValue('custom');
+  await expect(sendButton(page)).toHaveText('Send to your own model');
+  ai.hold();
+  await pressSend(page);
+  await frame.getByRole('button', { name: 'Stop' }).click();
+  await expect(frame.locator('.outcome:visible')).toContainText('This was stopped');
+  await expect(sendButton(page)).toHaveText('Send to your own model');
+});
+
 test('refusals of the plugin and its mistakes', async ({ page }) => {
   await page.goto('/plugins/test-agent/ask');
   const run = (params: object) => page.evaluate((p) => { (window as any).ended = (window as any).mahAgent.run('test-agent:ask', { params: p }); }, params);

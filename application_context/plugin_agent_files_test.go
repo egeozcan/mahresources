@@ -161,7 +161,10 @@ func TestPluginAgentPictureLimits(t *testing.T) {
 		t.Errorf("a 48 megapixel photo of a phone: %v", err)
 	}
 	var problem *PluginAgentProblem
-	for name, data := range map[string][]byte{"60 megapixels": header(10000, 6000, false), "progressive": header(8000, 6000, true)} {
+	// To a decoder 0xff00 is nothing; whoever takes it for a segment skips to the header behind it.
+	hidden := header(8000, 6000, true)
+	hidden = append([]byte{0xff, 0xd8, 0xff, 0x00, byte(len(hidden) >> 8), byte(len(hidden))}, append(hidden[2:], header(8000, 6000, false)[2:]...)...)
+	for name, data := range map[string][]byte{"60 megapixels": header(10000, 6000, false), "progressive": header(8000, 6000, true), "progressive behind a baseline one": hidden} {
 		if err := measurePluginAgentPicture("jpeg", data); !errors.As(err, &problem) || problem.Code != PluginAgentTooLarge {
 			t.Errorf("%s: got %v", name, err)
 		}

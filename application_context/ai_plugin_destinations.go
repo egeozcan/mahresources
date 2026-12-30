@@ -2,8 +2,10 @@ package application_context
 
 import (
 	"errors"
+	"net"
 	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	"mahresources/plugin_system"
@@ -12,13 +14,28 @@ import (
 // ErrPluginAINotConfigured is returned for a destination that is not set up.
 var ErrPluginAINotConfigured = errors.New("no AI provider is set up for plugins")
 
-// aiProviderNames is how a provider is called to a person who sends to it.
+// aiProviderNames is how a provider is called to a person who sends to it. The custom
+// one has the name of where it is (customDestinationName).
 var aiProviderNames = map[string]string{
-	"deepseek":       "DeepSeek",
-	"openrouter":     "OpenRouter",
-	"openai":         "OpenAI",
-	"anthropic":      "Anthropic",
-	aiCustomProvider: "your own model",
+	"deepseek":   "DeepSeek",
+	"openrouter": "OpenRouter",
+	"openai":     "OpenAI",
+	"anthropic":  "Anthropic",
+}
+
+// customDestinationName is "your own model" only for what is in the same house, going by
+// the address alone. The custom provider can as well be a company's server.
+func customDestinationName(hostname string) string {
+	ip := net.ParseIP(hostname)
+	local := ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()) ||
+		ip == nil && !strings.Contains(hostname, ".")
+	for _, ending := range []string{".localhost", ".local", ".lan", ".internal", ".home.arpa"} {
+		local = local || strings.HasSuffix(strings.ToLower(hostname), ending)
+	}
+	if local {
+		return "your own model"
+	}
+	return "the model at " + hostname
 }
 
 // pluginAIDestination is one provider a plugin's request can go to, as the
@@ -26,8 +43,8 @@ var aiProviderNames = map[string]string{
 // log one.
 type pluginAIDestination struct {
 	Provider, Label, Model, Host, Endpoint string
-	// Encrypted is false for an http:// address of the custom provider.
-	Encrypted bool
+	// Unencrypted is set for an http:// address that is not this machine.
+	Unencrypted bool
 	// Images and PDF are what the administrator says this model reads.
 	Images, PDF bool
 	MaxTokens   int
@@ -68,7 +85,11 @@ func (g *runtimeAIGeneration) destinationsIn(values map[string]any) []pluginAIDe
 			MaxTokens: p.maxTokens, Timeout: p.timeout, profile: p,
 		}
 		if u, err := url.Parse(d.Endpoint); err == nil {
-			d.Host, d.Encrypted = u.Host, u.Scheme == "https"
+			ip := net.ParseIP(u.Hostname())
+			d.Host, d.Unencrypted = u.Host, u.Scheme != "https" && u.Hostname() != "localhost" && !(ip != nil && ip.IsLoopback())
+			if provider == aiCustomProvider {
+				d.Label = customDestinationName(u.Hostname())
+			}
 		}
 		destinations = append(destinations, d)
 	}

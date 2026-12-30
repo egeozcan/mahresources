@@ -206,7 +206,7 @@ test.describe('runtime AI settings', () => {
     const profile = page.getByTestId('ai-plugin-profile');
     const line = page.getByTestId('ai-plugin-destinations');
     await expect(profile.getByLabel('Provider', { exact: true })).toHaveValue('custom');
-    await expect(line).toHaveText('Plugins can send to: your own model (llm.invalid:8080)');
+    await expect(line).toHaveText('Plugins can send to: the model at llm.invalid');
     const offer = profile.getByRole('group', { name: 'Also let people send to' });
     await expect(offer.getByRole('checkbox')).toHaveCount(1);
     const openai = offer.getByRole('checkbox', { name: 'OpenAI, openai-example' });
@@ -216,15 +216,15 @@ test.describe('runtime AI settings', () => {
     await page.keyboard.press('Space');
     await expect(openai).toBeChecked();
     // The line is what holds on the server, so it waits for the save.
-    await expect(line).toHaveText('Plugins can send to: your own model (llm.invalid:8080)');
+    await expect(line).toHaveText('Plugins can send to: the model at llm.invalid');
     await profile.getByRole('button', { name: 'Save profile' }).click();
-    await expect(line).toHaveText('Plugins can send to: your own model (llm.invalid:8080), OpenAI');
+    await expect(line).toHaveText('Plugins can send to: the model at llm.invalid, OpenAI');
 
     await page.reload();
     await expect(openai).toBeChecked();
     await openai.uncheck();
     await profile.getByRole('button', { name: 'Save profile' }).click();
-    await expect(line).toHaveText('Plugins can send to: your own model (llm.invalid:8080)');
+    await expect(line).toHaveText('Plugins can send to: the model at llm.invalid');
     const saved = await (await request.get('/v1/admin/settings')).json();
     expect(saved.find((entry: any) => entry.key === 'ai_plugin_also_offer').current).toBe('');
   });

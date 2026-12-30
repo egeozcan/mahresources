@@ -14,6 +14,8 @@ Every part below serves it. Keep these true:
 - **The window and the wire are made from the same segments** (`instructionSegments`, `formatSegments`, `messageSegments`). Something new that goes out has to be a segment. `TestPluginAgentRoutes_TheFrameShowsAllThatIsSent` compares the two for every adapter.
 - **Nothing of a provider's goes back out**: no replay payload, no tool history. A follow-up carries the earlier messages and the answers as text.
 - **What stands in the frame is on the server.** The page sends the frame two words, `sending` and `stopped`. An outcome is stored and rendered by `review`.
+- **The recipient does not change by itself.** `Review` puts the one of the last try first, and the frame opens with the first one chosen. If that one is gone, the window says so. "Your own model" is the name of a local address only (`customDestinationName`).
+- **The host never says it is a page.** `Sec-Fetch-Site` is left out of `mah.http` and of downloads (`hostfetch.ClaimsToBeAPage`). A new way for a plugin to send requests has to leave it out too.
 - **`prepare` and `done` cannot write.** They run under the same allow-list as a model preview (`guardMahTable`, `model_preview.go`), so a new writer in `mah` is refused until somebody lists it.
 
 ## The parts
@@ -37,7 +39,7 @@ Every part below serves it. Keep these true:
 
 `ready` → `sending` → `answered` → `finished`, or from `sending` back to `ready` with an outcome. `answered` with a `done` that failed is shown as `done_failed`. A `done` that returns `ask` leads from `answered` to `ready` with the next message.
 
-- The call runs under its own context. `stop`, `discard`, the timeout, two minutes without a question from the page, and the server's shutdown end it.
+- The call runs under its own context. `stop`, `discard`, the timeout, two minutes without a question from the page, an update or disabling of the plugin, and the server's shutdown end it.
 - `finish` runs `done` under the request's own lock, so that a second one waits and gets the same result.
 - A request expires ten minutes after its last change, but not while it is `sending`. A conversation is kept for 30 minutes.
 - An account has two open requests, and a third replaces the oldest that is not `sending`. It has one running call.
@@ -48,6 +50,7 @@ The page asks `state` every two seconds. An event stream was built on paper and 
 
 ## Traps
 
+- Small JSON becomes large in memory: `[[],[],…]` takes 60 to 100 times its size as Lua tables. `AgentValuesFit` counts the values of `params` and of answers before they become any.
 - The frame cannot reload itself. A navigation from an opaque origin carries no cookie. The page does it with `contentWindow.location.replace(url)`, and not through `src`, which adds a history entry.
 - A frame that fails to load is blank and tells nobody. The dialog has its own line and Cancel for that, shown when the frame has not said within two seconds that it is there.
 - A dialog with an opacity or transform animation counts as covered for `trackVisibility`, and Send would not arm.

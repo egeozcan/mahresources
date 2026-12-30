@@ -89,6 +89,7 @@ type PluginAgentPrepare struct {
 	Owner        PluginAgentOwner
 	Plugin, Task string
 	Params       map[string]any
+	ParamsSize   int64 // as JSON
 	Uploads      []PluginAgentUpload
 	Resources    []uint
 	Entity       *plugin_system.AgentEntity
@@ -119,6 +120,7 @@ func (s *PluginAgents) Prepare(ctx context.Context, scoped *MahresourcesContext,
 	}
 	info, ok := pm.AgentTask(in.Plugin, in.Task)
 	if !ok {
+		log.Printf("plugin agent: a page asked for the task %q of plugin %q, which no running plugin has registered", in.Task, in.Plugin)
 		return "", pluginAgentUnavailable()
 	}
 	all := s.destinations()
@@ -128,7 +130,7 @@ func (s *PluginAgents) Prepare(ctx context.Context, scoped *MahresourcesContext,
 
 	r := &pluginAgentRequest{
 		id: newPluginAgentID(), owner: in.Owner, info: info, pluginName: s.pluginName(in.Plugin),
-		params: in.Params, entity: in.Entity, plainHTTP: in.PlainHTTP, conversationID: newPluginAgentID(),
+		params: in.Params, paramsSize: in.ParamsSize, entity: in.Entity, plainHTTP: in.PlainHTTP, conversationID: newPluginAgentID(),
 	}
 	call := plugin_system.AgentCall{
 		Plugin: in.Plugin, Task: in.Task, Generation: info.Generation, Params: in.Params,
@@ -236,7 +238,7 @@ func (s *PluginAgents) readAttachments(ctx context.Context, scoped *Mahresources
 		return nil
 	}
 	for _, upload := range in.Uploads {
-		file, err := PreparePluginAgentFile(ctx, upload.Field, pluginAgentName(upload.Name), upload.Data)
+		file, err := PreparePluginAgentFile(ctx, upload.Field, pluginAgentFileName(upload.Name), upload.Data)
 		if err := accept(file, err); err != nil {
 			return err
 		}
@@ -269,7 +271,7 @@ func (s *PluginAgents) readResource(ctx context.Context, scoped *MahresourcesCon
 	if err != nil || scoped.StoredLocationIsPrivate(resource.StorageLocation, resource.Location) {
 		return nil, missing
 	}
-	name := pluginAgentName(resource.Name)
+	name := pluginAgentFileName(resource.Name)
 	fs, err := scoped.GetFsForStorageLocation(resource.StorageLocation)
 	if err != nil {
 		return nil, pluginAgentRefusal("The storage that holds %q cannot be reached.", name)
@@ -304,10 +306,14 @@ func (s *PluginAgents) readResource(ctx context.Context, scoped *MahresourcesCon
 	return file, nil
 }
 
-// pluginAgentName makes a file's name fit for one line. What cannot be seen stays in
-// it, and the window shows it as codes.
+// pluginAgentFileName is pluginAgentName for a file, of which some browsers send the path.
+func pluginAgentFileName(name string) string {
+	return pluginAgentName(path.Base(strings.ReplaceAll(name, `\`, "/")))
+}
+
+// pluginAgentName makes a name fit for one line. What cannot be seen stays in it, and
+// the window shows it as codes.
 func pluginAgentName(name string) string {
-	name = path.Base(strings.ReplaceAll(name, `\`, "/"))
 	name = strings.TrimSpace(strings.Map(func(c rune) rune {
 		if unicode.IsControl(c) || c == '\u2028' || c == '\u2029' {
 			return ' '
@@ -392,7 +398,7 @@ func (r *pluginAgentRequest) take(asked *plugin_system.AgentRequest) error {
 		}
 	}
 	r.code = r.newCode()
-	r.size = partsSize(message)
+	r.size = partsSize(message) + r.paramsSize
 	for _, file := range attached {
 		if !used[file] {
 			r.size += int64(len(file.Data) + len(file.Text))
@@ -542,6 +548,10 @@ func (s *PluginAgents) Send(logger *Logger, owner PluginAgentOwner, plugin, id, 
 	if provider == "" {
 		return string(r.state), nil
 	}
+	shown := slices.IndexFunc(r.destinations, func(d pluginAIDestination) bool { return d.Provider == provider })
+	if shown >= 0 {
+		r.chosen = r.destinations[shown]
+	}
 	now := s.store.now()
 	again := func(outcome string) (string, error) {
 		r.outcome = outcome
@@ -558,7 +568,6 @@ func (s *PluginAgents) Send(logger *Logger, owner PluginAgentOwner, plugin, id, 
 	}
 	current, _ := r.fitting(all)
 	at := slices.IndexFunc(current, func(d pluginAIDestination) bool { return d.Provider == provider })
-	shown := slices.IndexFunc(r.destinations, func(d pluginAIDestination) bool { return d.Provider == provider })
 	if at < 0 && r.conversation != nil {
 		delete(s.store.requests, id)
 		return "", errPluginAgentConversationGone
@@ -606,11 +615,12 @@ func (s *PluginAgents) Send(logger *Logger, owner PluginAgentOwner, plugin, id, 
 	return string(r.state), nil
 }
 
-// watch ends a call whose page has not asked about it for a while.
+// watch ends a call whose page has not asked about it for a while, or whose plugin was
+// updated or switched off.
 func (s *PluginAgents) watch(r *pluginAgentRequest, call *pluginAgentCall) (stop func()) {
 	done, silence := make(chan struct{}), s.silence
 	go func() {
-		tick := time.NewTicker(max(silence/20, time.Millisecond))
+		tick := time.NewTicker(max(silence/40, time.Millisecond))
 		defer tick.Stop()
 		for {
 			select {
@@ -618,8 +628,13 @@ func (s *PluginAgents) watch(r *pluginAgentRequest, call *pluginAgentCall) (stop
 				return
 			case <-tick.C:
 				s.store.mu.Lock()
-				if r.call == call && s.store.now().Sub(call.asked) > silence {
+				info, there := s.base.PluginManager().AgentTask(r.info.Plugin, r.info.ID)
+				switch {
+				case r.call != call:
+				case s.store.now().Sub(call.asked) > silence:
 					s.endCallLocked(r, errPluginAgentNobody)
+				case !there || info.Generation != r.info.Generation:
+					s.endCallLocked(r, errPluginAgentStopped)
 				}
 				s.store.mu.Unlock()
 			}

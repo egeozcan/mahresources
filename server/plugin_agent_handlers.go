@@ -27,6 +27,13 @@ import (
 // pluginAgentPrepareBodyLimit is 24 MB of files and what stands beside them.
 const pluginAgentPrepareBodyLimit = 24<<20 + 1<<20
 
+// pluginAgentMaxFormBytes is for what stands beside the files, first of all params: the
+// 200,000 characters a request may send, and room.
+const pluginAgentMaxFormBytes = 1 << 20
+
+var errPluginAgentFormTooLarge = &application_context.PluginAgentProblem{Code: application_context.PluginAgentTooLarge,
+	Message: "This page sent more than fits into one request beside its files."}
+
 const pluginAgentPathPart = "/agent/"
 
 // isPluginAgentPrepare matches the one route whose body may be large.
@@ -193,6 +200,10 @@ func (h *pluginAgentHandlers) prepare(w http.ResponseWriter, r *http.Request) {
 			pluginAgentError(w, http.StatusRequestEntityTooLarge, application_context.PluginAgentTooLarge, "Together the files are larger than 24 MB.")
 			return
 		}
+		if err == errPluginAgentFormTooLarge {
+			h.refuse(w, err)
+			return
+		}
 		pluginAgentError(w, http.StatusBadRequest, application_context.PluginAgentAuthorError, "The page's request cannot be read: "+err.Error())
 		return
 	}
@@ -262,11 +273,24 @@ func readPluginAgentForm(r *http.Request) (*application_context.PluginAgentPrepa
 		return nil, err
 	}
 	defer r.MultipartForm.RemoveAll()
+	size := 0
+	for _, values := range r.MultipartForm.Value {
+		for _, value := range values {
+			size += len(value)
+		}
+	}
+	if size > pluginAgentMaxFormBytes {
+		return nil, errPluginAgentFormTooLarge
+	}
 	in := &application_context.PluginAgentPrepare{Task: r.FormValue("task"), Conversation: r.FormValue("conversation"), Params: map[string]any{}}
 	if params := r.FormValue("params"); params != "" {
 		if err := json.Unmarshal([]byte(params), &in.Params); err != nil {
 			return nil, errors.New("params is not a JSON object")
 		}
+		if !plugin_system.AgentValuesFit(in.Params) {
+			return nil, errPluginAgentFormTooLarge
+		}
+		in.ParamsSize = int64(len(params))
 	}
 	for _, id := range strings.FieldsFunc(r.FormValue("resources"), func(c rune) bool { return c == ',' || c == ' ' }) {
 		n, err := strconv.ParseUint(id, 10, 64)

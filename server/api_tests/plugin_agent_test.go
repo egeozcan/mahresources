@@ -564,6 +564,11 @@ func TestPluginAgentRoutes_SizeAndMethod(t *testing.T) {
 	if rr := s.do(http.MethodPost, "send", fromPage, "application/json", strings.NewReader(`{"id":"x","token":"`+strings.Repeat("a", 5000)+`"}`)); rr.Code != http.StatusBadRequest {
 		t.Errorf("a long body for send: %d", rr.Code)
 	}
+	for name, params := range map[string]string{"a long text": `{"q":"` + strings.Repeat("a", 1<<20) + `"}`, "many lists": `{"q":[[]` + strings.Repeat(",[]", 10000) + `]}`} {
+		if got := agentCode(s.tryPrepare(map[string]string{"task": "ask", "params": params})); got != "413 too_large" {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
 	for _, path := range []string{"prepare", "send", "stop", "finish", "discard"} {
 		if rr := s.do(http.MethodGet, path, fromPage, "", nil); rr.Code != http.StatusMethodNotAllowed {
 			t.Errorf("GET %s: %d", path, rr.Code)

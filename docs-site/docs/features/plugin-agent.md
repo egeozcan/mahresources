@@ -7,7 +7,7 @@ title: Asking an AI from a Plugin
 
 A plugin can hand a photo, a document or a text to an AI model and use the answer: read a business card into a form, find the date in a letter, describe a picture. The provider, the model and the key are the ones an administrator set up on this server.
 
-**Nothing is sent unless a person presses Send.** A plugin only describes a request. The application shows it in a window of its own, with everything that would go out and to whom, and sends it when the person agrees. There is no function that sends from Lua. Hooks, jobs, schedules, shortcodes and page renders cannot start a request, and a call ends when its page is gone.
+**Nothing is sent unless a person presses Send.** A plugin only describes a request. The application shows it in a window of its own, with everything that would go out and to whom, and sends it when the person agrees. There is no function that sends from Lua. Hooks, jobs, schedules, shortcodes and page renders cannot start a request, and a call ends when its page is gone. How far this holds against a plugin written to get around it is said [at the end](#what-the-window-protects-against).
 
 ## Set it up
 
@@ -35,7 +35,7 @@ local READ_FORM = [[
 <form data-mah-agent="contacts:business-card" data-mah-agent-fill="#contact">
   <p><label>Business card <input type="file" name="card" accept="image/*,.pdf" multiple required></label></p>
   <p><label>Anything to add? <input name="note"></label></p>
-  <button>Read it</button>
+  <button class="rounded bg-amber-700 px-4 py-2 text-white hover:bg-amber-800">Read it</button>
 </form>]]
 
 local CONTACT_FORM = [[
@@ -43,7 +43,7 @@ local CONTACT_FORM = [[
   <p><label>Name <input name="name" required></label></p>
   <p><label>Phone <input name="phone"></label></p>
   <p><label>Kind <select name="kind"><option value="person">A person</option><option value="company">A company</option></select></label></p>
-  <button>Save</button>
+  <button class="rounded bg-amber-700 px-4 py-2 text-white hover:bg-amber-800">Save</button>
 </form>]]
 
 function init()
@@ -127,9 +127,9 @@ Registers a task, in `init()`.
 | `id` | `a-z`, `0-9`, `_` and `-`, at most 50 characters. A page starts the task as `plugin:id`. |
 | `label` | The title of the request in the review window. |
 | `purpose` | Optional. One sentence on what the answer is used for. |
-| `files` | Optional. `accept` is a list of `"image"`, `"pdf"` and `"text"` (images alone if left out), `max` the number of files, 1 to 10 (1 if left out). A task without `files` takes none. |
+| `files` | Optional. For resources of the library the plugin also needs the capability `db:read`. `accept` is a list of `"image"`, `"pdf"` and `"text"` (images alone if left out), `max` the number of files, 1 to 10 (1 if left out). A task without `files` takes none. |
 | `prepare` | Function. Describes the request. |
-| `done` | Optional function. Gets the answer. Without it, the page gets `{ reply = … }`. |
+| `done` | Optional function. Gets the answer. Without it, the page gets `{ reply = … }`, which a script can use and a form cannot. |
 
 ### prepare(ctx)
 
@@ -165,7 +165,7 @@ The parts of `content`:
 
 A file or resource that no part names is not sent, and the window says so.
 
-`mah.abort("Choose a recipe first.")` refuses with a sentence for the person. Any other error is written to the server's log, and the person reads that the plugin could not prepare this.
+`mah.abort("Choose a recipe first.")` refuses with a sentence for the person. Any other error is written to the server's log, which is what the program prints and not the page `/logs`, and the person reads that the plugin could not prepare this.
 
 An empty list in a schema has to be `mah.json.array({})`, because Lua's `{}` is an empty object.
 
@@ -249,24 +249,39 @@ A conversation is kept for 30 minutes after its last message.
 
 ## From an entity's page
 
-An [action](./plugin-actions.md) can start a task. Give it `agent` in place of `handler`:
+An [action](./plugin-actions.md) can start a task. Give it `agent` in place of `handler`. A complete plugin:
 
 ```lua
-mah.agent.task({
-    id = "describe", label = "Describe this picture", purpose = "Shows a text you can copy.",
-    files = { accept = { "image" }, max = 1 },
-    prepare = function()
-        return { instructions = "Describe the picture in two sentences.", content = { { attached = true } } }
-    end,
-    done = function(ctx)
-        mah.kv.set("draft:" .. ctx.conversation, { text = ctx.reply })
-        return { redirect = "/plugins/pictures/draft?id=" .. ctx.conversation }
-    end,
-})
-mah.action({
-    id = "describe", label = "Describe with AI", entity = "resource", agent = "describe",
-    filters = { content_types = { "image/jpeg", "image/png" } },
-})
+plugin = {
+    name = "pictures", label = "Pictures", version = "1.0.0", api_version = 1,
+    description = "Describes a picture",
+    capabilities = { "pages", "actions", "kv", "db:read" }, -- db:read is needed to attach a resource
+    optional_capabilities = { "agent" },
+}
+
+function init()
+    mah.page("draft", function(ctx)
+        local draft = mah.kv.get("draft:" .. (ctx.query.id or ""))
+        return "<h2>Description</h2><p>" .. mah.html_escape(draft and draft.text or "This is no longer kept.") .. "</p>"
+    end, { title = "Description", menu = false })
+
+    if not mah.agent then return end
+    mah.agent.task({
+        id = "describe", label = "Describe this picture", purpose = "Shows a text you can copy.",
+        files = { accept = { "image" }, max = 1 },
+        prepare = function()
+            return { instructions = "Describe the picture in two sentences.", content = { { attached = true } } }
+        end,
+        done = function(ctx)
+            mah.kv.set("draft:" .. ctx.conversation, { text = ctx.reply })
+            return { redirect = "/plugins/pictures/draft?id=" .. ctx.conversation }
+        end,
+    })
+    mah.action({
+        id = "describe", label = "Describe with AI", entity = "resource", agent = "describe",
+        filters = { content_types = { "image/jpeg", "image/png" } },
+    })
+end
 ```
 
 On a resource, the resource is attached. On a note or group, the task gets `ctx.entity`. `done` has to return a `redirect`, because there is no page of the plugin to show a result on. The action is offered only where a provider is set up that can read the resource. `agent` cannot be combined with `handler`, `async`, `bulk_max`, `confirm`, `retry`, `cancel` or a bulk placement.
@@ -276,14 +291,16 @@ On a resource, the resource is attached. On a note or group, the task gets `ctx.
 - Pictures are turned upright, made smaller (2,048 pixels on the longer side) and encoded again, which removes the location and camera details. JPEG, PNG, WebP, GIF, TIFF and BMP are read. HEIC, AVIF and JPEG XL are too where ImageMagick is installed.
 - A PDF goes out as it is, with everything in it. At most 10 MB.
 - Text files are UTF-8, at most 200 KB, and a whole message at most 200,000 characters.
-- Together the files of a request are at most 24 MB.
+- Together the files of a request are at most 24 MB, and what the page passes beside them at most 1 MB and 10,000 values. An answer has at most 10,000 values too.
 - When an answer does not fit the schema, the application asks once more, with the same content, the model's own answer and what was wrong with it. The window says so.
 - The **custom** provider, which is how a model at home is set up, gets the schema as text. All others get it as a tool.
 
-The server keeps requests and answers in memory only, for ten minutes. The [activity log](./activity-log.md) gets one entry per call: who, which plugin and task, which provider and model, sizes, tokens and duration. It holds no content and no file names.
+The server keeps all of this in memory only: a request for ten minutes, and once it is answered, as part of its conversation, the message with its pictures and the answer for 30 minutes after the last message. The [activity log](./activity-log.md) gets one entry per call: who, which plugin and task, which provider and model, sizes, tokens and duration. It holds no content and no file names.
 
 ## What the window protects against
 
 The window is a sandboxed frame that the server renders. A script of the plugin's page cannot read it, press its button, fetch it, or change what it says.
 
 It holds against a plugin that is careless, a page with a mistake in it, and a photo that gives orders. It cannot hold against everything a plugin could do that was written to deceive you: its page can cover the window with something else, or say something untrue beside it. Such a plugin has your session anyway. Install only plugins you trust.
+
+It also cannot tell you from another program that reaches the server and speaks like a browser. With sign-in on, that program lacks your session. With sign-in off everybody is the same person, so whatever runs beside the server, such as a command that a plugin may run, could send a request itself. The functions of `mah.http` cannot: they never send the header `Sec-Fetch-Site`, by which the server knows a page.

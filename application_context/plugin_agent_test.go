@@ -290,6 +290,36 @@ func TestPluginAgentOnlyATokenOfTheWindowSends(t *testing.T) {
 	a.calls(1)
 }
 
+// Whoever sent to one provider and has to press Send again must not find another one chosen.
+func TestPluginAgentKeepsWhoWasChosen(t *testing.T) {
+	a := newAgentTest(t)
+	a.ai.answer = func(int, *http.Request) (int, string) { return http.StatusInternalServerError, "" }
+	id := a.prepare("text", nil)
+	names := func() (list []string) {
+		for _, d := range a.review(id).Destinations {
+			list = append(list, d.Provider)
+		}
+		return list
+	}
+	if got := names(); !slices.Equal(got, []string{"custom", "openai"}) {
+		t.Fatalf("offered %v", got)
+	}
+	a.send(id, a.review(id).Destinations[1].Token)
+	if state := a.wait(id, "sending"); state != "ready" {
+		t.Fatal(state)
+	}
+	if got := names(); !slices.Equal(got, []string{"openai", "custom"}) {
+		t.Errorf("after the failure: %v", got)
+	}
+	a.set(map[string]string{"ai_plugin_also_offer": ""})
+	if got := names(); !slices.Equal(got, []string{"custom"}) {
+		t.Errorf("without the chosen one: %v", got)
+	}
+	if got := a.review(id).NotOffered; !slices.Equal(got, []string{"OpenAI, which is no longer set up for plugins"}) {
+		t.Errorf("not offered: %v", got)
+	}
+}
+
 func TestPluginAgentTokensGoAfterEveryTry(t *testing.T) {
 	a := newAgentTest(t)
 	a.ai.answer = func(int, *http.Request) (int, string) { return http.StatusUnauthorized, "" }
@@ -484,7 +514,7 @@ func TestPluginAgentCallsAreCancelled(t *testing.T) {
 		}
 	}
 	id := start()
-	if v := a.review(id); v.State != "sending" || v.Destinations[0].Token != "" || v.Provider == "" {
+	if v := a.review(id); v.State != "sending" || v.Destinations[0].Token != "" || v.Destinations[0].Label == "" {
 		t.Errorf("a running call's view = %+v", v)
 	}
 	if state := a.agents.Stop(a.owner, "ag", id); state != "ready" {
@@ -512,6 +542,14 @@ func TestPluginAgentCallsAreCancelled(t *testing.T) {
 	outcome("silence", id, "Nobody was here for two minutes")
 	a.agents.silence = time.Minute
 
+	a.agents.silence = 2 * time.Second
+	id = start()
+	_ = a.ctx.SetPluginEnabled("ag", false)
+	within(t, "switching the plugin off", cancelled)
+	outcome("switching the plugin off", id, "This was stopped")
+	a.enable()
+	a.agents.silence = time.Minute
+
 	a.set(map[string]string{"ai_plugin_custom_timeout": "1s"})
 	id = start()
 	within(t, "the timeout", cancelled)
@@ -522,7 +560,7 @@ func TestPluginAgentCallsAreCancelled(t *testing.T) {
 	id = start()
 	a.agents.Close()
 	within(t, "shutdown", cancelled)
-	if len(a.ai.sent()) != 5 {
+	if len(a.ai.sent()) != 6 {
 		t.Errorf("%d calls", len(a.ai.sent()))
 	}
 	if state := a.send(id, a.review(id).Destinations[0].Token); state != "ready" || !strings.Contains(a.review(id).Outcome, "about to restart") {
