@@ -45,7 +45,8 @@ end
 | `id` | string | Yes | -- | Unique ID within the plugin (normalized to lowercase) |
 | `label` | string | Yes | -- | Display label in the UI |
 | `entity` | string | Yes | -- | Target entity: `"resource"`, `"note"`, or `"group"` |
-| `handler` | function | Yes | -- | Lua function called when the action runs |
+| `handler` | function | Yes, unless `agent` is set | -- | Lua function called when the action runs |
+| `agent` | string | No | -- | The id of a [`mah.agent` task](./plugin-agent.md#from-an-entitys-page) the action starts, in place of `handler`. The person sees the request to the AI and sends it. Not with `async`, `bulk_max`, `confirm`, `retry`, `cancel` or the `"bulk"` placement. |
 | `description` | string | No | `""` | Optional description |
 | `icon` | string | No | `""` | Optional icon identifier |
 | `placement` | table | No | `{"detail"}` | Where to show: `"detail"`, `"card"`, `"bulk"` |
