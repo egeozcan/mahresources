@@ -1032,3 +1032,38 @@ end
 		t.Errorf("expected body length %s, got %q", expected, result)
 	}
 }
+
+// Sec-Fetch-Site is a browser's word, and what guards the review window of a request to an
+// AI: a plugin must not be able to say it to this server.
+func TestHttpApi_DoesNotClaimToBeAPage(t *testing.T) {
+	got := make(chan http.Header, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got <- r.Header }))
+	defer srv.Close()
+	dir := t.TempDir()
+	writePlugin(t, dir, "http-test", fmt.Sprintf(`
+%s
+function init()
+    local headers = { ["sec-fetch-SITE"] = "same-origin", ["Sec-Fetch-Mode"] = "navigate" }
+    mah.http.get(%q, { headers = headers }, function() end)
+    mah.http.get_sync(%q, { headers = headers })
+end
+`, httpTestPlugin(t, "http-test", srv.URL), srv.URL, srv.URL))
+	pm, err := NewPluginManager(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pm.Close()
+	if err := pm.EnablePlugin("http-test"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		select {
+		case h := <-got:
+			if h.Get("Sec-Fetch-Site") != "" || h.Get("Sec-Fetch-Mode") != "navigate" {
+				t.Errorf("sent %v", h)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("no request")
+		}
+	}
+}
