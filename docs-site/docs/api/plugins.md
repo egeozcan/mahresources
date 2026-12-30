@@ -50,7 +50,7 @@ curl http://localhost:8181/v1/plugins/manage
 ]
 ```
 
-`capabilities` is the effective set (`db:write` implies `db:read`), and `capability_labels` gives the human sentence for each one. `legacy` is true for a plugin that declares no manifest at all, which keeps the full `mah` surface. An empty `network` means any public host, the broadest policy rather than the absence of network access. `values` holds the saved setting values.
+`capabilities` is the effective set (`db:write` implies `db:read`), and `capability_labels` gives the human sentence for each one. `optional_capabilities` lists what the plugin can do without, each with its `state` (`allowed`, `refused`, `undecided`, `included`), and `unknown_optional_capabilities` those this server does not know. `legacy` is true for a plugin that declares no manifest at all, which keeps the full `mah` surface except `mah.agent`. An empty `network` means any public host, the broadest policy rather than the absence of network access. `values` holds the saved setting values.
 
 ### Enable Plugin
 
@@ -63,11 +63,14 @@ Content-Type: application/x-www-form-urlencoded
 |-----------|------|-------------|
 | `name` | string | Plugin name to enable |
 | `confirm_commands` | boolean-like form value | Required acknowledgement when the plugin declares server commands |
+| `optional` | string, repeatable | Decides about the plugin's optional capabilities: those named are allowed, the others refused. Send it once without a value to refuse all |
 
 ```bash
 curl -X POST http://localhost:8181/v1/plugin/enable \
   -d "name=image-processor"
 ```
+
+Without `optional`, enabling allows the optional capabilities nobody decided about yet and leaves refused what was refused. With it, a running plugin is reloaded under the decision. For a plugin that declares optional capabilities the response carries `optional_capabilities`, each with `name`, `label` and `state`.
 
 Required settings must be saved before enabling. Returns an error if required settings are missing. Enabling also records the plugin's declared capabilities as consent, so a plugin that later widens its manifest will not load until an operator enables it again. See [Plugin Permissions](../features/plugin-permissions.md).
 

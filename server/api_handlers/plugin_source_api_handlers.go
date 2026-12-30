@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -48,15 +49,17 @@ type grantDeltaJSON struct {
 	APIVersionRaised bool              `json:"apiVersionRaised,omitempty"`
 	LostManifest     bool              `json:"lostManifest,omitempty"`
 	ChangedCommands  []string          `json:"changedCommands,omitempty"`
+	// NewOptional needs no approval: these stay withheld until they are allowed.
+	NewOptional []string `json:"newOptionalCapabilities,omitempty"`
 }
 
 func newGrantDeltaJSON(d plugin_system.GrantDelta) grantDeltaJSON {
 	return grantDeltaJSON{
 		Description: d.Describe(), NewCapabilities: d.NewCapabilities,
-		CapabilityLabels: capabilityLabels(d.NewCapabilities), NewNetwork: d.NewNetwork,
+		CapabilityLabels: capabilityLabels(slices.Concat(d.NewCapabilities, d.NewOptional)), NewNetwork: d.NewNetwork,
 		NetworkWidened: d.NetworkWidened, PrivateHosts: d.PrivateHosts,
 		APIVersionRaised: d.APIVersionRaised, LostManifest: d.LostManifest,
-		ChangedCommands: d.ChangedCommands,
+		ChangedCommands: d.ChangedCommands, NewOptional: d.NewOptional,
 	}
 }
 

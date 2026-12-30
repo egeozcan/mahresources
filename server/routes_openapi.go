@@ -3842,6 +3842,7 @@ func registerPluginRoutes(r *openapi.Registry) {
 			{Name: "confirm_commands", Type: "boolean", Description: "Acknowledge the external commands a command-bearing plugin may run. Without it, enabling such a plugin is refused."},
 			{Name: "grants_fingerprint", Type: "string", Description: "Optional. The fingerprint of the permissions the page offering the enable displayed. When it differs from what the plugin declares now, the enable is refused with 409."},
 			{Name: "commands_fingerprint", Type: "string", Description: "Optional. The fingerprint of the commands the confirmation displayed. When it differs from the commands the plugin declares now, the enable is refused with 409."},
+			{Name: "optional", Type: "array", ItemType: "string", Description: "Decides about the plugin's optional capabilities: those named are allowed and the others refused; empty values are ignored, so a single empty one refuses all. On a running plugin the decision is recorded and the plugin reloaded. Without the field, optional capabilities nobody decided about are allowed and refused ones stay refused."},
 		},
 		ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeJSON},
 	})

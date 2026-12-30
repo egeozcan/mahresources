@@ -1,5 +1,5 @@
 ---
-outputShape: Object with name, enabled=true, and ok=true on success
+outputShape: Object with name, enabled=true, ok=true, and for a plugin that declares optional capabilities optional_capabilities (array of name, label, and state allowed|refused|included) on success
 exitCodes: 0 on success; 1 on any error
 relatedCmds: plugin disable, plugin settings, plugins list
 ---
@@ -10,9 +10,18 @@ Enable an installed plugin by name. Once enabled, the plugin's
 registered shortcodes, event hooks, and UI injections become active on
 the server until a matching `plugin disable` call runs. Enabling a
 plugin that declares required settings will fail until those settings
-have been written via `plugin settings`. Enabling an already-enabled
-or unknown plugin name returns a non-zero exit code and an error
-message from the server.
+have been written via `plugin settings`. Enabling an unknown plugin name,
+or an already-enabled plugin without `--optional`, returns a non-zero exit
+code and an error message from the server.
+
+A plugin may name capabilities it can do without (`optional_capabilities`).
+Without `--optional`, enabling allows those nobody decided about yet and
+leaves refused what was refused before. With `--optional` you decide about all
+of them: those you name are allowed, the others refused, and `--optional=`
+refuses every one. On a running plugin the flag records the decision and
+reloads the plugin; if the plugin does not start with what you allowed, it runs
+as before, and if it does not start without what you withdrew, it stays off.
+The command prints what became of each.
 
 A plugin that declares server commands requires a separate acknowledgement.
 The first invocation without `--confirm-commands` exits non-zero and prints every
@@ -48,6 +57,10 @@ path to minimal trusted absolute directories before enabling command plugins.
 
   # Enable and confirm via the JSON response
   mr plugin enable my-plugin --json | jq -e '.enabled == true'
+
+  # Decide about optional capabilities: allow one and refuse the others, or refuse all
+  mr plugin enable my-plugin --optional agent
+  mr plugin enable my-plugin --optional=
 
   # After reviewing a command plugin's refusal output, acknowledge its commands
   mr plugin enable media-tools --confirm-commands

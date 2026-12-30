@@ -2,6 +2,7 @@ package plugin_system
 
 import (
 	"fmt"
+	"maps"
 	"net"
 	"regexp"
 	"sort"
@@ -65,6 +66,10 @@ const (
 	// from db:write: a command can read the host filesystem and use unrestricted
 	// process networking even when none of its output may enter the library.
 	CapCommands = "commands" // mah.commands, mah.fs
+	// CapAgent is never covered by a consent that predates it: neither a legacy
+	// plugin nor a missing record holds it (legacyCapabilities), because what it
+	// spends is the operator's key at a provider outside this server.
+	CapAgent = "agent" // mah.agent
 )
 
 // AllCapabilities is every grantable capability, in the order the manage UI
@@ -72,7 +77,16 @@ const (
 var AllCapabilities = []string{
 	CapDBRead, CapDBWrite, CapHTTP, CapKV, CapImage, CapMedia,
 	CapHooks, CapInject, CapRender, CapPages, CapAPI, CapActions, CapJobs, CapSchedule,
-	CapJobEvents, CapCommands,
+	CapJobEvents, CapCommands, CapAgent,
+}
+
+// legacyCapabilities is what a plugin without a manifest holds, and what a
+// consent given to one covers: every capability there was before the manifest
+// had to name them, and so not CapAgent.
+func legacyCapabilities() CapabilitySet {
+	set := newCapabilitySet(AllCapabilities)
+	delete(set, CapAgent)
+	return set
 }
 
 // CapabilityLabels are the human sentences the manage UI renders instead of
@@ -94,6 +108,7 @@ var CapabilityLabels = map[string]string{
 	CapSchedule:  "Run its own work on a repeating schedule, without anyone asking",
 	CapJobEvents: "See every background job in this deployment finish, whoever started it",
 	CapCommands:  "Run declared commands as the server service account from the operator-configured command path, without sandboxing and with unrestricted process networking; commands can read anything that OS account can read (including sibling plugin exchange folders), and importing output requires db:write; a command may be given the contents of the input files its declaration names, written into the folder it runs in before it starts; those contents are not shown and are not reviewable, and they stay there until the exchange folder is swept (7 days by default) unless the plugin discards them",
+	CapAgent:     "Prepare requests to the AI provider set up on this server. Whoever uses the plugin, except guests, sees each one and sends it; the provider bills your key.",
 }
 
 // CapabilitySurfaces names what each capability installs, for the one log line
@@ -116,6 +131,7 @@ var CapabilitySurfaces = map[string]string{
 	CapSchedule:  "mah.schedule",
 	CapJobEvents: "mah.on for the after_job_* events",
 	CapCommands:  "mah.commands, mah.fs",
+	CapAgent:     "mah.agent",
 }
 
 // CapabilitySurfacesWithoutReporters is what to say about actions or jobs when
@@ -164,6 +180,7 @@ type Manifest struct {
 	Declared          bool                          `json:"declared"`
 	APIVersion        int                           `json:"api_version,omitempty"`
 	CapabilityList    []string                      `json:"capabilities,omitempty"`
+	OptionalList      []string                      `json:"optional_capabilities,omitempty"`
 	Network           []string                      `json:"network,omitempty"`
 	DownloadLimits    []DownloadLimit               `json:"download_limits,omitempty"`
 	AllowPrivateHosts bool                          `json:"allow_private_hosts,omitempty"`
@@ -171,9 +188,18 @@ type Manifest struct {
 	MinAppVersion     string                        `json:"min_app_version,omitempty"`
 	Commands          []plugin_commands.Declaration `json:"commands,omitempty"`
 
+	// UnknownOptional holds the optional capabilities this host does not know. They
+	// grant nothing and stop nothing; the manage page names them, so a misspelled
+	// one is found.
+	UnknownOptional []string `json:"unknown_optional_capabilities,omitempty"`
+
 	// rules is Network parsed, kept so matching never re-parses and never has
 	// to handle a parse failure at request time.
 	rules []NetworkRule
+
+	// granted is what the operator's consent gives a loaded plugin, set by the
+	// loader and nil on a manifest that was only read from a file.
+	granted CapabilitySet
 }
 
 // DownloadLimit is one manifest-declared per-domain pacing rule. Concurrency 0
@@ -196,8 +222,10 @@ type DownloadPolicy struct {
 	Backoff     time.Duration
 }
 
-// Capabilities returns the set this manifest grants: everything for a legacy
-// plugin, and otherwise what was declared, plus what that implies.
+// Capabilities returns the set this manifest grants: for a loaded plugin what
+// was granted to it, which is the declared set plus the optional ones the
+// operator allowed; for a manifest read from a file what it requires. A legacy
+// plugin holds everything but CapAgent.
 //
 // db:write implies db:read. The writers already return the entity they wrote —
 // patch_note(id, {}) changes nothing and hands back the whole note — so a
@@ -208,10 +236,18 @@ type DownloadPolicy struct {
 // they actually grant. The reverse never holds: db:read installs no writer,
 // which is the direction that matters.
 func (m Manifest) Capabilities() CapabilitySet {
-	if !m.Declared {
-		return newCapabilitySet(AllCapabilities)
+	if m.granted != nil {
+		return maps.Clone(m.granted)
 	}
-	set := newCapabilitySet(m.CapabilityList)
+	if !m.Declared {
+		return legacyCapabilities()
+	}
+	return effectiveCapabilities(m.CapabilityList)
+}
+
+// effectiveCapabilities is the set the names grant, implications included.
+func effectiveCapabilities(names []string) CapabilitySet {
+	set := newCapabilitySet(names)
 	if set.Has(CapDBWrite) {
 		set[CapDBRead] = struct{}{}
 	}
@@ -260,6 +296,8 @@ func (m Manifest) Equal(other Manifest) bool {
 		return false
 	}
 	return sameStrings(m.CapabilityList, other.CapabilityList) &&
+		sameStrings(m.OptionalList, other.OptionalList) &&
+		sameStrings(m.UnknownOptional, other.UnknownOptional) &&
 		sameStrings(m.Network, other.Network) &&
 		sameStrings(m.Dependencies, other.Dependencies) &&
 		sameDownloadLimits(m.DownloadLimits, other.DownloadLimits) &&
@@ -300,7 +338,7 @@ func sameDownloadLimits(a, b []DownloadLimit) bool {
 // manifestKeys are the fields that only mean something inside a manifest.
 // Declaring one without api_version is an error rather than a silent grant of
 // everything, because the plugin plainly meant to declare a manifest.
-var manifestKeys = []string{"capabilities", "network", "download_limits", "allow_private_hosts", "dependencies", "min_app_version", "commands"}
+var manifestKeys = []string{"capabilities", "optional_capabilities", "network", "download_limits", "allow_private_hosts", "dependencies", "min_app_version", "commands"}
 
 // ParseManifest reads the manifest fields off a plugin's `plugin` table.
 // A table with no api_version is legacy, provided it declares no other manifest
@@ -363,6 +401,31 @@ func ParseManifest(tbl *lua.LTable) (Manifest, error) {
 		}
 		seen[c] = struct{}{}
 		m.CapabilityList = append(m.CapabilityList, c)
+	}
+
+	optional, err := manifestStrings(tbl, "optional_capabilities")
+	if err != nil {
+		return m, err
+	}
+	required := m.Capabilities()
+	for _, c := range optional {
+		if c == CapCommands {
+			// Commands have an acknowledgement of their own, which is given
+			// before the plugin starts or not at all.
+			return m, fmt.Errorf("%q cannot be an optional capability", CapCommands)
+		}
+		if _, dup := seen[c]; dup || required.Has(c) {
+			// Required as well, by name or because a required one implies it.
+			continue
+		}
+		seen[c] = struct{}{}
+		if known.Has(c) {
+			m.OptionalList = append(m.OptionalList, c)
+			continue
+		}
+		// Not an error, unlike an unknown required capability: this list is how a
+		// plugin names what only a newer host has.
+		m.UnknownOptional = append(m.UnknownOptional, c)
 	}
 
 	commands, err := manifestCommands(tbl)

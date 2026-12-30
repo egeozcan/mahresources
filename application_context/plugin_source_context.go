@@ -112,7 +112,9 @@ type pluginSourceService struct {
 	// against each other and concurrent enables keep the manager's semantics.
 	busyMu       sync.Mutex
 	stateChanges map[string]int
-	updating     map[string]bool
+	// exclusive holds, for a plugin nothing else may change meanwhile, what
+	// everybody else is told.
+	exclusive map[string]error
 	// checkSeq numbers the checks of each plugin as they start. Only the most
 	// recently started check records its result: an older one finishing later
 	// would replace a newer find with an older one.
@@ -146,8 +148,8 @@ var ErrPluginStateChangeInProgress = errors.New("an enable or disable of this pl
 func (s *pluginSourceService) beginStateChange(name string) (func(), error) {
 	s.busyMu.Lock()
 	defer s.busyMu.Unlock()
-	if s.updating[name] {
-		return nil, ErrPluginUpdateInProgress
+	if held := s.exclusive[name]; held != nil {
+		return nil, held
 	}
 	if s.stateChanges == nil {
 		s.stateChanges = map[string]int{}
@@ -163,19 +165,31 @@ func (s *pluginSourceService) beginStateChange(name string) (func(), error) {
 }
 
 func (s *pluginSourceService) beginUpdate(name string) (func(), error) {
+	return s.beginExclusive(name, ErrPluginUpdateInProgress)
+}
+
+// beginDecision marks an enable that decides about optional capabilities.
+func (s *pluginSourceService) beginDecision(name string) (func(), error) {
+	return s.beginExclusive(name, ErrPluginStateChangeInProgress)
+}
+
+func (s *pluginSourceService) beginExclusive(name string, refusal error) (func(), error) {
 	s.busyMu.Lock()
 	defer s.busyMu.Unlock()
+	if held := s.exclusive[name]; held != nil {
+		return nil, held
+	}
 	if s.stateChanges[name] > 0 {
 		return nil, ErrPluginStateChangeInProgress
 	}
-	if s.updating == nil {
-		s.updating = map[string]bool{}
+	if s.exclusive == nil {
+		s.exclusive = map[string]error{}
 	}
-	s.updating[name] = true
+	s.exclusive[name] = refusal
 	return func() {
 		s.busyMu.Lock()
 		defer s.busyMu.Unlock()
-		delete(s.updating, name)
+		delete(s.exclusive, name)
 	}, nil
 }
 
@@ -611,9 +625,17 @@ func (ctx *MahresourcesContext) checkOnePluginSource(reqCtx context.Context, svc
 		if err != nil || !newer {
 			return err
 		}
-		if target.Commit == row.CandidateCommit && pluginTreeMatches(svc.candidateDir(row.PluginName, row.CandidateCommit), row.CandidateCommit) {
+		if staged := svc.candidateDir(row.PluginName, row.CandidateCommit); target.Commit == row.CandidateCommit && pluginTreeMatches(staged, row.CandidateCommit) {
+			// What it declares is read again: a release that did not know a
+			// manifest key fingerprinted the candidate without it, and this one
+			// would refuse the update for declaring something else.
+			dp, err := ctx.pluginManager.InspectPluginDir(staged)
+			if err != nil {
+				return err
+			}
 			keep = true
 			candidate = target
+			candidateGrants = plugin_system.GrantsFingerprint(plugin_system.GrantsFromManifest(dp.Manifest))
 			return nil
 		}
 		var pluginDir, commit string
@@ -671,6 +693,7 @@ func (ctx *MahresourcesContext) checkOnePluginSource(reqCtx context.Context, svc
 			return nil
 		}
 		row.CandidateRef = candidate.Ref
+		row.CandidateGrants = candidateGrants
 	case candidate.Commit != "":
 		dest := svc.candidateDir(row.PluginName, candidate.Commit)
 		if err := os.RemoveAll(dest); err != nil {
@@ -959,11 +982,10 @@ func (ctx *MahresourcesContext) UpdatePlugin(reqCtx context.Context, name string
 		if !running {
 			return nil
 		}
-		err := ctx.setPluginEnabled(name, true, PluginEnableOptions{ConfirmCommands: true})
+		err := ctx.restartPlugin(name, previousGrants)
 		if err != nil {
 			ctx.Logger().Error("system", "plugin", nil, name, "could not restart the previous version after a failed update", map[string]interface{}{"error": err.Error()})
 		}
-		ctx.restoreGrants(name, previousGrants)
 		return err
 	}
 	// restartFailed adds a failed restart to the error the caller returns: the
@@ -1071,7 +1093,7 @@ func (ctx *MahresourcesContext) UpdatePlugin(reqCtx context.Context, name string
 		pluginUpdateTestHook("enabling")
 	}
 	if wantEnabled {
-		if err := ctx.setPluginEnabled(name, true, PluginEnableOptions{ConfirmCommands: confirmCommands}); err != nil {
+		if err := ctx.setPluginEnabled(name, true, PluginEnableOptions{ConfirmCommands: confirmCommands, keepOptional: true}); err != nil {
 			return nil, rollback(err)
 		}
 	} else if state.Enabled {

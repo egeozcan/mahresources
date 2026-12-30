@@ -10,9 +10,18 @@ Enable an installed plugin by name. Once enabled, the plugin's
 registered shortcodes, event hooks, and UI injections become active on
 the server until a matching `plugin disable` call runs. Enabling a
 plugin that declares required settings will fail until those settings
-have been written via `plugin settings`. Enabling an already-enabled
-or unknown plugin name returns a non-zero exit code and an error
-message from the server.
+have been written via `plugin settings`. Enabling an unknown plugin name,
+or an already-enabled plugin without `--optional`, returns a non-zero exit
+code and an error message from the server.
+
+A plugin may name capabilities it can do without (`optional_capabilities`).
+Without `--optional`, enabling allows those nobody decided about yet and
+leaves refused what was refused before. With `--optional` you decide about all
+of them: those you name are allowed, the others refused, and `--optional=`
+refuses every one. On a running plugin the flag records the decision and
+reloads the plugin; if the plugin does not start with what you allowed, it runs
+as before, and if it does not start without what you withdrew, it stays off.
+The command prints what became of each.
 
 A plugin that declares server commands requires a separate acknowledgement.
 The first invocation without `--confirm-commands` exits non-zero and prints every
@@ -66,6 +75,13 @@ mr plugin enable my-plugin
 mr plugin enable my-plugin --json | jq -e '.enabled == true'
 ```
 
+**Decide about optional capabilities: allow one and refuse the others**
+
+```bash
+mr plugin enable my-plugin --optional agent
+mr plugin enable my-plugin --optional=
+```
+
 **After reviewing a command plugin's refusal output**
 
 ```bash
@@ -78,6 +94,7 @@ mr plugin enable media-tools --confirm-commands
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--confirm-commands` | bool | `false` | Acknowledge and enable every command declared by this plugin |
+| `--optional` | stringSlice | `[]` | Optional capabilities to allow, comma-separated or repeated; the plugin's others are refused (--optional= refuses all) |
 ### Inherited global flags
 
 | Flag | Type | Default | Description |
@@ -89,7 +106,7 @@ mr plugin enable media-tools --confirm-commands
 | `--server` | string | `http://localhost:8181` | mahresources server URL (env: MAHRESOURCES_URL) |
 ## Output
 
-Object with name, enabled=true, and ok=true on success
+Object with name, enabled=true, ok=true, and for a plugin that declares optional capabilities optional_capabilities (array of name, label, and state allowed|refused|included) on success
 
 ## Exit Codes
 

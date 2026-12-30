@@ -13318,6 +13318,15 @@ paths:
                   name: commands_fingerprint
                   schema:
                     type: string
+                - description: 'Decides about the plugin''s optional capabilities: those named are allowed and the others refused; empty values are ignored, so a single empty one refuses all. On a running plugin the decision is recorded and the plugin reloaded. Without the field, optional capabilities nobody decided about are allowed and refused ones stay refused.'
+                  explode: true
+                  in: query
+                  name: optional
+                  schema:
+                    items:
+                        type: string
+                    type: array
+                  style: form
             responses:
                 "200":
                     content:

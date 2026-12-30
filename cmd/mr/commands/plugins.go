@@ -50,6 +50,7 @@ func NewPluginCmd(c *client.Client, opts *output.Options) *cobra.Command {
 func newPluginEnableCmd(c *client.Client, opts *output.Options) *cobra.Command {
 	help := helptext.Load(pluginsHelpFS, "plugins_help/plugin_enable.md")
 	var confirmCommands bool
+	var optional []string
 	cmd := &cobra.Command{
 		Use:         "enable <name>",
 		Short:       "Enable a plugin",
@@ -63,6 +64,13 @@ func newPluginEnableCmd(c *client.Client, opts *output.Options) *cobra.Command {
 			formData.Set("name", args[0])
 			if confirmCommands {
 				formData.Set("confirm_commands", "1")
+			}
+			decided := ""
+			if cmd.Flags().Changed("optional") {
+				// The field without a value first: it makes this a decision about all
+				// of them, also when none is allowed.
+				formData["optional"] = append([]string{""}, optional...)
+				decided = " --optional=" + strings.Join(optional, ",")
 			}
 
 			var raw json.RawMessage
@@ -88,7 +96,7 @@ func newPluginEnableCmd(c *client.Client, opts *output.Options) *cobra.Command {
 								cmd.PrintErrf("    input files: %s (contents are not shown and are not reviewable; they stay in the private run folder until it is swept unless the plugin discards them)\n", strings.Join(command.Inputs, ", "))
 							}
 						}
-						cmd.PrintErrf("Re-run with --confirm-commands: mr plugin enable %s --confirm-commands\n", args[0])
+						cmd.PrintErrf("Re-run with --confirm-commands: mr plugin enable %s --confirm-commands%s\n", args[0], decided)
 					}
 				}
 				return err
@@ -98,11 +106,25 @@ func newPluginEnableCmd(c *client.Client, opts *output.Options) *cobra.Command {
 				output.PrintSingle(*opts, nil, raw)
 			} else {
 				output.PrintMessage("Plugin enabled successfully.")
+				var enabled struct {
+					Optional []struct {
+						Name  string `json:"name"`
+						Label string `json:"label"`
+						State string `json:"state"`
+					} `json:"optional_capabilities"`
+				}
+				if err := json.Unmarshal(raw, &enabled); err != nil {
+					return err
+				}
+				for _, capability := range enabled.Optional {
+					fmt.Fprintf(cmd.OutOrStdout(), "Optional capability %s: %s (%s)\n", capability.State, capability.Name, capability.Label)
+				}
 			}
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&confirmCommands, "confirm-commands", false, "Acknowledge and enable every command declared by this plugin")
+	cmd.Flags().StringSliceVar(&optional, "optional", nil, "Optional capabilities to allow, comma-separated or repeated; the plugin's others are refused (--optional= refuses all)")
 	return cmd
 }
 

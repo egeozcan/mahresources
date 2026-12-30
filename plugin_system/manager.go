@@ -615,6 +615,9 @@ const enableHandoffPoll = 5 * time.Millisecond
 // during that window it is not yet.
 var ErrEnableInProgress = errors.New("an enable of this plugin is already in flight")
 
+// ErrAlreadyEnabled is returned by an enable of a plugin that is running.
+var ErrAlreadyEnabled = errors.New("is already enabled")
+
 // checkDependencies enforces the only honest semantic available without a Lua
 // module loader: the named plugin must be enabled right now.
 func (pm *PluginManager) checkDependencies(dp DiscoveredPlugin) error {
@@ -915,9 +918,6 @@ func (pm *PluginManager) loadPlugin(dp DiscoveredPlugin) error {
 			header.Name, header.Manifest.MinAppVersion)
 	}
 
-	grants := header.Manifest.Capabilities()
-	logGrants(header.Name, header.Manifest, grants)
-
 	L := lua.NewState(lua.Options{SkipOpenLibs: true})
 	openPluginLibraries(L)
 	removeUnsafeBaseFunctions(L)
@@ -1038,10 +1038,15 @@ func (pm *PluginManager) loadPlugin(dp DiscoveredPlugin) error {
 	// It is the last thing before registerMahModule, which is the only place a
 	// mah key is ever set, and init() at the bottom of this function is the
 	// first Lua that could observe one. So a refusal here has granted nothing.
-	if err := pm.enforceConsent(header.Name, header.Manifest); err != nil {
+	var grants CapabilitySet
+	if grants, err = pm.enforceConsent(header.Name, header.Manifest); err != nil {
 		abandon()
 		return err
 	}
+	logGrants(header.Name, header.Manifest, grants)
+	// Whoever asks the running plugin's manifest what it may do is answered with
+	// what was granted, not with what the file declares.
+	header.Manifest.granted = grants
 
 	// Only now does the plugin get its host functions, and only the granted
 	// ones. Closures in registerMahModule capture the name pointer.
@@ -1125,7 +1130,7 @@ func (pm *PluginManager) jobOwnedBy(jobID, pluginName string) (*ActionJob, bool)
 
 // logGrants records what a plugin was given, and what it was not.
 //
-// A plugin with no manifest gets everything, which is the one case an operator
+// A plugin with no manifest gets everything but mah.agent, which is the one case an operator
 // most needs told: it is the state the manifest exists to replace, and it is
 // invisible in the code. For a plugin that does declare one, the withheld
 // modules are named because an ungranted key is simply absent — which keeps
@@ -1133,7 +1138,7 @@ func (pm *PluginManager) jobOwnedBy(jobID, pluginName string) (*ActionJob, bool)
 // nil value" somewhere inside the plugin.
 func logGrants(name string, manifest Manifest, grants CapabilitySet) {
 	if !manifest.Declared {
-		log.Printf("[plugin] %s: no manifest — running with full access to every mah module. "+
+		log.Printf("[plugin] %s: no manifest — running with full access to every mah module but mah.agent. "+
 			"Add `api_version = %d` and a `capabilities` list to limit it; unmanifested plugins "+
 			"stop being accepted at the next api_version bump.", name, PluginAPIVersion)
 		return
@@ -1155,6 +1160,9 @@ func logGrants(name string, manifest Manifest, grants CapabilitySet) {
 	}
 	if len(withheld) > 0 {
 		log.Printf("[plugin] %s: not installed: %s", name, strings.Join(withheld, "; "))
+	}
+	if len(manifest.UnknownOptional) > 0 {
+		log.Printf("[plugin] %s: optional capabilities not known here: %s", name, strings.Join(manifest.UnknownOptional, ", "))
 	}
 }
 
@@ -2152,7 +2160,7 @@ func (pm *PluginManager) EnablePlugin(name string) error {
 	for _, p := range pm.plugins {
 		if p.Name == name {
 			pm.mu.RUnlock()
-			return fmt.Errorf("plugin %q is already enabled", name)
+			return fmt.Errorf("plugin %q %w", name, ErrAlreadyEnabled)
 		}
 	}
 	pm.mu.RUnlock()

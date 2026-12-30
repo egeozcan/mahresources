@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -79,8 +80,8 @@ type CommandGrant struct {
 type Grants struct {
 	// Legacy records that what was consented to was a plugin with no manifest
 	// at all — the full mah surface. It is the maximum grant, so nothing a
-	// manifest later declares exceeds it, with one exception: AllowPrivateHosts,
-	// which legacy never had.
+	// manifest later declares exceeds it, with two exceptions legacy never had:
+	// AllowPrivateHosts and CapAgent.
 	Legacy bool `json:"legacy,omitempty"`
 
 	APIVersion int `json:"api_version,omitempty"`
@@ -89,6 +90,17 @@ type Grants struct {
 	// Storing the declared list instead would prompt an operator when a plugin
 	// spells out an implication that was always in force.
 	Capabilities []string `json:"capabilities,omitempty"`
+
+	// Optional names the capabilities a manifest declares it can do without. It is
+	// part of a declaration, and so of its fingerprint, and never of a record: there
+	// an optional capability stands among Capabilities, among Refused, or in neither
+	// when nobody has decided about it.
+	Optional []string `json:"optional,omitempty"`
+
+	// Refused names the optional capabilities an operator said no to. A name stays
+	// here when a version stops declaring it, so that the answer is still there when
+	// a later one asks again.
+	Refused []string `json:"refused,omitempty"`
 
 	// Network holds rules in their canonical display form. Empty means the
 	// consent was to reach any public host, which is the *broadest* policy —
@@ -108,9 +120,12 @@ func GrantsFromManifest(m Manifest) Grants {
 	}
 	grants := Grants{
 		APIVersion:        m.APIVersion,
-		Capabilities:      m.Capabilities().Sorted(),
+		Capabilities:      effectiveCapabilities(m.CapabilityList).Sorted(),
 		Network:           m.NetworkDisplay(),
 		AllowPrivateHosts: m.AllowPrivateHosts,
+	}
+	if len(m.OptionalList) > 0 {
+		grants.Optional = newCapabilitySet(m.OptionalList).Sorted()
 	}
 	for _, command := range m.Commands {
 		grants.Commands = append(grants.Commands, CommandGrant{
@@ -124,11 +139,150 @@ func GrantsFromManifest(m Manifest) Grants {
 	return grants
 }
 
-// GrantsForEnable records an explicit command acknowledgement. Merely deriving
-// grants from a manifest never acknowledges commands, so discovery and startup
-// code cannot manufacture the operator's gesture.
-func GrantsForEnable(m Manifest, confirmCommands bool) (Grants, error) {
-	grants := GrantsFromManifest(m)
+// covers reports whether the consent holds a capability a manifest requires.
+func (g Grants) covers(capability string) bool {
+	if slices.Contains(g.Capabilities, capability) {
+		return true
+	}
+	return g.Legacy && !g.refuses(capability) && legacyCapabilities().Has(capability)
+}
+
+func (g Grants) refuses(capability string) bool { return slices.Contains(g.Refused, capability) }
+
+// allows reports whether the consent holds an optional capability. A refusal
+// outweighs Capabilities, where db:read also stands because db:write implies it.
+func (g Grants) allows(capability string) bool {
+	return !g.refuses(capability) && g.covers(capability)
+}
+
+// CapabilitiesUnder is what a consent gives a plugin that declares m: what it
+// requires, and of the optional capabilities those the consent allows. Whether
+// the consent covers the required ones is CompareGrants' question.
+func (m Manifest) CapabilitiesUnder(consented Grants) CapabilitySet {
+	if !m.Declared {
+		return legacyCapabilities()
+	}
+	names := slices.Clone(m.CapabilityList)
+	for _, c := range m.OptionalList {
+		if consented.allows(c) {
+			names = append(names, c)
+		}
+	}
+	return effectiveCapabilities(names)
+}
+
+// OptionalChoice says what an enable decides about optional capabilities. The
+// zero value decides nothing: what the record before it says stands, and a name
+// nobody decided about stays withheld.
+type OptionalChoice struct {
+	// Decide decides about every optional capability of the manifest: those in
+	// Allowed are allowed, the others refused.
+	Decide  bool
+	Allowed []string
+	// AllowUndecided allows what nobody decided about yet and leaves refused what
+	// is refused.
+	AllowUndecided bool
+}
+
+// ErrNotOptional is returned for a decision about a capability the plugin does
+// not declare as optional.
+var ErrNotOptional = errors.New("not an optional capability of this plugin")
+
+// withOptional completes the record of an enable: g, which holds what m
+// requires, takes over or decides about what m can do without. prior is the
+// record it replaces, empty when there is none.
+func (g Grants) withOptional(m Manifest, prior Grants, choice OptionalChoice) (Grants, error) {
+	for _, c := range choice.Allowed {
+		if !slices.Contains(m.OptionalList, c) {
+			return Grants{}, fmt.Errorf("%q: %w", c, ErrNotOptional)
+		}
+	}
+	g.Optional = nil
+	g.Refused = nil
+	allowed := slices.Clone(m.CapabilityList)
+	refused := slices.Clone(prior.Refused)
+	for _, c := range m.OptionalList {
+		var allow, refuse bool
+		switch {
+		case choice.Decide:
+			allow = slices.Contains(choice.Allowed, c)
+			refuse = !allow
+		case choice.AllowUndecided:
+			allow = !prior.refuses(c)
+		default:
+			allow = prior.allows(c)
+		}
+		if allow {
+			allowed = append(allowed, c)
+		}
+		if refuse {
+			refused = append(refused, c)
+		}
+	}
+	// What is held by name is no longer refused, a former optional capability that
+	// is required and approved now included. db:read that comes with an allowed
+	// db:write stays refused by itself: taking back db:write takes it back too.
+	required := effectiveCapabilities(m.CapabilityList)
+	for _, c := range refused {
+		if !required.Has(c) && !slices.Contains(allowed, c) {
+			g.Refused = append(g.Refused, c)
+		}
+	}
+	sort.Strings(g.Refused)
+	g.Refused = slices.Compact(g.Refused)
+	if m.Declared {
+		g.Capabilities = effectiveCapabilities(allowed).Sorted()
+	}
+	return g, nil
+}
+
+// OptionalCapability is what became of one optional capability of a plugin.
+type OptionalCapability struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
+	// State is one of the OptionalState values.
+	State string `json:"state"`
+}
+
+const (
+	OptionalAllowed   = "allowed"
+	OptionalRefused   = "refused"
+	OptionalUndecided = "undecided"
+	// OptionalIncluded is a refused db:read whose plugin holds db:write, which
+	// implies it.
+	OptionalIncluded = "included"
+)
+
+// OptionalCapabilities reports what the record says about each optional
+// capability of m.
+func OptionalCapabilities(m Manifest, record Grants) []OptionalCapability {
+	var out []OptionalCapability
+	held := m.CapabilitiesUnder(record)
+	for _, c := range newCapabilitySet(m.OptionalList).Sorted() {
+		state := OptionalUndecided
+		switch {
+		case record.allows(c):
+			state = OptionalAllowed
+		case held.Has(c):
+			state = OptionalIncluded
+		case record.refuses(c):
+			state = OptionalRefused
+		}
+		out = append(out, OptionalCapability{Name: c, Label: CapabilityLabels[c], State: state})
+	}
+	return out
+}
+
+// GrantsForEnable builds the record of an enable: what the manifest requires,
+// what choice makes of the optional capabilities against the record it replaces
+// (prior, empty when there is none), and the explicit command acknowledgement.
+// Merely deriving grants from a manifest never acknowledges commands, so
+// discovery and startup code cannot manufacture the operator's gesture.
+func GrantsForEnable(m Manifest, confirmCommands bool, prior Grants, choice OptionalChoice) (Grants, error) {
+	grants, err := GrantsFromManifest(m).withOptional(m, prior, choice)
+	if err != nil {
+		return Grants{}, err
+	}
 	if len(m.Commands) == 0 {
 		return grants, nil
 	}
@@ -224,6 +378,9 @@ type GrantDelta struct {
 	// ChangedCommands names declarations that were added or changed relative to
 	// the explicit command acknowledgement. Removing a command is a narrowing.
 	ChangedCommands []string
+	// NewOptional names optional capabilities nobody has decided about. It is for
+	// the review and no widening: they stay withheld until somebody allows them.
+	NewOptional []string
 }
 
 // Empty reports whether the declaration is covered by the consent.
@@ -270,6 +427,9 @@ func (d GrantDelta) Describe() string {
 	if len(d.ChangedCommands) > 0 {
 		parts = append(parts, "new or changed commands: "+strings.Join(d.ChangedCommands, ", "))
 	}
+	if len(d.NewOptional) > 0 {
+		parts = append(parts, "optional capabilities, withheld until they are allowed: "+strings.Join(d.NewOptional, ", "))
+	}
 	if len(parts) == 0 {
 		return "no change"
 	}
@@ -285,9 +445,9 @@ func (d GrantDelta) Describe() string {
 //     policy — so a plugin that drops its list has widened to the whole
 //     internet, while subset logic would read the empty list as contained.
 //   - Legacy is the maximum grant, so legacy → manifest is a narrowing and
-//     loads, while manifest → legacy is the largest widening there is. The one
-//     thing legacy never had is AllowPrivateHosts, which therefore widens even
-//     out of legacy.
+//     loads, while manifest → legacy is the largest widening there is. What
+//     legacy never had is AllowPrivateHosts and CapAgent, which therefore widen
+//     even out of legacy.
 func CompareGrants(consented Grants, declared Manifest) GrantDelta {
 	var d GrantDelta
 	declaredGrants := GrantsFromManifest(declared)
@@ -319,22 +479,24 @@ func CompareGrants(consented Grants, declared Manifest) GrantDelta {
 		d.PrivateHosts = true
 	}
 
-	if consented.Legacy {
-		// The operator consented to the full surface. Nothing a manifest
-		// declares about capabilities, hosts or api_version exceeds that.
-		return d
-	}
-
-	consentedCaps := make(map[string]struct{}, len(consented.Capabilities))
-	for _, c := range consented.Capabilities {
-		consentedCaps[c] = struct{}{}
-	}
+	// Before it too: covers knows what a legacy consent leaves out.
 	for _, c := range declaredGrants.Capabilities {
-		if _, ok := consentedCaps[c]; !ok {
+		if !consented.covers(c) {
 			d.NewCapabilities = append(d.NewCapabilities, c)
 		}
 	}
 	sort.Strings(d.NewCapabilities)
+	for _, c := range declaredGrants.Optional {
+		if !consented.allows(c) && !consented.refuses(c) {
+			d.NewOptional = append(d.NewOptional, c)
+		}
+	}
+
+	if consented.Legacy {
+		// The operator consented to the full surface. Nothing a manifest
+		// declares about hosts or api_version exceeds that.
+		return d
+	}
 
 	switch {
 	case len(consented.Network) == 0:
@@ -441,7 +603,8 @@ func (pm *PluginManager) consentStore() ConsentStore {
 	return pm.fallbackConsent
 }
 
-// enforceConsent refuses a load that declares more than was consented to.
+// enforceConsent refuses a load that declares more than was consented to, and
+// answers the capabilities the consent gives the plugin.
 //
 // The manifest passed here must be the LOAD-TIME one — the manifest the running
 // VM actually declared, already proved equal to both the discovered copy and
@@ -449,22 +612,22 @@ func (pm *PluginManager) consentStore() ConsentStore {
 // without the file changing, because the declaration is Lua that runs twice,
 // and comparing against the discovered copy would check one manifest while
 // installing the grants of another.
-func (pm *PluginManager) enforceConsent(name string, loadTime Manifest) error {
+func (pm *PluginManager) enforceConsent(name string, loadTime Manifest) (CapabilitySet, error) {
 	store := pm.consentStore()
 
 	// Not re-wrapped with the plugin name: a real ConsentStore already names it,
 	// and doubling the prefix makes the message read like two failures.
 	consented, present, err := store.ConsentFor(name)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	if len(loadTime.Commands) > 0 {
 		if !store.Persistent() {
-			return fmt.Errorf("%w: command execution requires a persistent consent store", ErrGrantsChanged)
+			return nil, fmt.Errorf("%w: command execution requires a persistent consent store", ErrGrantsChanged)
 		}
 		if !present {
-			return fmt.Errorf("%w: commands require explicit acknowledgement; re-enable %s to review them", ErrGrantsChanged, name)
+			return nil, fmt.Errorf("%w: commands require explicit acknowledgement; re-enable %s to review them", ErrGrantsChanged, name)
 		}
 	}
 
@@ -475,24 +638,34 @@ func (pm *PluginManager) enforceConsent(name string, loadTime Manifest) error {
 		// deployment. It is sound rather than merely convenient: before this
 		// release those plugins ran with the entire mah surface and no egress
 		// control, so recording their declared set is strictly a reduction.
-		granted := GrantsFromManifest(loadTime)
+		//
+		// What those plugins ran with is what a legacy consent covers, so CapAgent
+		// is not in it: required, it is refused with nothing recorded, and
+		// optional, it is left undecided.
+		if loadTime.Capabilities().Has(CapAgent) {
+			return nil, fmt.Errorf("%w: %s requires explicit approval; re-enable %s to review it", ErrGrantsChanged, CapAgent, name)
+		}
+		granted, err := GrantsFromManifest(loadTime).withOptional(loadTime, Grants{Legacy: true}, OptionalChoice{})
+		if err != nil {
+			return nil, err
+		}
 		if err := store.RecordConsent(name, granted); err != nil {
 			// Fail closed. If the record cannot be written, the next load
 			// grandfathers again, and a widening in between would be accepted
 			// silently — which is the one thing consent exists to prevent.
-			return err
+			return nil, err
 		}
 		log.Printf("[plugin] %s: no consent on record — granting what it declares now (%s) "+
 			"and recording it. Any later widening will need re-enabling.",
 			name, describeGrants(granted))
-		return nil
+		return loadTime.CapabilitiesUnder(granted), nil
 	}
 
 	if delta := CompareGrants(consented, loadTime); !delta.Empty() {
-		return fmt.Errorf("%w: %s. Re-enable %s to consent to it",
+		return nil, fmt.Errorf("%w: %s. Re-enable %s to consent to it",
 			ErrGrantsChanged, delta.Describe(), name)
 	}
-	return nil
+	return loadTime.CapabilitiesUnder(consented), nil
 }
 
 // describeGrants renders a record for the load log.

@@ -41,6 +41,11 @@ type pluginListItem struct {
 	Capabilities     []string          `json:"capabilities"`
 	CapabilityLabels map[string]string `json:"capability_labels"`
 
+	// OptionalCapabilities is what the plugin can do without, with what became of
+	// each. UnknownOptional names those this server does not know.
+	OptionalCapabilities []plugin_system.OptionalCapability `json:"optional_capabilities,omitempty"`
+	UnknownOptional      []string                           `json:"unknown_optional_capabilities,omitempty"`
+
 	// Network is the declared egress allowlist in canonical display form. An
 	// empty list means "any public host" — the broadest policy, not the absence
 	// of network access.
@@ -94,12 +99,14 @@ func GetPluginsManageHandler(ctx PluginAPIContext) func(http.ResponseWriter, *ht
 		stateMap := make(map[string]struct {
 			enabled  bool
 			settings string
+			grants   string
 		})
 		for _, s := range states {
 			stateMap[s.PluginName] = struct {
 				enabled  bool
 				settings string
-			}{s.Enabled, s.SettingsJSON}
+				grants   string
+			}{s.Enabled, s.SettingsJSON, s.GrantsJSON}
 		}
 
 		sourceReader, _ := ctx.(pluginSourceReader)
@@ -110,7 +117,12 @@ func GetPluginsManageHandler(ctx PluginAPIContext) func(http.ResponseWriter, *ht
 
 		var items []pluginListItem
 		for _, dp := range discovered {
+			// An unreadable record reads as one that decided nothing.
+			record, _, _ := plugin_system.ParseGrants(stateMap[dp.Name].grants)
 			caps := dp.Manifest.Capabilities().Sorted()
+			if stateMap[dp.Name].enabled {
+				caps = dp.Manifest.CapabilitiesUnder(record).Sorted()
+			}
 			item := pluginListItem{
 				Name:              dp.Name,
 				Version:           dp.Version,
@@ -124,6 +136,9 @@ func GetPluginsManageHandler(ctx PluginAPIContext) func(http.ResponseWriter, *ht
 				AllowPrivateHosts: dp.Manifest.AllowPrivateHosts,
 				Dependencies:      dp.Manifest.Dependencies,
 				MinAppVersion:     dp.Manifest.MinAppVersion,
+
+				OptionalCapabilities: plugin_system.OptionalCapabilities(dp.Manifest, record),
+				UnknownOptional:      dp.Manifest.UnknownOptional,
 			}
 			if src, ok := sources[dp.Name]; ok {
 				item.Source = newPluginSourceJSON(src)
@@ -148,6 +163,26 @@ func GetPluginsManageHandler(ctx PluginAPIContext) func(http.ResponseWriter, *ht
 	}
 }
 
+// optionalDecisionReader is the optional capability the enable handler uses to
+// say what became of a plugin's optional capabilities.
+type optionalDecisionReader interface {
+	PluginOptionalCapabilities(name string) []plugin_system.OptionalCapability
+}
+
+// confirmCommandsURL is the page that asks for the command acknowledgement. It
+// hands on what the enable decided about optional capabilities, so that the
+// second form does not decide it anew.
+func confirmCommandsURL(name string, opts application_context.PluginEnableOptions) string {
+	target := "/plugins/manage?confirm_commands=" + url.QueryEscape(name)
+	if opts.DecideOptional {
+		target += "&optional="
+		for _, capability := range opts.Optional {
+			target += "&optional=" + url.QueryEscape(capability)
+		}
+	}
+	return target
+}
+
 func GetPluginEnableHandler(ctx PluginEnableContext) func(http.ResponseWriter, *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !parseRequestForm(w, r) {
@@ -167,6 +202,15 @@ func GetPluginEnableHandler(ctx PluginEnableContext) func(http.ResponseWriter, *
 			CommandsFingerprint: strings.TrimSpace(r.FormValue("commands_fingerprint")),
 			GrantsFingerprint:   strings.TrimSpace(r.FormValue("grants_fingerprint")),
 		}
+		// Present and empty is a decision too: a browser sends nothing for an
+		// unticked box, so the form carries the field once without a value.
+		optional, decides := r.Form["optional"]
+		opts.DecideOptional = decides
+		for _, capability := range optional {
+			if capability = strings.TrimSpace(capability); capability != "" {
+				opts.Optional = append(opts.Optional, capability)
+			}
+		}
 		if !accountStillValid(w, r) {
 			return
 		}
@@ -174,7 +218,7 @@ func GetPluginEnableHandler(ctx PluginEnableContext) func(http.ResponseWriter, *
 			var confirmation *plugin_system.CommandConfirmationError
 			if errors.As(err, &confirmation) {
 				if http_utils.RequestAcceptsHTML(r) {
-					http.Redirect(w, r, "/plugins/manage?confirm_commands="+url.QueryEscape(name), http.StatusSeeOther)
+					http.Redirect(w, r, confirmCommandsURL(name, opts), http.StatusSeeOther)
 					return
 				}
 				w.Header().Set("Content-Type", constants.JSON)
@@ -190,26 +234,39 @@ func GetPluginEnableHandler(ctx PluginEnableContext) func(http.ResponseWriter, *
 			if errors.Is(err, plugin_system.ErrCommandsChangedSinceReview) {
 				// Show the confirmation again, with the commands as they are now.
 				if http_utils.RequestAcceptsHTML(r) {
-					http.Redirect(w, r, "/plugins/manage?confirm_commands="+url.QueryEscape(name), http.StatusSeeOther)
+					http.Redirect(w, r, confirmCommandsURL(name, opts), http.StatusSeeOther)
 					return
 				}
 				status = http.StatusConflict
 			}
-			if errors.Is(err, plugin_system.ErrPermissionsChangedSinceReview) {
+			if errors.Is(err, plugin_system.ErrPermissionsChangedSinceReview) ||
+				errors.Is(err, application_context.ErrPluginStateChangeInProgress) {
 				status = http.StatusConflict
 			}
 			http_utils.HandleError(err, w, r, status)
 			return
 		}
 
-		auditPluginChange(ctx, r, name, "Enabled plugin", map[string]any{"enabled": true})
+		details := map[string]any{"enabled": true}
+		response := map[string]any{"ok": true, "name": name, "enabled": true}
+		if reader, ok := ctx.(optionalDecisionReader); ok {
+			if capabilities := reader.PluginOptionalCapabilities(name); len(capabilities) > 0 {
+				response["optional_capabilities"] = capabilities
+				states := map[string]string{}
+				for _, c := range capabilities {
+					states[c.Name] = c.State
+				}
+				details["optionalCapabilities"] = states
+			}
+		}
+		auditPluginChange(ctx, r, name, "Enabled plugin", details)
 
 		if http_utils.RedirectIfHTMLAccepted(w, r, "/plugins/manage") {
 			return
 		}
 
 		w.Header().Set("Content-Type", constants.JSON)
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "name": name, "enabled": true})
+		_ = json.NewEncoder(w).Encode(response)
 	}
 }
 

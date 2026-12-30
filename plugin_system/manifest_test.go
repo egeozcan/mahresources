@@ -49,10 +49,11 @@ func TestManifestAbsentWithoutAPIVersion(t *testing.T) {
 	if m.Declared {
 		t.Fatal("a plugin table without api_version must be legacy, not declared")
 	}
-	// Legacy means the full surface, so every capability is granted.
+	// Legacy means the full surface of its time, so every capability is granted
+	// but the one that spends the operator's key at an AI provider.
 	for _, cap := range AllCapabilities {
-		if !m.Capabilities().Has(cap) {
-			t.Errorf("legacy plugin missing capability %q", cap)
+		if got := m.Capabilities().Has(cap); got != (cap != CapAgent) {
+			t.Errorf("legacy plugin: capability %q granted = %v", cap, got)
 		}
 	}
 }

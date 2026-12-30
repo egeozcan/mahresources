@@ -116,7 +116,7 @@ end
 	if discovered == nil {
 		t.Fatal("integration plugin was not discovered")
 	}
-	grants, err := GrantsForEnable(discovered.Manifest, true)
+	grants, err := GrantsForEnable(discovered.Manifest, true, Grants{}, OptionalChoice{})
 	if err != nil {
 		t.Fatal(err)
 	}
