@@ -11,6 +11,9 @@ import { morphAndReinitChangedComponents } from '../utils/shortcodeElementMorph.
 const askToConfirm = vi.fn();
 vi.mock('../components/confirmDialog.js', () => ({ askToConfirm: (...args: any[]) => askToConfirm(...args) }));
 
+const runAgentAction = vi.fn();
+vi.mock('../components/pluginAgent.js', () => ({ runAgentAction: (...args: any[]) => runAgentAction(...args) }));
+
 const FIVE_MINUTES = 5 * 60 * 1000;
 let POLL_MS: number;
 let announce: ReturnType<typeof vi.fn>;
@@ -30,6 +33,7 @@ beforeEach(() => {
   fetchMock = vi.fn();
   vi.stubGlobal('fetch', fetchMock);
   askToConfirm.mockReset();
+  runAgentAction.mockReset();
   events = [];
   document.addEventListener('meta-shortcode-saving', record);
   document.addEventListener('meta-shortcode-updated', record);
@@ -328,6 +332,43 @@ describe('action-shortcode', () => {
     button.click();
     await settle();
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  describe('with an agent task', () => {
+    it('opens the review window instead of running a job, one at a time', async () => {
+      const { host, button, status } = mount();
+      host.dataset.agent = 'describe';
+      let close!: () => void;
+      runAgentAction.mockReturnValue(new Promise<void>((resolve) => { close = resolve; }));
+      button.click();
+      button.click();
+      await Promise.resolve();
+      expect(runAgentAction).toHaveBeenCalledOnce();
+      expect(runAgentAction).toHaveBeenCalledWith({
+        plugin: 'fal-ai', action: 'upscale', label: 'Upscale image',
+        entityType: 'resource', entityId: 42, params: { scale: 2, tag: 'x' }, opener: button,
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(status.textContent).toBe('');
+      close();
+      await new Promise((resolve) => setTimeout(resolve));
+      button.click();
+      expect(runAgentAction).toHaveBeenCalledTimes(2);
+      expect(events).toEqual([]);
+    });
+
+    it('lets the confirmation leave the page first', async () => {
+      const { host, button } = mount({ confirm: 'Sure?' });
+      host.dataset.agent = 'describe';
+      askToConfirm.mockResolvedValue(true);
+      button.click();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(runAgentAction).not.toHaveBeenCalled();
+      await new Promise((resolve) => setTimeout(resolve));
+      expect(runAgentAction).toHaveBeenCalledOnce();
+    });
   });
 
   describe('async runs', () => {

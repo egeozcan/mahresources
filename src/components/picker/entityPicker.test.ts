@@ -95,3 +95,39 @@ describe('entity picker filter changes', () => {
         expect(store.filterValues).toEqual({ tags: [2] });
     });
 });
+
+// How mahAgent.pickResources asks: a limit, and word when it is over, confirmed or not.
+describe('entity picker opened for its ids', () => {
+    async function pick(steps: (store: any) => Promise<void> | void) {
+        let store: any = null;
+        const values = [1, 2, 3].map((ID) => ({ ID, Name: `r${ID}` }));
+        registerEntityPickerStore({
+            store: (_name: string, value?: unknown) => (value ? (store = value) : store),
+        }, { debounceMs: 0, source: {
+            search: async () => ({ items: values.map((value) => ({ value, html: '' })), page: 1, hasNext: false, styles: [], warnings: [] }),
+            resolve: async ({ ids }: { ids: number[] }) => values.filter(({ ID }) => ids.includes(ID)),
+        } });
+        const heard: unknown[] = [];
+        store.open({
+            entityType: 'resource', maximum: 2,
+            onConfirm: (ids: number[]) => { heard.push(ids); }, onClose: () => { heard.push('closed'); },
+        });
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        await steps(store);
+        store.destroy();
+        return heard;
+    }
+
+    test('takes no more than the maximum, and closes once with the ids', async () => {
+        const heard = await pick(async (store) => {
+            for (const id of [1, 2, 3]) store.toggleSelection(id);
+            expect(store.selectionCount).toBe(2);
+            await store.confirm();
+        });
+        expect(heard).toEqual([[1, 2], 'closed']);
+    });
+
+    test('closes without ids when it is cancelled', async () => {
+        expect(await pick((store) => store.close())).toEqual(['closed']);
+    });
+});

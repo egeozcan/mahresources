@@ -20,6 +20,8 @@ const ALLOWED: Record<string, string> = {
   'components/pasteUpload.js': 'client-side upload classification of pasted/dropped File objects',
   // Picks an image File for the custom thumbnail uploader; has nothing to do with the viewer.
   'components/customThumbnail.js': 'custom thumbnail picker accepts image Files only',
+  // Picks the image Files a page scales down before it uploads them for an AI request.
+  'components/pluginAgent/pictures.js': 'client-side scaling of picked File objects',
 };
 
 function jsFiles(dir: string): string[] {

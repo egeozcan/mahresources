@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import { afterEach, describe, expect, test } from 'vitest';
-import { blockingModal, refuseOverModal } from './modality.js';
+import { blockingModal, enclosingModals, refuseOverModal } from './modality.js';
 
 afterEach(() => {
     document.body.innerHTML = '';
@@ -82,5 +82,20 @@ describe('blockingModal sees a Help dialog inside a shadow root', () => {
         expect(notice.style.position).toBe('sticky');
         await new Promise((r) => setTimeout(r, 80));
         expect(notice.textContent).toBe('Close Help first to open Search.');
+    });
+});
+
+describe('enclosingModals', () => {
+    test('names the open dialogs an element stands in, innermost first, across a shadow root', () => {
+        document.body.innerHTML = `
+            <div id="closed" aria-modal="true" style="display:none"><button id="hidden"></button></div>
+            <div id="outer" aria-modal="true"><section><div id="inner" aria-modal="true"><x-host></x-host></div></section></div>
+            <button id="page"></button>`;
+        const root = document.querySelector('x-host')!.attachShadow({ mode: 'open' });
+        root.innerHTML = '<button></button>';
+        expect(enclosingModals(root.querySelector('button')).map((el) => el.id)).toEqual(['inner', 'outer']);
+        expect(enclosingModals(document.getElementById('page'))).toEqual([]);
+        expect(enclosingModals(document.getElementById('hidden'))).toEqual([]);
+        expect(enclosingModals(null)).toEqual([]);
     });
 });

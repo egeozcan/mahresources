@@ -75,6 +75,21 @@ export function blockingModal(ignoreWithin = null) {
     return null;
 }
 
+/**
+ * The open modal dialogs `el` stands in, innermost first. A native dialog raised from inside one
+ * mounts in the innermost, so that dialog's focus trap still sees focus inside its own markup.
+ *
+ * @param {Element | null} el
+ * @returns {Element[]}
+ */
+export function enclosingModals(el) {
+    const modals = [];
+    for (let node = el; node; node = parentAcrossShadow(node)) {
+        if (node.nodeType === 1 && isOpenModal(node)) modals.push(node);
+    }
+    return modals;
+}
+
 /** `Node.contains()` that also looks inside open shadow roots below `root` */
 function containsAcrossShadow(root, el) {
     for (let node = el; node; node = parentAcrossShadow(node)) {

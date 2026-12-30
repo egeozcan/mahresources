@@ -64,7 +64,7 @@ describe('cardActionMenu keyboard navigation', () => {
 describe('cardActionMenu action lookup', () => {
     const colorize = {
         plugin_name: 'fal-ai', id: 'colorize', label: 'Colorize', description: 'd', entity: 'resource',
-        async: true, params: [{ name: 'model' }], confirm: null, filters: { content_types: ['image/png'] }, bulk_max: 5,
+        async: true, params: [{ name: 'model' }], confirm: null, filters: { content_types: ['image/png'] }, bulk_max: 5, agent: 'recolour',
     };
 
     function menuFor(entityType = 'resource') {
@@ -102,7 +102,7 @@ describe('cardActionMenu action lookup', () => {
         expect(event.detail).toMatchObject({
             returnFocusTo: trigger, plugin: 'fal-ai', action: 'colorize', label: 'Colorize', description: 'd',
             entityIds: [42], entityType: 'resource', async: true, params: colorize.params,
-            filters: colorize.filters, bulk_max: 5,
+            filters: colorize.filters, bulk_max: 5, agent: 'recolour',
         });
     });
 

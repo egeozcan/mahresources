@@ -1,6 +1,9 @@
 import { describe, expect, test, vi, beforeEach, afterEach } from 'vitest';
 import { pluginActionModal } from './pluginActionModal.js';
 
+const runAgentAction = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock('./pluginAgent.js', () => ({ runAgentAction }));
+
 /**
  * Round-3 audit, the async plugin action's hand-off to the jobs panel.
  *
@@ -258,6 +261,63 @@ describe('round 4 — the opener a caller names wins over focus', () => {
         // too would be a visible flicker through a control the reader is leaving.
         expect(opener.focused).toBe(false);
         expect((dispatched[0] as any).detail.returnFocusTo).toBe(opener);
+    });
+});
+
+describe('an action with an agent task', () => {
+    const opener = { nodeType: 1 };
+    const detail = {
+        plugin: 'pictures', action: 'describe', label: 'Describe with AI', agent: 'describe',
+        entityIds: ['12'], entityType: 'resource', returnFocusTo: opener,
+    };
+
+    beforeEach(() => {
+        runAgentAction.mockClear();
+        vi.stubGlobal('fetch', vi.fn());
+    });
+
+    test('without parameters goes to the review window, and this modal never opens', () => {
+        component.open(detail);
+        expect(component.isOpen).toBe(false);
+        flushTicks();
+        expect(runAgentAction).toHaveBeenCalledWith({
+            plugin: 'pictures', action: 'describe', label: 'Describe with AI',
+            entityType: 'resource', entityId: 12, params: {}, opener,
+        });
+        expect(fetch).not.toHaveBeenCalled();
+    });
+
+    test('with parameters asks for them first, closes, and then starts the task with what is visible', async () => {
+        component.open({
+            ...detail,
+            params: [
+                { name: 'tone', type: 'text', label: 'Tone', required: true },
+                { name: 'long', type: 'boolean' },
+                { name: 'words', type: 'number', default: 80, show_when: { long: true } },
+            ],
+        });
+        expect(component.isOpen).toBe(true);
+        await component.submit();
+        expect(component.errors.tone).toBe('Tone is required');
+        expect(runAgentAction).not.toHaveBeenCalled();
+
+        component.formValues.tone = 'dry';
+        await component.submit();
+        // The window refuses to open beside a dialog, and this one is on the page until the next tick.
+        expect(component.isOpen).toBe(false);
+        expect(runAgentAction).not.toHaveBeenCalled();
+        flushTicks();
+        expect(runAgentAction).toHaveBeenCalledWith(expect.objectContaining({ params: { tone: 'dry', long: false }, opener }));
+        expect(fetch).not.toHaveBeenCalled();
+    });
+
+    test('an ordinary action still runs as one', async () => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{"job_id":"abc"}', { status: 200 })));
+        component.open({ ...detail, agent: undefined });
+        expect(component.isOpen).toBe(true);
+        await component.submit();
+        expect(fetch).toHaveBeenCalledWith('/v1/jobs/action/run', expect.anything());
+        expect(runAgentAction).not.toHaveBeenCalled();
     });
 });
 

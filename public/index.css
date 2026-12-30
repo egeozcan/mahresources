@@ -2268,6 +2268,113 @@ html.note-editing {
     background: #f5f5f4;
 }
 
+/* The review window of a plugin's AI request (src/components/pluginAgent/agentWindow.js): a
+   native modal dialog around a sandboxed frame, with a line of the host's own above it that
+   shows while the frame has nothing to say. The frame lets Send be pressed only while nothing
+   lies over it and all of it is in view, which is why there is no transition, opacity, filter
+   or transform here, and why the rounded corners are kept off the frame by padding instead of
+   clipped. */
+.agent-window {
+    margin: auto;
+    padding: 0.5rem;
+    width: min(44rem, 100vw - 2rem);
+    max-width: none;
+    max-height: calc(100vh - 2rem);
+    max-height: calc(100dvh - 2rem);
+    overflow: auto;
+    border: 1px solid #a8a29e;
+    border-radius: var(--radius-lg);
+    background: white;
+    color: var(--nav-text);
+    box-shadow: var(--shadow-lg);
+}
+
+.agent-window[open] {
+    display: flex;
+    flex-direction: column;
+}
+
+.agent-window::backdrop {
+    background: rgb(0 0 0 / 0.5);
+}
+
+.agent-window-panel {
+    flex: none;
+    padding: 1rem;
+}
+
+.agent-window-title {
+    margin: 0;
+    font-size: 1.125rem;
+    font-weight: 600;
+}
+
+/* Focus starts on the title so that the window is read from its start; it is no control. */
+.agent-window-panel:focus,
+.agent-window-title:focus {
+    outline: 2px solid transparent;
+}
+
+.agent-window-status {
+    margin: 0.5rem 0 1rem;
+    overflow-wrap: anywhere;
+}
+
+.agent-window-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.5rem;
+}
+
+.agent-window-button {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    padding: 0.5rem 1rem;
+    border: 1px solid #78716c;
+    border-radius: var(--radius-sm);
+    background: white;
+    color: #44403c;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.875rem;
+    font-weight: 500;
+    cursor: pointer;
+}
+
+.agent-window-button:hover {
+    background: #f5f5f4;
+}
+
+.agent-window-button:focus-visible {
+    outline: 2px solid #b45309;
+    outline-offset: 2px;
+}
+
+/* As high as its document says it is, and no higher than the screen allows; then the document
+   scrolls inside it. */
+.agent-window-frame {
+    flex: 1 1 var(--agent-frame-height, 24rem);
+    display: block;
+    width: 100%;
+    min-height: 0;
+    border: 0;
+}
+
+/* A phone, or a page zoomed until it is as small as one: all of the screen. `inset`, because
+   100vh is more than an iPhone shows. */
+@media (max-width: 640px), (max-height: 480px) {
+    .agent-window {
+        inset: 0;
+        width: auto;
+        height: auto;
+        max-height: none;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        border-radius: 0;
+    }
+}
+
 .card-description {
     font-family: 'IBM Plex Sans', sans-serif;
     font-size: 0.8125rem;
