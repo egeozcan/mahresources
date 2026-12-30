@@ -1,9 +1,10 @@
 name: Note app engines
 
-# Firefox and WebKit run the sandboxed-frame canary and the keyboard RSVP flow.
+# Firefox and WebKit run the sandboxed-frame canary, the keyboard RSVP flow and the
+# review window of a plugin's request to an AI.
 # Chromium covers everything else on every push (ci.yml); the other engines are
 # slower to set up, so they run weekly, on demand, and on pull requests that touch
-# the frame, its host script or the share server.
+# a frame, its host script or the share server.
 on:
   schedule:
     - cron: '0 5 * * 1'
@@ -16,6 +17,11 @@ on:
       - 'application_context/note_app_*.go'
       - 'e2e/tests/note-apps-*.spec.ts'
       - 'e2e/fixtures/note-app.fixture.ts'
+      - 'server/plugin_agent_*'
+      - 'src/components/pluginAgent*'
+      - 'src/components/pluginAgent/**'
+      - 'e2e/tests/plugin-agent-engines.spec.ts'
+      - 'e2e/fixtures/agent.fixture.ts'
       - 'e2e/playwright.config.ts'
       - '.github/workflows/engines.yml'
 
