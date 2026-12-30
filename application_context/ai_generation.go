@@ -25,7 +25,26 @@ const (
 	settingAICustomBaseURL = "ai_custom_base_url"
 )
 
-var aiFeatures = []string{"mrql", "template"}
+var aiFeatures = []string{"mrql", "template", aiPluginFeature}
+
+// aiPluginFeature is what plugins may ask through mah.agent. Unlike the other
+// two it is off until an administrator chooses a provider, also on a server that
+// has keys, and it implies no model.
+const (
+	aiPluginFeature               = "plugin"
+	aiPluginOff                   = "off"
+	settingAIPluginProvider       = "ai_plugin_provider"
+	settingAIPluginAlsoOffer      = "ai_plugin_also_offer"
+	settingAIPluginAllowPlainHTTP = "ai_plugin_allow_plain_http"
+	defaultAIPluginTimeout        = 120 * time.Second
+)
+
+// Values of ai_plugin_<provider>_input: what that model can read.
+const (
+	aiPluginInputText      = "text"
+	aiPluginInputImages    = "images"
+	aiPluginInputImagesPDF = "images_pdf"
+)
 
 func aiProfileKey(feature, provider, kind, field string) string {
 	if kind != "" {
@@ -71,6 +90,19 @@ func addAISettingSpecs(specs map[string]SettingSpec) {
 				}
 			}
 		}
+	}
+	addAIPluginSettingSpecs(specs)
+}
+
+// addAIPluginSettingSpecs adds what only the plugin feature has, and lets its
+// provider be off.
+func addAIPluginSettingSpecs(specs map[string]SettingSpec) {
+	specs[settingAIPluginProvider] = SettingSpec{Key: settingAIPluginProvider, Label: "plugin provider", Description: "Where requests that a person approves in a plugin's review window go. off keeps plugins from asking an AI at all.", Group: GroupAI, Type: SettingTypeString, StringValidator: validateAIPluginProvider}
+	specs[settingAIPluginAlsoOffer] = SettingSpec{Key: settingAIPluginAlsoOffer, Label: "plugin providers also on offer", Description: "Further providers a person may send a plugin's request to, by name, separated by commas. Empty: nobody but the chosen provider, whatever keys and models are saved.", Group: GroupAI, Type: SettingTypeString, StringValidator: validateAIPluginAlsoOffer}
+	specs[settingAIPluginAllowPlainHTTP] = SettingSpec{Key: settingAIPluginAllowPlainHTTP, Label: "plugin AI over plain HTTP", Description: "Set to 1 to let plugins ask an AI over plain HTTP too. A plugin written to do so could then send without anybody pressing Send, so turn it on only if you trust every plugin that has this permission. 0 = a secure connection (https) is needed.", Group: GroupAI, Type: SettingTypeInt, MinNumeric: 0, MaxNumeric: 1, AllowZero: true}
+	for _, provider := range aiProviders {
+		key := aiProfileKey(aiPluginFeature, provider, "", "input")
+		specs[key] = SettingSpec{Key: key, Label: strings.ReplaceAll(key, "_", " "), Description: "What this model can read: text, images or images_pdf.", Group: GroupAI, Type: SettingTypeString, StringValidator: validateAIPluginInput}
 	}
 }
 
@@ -121,6 +153,42 @@ func validateAIProvider(value string) error {
 	return fmt.Errorf("provider must be deepseek, openrouter, openai, anthropic or custom")
 }
 
+// validateAIPluginProvider also takes off, which no other feature has.
+func validateAIPluginProvider(value string) error {
+	if value == aiPluginOff || validateAIProvider(value) == nil {
+		return nil
+	}
+	return fmt.Errorf("provider must be off, deepseek, openrouter, openai, anthropic or custom")
+}
+
+func validateAIPluginAlsoOffer(value string) error {
+	for _, provider := range splitAIPluginAlsoOffer(value) {
+		if validateAIProvider(provider) != nil {
+			return fmt.Errorf("%q is not a provider: name deepseek, openrouter, openai, anthropic or custom, separated by commas", provider)
+		}
+	}
+	return nil
+}
+
+func splitAIPluginAlsoOffer(value string) []string {
+	if strings.TrimSpace(value) == "" {
+		return nil
+	}
+	names := strings.Split(value, ",")
+	for i := range names {
+		names[i] = strings.TrimSpace(names[i])
+	}
+	return names
+}
+
+func validateAIPluginInput(value string) error {
+	switch value {
+	case aiPluginInputText, aiPluginInputImages, aiPluginInputImagesPDF:
+		return nil
+	}
+	return fmt.Errorf("input must be text, images or images_pdf")
+}
+
 // validateAICustomBaseURL accepts an empty value or an absolute http(s) URL.
 // The base is shown in the Disclosure, so it may not carry credentials, a
 // query or a fragment.
@@ -161,7 +229,8 @@ func validateAIModel(value string) error {
 }
 
 // AddAIGenerationDefaults seeds boot fallbacks before RuntimeSettings.Load.
-// Only DeepSeek has an implicit model; other providers require an explicit ID.
+// Only DeepSeek has an implicit model, and not for plugins; everything else
+// requires an explicit ID.
 func AddAIGenerationDefaults(values map[string]any, boot TemplateGenerationConfig, keys map[string]string) {
 	if boot.Model == "" {
 		boot.Model = DefaultDeepSeekMRQLGenerationModel
@@ -187,7 +256,7 @@ func AddAIGenerationDefaults(values map[string]any, boot TemplateGenerationConfi
 		for _, provider := range aiProviders {
 			for _, kind := range kinds {
 				model := ""
-				if provider == "deepseek" {
+				if provider == "deepseek" && feature != aiPluginFeature {
 					if kind == "" {
 						model = boot.Model
 					} else {
@@ -199,6 +268,16 @@ func AddAIGenerationDefaults(values map[string]any, boot TemplateGenerationConfi
 				values[aiProfileKey(feature, provider, kind, "timeout")] = time.Duration(0)
 			}
 		}
+	}
+	values[settingAIPluginProvider] = aiPluginOff
+	values[settingAIPluginAlsoOffer] = ""
+	values[settingAIPluginAllowPlainHTTP] = 0
+	for _, provider := range aiProviders {
+		input := aiPluginInputImagesPDF
+		if provider == "deepseek" || provider == aiCustomProvider {
+			input = aiPluginInputImages
+		}
+		values[aiProfileKey(aiPluginFeature, provider, "", "input")] = input
 	}
 }
 
@@ -274,6 +353,12 @@ type aiResolvedProfile struct {
 
 func (g *runtimeAIGeneration) resolve(values map[string]any, feature string) aiResolvedProfile {
 	provider, _ := values["ai_"+feature+"_provider"].(string)
+	return g.resolveProvider(values, feature, provider)
+}
+
+// resolveProvider resolves a provider's profile for a feature whether or not
+// the feature has chosen it.
+func (g *runtimeAIGeneration) resolveProvider(values map[string]any, feature, provider string) aiResolvedProfile {
 	getString := func(kind, field string) string {
 		v, _ := values[aiProfileKey(feature, provider, kind, field)].(string)
 		return v
@@ -293,7 +378,10 @@ func (g *runtimeAIGeneration) resolve(values map[string]any, feature string) aiR
 			p.endpoint = aiCustomEndpoint(base)
 		}
 	}
-	if provider == "deepseek" {
+	switch {
+	case feature == aiPluginFeature:
+		p.timeout = defaultAIPluginTimeout
+	case provider == "deepseek":
 		p.timeout = g.boot.Timeout
 		p.maxTokens = 800
 	}
@@ -486,13 +574,23 @@ func (g *runtimeAIGeneration) profiles() contracts.AIGenerationProfiles {
 		}
 		return v
 	}
-	return contracts.AIGenerationProfiles{MRQL: view("mrql"), Template: view("template")}
+	plugin := view(aiPluginFeature)
+	for _, d := range g.destinationsIn(values) {
+		plugin.Destinations = append(plugin.Destinations, contracts.AIGenerationDestination{Provider: d.Provider, Label: d.Label, Model: d.Model, Host: d.Host})
+	}
+	return contracts.AIGenerationProfiles{MRQL: view("mrql"), Template: view("template"), Plugin: plugin}
+}
+
+// aiGeneration is the generator InstallAIGeneration shared, or, where something
+// else was installed, one over the same settings.
+func (ctx *MahresourcesContext) aiGeneration() *runtimeAIGeneration {
+	if g, ok := ctx.TemplateGenerator().(*runtimeAIGeneration); ok {
+		return g
+	}
+	boot := TemplateGenerationConfig{Model: ctx.Config.DeepSeekModel, Timeout: ctx.Config.DeepSeekTimeout}
+	return newRuntimeAIGeneration(ctx.Settings(), boot, nil)
 }
 
 func (ctx *MahresourcesContext) AIGenerationProfiles() contracts.AIGenerationProfiles {
-	if g, ok := ctx.TemplateGenerator().(*runtimeAIGeneration); ok {
-		return g.profiles()
-	}
-	boot := TemplateGenerationConfig{Model: ctx.Config.DeepSeekModel, Timeout: ctx.Config.DeepSeekTimeout}
-	return newRuntimeAIGeneration(ctx.Settings(), boot, nil).profiles()
+	return ctx.aiGeneration().profiles()
 }

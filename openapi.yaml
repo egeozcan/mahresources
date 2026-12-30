@@ -32,12 +32,27 @@ components:
                 timeout:
                     type: string
             type: object
+        AIGenerationDestinationPartial:
+            properties:
+                host:
+                    type: string
+                label:
+                    type: string
+                model:
+                    type: string
+                provider:
+                    type: string
+            type: object
         AIGenerationProfile:
             properties:
                 bundleDeadline:
                     type: string
                 configured:
                     type: boolean
+                destinations:
+                    items:
+                        $ref: '#/components/schemas/AIGenerationDestinationPartial'
+                    type: array
                 maxTokens:
                     type: integer
                 model:
@@ -54,6 +69,8 @@ components:
         AIGenerationProfiles:
             properties:
                 mrql:
+                    $ref: '#/components/schemas/AIGenerationProfile'
+                plugin:
                     $ref: '#/components/schemas/AIGenerationProfile'
                 template:
                     $ref: '#/components/schemas/AIGenerationProfile'
@@ -4698,7 +4715,7 @@ paths:
                 - admin
     /v1/admin/settings/ai-profiles:
         get:
-            description: Administrator-only resolved provider, model, configured status, token budgets and timeouts for MRQL and template generation, including per-call template profiles. Credentials are never returned.
+            description: Administrator-only resolved provider, model, configured status, token budgets and timeouts for MRQL generation, template generation and plugins, including per-call template profiles and who plugins can send to. Credentials are never returned.
             operationId: getAIGenerationProfiles
             responses:
                 "200":

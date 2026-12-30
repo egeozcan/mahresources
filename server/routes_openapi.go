@@ -4088,6 +4088,7 @@ func registerAdminRoutes(r *openapi.Registry) {
 	settingViewListType := reflect.TypeOf([]application_context.SettingView{})
 	r.SetPartialFields("SettingView", "Key", "Label", "Description", "Group", "Type", "Current", "BootDefault", "Overridden", "UpdatedAt", "Reason", "MinNumeric", "MaxNumeric", "AllowZero", "Secret", "Configured", "BootConfigured")
 	r.SetPartialFields("AIGenerationCallProfile", "Kind", "Model", "ReasoningMode", "MaxTokens", "Timeout")
+	r.SetPartialFields("AIGenerationDestination", "Provider", "Label", "Model", "Host")
 	settingsErrors := map[int]string{
 		http.StatusBadRequest:          "Invalid settings request or value",
 		http.StatusForbidden:           "Administrator role or valid CSRF token required",
@@ -4098,7 +4099,7 @@ func registerAdminRoutes(r *openapi.Registry) {
 	r.Register(openapi.RouteInfo{
 		Method: http.MethodGet, Path: "/v1/admin/settings/ai-profiles", OperationID: "getAIGenerationProfiles",
 		Summary:     "Inspect effective AI generation profiles",
-		Description: "Administrator-only resolved provider, model, configured status, token budgets and timeouts for MRQL and template generation, including per-call template profiles. Credentials are never returned.",
+		Description: "Administrator-only resolved provider, model, configured status, token budgets and timeouts for MRQL generation, template generation and plugins, including per-call template profiles and who plugins can send to. Credentials are never returned.",
 		Tags:        []string{"admin"}, ResponseType: reflect.TypeOf(contracts.AIGenerationProfiles{}),
 		ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeJSON},
 		ErrorResponses:       map[int]string{http.StatusForbidden: "Administrator role required"},
