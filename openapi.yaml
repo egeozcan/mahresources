@@ -13791,7 +13791,7 @@ paths:
                 - plugins
     /v1/plugins/{pluginName}/agent/state:
         get:
-            description: Returns state (ready, sending, answered, done, done_failed or gone) and the seconds since the call began.
+            description: Returns state (ready, sending, answered, finished or gone) and the seconds since the call began.
             operationId: getPluginAgentRequestState
             parameters:
                 - description: The plugin name

@@ -151,22 +151,38 @@ export function fillForm(form, fields) {
     const controls = [...form.elements].filter((control) => FILLABLE.has(control.tagName) && !BUTTONS.has(control.type));
     const filled = new Set();
     const before = new Map(controls.map((control) => [control, held(control)]));
-    for (const [name, value] of Object.entries(fields)) {
-        if (value === null) continue;
+    /** Fills these in; returns those whose controls cannot be seen or changed now. */
+    const put = (entries, isLast) => entries.filter(([name, value]) => {
         const named = controls.filter((control) => control.name === name);
         const open = named.filter((control) => !refusal(control));
+        if (named.length && !open.length && !isLast) return true;
         const were = open.map(held);
         const { kept, why } = open.length
             ? setControls(open, value)
             : { kept: true, why: named.length ? refusal(named[0]) : 'the form has no such field' };
         if (why) console.warn(`mah-agent: "${name}" of the answer was not ${kept ? '' : 'wholly '}filled in: ${why}.`);
-        if (kept) continue;
+        if (kept) return false;
         filled.add(open.find((box) => box.checked) || open[0]);
         const changed = open.filter((control, at) => held(control) !== were[at]);
         for (const control of changed.length ? changed : [open[0]]) tellOfChange(control);
+        return false;
+    });
+    const remember = () => {
+        const fill = new Map(controls.filter((control) => held(control) !== before.get(control))
+            .map((control) => [control, { before: before.get(control), after: held(control) }]));
+        fills.set(form, fill);
+        return fill;
+    };
+    const waiting = put(Object.entries(fields).filter(([, value]) => value !== null), false);
+    const fill = remember();
+    // One field may show another: "company" that for the address. The page's script does so in a moment.
+    if (waiting.length) {
+        setTimeout(() => {
+            if (fills.get(form) !== fill) return; // another answer came
+            put(waiting, true);
+            remember();
+        }, 50);
     }
-    fills.set(form, new Map(controls.filter((control) => held(control) !== before.get(control))
-        .map((control) => [control, { before: before.get(control), after: held(control) }])));
     const target = controls.find((control) => filled.has(control)) || controls.find((control) => !refusal(control));
     target?.focus();
     announceNear(form, filled.size ? 'Filled in. Check it before you save.' : 'Nothing was found to fill in.');

@@ -210,7 +210,7 @@ describe('messages', () => {
 describe('a frame that says nothing', () => {
     it.each([
         [{ status: 401, body: { error: 'not authenticated' } }, 'You have been signed out. Sign in and start again.'],
-        [{ status: 403, body: {} }, 'You have been signed out. Sign in and start again.'],
+        [{ status: 403, body: {} }, 'Your account may not do this. If you have signed in again since, reload the page.'],
         [{ status: 500, body: { error: 'x' } }, 'This cannot be shown (500).'],
         [{ status: 404 }, 'This cannot be shown (404).'],
     ])('says why, and does not try again: %j', async (answer, sentence) => {

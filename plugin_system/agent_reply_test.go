@@ -110,6 +110,18 @@ func TestAgentReplyThatIsMoreWorkThanItIsLong(t *testing.T) {
 	chain += "}}"
 	many := `{"type":"object","properties":{"all":{"type":"array","items":{"anyOf":[` + strings.Repeat(`{"type":"null"},`, 1000) + `{"type":"null"}]}}}}`
 
+	blocks := strings.ReplaceAll(tree, `{"type":"object","required"`, `{"type":"object","additionalProperties":false,"required"`)
+	row := func(format string) func(int) string {
+		return func(n int) string {
+			var b strings.Builder
+			for i := range n {
+				fmt.Fprintf(&b, format, i+1)
+			}
+			return b.String()
+		}
+	}
+	names, numbers, patterns := row(`,"name%d":0`), row(`,%d`), row(`,"^x%d":{}`)
+
 	if _, err := agentFormat(t, tree).Read(nested(5, `{"text":"b"}`)); err != nil {
 		t.Errorf("an ordinary tree: %v", err)
 	}
@@ -124,6 +136,12 @@ func TestAgentReplyThatIsMoreWorkThanItIsLong(t *testing.T) {
 		"many for each":             {many, `{"all":[1` + strings.Repeat(",1", 9000) + `]}`},
 		"a schema that is itself":   {`{"type":"object","anyOf":[{"$ref":"#/$defs/a"}],"$defs":{"a":{"$ref":"#/$defs/b"},"b":{"$ref":"#/$defs/a"}}}`, `{"y":1}`},
 		"nulls with much behind it": {strings.Replace(chain, `"type":"object",`, `"type":"object","properties":{"n":{"$ref":"#/$defs/s0"}},`, 1), `{"n":null}`},
+		"names nobody asked for":    {blocks, nested(7, `{"kind":"c"`+names(3000)+`}`)},
+		"far too many of them":      {blocks, nested(9, `{"kind":"c"`+names(9000)+`}`)},
+		"numbers out of a long row": {`{"type":"object","properties":{"all":{"type":"array","items":{"enum":[0` + numbers(2000) + `]}}}}`, `{"all":[5000` + strings.Repeat(",5000", 9000) + `]}`},
+		"a long text at a pattern":  {strings.ReplaceAll(blocks, `{"type":"string"}`, `{"type":"string","pattern":"^[a-z]+( [a-z]+)*$"}`), nested(7, `{"text":"`+strings.Repeat("ab ", 30000)+`"}`)},
+		"lists that are compared":   {strings.ReplaceAll(blocks, `{"type":"string"}`, `{"type":"array","uniqueItems":true}`), nested(6, `{"text":[[0`+numbers(4000)+`],[0`+numbers(4000)+`]]}`)},
+		"names at many patterns":    {`{"type":"object","patternProperties":{"^x0":{}` + patterns(1000) + `}}`, `{"a":1` + names(9000) + `}`},
 	} {
 		var before, after runtime.MemStats
 		f, started := agentFormat(t, c[0]), time.Now()
@@ -145,4 +163,16 @@ func TestAgentReplySchemaThatRefersToItself(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, map[string]any{"x": map[string]any{"x": map[string]any{}}}) {
 		t.Fatalf("got %v, %v", got, err)
 	}
+}
+
+func TestAgentReplySchemaWithADynamicReference(t *testing.T) {
+	for _, schema := range []string{
+		`{"type":"object","$dynamicAnchor":"n","properties":{"x":{"$dynamicRef":"#n"}}}`,
+		`{"$schema":"https://json-schema.org/draft/2019-09/schema","type":"object","anyOf":[{"properties":{"x":{"$recursiveRef":"#"}}}]}`,
+	} {
+		if _, err := CompileAgentReplyFormat(json.RawMessage(schema)); err == nil || !strings.Contains(err.Error(), "use $ref") {
+			t.Errorf("%s: %v", schema, err)
+		}
+	}
+	agentFormat(t, `{"type":"object","properties":{"$dynamicRef":{"type":"string"}}}`)
 }

@@ -291,7 +291,7 @@ On a resource, the resource is attached. On a note or group, the task gets `ctx.
 - Pictures are turned upright, made smaller (2,048 pixels on the longer side) and encoded again, which removes the location and camera details. JPEG, PNG, WebP, GIF, TIFF and BMP are read. HEIC, AVIF and JPEG XL are too where ImageMagick is installed.
 - A PDF goes out as it is, with everything in it. At most 10 MB.
 - Text files are UTF-8, at most 200 KB, and a whole message at most 200,000 characters.
-- Together the files of a request are at most 24 MB, and what the page passes beside them at most 1 MB and 10,000 values. An answer has at most 10,000 values too. A schema may refer to itself, but one with alternatives (`anyOf`, `oneOf`) that does so takes answers of about ten levels: checking a deeper one is too much work, and the person is told that it was too long.
+- Together the files of a request are at most 24 MB, and what the page passes beside them at most 1 MB and 10,000 values. An answer has at most 10,000 values too. A schema may refer to itself with `$ref`; `$dynamicRef` is not supported. With alternatives (`anyOf`, `oneOf`) that contain each other, checking gets several times as much work with each level. Two or three such kinds fit about four levels of an ordinary document, and beyond that the person is told that the answer was too long. One kind of block with an `enum` for its type has no such limit.
 - When an answer does not fit the schema, the application asks once more, with the same content, the model's own answer and what was wrong with it. The window says so.
 - The **custom** provider, which is how a model at home is set up, gets the schema as text. All others get it as a tool.
 

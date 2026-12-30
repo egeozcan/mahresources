@@ -575,6 +575,9 @@ func (s *PluginAgents) Send(logger *Logger, owner PluginAgentOwner, plugin, id, 
 		delete(s.store.requests, id)
 		return "", errPluginAgentConversationGone
 	}
+	if len(current) == 0 {
+		return again("The settings changed since this was shown.")
+	}
 	if at < 0 || shown < 0 || !current[at].same(r.destinations[shown]) {
 		return again("The settings changed since this was shown. Look again, then send.")
 	}

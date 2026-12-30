@@ -841,7 +841,8 @@ Done as planned. Reviews of the finished branch by people who had not seen it be
   library fail on a nil pointer in the call's own goroutine, and that ended the process. An answer becomes plain numbers
   and is counted before the schema sees it, and the call recovers from what else a library may trip over. Over a
   schema that refers to itself through `anyOf`, 400 bytes of answer took the library gigabytes. What the check
-  will take is counted before it starts.
+  will take is counted before it starts: first only how often it looks, and since that was not enough, also how much
+  it looks at.
 - **Lua tables are much larger than the JSON they came from.** `params` and answers are limited to 10,000 values
   besides their bytes.
 - **`mah.http` is a client like any other.** With sign-in off a hook could forge the headers by which the

@@ -3736,7 +3736,7 @@ func registerPluginAgentOpenAPI(r *openapi.Registry) {
 	register(openapi.RouteInfo{
 		Method: http.MethodGet, Path: base + "state", OperationID: "getPluginAgentRequestState",
 		Summary:          "How a prepared request stands",
-		Description:      "Returns state (ready, sending, answered, done, done_failed or gone) and the seconds since the call began.",
+		Description:      "Returns state (ready, sending, answered, finished or gone) and the seconds since the call began.",
 		ExtraQueryParams: id,
 	})
 	register(openapi.RouteInfo{

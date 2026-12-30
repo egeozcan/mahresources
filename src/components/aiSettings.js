@@ -364,6 +364,7 @@ export function aiSettings() {
       this.busy = true;
       target.error = '';
       target.flash = '';
+      this.profiles.plugin.flash = ''; // it names who plugins could send to before this
       try {
         const response = await fetch('/v1/admin/settings', {
           method: 'PUT',

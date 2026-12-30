@@ -26,6 +26,7 @@ const LOADING = 'Loading…';
 const NO_CONNECTION = 'No connection. Trying again…';
 const BUSY = 'The server is busy. Trying again…';
 const SIGNED_OUT = 'You have been signed out. Sign in and start again.';
+const NOT_ALLOWED = 'Your account may not do this. If you have signed in again since, reload the page.';
 const ANSWERED = 'The answer is there. One moment…';
 const OLD_BROWSER = 'This browser is too old for this.';
 
@@ -43,7 +44,7 @@ function trouble({ status, data }) {
     // The server saw no `Sec-Fetch-*` headers. On a secure page that is the browser's age (Safari before 16.4).
     if (data?.code === 'plain_http' && window.isSecureContext) return { text: OLD_BROWSER };
     if (data?.code && data.error) return { text: data.error };
-    if (status === 403) return { text: SIGNED_OUT };
+    if (status === 403) return { text: NOT_ALLOWED };
     return { text: cannotBeShown(status) };
 }
 

@@ -27,6 +27,8 @@ type PluginAgentSegment struct {
 	From string
 	Text string
 	File *PluginAgentFile
+	// IsTextFile says that Text is what is in a file.
+	IsTextFile bool
 }
 
 // Who wrote a segment.
@@ -103,7 +105,7 @@ func messageSegments(parts []pluginAgentPart, code string) []PluginAgentSegment 
 		switch {
 		case part.file != nil && part.file.Kind == PluginAgentText:
 			host("File %d, a text, %q:\n", part.number, part.file.Name)
-			out = append(out, PluginAgentSegment{From: PluginAgentFromMaterial, Text: part.file.Text})
+			out = append(out, PluginAgentSegment{From: PluginAgentFromMaterial, Text: part.file.Text, IsTextFile: true})
 			host("End of file %d", part.number)
 		case part.file != nil:
 			host("File %d, %s, %q:", part.number, pluginAgentKindNames[part.file.Kind][0], part.file.Name)

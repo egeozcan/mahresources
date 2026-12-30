@@ -69,7 +69,7 @@ func countLetters(segments []application_context.PluginAgentSegment) string {
 func countAll(message []application_context.PluginAgentSegment) string {
 	files := 0
 	for _, s := range message {
-		if s.File != nil {
+		if s.File != nil || s.IsTextFile {
 			files++
 		}
 	}

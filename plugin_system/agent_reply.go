@@ -32,7 +32,26 @@ func CompileAgentReplyFormat(schema json.RawMessage) (*AgentReplyFormat, error) 
 	if err != nil {
 		return nil, err
 	}
+	// Where these lead depends on the way there, which replyWorkFits does not follow.
+	var plain any
+	if json.Unmarshal(schema, &plain) == nil && refersDynamically(plain) {
+		return nil, errors.New("$dynamicRef and $recursiveRef are not supported here; use $ref")
+	}
 	return &AgentReplyFormat{schema: compiled}, nil
+}
+
+func refersDynamically(schema any) bool {
+	switch s := schema.(type) {
+	case map[string]any:
+		for name, part := range s {
+			if _, ok := part.(string); ok && (name == "$dynamicRef" || name == "$recursiveRef") || refersDynamically(part) {
+				return true
+			}
+		}
+	case []any:
+		return slices.ContainsFunc(s, refersDynamically)
+	}
+	return false
 }
 
 // AgentReplyMismatch is an answer that does not fit. Problems go back to the model,
@@ -51,7 +70,7 @@ func (e *AgentReplyMismatch) Error() string {
 var ErrAgentReplyTooLong = errors.New("the answer holds too many values")
 
 // agentReplyMaxWork bounds what the check of an answer may take: 1 for each value and each
-// schema it is held against, and 1 more for every step that leads there.
+// schema it is held against, 1 more for every step that leads there, and what ownWork adds.
 const agentReplyMaxWork = 2_000_000
 
 // Read finds the answer's object in text and returns it as plain values.
@@ -123,11 +142,8 @@ func findJSONObject(text string) ([]byte, bool) {
 
 // combined is what a schema refers to and what it is made of, for the same value.
 func combined(s *jsonschema.Schema) []*jsonschema.Schema {
-	parts := slices.Concat([]*jsonschema.Schema{s.Ref, s.RecursiveRef, s.If, s.Then, s.Else}, s.AllOf, s.AnyOf, s.OneOf,
+	parts := slices.Concat([]*jsonschema.Schema{s.Ref, s.If, s.Then, s.Else}, s.AllOf, s.AnyOf, s.OneOf,
 		slices.Collect(maps.Values(s.DependentSchemas)))
-	if s.DynamicRef != nil {
-		parts = append(parts, s.DynamicRef.Ref)
-	}
 	for _, dependency := range s.Dependencies {
 		if part, ok := dependency.(*jsonschema.Schema); ok {
 			parts = append(parts, part)
@@ -142,7 +158,7 @@ func replyWorkFits(s *jsonschema.Schema, value any, depth int, left *int) bool {
 	if s == nil {
 		return true
 	}
-	if *left -= 1 + depth; *left < 0 {
+	if *left -= 1 + depth + ownWork(s, value); *left < 0 {
 		return false
 	}
 	for _, part := range append(combined(s), s.Not) {
@@ -181,6 +197,71 @@ func replyWorkFits(s *jsonschema.Schema, value any, depth int, left *int) bool {
 		}
 	}
 	return true
+}
+
+// ownWork is what the library does with a value at one schema, beside the schemas and values
+// below it, in steps of about a tenth of a microsecond.
+func ownWork(s *jsonschema.Schema, value any) int {
+	work := len(s.Required)
+	if s.Const != nil {
+		work += compareWork(*s.Const)
+	}
+	if s.Enum != nil {
+		for _, one := range s.Enum.Values {
+			work += compareWork(one)
+		}
+	}
+	for _, names := range s.DependentRequired {
+		work += len(names)
+	}
+	for _, dependency := range s.Dependencies {
+		if names, ok := dependency.([]string); ok {
+			work += len(names)
+		}
+	}
+	switch v := value.(type) {
+	case map[string]any:
+		// It goes through all names, and an error keeps those that the schema does not know.
+		work += len(v)
+		for name := range v {
+			work += len(s.PatternProperties) * (1 + len(name))
+		}
+	case []any:
+		work += len(v)
+		if s.UniqueItems {
+			work += compareWork(v) * min(len(v), 20) // up to 20 are compared with each other
+		}
+	case string:
+		if s.Pattern != nil || s.Format != nil {
+			work += len(v)
+		} else if s.MinLength != nil || s.MaxLength != nil {
+			work += len(v) / 50
+		}
+	case float64:
+		work += 4
+	}
+	return work
+}
+
+// compareWork is what it takes to compare a value with another. A number becomes a fraction
+// each time.
+func compareWork(value any) int {
+	work := 1
+	switch v := value.(type) {
+	case map[string]any:
+		for name, item := range v {
+			work += 1 + len(name)/50 + compareWork(item)
+		}
+	case []any:
+		for _, item := range v {
+			work += compareWork(item)
+		}
+	case string:
+		work += len(v) / 50
+	case float64, json.Number:
+		work += 9
+	}
+	return work
 }
 
 // inPlace collects the schemas that apply to the same value as those given: what

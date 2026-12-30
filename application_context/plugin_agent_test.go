@@ -612,6 +612,7 @@ func TestPluginAgentWhatChangedInBetween(t *testing.T) {
 		"taken off offer": {func(a *agentTest) {
 			a.set(map[string]string{"ai_plugin_provider": "openai", "ai_plugin_also_offer": ""})
 		}, "", "settings changed"},
+		"nothing left":   {func(a *agentTest) { a.set(map[string]string{"ai_plugin_custom_model": ""}) }, "", "since this was shown."},
 		"plugin off":     {func(a *agentTest) { _ = a.ctx.SetPluginEnabled("ag", false) }, PluginAgentNotAvailable, "switched off"},
 		"plugin updated": {func(a *agentTest) { _ = a.ctx.SetPluginEnabled("ag", false); a.enable() }, PluginAgentNotAvailable, "was updated"},
 	}

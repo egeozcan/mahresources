@@ -116,15 +116,44 @@ describe('filling a form', () => {
         ['a password', '<input type="password" name="id" value="7">'],
         ['a button', '<input type="submit" name="id" value="7">'],
     ])('leaves out a control that is %s, with a line on the console', (_what, html) => {
+        vi.useFakeTimers();
         fillForm(form(`${html}<input name="name">`), { id: '99', name: 'Ada' });
+        vi.runAllTimers();
+        vi.useRealTimers();
         expect(value('id')).toBe('7');
         expect(value('name')).toBe('Ada');
         expect(warn).toHaveBeenCalledOnce();
         expect(warn.mock.calls[0][0]).toContain('"id"');
     });
 
+    it('fills in a field that another one shows, and takes both back', () => {
+        vi.useFakeTimers();
+        const element = form(`<div style="display:none"><input name="address"></div>
+            <select name="kind"><option value="person">Person</option><option value="company">Company</option></select>`);
+        const kind = document.getElementsByName('kind')[0] as HTMLSelectElement;
+        // As Alpine does it: not at once.
+        kind.addEventListener('change', () => setTimeout(() => { element.querySelector('div')!.style.display = kind.value === 'company' ? '' : 'none'; }));
+        fillForm(element, { address: '1 Example Road', kind: 'company' });
+        vi.runAllTimers();
+        expect(value('address')).toBe('1 Example Road');
+        expect(document.activeElement).toBe(kind);
+        expect(warn).not.toHaveBeenCalled();
+        fillForm(element, { kind: 'person' });
+        vi.runAllTimers();
+        expect(value('address')).toBe('');
+        // An answer that comes meanwhile counts, and not what was left of the one before.
+        fillForm(element, { address: '2 Example Road', kind: 'company' });
+        fillForm(element, { kind: 'company' });
+        vi.runAllTimers();
+        vi.useRealTimers();
+        expect(value('address')).toBe('');
+    });
+
     it('leaves out a file input and a name the form does not have', () => {
+        vi.useFakeTimers();
         fillForm(form('<input type="file" name="doc"><input name="name">'), { doc: 'x', nothere: 'y' });
+        vi.runAllTimers();
+        vi.useRealTimers();
         expect(warn).toHaveBeenCalledTimes(2);
         expect(announce).toHaveBeenCalledWith('Nothing was found to fill in.');
         expect(document.activeElement).toBe(document.getElementsByName('name')[0]);
