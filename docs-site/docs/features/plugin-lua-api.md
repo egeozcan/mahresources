@@ -361,7 +361,7 @@ answers rather than errors, so handle them like any other refusal:
   them, exactly as the equivalent HTTP endpoint does.
   `create_category`, `update_category`, `delete_category` and their
   resource-category equivalents need **admin**; the note-type functions, the
-  relation-type functions, the saved-MRQL-query functions and the group-relation functions need **editor**. A plugin that creates a category
+  functions that write relation types, saved MRQL queries and group relations need **editor**. A plugin that creates a category
   from a hook fired by an ordinary user's upload gets
   `nil, "creating a category: your role does not have permission to perform this operation"`.
 
@@ -427,7 +427,7 @@ carrying on is silently wrong: truncating `2.9` picks entity 2, and treating it
 as absent clears an owner or widens a filter. This applies to a positional ID
 (`delete_resource(1.9)`), to an ID inside an options or filter table
 (`owner_id`, `category_id`, `note_type_id`, `resource_category_id`,
-`series_id`, ...), and to ID lists (`tags`, `groups`, `notes`, `resources`).
+`series_id`, ...), and to ID lists (`tags`, `groups`, `notes`, `resources`, `relation_types`).
 
 #### Note Fields
 
@@ -1113,6 +1113,40 @@ local rel, err = mah.db.update_group_relation({ id = rel.id, name = "updated" })
 local rel, err = mah.db.patch_group_relation({ id = rel.id, name = "patched" })
 local ok, err = mah.db.delete_group_relation(rel.id)
 ```
+
+`mah.db.list_group_relations(filter)` reads them. All filter fields are optional
+and combine with AND:
+
+| Filter Field | Matches |
+|--------------|---------|
+| `group_id` | Relations with this group at either end |
+| `from_group_id`, `to_group_id` | Relations that start or end at this group |
+| `relation_type_id` | Relations of this type |
+| `relation_types` | Relations of any of these types: a list of relation type ids |
+| `limit`, `offset` | Default 20 and 0, maximum 100 and 10,000 |
+
+```lua
+-- Everything that ties Helga to somebody, in one read.
+local rows, err = mah.db.list_group_relations({ group_id = helga.id, limit = 100 })
+if err then return nil, err end
+for _, rel in ipairs(rows) do
+    print(rel.from_group_id, rel.relation_type_id, rel.to_group_id, rel.name)
+end
+```
+
+Each row has `id` (number), `name` and `description` (strings), and
+`from_group_id`, `to_group_id` and `relation_type_id` (numbers): the table the
+writers above return. Rows are ordered by id, so `limit` and `offset` page stably.
+An `offset` above 10,000 is read as 10,000, so it returns that page again and not an
+empty one: stop there, and narrow the filter instead.
+
+A relation created while its type has a reverse is two rows, one in each direction. The
+second one starts without the `name` and `description` of the first, and can be given
+its own. A relation that is older than the reverse of its type is one row, so ask for
+`group_id`, or for both types, to find it from either end. Reading needs no role, and a
+relation is listed only when the acting user can see **both** of its groups. An id of `0` and an empty
+`relation_types` filter nothing, as in the other listings, so check that you have
+an id before you ask for its relations.
 
 ### Relation Type CRUD
 

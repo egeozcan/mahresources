@@ -39,6 +39,10 @@ type EntityQuerier interface {
 	// no owner, so the filter carries only name, limit and offset.
 	GetRelationTypeData(id uint) (map[string]any, error)
 	ListRelationTypes(filter map[string]any) ([]map[string]any, error)
+	// ListGroupRelations lists the relations between groups. The filter carries
+	// group_id (either end), from_group_id, to_group_id, relation_types (a list
+	// of ids), limit and offset.
+	ListGroupRelations(filter map[string]any) ([]map[string]any, error)
 	GetSavedMRQLQueryData(id uint) (map[string]any, error)
 	ListSavedMRQLQueries(filter map[string]any) ([]map[string]any, error)
 	// List queries with simple filters
@@ -502,10 +506,10 @@ const maxLuaExactInteger = 1<<53 - 1
 var idOptionKeys = []string{
 	"owner_id", "category_id", "note_type_id", "resource_category_id",
 	"series_id", "from_group_id", "to_group_id", "relation_type_id",
-	"from_category", "to_category", "id",
+	"from_category", "to_category", "id", "group_id",
 }
 
-var idListOptionKeys = []string{"tags", "groups", "notes", "resources"}
+var idListOptionKeys = []string{"tags", "groups", "notes", "resources", "relation_types"}
 
 // validEntityIDValue reports whether a Lua value can be read as an entity id.
 // allowZero covers a scalar key like owner_id, where 0 is a deliberate clear;
@@ -761,6 +765,10 @@ func (pm *PluginManager) registerDbModule(L *lua.LState, mahMod *lua.LTable, gra
 	})
 	registerLister("list_relation_types", func(db EntityQuerier, f map[string]any) ([]map[string]any, error) {
 		return db.ListRelationTypes(f)
+	})
+	// mah.db.list_group_relations({group_id = 5, relation_types = {1, 2}}) -> array of tables
+	registerLister("list_group_relations", func(db EntityQuerier, f map[string]any) ([]map[string]any, error) {
+		return db.ListGroupRelations(f)
 	})
 	registerLister("list_saved_mrql_queries", func(db EntityQuerier, f map[string]any) ([]map[string]any, error) {
 		return db.ListSavedMRQLQueries(f)

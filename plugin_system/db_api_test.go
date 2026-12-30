@@ -111,6 +111,10 @@ func (m *mockQuerier) ListRelationTypes(filter map[string]any) ([]map[string]any
 	return []map[string]any{{"id": float64(1), "name": "parent-of"}}, nil
 }
 
+func (m *mockQuerier) ListGroupRelations(filter map[string]any) ([]map[string]any, error) {
+	return []map[string]any{{"id": float64(1), "name": "mother", "from_group_id": float64(1), "to_group_id": float64(2), "relation_type_id": float64(1)}}, nil
+}
+
 func (m *mockQuerier) GetSavedMRQLQueryData(id uint) (map[string]any, error) {
 	if id == 1 {
 		return map[string]any{"id": float64(1), "name": "All notes", "query": "type = note"}, nil

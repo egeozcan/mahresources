@@ -92,7 +92,7 @@ function init() end
 		"mah.db", "mah.db.query_resources", "mah.db.get_resource", "mah.db.get_series", "mah.db.count_notes",
 		"mah.db.mrql_query", "mah.db.get_resource_data", "mah.db.list_tags",
 		"mah.db.list_saved_mrql_queries", "mah.db.get_saved_mrql_query",
-		"mah.db.list_relation_types", "mah.db.get_relation_type",
+		"mah.db.list_relation_types", "mah.db.get_relation_type", "mah.db.list_group_relations",
 		"mah.shortcode", "mah.block_type", "mah.display_type", "mah.meta_editor",
 		// Always installed: none of these reads or writes anything outside the
 		// plugin itself.

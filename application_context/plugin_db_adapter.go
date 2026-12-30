@@ -461,6 +461,29 @@ func (a *pluginDBAdapter) ListRelationTypes(filter map[string]any) ([]map[string
 	return results, nil
 }
 
+// ListGroupRelations lists the relations between groups, in the shape the
+// relation writers return, ordered by id. group_id matches either end,
+// from_group_id and to_group_id one of them, relation_type_id one type and
+// relation_types any of several.
+// A relation is listed only when both of its groups are visible.
+func (a *pluginDBAdapter) ListGroupRelations(filter map[string]any) ([]map[string]any, error) {
+	query := &query_models.GroupRelationshipQuery{
+		FromGroupId:         getUintOpt(filter, "from_group_id"),
+		ToGroupId:           getUintOpt(filter, "to_group_id"),
+		GroupRelationTypeId: getUintOpt(filter, "relation_type_id"),
+	}
+	rows, err := a.ctx.listRelationRows(query, getUintOpt(filter, "group_id"),
+		getUintSliceOpt(filter, "relation_types"), queryOffset(filter), queryLimit(filter))
+	if err != nil {
+		return nil, err
+	}
+	results := make([]map[string]any, len(rows))
+	for i := range rows {
+		results[i] = groupRelationToMap(rows[i])
+	}
+	return results, nil
+}
+
 // GetSavedMRQLQueryData returns one saved MRQL query, or nil when it does not
 // exist.
 func (a *pluginDBAdapter) GetSavedMRQLQueryData(id uint) (map[string]any, error) {
