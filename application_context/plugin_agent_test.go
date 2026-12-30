@@ -451,6 +451,15 @@ func TestPluginAgentDoneAsksAgain(t *testing.T) {
 	}
 }
 
+// What a library trips over in a stranger's answer ends the call and not the server.
+func TestPluginAgentSurvivesAPanic(t *testing.T) {
+	a := newAgentTest(t)
+	job := &pluginAgentJob{plugin: "ag", task: "text", destination: a.agents.destinations()[0]} // without a provider
+	if _, _, err := a.agents.ask(context.Background(), job); err == nil || err.Error() != "The answer cannot be read. The server's log says why." {
+		t.Errorf("err = %v", err)
+	}
+}
+
 func TestPluginAgentRepeat(t *testing.T) {
 	a := newAgentTest(t)
 	a.ai.answer = func(n int, _ *http.Request) (int, string) {

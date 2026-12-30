@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func agentFormat(t *testing.T, schema string) *AgentReplyFormat {
@@ -69,6 +70,25 @@ func TestAgentReplyMismatchKeepsValuesOutOfThePaths(t *testing.T) {
 		if strings.Contains(strings.Join(m.Paths, " ")+err.Error(), "secret") {
 			t.Errorf("%s: a value of the answer is in the paths: %v", name, m.Paths)
 		}
+	}
+}
+
+// A photo can hold any text, and a model repeats it. These ended the server or kept it busy.
+func TestAgentReplyNumbersWithoutMeasure(t *testing.T) {
+	f := agentFormat(t, `{"type":"object","properties":{"n":{"type":"number","minimum":0,"multipleOf":0.01},"all":{"type":"array","uniqueItems":true,"items":{"type":"integer","maximum":9}}}}`)
+	started := time.Now()
+	for text, want := range map[string]error{
+		`{"n": 1e10000000}`: &AgentReplyMismatch{}, `{"n": -1e10000000}`: &AgentReplyMismatch{}, `{"all": [1e999999]}`: &AgentReplyMismatch{},
+		`{"n": 1e-10000000}`: nil, `{"n": 1.` + strings.Repeat("0", 1_000_000) + `}`: nil, `{"all": [1e300, 1]}`: &AgentReplyMismatch{},
+		`{"all": [1` + strings.Repeat(",1", agentMaxValues) + `]}`: ErrAgentReplyTooLong,
+	} {
+		_, err := f.Read(text)
+		if reflect.TypeOf(err) != reflect.TypeOf(want) {
+			t.Errorf("%.30s: %v", text, err)
+		}
+	}
+	if took := time.Since(started); took > 5*time.Second {
+		t.Errorf("it took %s", took)
 	}
 }
 

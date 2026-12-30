@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -43,6 +44,12 @@ var pluginAgentFrame = template.Must(template.New("frame").Funcs(template.FuncMa
 	},
 	"size":    shownSize,
 	"letters": countLetters,
+	"formatLetters": func(d application_context.PluginAgentDestination) string {
+		if d.Tool == nil {
+			return countLetters(d.Format)
+		}
+		return countLetters(append(slices.Clone(d.Format), application_context.PluginAgentSegment{Text: d.Tool.Description + d.Tool.Schema}))
+	},
 }).Parse(pluginAgentFrameHTML))
 
 func countLetters(segments []application_context.PluginAgentSegment) string {

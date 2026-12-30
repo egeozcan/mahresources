@@ -51,6 +51,7 @@ The page asks `state` every two seconds. An event stream was built on paper and 
 ## Traps
 
 - Small JSON becomes large in memory: `[[],[],…]` takes 60 to 100 times its size as Lua tables. `AgentValuesFit` counts the values of `params` and of answers before they become any.
+- The schema library fails on a nil pointer over a number like `1e10000000`, and outside of a request's goroutine that ends the server. `AgentReplyFormat.Read` hands it plain numbers only, and `ask` recovers.
 - The frame cannot reload itself. A navigation from an opaque origin carries no cookie. The page does it with `contentWindow.location.replace(url)`, and not through `src`, which adds a history entry.
 - A frame that fails to load is blank and tells nobody. The dialog has its own line and Cancel for that, shown when the frame has not said within two seconds that it is there.
 - A dialog with an opacity or transform animation counts as covered for `trackVisibility`, and Send would not arm.

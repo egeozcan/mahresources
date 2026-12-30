@@ -1,7 +1,6 @@
 package plugin_system
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,15 +47,23 @@ func (e *AgentReplyMismatch) Error() string {
 	return "the answer does not have the expected form: " + strings.Join(e.Paths, ", ")
 }
 
+// ErrAgentReplyTooLong is an answer with more values than a task is handed.
+var ErrAgentReplyTooLong = errors.New("the answer holds too many values")
+
 // Read finds the answer's object in text and returns it as plain values.
 func (f *AgentReplyFormat) Read(text string) (map[string]any, error) {
 	object, ok := findJSONObject(text)
 	if !ok {
 		return nil, &AgentReplyMismatch{Problems: []string{"it holds no JSON object"}, Paths: []string{"no JSON object"}}
 	}
-	value, err := jsonschema.UnmarshalJSON(bytes.NewReader(object))
-	if err != nil {
-		return nil, &AgentReplyMismatch{Problems: []string{"it is not valid JSON"}, Paths: []string{"not JSON"}}
+	// Into plain numbers, before the schema sees them. As it stands in the text, 1e10000000
+	// makes the schema library fail on a nil pointer, and 1e999999 takes it a long time.
+	var value any
+	if json.Unmarshal(object, &value) != nil {
+		return nil, &AgentReplyMismatch{Problems: []string{"it is not valid JSON, or a number in it is too large"}, Paths: []string{"not JSON"}}
+	}
+	if !AgentValuesFit(value) {
+		return nil, ErrAgentReplyTooLong
 	}
 	value = tidyReply([]*jsonschema.Schema{f.schema}, value)
 	if err := f.schema.Validate(value); err != nil {
@@ -66,15 +73,7 @@ func (f *AgentReplyFormat) Read(text string) (map[string]any, error) {
 		}
 		return nil, describeMismatch(invalid)
 	}
-	encoded, err := json.Marshal(value)
-	if err != nil {
-		return nil, err
-	}
-	var out map[string]any
-	if err := json.Unmarshal(encoded, &out); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return value.(map[string]any), nil // findJSONObject finds nothing else
 }
 
 var agentThinkBlock = regexp.MustCompile(`(?s)^\s*<think(?:ing)?>.*?</think(?:ing)?>`)

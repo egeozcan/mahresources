@@ -211,7 +211,7 @@ Says whether the person whose request is being served could ask now. It asks nob
 
 What happens with the result:
 
-- **`fields`** shows the other form if it was hidden, and sets its controls by name. They are set as values and never as markup. A control that is hidden, disabled, read-only, a password or a file is left alone, so that a card that says "id: 99" cannot steer what is saved. `null`, and a value that a select does not have, leave the control as it is.
+- **`fields`** shows the other form if it was hidden, and sets its controls by name. They are set as values and never as markup. A control that is hidden, disabled, read-only, a password or a file is left alone, so that a card that says "id: 99" cannot steer what is saved. `null`, and a value that a select does not have, leave the control as it is. What the answer before put into the form, and nobody has changed since, is taken out first, so that two cards do not mix.
 - **`redirect`** opens a page of this server.
 
 The form fires `mah-agent-done` with `{ result, conversation }` in `event.detail`. Call `preventDefault()` in a listener to use the result yourself. `mah-agent-expired` says that a conversation is no longer kept.
@@ -303,4 +303,4 @@ The window is a sandboxed frame that the server renders. A script of the plugin'
 
 It holds against a plugin that is careless, a page with a mistake in it, and a photo that gives orders. It cannot hold against everything a plugin could do that was written to deceive you: its page can cover the window with something else, or say something untrue beside it. Such a plugin has your session anyway. Install only plugins you trust.
 
-It also cannot tell you from another program that reaches the server and speaks like a browser. With sign-in on, that program lacks your session. With sign-in off everybody is the same person, so whatever runs beside the server, such as a command that a plugin may run, could send a request itself. The functions of `mah.http` cannot: they never send the header `Sec-Fetch-Site`, by which the server knows a page.
+It also cannot tell you from another program that reaches the server and speaks like a browser. With sign-in on, that program lacks your session. With sign-in off everybody is the same person, so whatever runs beside the server, such as a command that a plugin may run, could send a request itself. The functions of `mah.http` cannot, because they never send the header `Sec-Fetch-Site`, by which the server knows a page. **Also over plain HTTP** takes this protection away as well, since the server then does without the header.

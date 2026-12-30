@@ -164,6 +164,16 @@ test('Send stays off until what is sent has been in view', async ({ page }) => {
   expect(ai.requests).toHaveLength(0);
 });
 
+test('what was in view has to be seen again once the window has become smaller', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await start(page);
+  await armed(page);
+  await page.setViewportSize({ width: 320, height: 210 });
+  await disarmed(page, 'Scroll down to see what is sent.');
+  await review(page).getByRole('heading', { level: 2, name: 'What is sent' }).evaluate((heading) => heading.scrollIntoView({ block: 'center' }));
+  await armed(page);
+});
+
 // Known gaps: no browser tells a frame about these. They are here so that a browser which
 // does is noticed; then this expectation, and the documentation, can change.
 test('what no browser reports: a mask, and zoom', async ({ page }) => {

@@ -450,7 +450,10 @@ func (pm *PluginManager) FinishAgentTask(ctx context.Context, call AgentCall) (*
 		}
 		ask := tbl.RawGetString("ask")
 		if ask == lua.LNil {
-			outcome.Result = luaTableToGoForJson(tbl)
+			var err error
+			if outcome.Result, err = luaValueToGoForJson(tbl); err != nil {
+				return fmt.Errorf("what done returned cannot be sent to the page: %w", err)
+			}
 			return nil
 		}
 		asked, ok := ask.(*lua.LTable)
@@ -618,7 +621,7 @@ func parseAgentRequest(tbl *lua.LTable, where string, followUp bool, files int) 
 		if _, ok := state.(*lua.LTable); !ok {
 			return nil, fmt.Errorf("%s: state must be a table, not a %s", where, state.Type())
 		}
-		raw, err := json.Marshal(luaValueToGoForJson(state))
+		raw, err := luaValueToJSON(state)
 		if err != nil {
 			return nil, fmt.Errorf("%s: state cannot be kept: %w", where, err)
 		}
@@ -638,7 +641,11 @@ func parseAgentSchema(value lua.LValue) (json.RawMessage, error) {
 	if !ok {
 		return nil, fmt.Errorf("reply must be a table with a JSON Schema, not a %s", value.Type())
 	}
-	schema, ok := luaTableToGoForJson(tbl).(map[string]any)
+	plain, err := luaValueToGoForJson(tbl)
+	if err != nil {
+		return nil, fmt.Errorf("reply is not JSON: %w", err)
+	}
+	schema, ok := plain.(map[string]any)
 	if !ok || schema["type"] != "object" {
 		return nil, errors.New(`reply must have type = "object" at its root, which is all that providers take; put a list into one of its properties`)
 	}

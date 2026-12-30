@@ -119,8 +119,12 @@
             if (objection() !== before || ratio < 0.98) settle();
         }, { threshold: [0, 0.25, 0.5, 0.75, 0.9, 0.98, 1], trackVisibility: true, delay: 100 });
         whole.observe(document.documentElement);
+        // The row with Send lies over the end of the content. Not every browser says what it covers.
+        const foot = one('[data-row="ready"]');
+        const behindTheRow = (part) => part.getBoundingClientRect().top > Math.min(innerHeight, foot.getBoundingClientRect().top) - 12;
         const parts = new IntersectionObserver((entries) => {
             for (const entry of entries) {
+                if (behindTheRow(entry.target)) continue;
                 // Half of it, or half a window full of it where it is longer than that.
                 const enough = entry.intersectionRatio >= 0.5 || entry.intersectionRect.height >= innerHeight / 2;
                 if (!entry.isIntersecting || !enough || entry.isVisible === false) continue;
@@ -130,7 +134,22 @@
             settle();
         }, { threshold: [0, 0.1, 0.2, 0.3, 0.4, 0.5, 1], trackVisibility: true, delay: 100 });
         for (const part of unseen) parts.observe(part);
-        addEventListener('resize', settle);
+        one('[data-sheet]').addEventListener('scroll', () => {
+            for (const part of unseen) {
+                if (behindTheRow(part)) continue;
+                parts.unobserve(part);
+                parts.observe(part);
+            }
+        }, { passive: true });
+        addEventListener('resize', () => {
+            // What was in view and is now below it has to be seen again.
+            for (const part of all('[data-must-see]')) {
+                if (unseen.has(part) || !behindTheRow(part)) continue;
+                unseen.add(part);
+                parts.observe(part);
+            }
+            settle();
+        });
         settle();
 
         send.addEventListener('click', (event) => {

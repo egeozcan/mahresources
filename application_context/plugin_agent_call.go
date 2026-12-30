@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
@@ -196,6 +197,13 @@ func (f pluginAgentFailure) Error() string { return string(f) }
 // asked for, the one repeat the window announces. It answers the text that later
 // messages of the conversation carry, and the reply the plugin gets.
 func (s *PluginAgents) ask(ctx context.Context, job *pluginAgentJob) (answer string, reply any, err error) {
+	// The answer is a stranger's text in the hands of several libraries. Outside of a
+	// request's own goroutine, what one of them trips over would end the whole server.
+	defer func() {
+		if p := recover(); p != nil {
+			answer, reply, err = "", nil, job.unread(fmt.Errorf("panic: %v\n%s", p, debug.Stack()))
+		}
+	}()
 	var format *plugin_system.AgentReplyFormat
 	if job.schema != nil {
 		if format, err = plugin_system.CompileAgentReplyFormat(job.schema); err != nil {
@@ -215,11 +223,11 @@ func (s *PluginAgents) ask(ctx context.Context, job *pluginAgentJob) (answer str
 	}
 	value, err := format.Read(text)
 	if err == nil {
-		return job.taken(value)
+		return encodeAnswer(value), value, nil
 	}
 	var mismatch *plugin_system.AgentReplyMismatch
 	if !errors.As(err, &mismatch) {
-		return "", nil, pluginAgentFailure("The answer cannot be read.")
+		return "", nil, job.unread(err)
 	}
 	repeat := job.request
 	repeat.Messages = slices.Clone(repeat.Messages)
@@ -232,19 +240,21 @@ func (s *PluginAgents) ask(ctx context.Context, job *pluginAgentJob) (answer str
 		return "", nil, err
 	}
 	if value, err = format.Read(text); err != nil {
-		if errors.As(err, &mismatch) {
-			log.Printf("plugin agent: %s/%s: the answer does not fit the schema at %s", job.plugin, job.task, strings.Join(mismatch.Paths, ", "))
+		if !errors.As(err, &mismatch) {
+			return "", nil, job.unread(err)
 		}
+		log.Printf("plugin agent: %s/%s: the answer does not fit the schema at %s", job.plugin, job.task, strings.Join(mismatch.Paths, ", "))
 		return "", nil, pluginAgentFailure("The answer did not have the expected form, not even when asked again.")
 	}
-	return job.taken(value)
+	return encodeAnswer(value), value, nil
 }
 
-func (job *pluginAgentJob) taken(value map[string]any) (answer string, reply any, err error) {
-	if !plugin_system.AgentValuesFit(value) {
-		return "", nil, pluginAgentFailure(fmt.Sprintf("The answer of %s was too long to take.", job.destination.Label))
+func (job *pluginAgentJob) unread(err error) error {
+	if errors.Is(err, plugin_system.ErrAgentReplyTooLong) {
+		return pluginAgentFailure(fmt.Sprintf("The answer of %s was too long to take.", job.destination.Label))
 	}
-	return encodeAnswer(value), value, nil
+	log.Printf("plugin agent: %s/%s: the answer cannot be read: %v", job.plugin, job.task, err)
+	return pluginAgentFailure("The answer cannot be read. The server's log says why.")
 }
 
 func encodeAnswer(value map[string]any) string {

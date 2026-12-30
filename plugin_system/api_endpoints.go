@@ -108,9 +108,12 @@ func (pm *PluginManager) HandleAPI(reqCtx context.Context, pluginName, method, p
 	statusCode := 0 // 0 sentinel means "not explicitly set"
 
 	tbl.RawSetString("json", L.NewFunction(func(L *lua.LState) int {
-		val := L.Get(1)
-		responseBody = luaValueToGoForJson(val)
-		bodySet = true
+		body, err := luaValueToGoForJson(L.Get(1))
+		if err != nil {
+			L.RaiseError("ctx.json: %s", err.Error())
+			return 0
+		}
+		responseBody, bodySet = body, true
 		return 0
 	}))
 

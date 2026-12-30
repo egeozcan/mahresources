@@ -86,7 +86,7 @@
 {{- range .Instructions}}{{template "segment" .}}{{end}}
 </details>
 {{- range $i, $d := .Destinations}}{{if .Format}}
-<details data-for="{{.Provider}}" {{if $i}}hidden{{end}}><summary>Answer format</summary>
+<details data-for="{{.Provider}}" {{if $i}}hidden{{end}}><summary>Answer format ({{formatLetters $d}} characters)</summary>
 {{- range .Format}}{{template "segment" .}}{{end}}
 {{- with .Tool}}
 <p class="hint">Declared beside them, the tool “{{.Name}}”: {{.Description}}</p>

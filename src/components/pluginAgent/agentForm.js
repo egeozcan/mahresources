@@ -100,6 +100,43 @@ function setControls(controls, value) {
     return { why: '' };
 }
 
+const isBox = (control) => control.type === 'checkbox' || control.type === 'radio';
+
+/** What a control holds, as a text that `restore` takes. */
+function held(control) {
+    if (isBox(control)) return String(control.checked);
+    if (control.tagName === 'SELECT') return [...control.options].map((option) => (option.selected ? '1' : '0')).join('');
+    return control.value;
+}
+
+function restore(control, value) {
+    if (isBox(control)) control.checked = value === 'true';
+    else if (control.tagName === 'SELECT') [...control.options].forEach((option, at) => { option.selected = value[at] === '1'; });
+    else control.value = value;
+}
+
+/** For script that follows the form, such as x-model. */
+function tellOfChange(control) {
+    control.dispatchEvent(new Event('input', { bubbles: true }));
+    control.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+// What the last answer put into the controls of each form, and what they held before.
+const fills = new WeakMap();
+
+/**
+ * Takes back what the last answer filled in and nobody has changed since. The second card has
+ * no phone number, and must not be saved with that of the first.
+ */
+function takeBack(form) {
+    for (const [control, { before, after }] of fills.get(form) || []) {
+        if (held(control) !== after || refusal(control)) continue;
+        restore(control, before);
+        tellOfChange(control);
+    }
+    fills.delete(form);
+}
+
 /**
  * Puts the answer's fields into a form as values, never as markup, shows the form and moves
  * focus to the first control that took one. What the person cannot see or change is left
@@ -107,8 +144,10 @@ function setControls(controls, value) {
  */
 export function fillForm(form, fields) {
     form.removeAttribute('hidden');
+    takeBack(form);
     const controls = [...form.elements].filter((control) => FILLABLE.has(control.tagName) && !BUTTONS.has(control.type));
     const filled = new Set();
+    const before = new Map(controls.map((control) => [control, held(control)]));
     for (const [name, value] of Object.entries(fields)) {
         if (value === null) continue;
         const named = controls.filter((control) => control.name === name);
@@ -120,10 +159,10 @@ export function fillForm(form, fields) {
         if (kept) continue;
         const control = open.find((box) => box.checked) || open[0];
         filled.add(control);
-        // For script that follows the form, such as x-model.
-        control.dispatchEvent(new Event('input', { bubbles: true }));
-        control.dispatchEvent(new Event('change', { bubbles: true }));
+        tellOfChange(control);
     }
+    fills.set(form, new Map(controls.filter((control) => held(control) !== before.get(control))
+        .map((control) => [control, { before: before.get(control), after: held(control) }])));
     const target = controls.find((control) => filled.has(control)) || controls.find((control) => !refusal(control));
     target?.focus();
     announceNear(form, filled.size ? 'Filled in. Check it before you save.' : 'Nothing was found to fill in.');

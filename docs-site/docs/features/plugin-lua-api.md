@@ -1863,7 +1863,7 @@ mah.json.encode({a = 1, b = 2})      -- '{"a":1,"b":2}'
 mah.json.encode({1, 2, a = 3})       -- '{"1":1,"2":2,"a":3}' (mixed = object)
 ```
 
-A table that contains itself, and anything nested deeper than 200 tables, is encoded as `null`.
+A table that contains itself, tables nested more than 200 deep, and a value that comes to more than 2,000,000 values once it is written out are errors. So they are for `mah.kv.set`, `ctx.json` and what a task of `mah.agent` returns.
 
 ### mah.json.decode(string)
 

@@ -266,7 +266,7 @@ func TestPluginAgentProvidersStatus(t *testing.T) {
 // Whoever chose "your own model" chose that the letter stays at home.
 func TestCustomDestinationName(t *testing.T) {
 	for host, own := range map[string]bool{
-		"localhost": true, "127.0.0.1": true, "::1": true, "192.168.1.5": true, "10.0.0.2": true, "ollama": true, "nas.local": true, "GPU.lan": true,
+		"localhost": true, "127.0.0.1": true, "::1": true, "192.168.1.5": true, "10.0.0.2": true, "ollama": true, "nas.local": true, "GPU.lan": true, "host.docker.internal": true, "llm.corp.internal": false,
 		"api.example.com": false, "8.8.8.8": false, "2001:db8::1": false, "local.example.com": false, "mylan": true, "notlocal.example": false,
 	} {
 		want := "the model at " + host

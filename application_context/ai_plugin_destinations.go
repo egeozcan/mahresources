@@ -29,7 +29,7 @@ func customDestinationName(hostname string) string {
 	ip := net.ParseIP(hostname)
 	local := ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()) ||
 		ip == nil && !strings.Contains(hostname, ".")
-	for _, ending := range []string{".localhost", ".local", ".lan", ".internal", ".home.arpa"} {
+	for _, ending := range []string{".localhost", ".local", ".lan", ".home.arpa", ".docker.internal"} {
 		local = local || strings.HasSuffix(strings.ToLower(hostname), ending)
 	}
 	if local {

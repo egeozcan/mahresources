@@ -514,13 +514,14 @@ func (s *PluginAgents) endCallLocked(r *pluginAgentRequest, cause error) {
 		return
 	}
 	r.call.cancel(cause)
+	got := r.call.destination.name() + " may have got it already. Nothing was saved."
 	r.call = nil
 	r.set(pluginAgentReady, s.store.now())
 	switch cause {
 	case errPluginAgentNobody:
-		r.outcome = "Nobody was here for two minutes, so this was stopped. Nothing was saved."
+		r.outcome = "Nobody was here for two minutes, so this was stopped. " + got
 	default:
-		r.outcome = "This was stopped. Nothing was saved."
+		r.outcome = "This was stopped. " + got
 	}
 }
 

@@ -74,6 +74,20 @@ describe('reading a form', () => {
 describe('filling a form', () => {
     const value = (name: string) => (document.getElementsByName(name)[0] as HTMLInputElement).value;
 
+    it('does not mix two answers, and keeps what the person changed', () => {
+        const element = form(`<input name="name"><input name="phone" value="+49"><input name="mail"><input type="checkbox" name="vip">
+            <select name="kind"><option value="person">P</option><option value="company">C</option></select>`);
+        fillForm(element, { name: 'Ann', phone: '111', mail: 'ann@example.org', vip: true, kind: 'company' });
+        (document.getElementsByName('mail')[0] as HTMLInputElement).value = 'mine@example.org';
+        const seen = vi.fn();
+        document.getElementsByName('phone')[0].addEventListener('change', seen);
+        fillForm(element, { name: 'Bob', vip: null });
+        expect(Object.fromEntries(new FormData(element))).toEqual({ name: 'Bob', phone: '+49', mail: 'mine@example.org', kind: 'person' });
+        expect(seen).toHaveBeenCalledTimes(1);
+        fillForm(element, { phone: '222' });
+        expect(Object.fromEntries(new FormData(element))).toEqual({ name: '', phone: '222', mail: 'mine@example.org', kind: 'person' });
+    });
+
     it('sets values and never markup, shows the form, focuses the first field that took one, and says so', () => {
         const element = form('<input name="other"><input name="name"><input name="phone"><textarea name="note"></textarea>', 'hidden');
         const seen = vi.fn();
@@ -135,15 +149,18 @@ describe('filling a form', () => {
             <select name="many" multiple><option selected>1</option><option>2</option><option>3</option></select>
         `);
         const [kind, many] = element.querySelectorAll('select');
+        const selected = () => [...many.options].filter((option) => option.selected).map((option) => option.value); // jsdom keeps an old selectedOptions
         fillForm(element, { kind: 'company', many: ['2', 3] });
         expect(kind.value).toBe('company');
-        expect([...many.selectedOptions].map((option) => option.value)).toEqual(['2', '3']);
+        expect(selected()).toEqual(['2', '3']);
         expect(warn).not.toHaveBeenCalled();
+        kind.value = 'person';
+        many.options[2].selected = false;
         fillForm(element, { kind: 'robot', many: ['9'] });
         fillForm(element, { kind: 'old' });
-        fillForm(element, { kind: ['person'] });
-        expect(kind.value).toBe('company');
-        expect(many.selectedOptions).toHaveLength(2);
+        fillForm(element, { kind: ['company'] });
+        expect(kind.value).toBe('person');
+        expect(selected()).toEqual(['2']);
         expect(warn).toHaveBeenCalledTimes(4);
     });
 

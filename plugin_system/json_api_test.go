@@ -279,19 +279,25 @@ end
 	}
 }
 
-// A table inside itself, and one nested without end, used to end the whole server.
+// A table inside itself, one nested without end, and tables that all name each other used to
+// end the whole server.
 func TestJsonEncode_TableInItself(t *testing.T) {
 	dir := t.TempDir()
 	writePlugin(t, dir, "json-test", `
 plugin = { name = "json-test", version = "1.0", description = "json api test" }
 function init()
     mah.inject("page_bottom", function(ctx)
+        local function err(v) local text, e = mah.json.encode(v) return tostring(text) .. ": " .. e end
         local shared = { 1 }
-        local t = { a = shared, b = shared }
-        t.self, t.list = t, { t }
+        local itself = {}
+        itself.list = { itself }
         local deep = {}
         for _ = 1, 100000 do deep = { deep } end
-        return mah.json.encode(t) .. " " .. (#mah.json.encode(deep) < 1000 and "short" or "long")
+        local people = {}
+        for i = 1, 12 do people[i] = { relatives = {} } end
+        for i, one in ipairs(people) do for j, other in ipairs(people) do if j > i then one.relatives[#one.relatives + 1] = other end end end
+        for _ = 1, 25 do people = { people, people } end
+        return mah.json.encode({ a = shared, b = shared }) .. "; " .. err(itself) .. "; " .. err(deep) .. "; " .. err(people)
     end)
 end
 `)
@@ -303,7 +309,7 @@ end
 	if err := mgr.EnablePlugin("json-test"); err != nil {
 		t.Fatal(err)
 	}
-	if html := mgr.RenderSlot(context.Background(), "page_bottom", map[string]any{}, nil); html != `{"a":[1],"b":[1],"list":[null],"self":null} short` {
+	if html := mgr.RenderSlot(context.Background(), "page_bottom", map[string]any{}, nil); html != `{"a":[1],"b":[1]}; nil: a table contains itself; nil: tables are nested more than 200 deep; nil: more than 2000000 values, which usually means that a table stands in many places` {
 		t.Errorf("got %q", html)
 	}
 }
