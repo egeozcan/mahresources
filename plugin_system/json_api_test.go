@@ -278,3 +278,32 @@ end
 		t.Errorf("expected 'null', got %q", html)
 	}
 }
+
+// A table inside itself, and one nested without end, used to end the whole server.
+func TestJsonEncode_TableInItself(t *testing.T) {
+	dir := t.TempDir()
+	writePlugin(t, dir, "json-test", `
+plugin = { name = "json-test", version = "1.0", description = "json api test" }
+function init()
+    mah.inject("page_bottom", function(ctx)
+        local shared = { 1 }
+        local t = { a = shared, b = shared }
+        t.self, t.list = t, { t }
+        local deep = {}
+        for _ = 1, 100000 do deep = { deep } end
+        return mah.json.encode(t) .. " " .. (#mah.json.encode(deep) < 1000 and "short" or "long")
+    end)
+end
+`)
+	mgr, err := NewPluginManager(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+	if err := mgr.EnablePlugin("json-test"); err != nil {
+		t.Fatal(err)
+	}
+	if html := mgr.RenderSlot(context.Background(), "page_bottom", map[string]any{}, nil); html != `{"a":[1],"b":[1],"list":[null],"self":null} short` {
+		t.Errorf("got %q", html)
+	}
+}

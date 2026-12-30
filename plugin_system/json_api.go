@@ -71,10 +71,26 @@ func markJSONArray(L *lua.LState, tbl *lua.LTable) {
 	tbl.Metatable = metatable
 }
 
+// luaJSONMaxDepth is how deep a table may be nested before what lies deeper is left out.
+const luaJSONMaxDepth = 200
+
 // luaValueToGoForJson converts a Lua value to a Go value suitable for JSON marshaling.
-// Unlike luaValueToGo, this detects array-like Lua tables (consecutive integer keys 1..N)
-// and returns []any instead of map[string]any.
+// Lua tables with consecutive integer keys starting from 1 are converted to []any;
+// all other tables are converted to map[string]any. A table inside itself becomes nil,
+// as does one nested deeper than luaJSONMaxDepth: a stack overflow would end the server.
 func luaValueToGoForJson(v lua.LValue) any {
+	return luaJSONConverter{}.value(v)
+}
+
+// luaTableToGoForJson converts a Lua table to either []any (if array-like) or map[string]any.
+func luaTableToGoForJson(tbl *lua.LTable) any {
+	return luaJSONConverter{}.table(tbl)
+}
+
+// luaJSONConverter holds the tables that are being converted, from the outermost in.
+type luaJSONConverter map[*lua.LTable]struct{}
+
+func (open luaJSONConverter) value(v lua.LValue) any {
 	switch val := v.(type) {
 	case lua.LBool:
 		return bool(val)
@@ -83,17 +99,19 @@ func luaValueToGoForJson(v lua.LValue) any {
 	case lua.LString:
 		return string(val)
 	case *lua.LTable:
-		return luaTableToGoForJson(val)
-	case *lua.LNilType:
-		return nil
+		if _, inside := open[val]; inside || len(open) >= luaJSONMaxDepth {
+			return nil
+		}
+		return open.table(val)
 	default:
 		return nil
 	}
 }
 
-// luaTableToGoForJson converts a Lua table to either []any (if array-like) or map[string]any.
 // A table is array-like if it has only consecutive integer keys starting from 1 with no gaps.
-func luaTableToGoForJson(tbl *lua.LTable) any {
+func (open luaJSONConverter) table(tbl *lua.LTable) any {
+	open[tbl] = struct{}{}
+	defer delete(open, tbl)
 	maxN := tbl.MaxN() // highest consecutive integer key from 1
 	explicitArray := false
 	if metatable, ok := tbl.Metatable.(*lua.LTable); ok {
@@ -109,7 +127,7 @@ func luaTableToGoForJson(tbl *lua.LTable) any {
 			// Pure array
 			arr := make([]any, maxN)
 			for i := 1; i <= maxN; i++ {
-				arr[i-1] = luaValueToGoForJson(tbl.RawGetInt(i))
+				arr[i-1] = open.value(tbl.RawGetInt(i))
 			}
 			return arr
 		}
@@ -120,10 +138,10 @@ func luaTableToGoForJson(tbl *lua.LTable) any {
 	tbl.ForEach(func(key, value lua.LValue) {
 		switch k := key.(type) {
 		case lua.LString:
-			result[string(k)] = luaValueToGoForJson(value)
+			result[string(k)] = open.value(value)
 		case lua.LNumber:
 			// Use numeric string key for mixed tables
-			result[lua.LVAsString(key)] = luaValueToGoForJson(value)
+			result[lua.LVAsString(key)] = open.value(value)
 		}
 	})
 	return result
