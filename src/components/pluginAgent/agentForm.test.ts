@@ -73,18 +73,21 @@ describe('reading a form', () => {
 
 describe('filling a form', () => {
     const value = (name: string) => (document.getElementsByName(name)[0] as HTMLInputElement).value;
+    beforeEach(() => { vi.useFakeTimers(); });
+    /** Fills in, and gives the page's script and the form the time they take. */
+    const fill = (element: HTMLFormElement, fields: object) => { fillForm(element, fields); vi.runAllTimers(); };
 
     it('does not mix two answers, and keeps what the person changed', () => {
         const element = form(`<input name="name"><input name="phone" value="+49"><input name="mail"><input type="checkbox" name="vip">
             <select name="kind"><option value="person">P</option><option value="company">C</option></select>`);
-        fillForm(element, { name: 'Ann', phone: '111', mail: 'ann@example.org', vip: true, kind: 'company' });
+        fill(element, { name: 'Ann', phone: '111', mail: 'ann@example.org', vip: true, kind: 'company' });
         (document.getElementsByName('mail')[0] as HTMLInputElement).value = 'mine@example.org';
         const seen = vi.fn();
         document.getElementsByName('phone')[0].addEventListener('change', seen);
-        fillForm(element, { name: 'Bob', vip: null });
+        fill(element, { name: 'Bob', vip: null });
         expect(Object.fromEntries(new FormData(element))).toEqual({ name: 'Bob', phone: '+49', mail: 'mine@example.org', kind: 'person' });
         expect(seen).toHaveBeenCalledTimes(1);
-        fillForm(element, { phone: '222' });
+        fill(element, { phone: '222' });
         expect(Object.fromEntries(new FormData(element))).toEqual({ name: '', phone: '222', mail: 'mine@example.org', kind: 'person' });
     });
 
@@ -93,7 +96,7 @@ describe('filling a form', () => {
         const seen = vi.fn();
         element.addEventListener('input', seen);
         element.addEventListener('change', seen);
-        fillForm(element, { note: ['one', 'two'], phone: 4912, name: '<img src=x onerror=alert(1)>' });
+        fill(element, { note: ['one', 'two'], phone: 4912, name: '<img src=x onerror=alert(1)>' });
         expect(element.hidden).toBe(false);
         expect(value('name')).toBe('<img src=x onerror=alert(1)>');
         expect(element.querySelector('img')).toBeNull();
@@ -116,10 +119,7 @@ describe('filling a form', () => {
         ['a password', '<input type="password" name="id" value="7">'],
         ['a button', '<input type="submit" name="id" value="7">'],
     ])('leaves out a control that is %s, with a line on the console', (_what, html) => {
-        vi.useFakeTimers();
-        fillForm(form(`${html}<input name="name">`), { id: '99', name: 'Ada' });
-        vi.runAllTimers();
-        vi.useRealTimers();
+        fill(form(`${html}<input name="name">`), { id: '99', name: 'Ada' });
         expect(value('id')).toBe('7');
         expect(value('name')).toBe('Ada');
         expect(warn).toHaveBeenCalledOnce();
@@ -127,33 +127,64 @@ describe('filling a form', () => {
     });
 
     it('fills in a field that another one shows, and takes both back', () => {
-        vi.useFakeTimers();
         const element = form(`<div style="display:none"><input name="address"></div>
             <select name="kind"><option value="person">Person</option><option value="company">Company</option></select>`);
         const kind = document.getElementsByName('kind')[0] as HTMLSelectElement;
         // As Alpine does it: not at once.
         kind.addEventListener('change', () => setTimeout(() => { element.querySelector('div')!.style.display = kind.value === 'company' ? '' : 'none'; }));
-        fillForm(element, { address: '1 Example Road', kind: 'company' });
-        vi.runAllTimers();
+        fill(element, { address: '1 Example Road', kind: 'company' });
         expect(value('address')).toBe('1 Example Road');
-        expect(document.activeElement).toBe(kind);
+        expect(document.activeElement).toBe(document.getElementsByName('address')[0]);
         expect(warn).not.toHaveBeenCalled();
-        fillForm(element, { kind: 'person' });
-        vi.runAllTimers();
+        fill(element, { kind: 'person' });
         expect(value('address')).toBe('');
         // An answer that comes meanwhile counts, and not what was left of the one before.
         fillForm(element, { address: '2 Example Road', kind: 'company' });
-        fillForm(element, { kind: 'company' });
-        vi.runAllTimers();
-        vi.useRealTimers();
+        fill(element, { kind: 'company' });
         expect(value('address')).toBe('');
     });
 
+    /** A form whose script follows a moment later, as Alpine does: what `shows` says for each box. */
+    const following = (html: string, shows: Record<string, () => boolean>) => {
+        const element = form(html);
+        const follow = () => Object.entries(shows).forEach(([id, on]) => { document.getElementById(id)!.style.display = on() ? '' : 'none'; });
+        follow();
+        element.addEventListener('change', () => setTimeout(follow));
+        return element;
+    };
+
+    it('leaves nothing behind in a field that the answer itself hides', () => {
+        const contact = (kind: string) => following(`<select name="kind"><option value="person">P</option><option value="company" ${kind}>C</option></select>
+            <p id="where"><input name="address" value="mine"></p>`, { where: () => value('kind') === 'company' });
+        let element = contact('selected');
+        fill(element, { kind: 'person', address: '9 Road' });
+        expect(value('address')).toBe('mine');
+        expect(warn.mock.calls.map(([line]: any) => line)).toEqual([expect.stringContaining('"address" of the answer was not filled in')]);
+
+        // The second answer does not say which kind: taking back the first hides the address.
+        element = contact('');
+        fill(element, { kind: 'company', address: '1 Road' });
+        expect(value('address')).toBe('1 Road');
+        fill(element, { address: '2 Road' });
+        expect([value('kind'), value('address')]).toEqual(['person', 'mine']);
+        expect(announce).toHaveBeenLastCalledWith('Nothing was found to fill in.');
+    });
+
+    it('follows one field that shows another that shows a third, and one that is made only then', () => {
+        const ticked = (name: string) => (document.getElementsByName(name)[0] as HTMLInputElement).checked;
+        const element = following(`<input type="checkbox" name="company">
+            <p id="a"><input type="checkbox" name="branch"></p><p id="b"><input name="country"></p><p id="c"></p>`, {
+            a: () => ticked('company'), b: () => ticked('branch'),
+            c: () => { if (ticked('company')) document.getElementById('c')!.innerHTML ||= '<input name="made">'; return true; },
+        });
+        fill(element, { made: 'yes', country: 'Iceland', branch: true, company: true });
+        expect([value('country'), value('made')]).toEqual(['Iceland', 'yes']);
+        expect(warn).not.toHaveBeenCalled();
+        expect(announce).toHaveBeenCalledExactlyOnceWith('Filled in. Check it before you save.');
+    });
+
     it('leaves out a file input and a name the form does not have', () => {
-        vi.useFakeTimers();
-        fillForm(form('<input type="file" name="doc"><input name="name">'), { doc: 'x', nothere: 'y' });
-        vi.runAllTimers();
-        vi.useRealTimers();
+        fill(form('<input type="file" name="doc"><input name="name">'), { doc: 'x', nothere: 'y' });
         expect(warn).toHaveBeenCalledTimes(2);
         expect(announce).toHaveBeenCalledWith('Nothing was found to fill in.');
         expect(document.activeElement).toBe(document.getElementsByName('name')[0]);
@@ -166,7 +197,7 @@ describe('filling a form', () => {
             <input type="checkbox" name="day" value="mo" checked><input type="checkbox" name="day" value="tu"><input type="checkbox" name="day" value="we">
             <input type="radio" name="kind" value="a" checked><input type="radio" name="kind" value="b">
         `);
-        fillForm(element, { yes: true, no: false, day: ['tu', 'we'], kind: 'b' });
+        fill(element, { yes: true, no: false, day: ['tu', 'we'], kind: 'b' });
         const ticked = [...element.querySelectorAll<HTMLInputElement>(':checked')].map((box) => `${box.name}=${box.value}`);
         expect(ticked).toEqual(['yes=1', 'day=tu', 'day=we', 'kind=b']);
         expect(warn).not.toHaveBeenCalled();
@@ -177,9 +208,9 @@ describe('filling a form', () => {
             <input type="radio" name="kind" value="a"><input type="radio" name="kind" value="b"><input name="phone">`);
         const told: string[] = [];
         element.addEventListener('change', ({ target }) => { const { value, checked } = target as HTMLInputElement; told.push(`${value}:${checked}`); });
-        fillForm(element, { day: ['tu', 'we'], kind: 'a' });
+        fill(element, { day: ['tu', 'we'], kind: 'a' });
         expect(told).toEqual(['mo:false', 'tu:true', 'we:true', 'a:true']);
-        fillForm(element, { kind: 'b' });
+        fill(element, { kind: 'b' });
         expect(told.slice(4)).toEqual(['mo:true', 'tu:false', 'we:false', 'b:true']);
     });
 
@@ -188,9 +219,9 @@ describe('filling a form', () => {
         const [, , a] = element.querySelectorAll('input');
         const set = vi.fn();
         Object.assign(a, { _x_model: { set } });
-        fillForm(element, { phone: '111', name: 'Ann', kind: 'a' });
+        fill(element, { phone: '111', name: 'Ann', kind: 'a' });
         element.querySelector('p')!.hidden = true;
-        fillForm(element, { name: 'Bob' });
+        fill(element, { name: 'Bob' });
         expect(Object.fromEntries(new FormData(element))).toEqual({ phone: '', name: 'Bob' });
         expect(set).toHaveBeenCalledExactlyOnceWith('');
     });
@@ -202,15 +233,15 @@ describe('filling a form', () => {
         `);
         const [kind, many] = element.querySelectorAll('select');
         const selected = () => [...many.options].filter((option) => option.selected).map((option) => option.value); // jsdom keeps an old selectedOptions
-        fillForm(element, { kind: 'company', many: ['2', 3] });
+        fill(element, { kind: 'company', many: ['2', 3] });
         expect(kind.value).toBe('company');
         expect(selected()).toEqual(['2', '3']);
         expect(warn).not.toHaveBeenCalled();
         kind.value = 'person';
         many.options[2].selected = false;
-        fillForm(element, { kind: 'robot', many: ['9'] });
-        fillForm(element, { kind: 'old' });
-        fillForm(element, { kind: ['company'] });
+        fill(element, { kind: 'robot', many: ['9'] });
+        fill(element, { kind: 'old' });
+        fill(element, { kind: ['company'] });
         expect(kind.value).toBe('person');
         expect(selected()).toEqual(['2']);
         expect(warn).toHaveBeenCalledTimes(4);
@@ -218,21 +249,20 @@ describe('filling a form', () => {
 
     it('leaves a field as it is for null, silently, and for what it cannot hold, with a line', () => {
         const element = form('<input name="name" value="Ada"><input name="age" type="number" value="36"><input name="tags" value="x">');
-        fillForm(element, { name: null });
+        fill(element, { name: null });
         expect(warn).not.toHaveBeenCalled();
-        fillForm(element, { name: { a: 1 }, tags: ['a', 'b'] });
+        fill(element, { name: { a: 1 }, tags: ['a', 'b'] });
         expect([value('name'), value('tags')]).toEqual(['Ada', 'x']);
         const age = document.getElementsByName('age')[0] as HTMLInputElement;
         // What a browser does with a number field: it empties itself.
         let held = '36';
         Object.defineProperty(age, 'value', { get: () => held, set: (next) => { held = /^\d*$/.test(next) ? next : ''; } });
-        fillForm(element, { age: 'thirty' });
+        fill(element, { age: 'thirty' });
         expect(age.value).toBe('36');
         expect(warn).toHaveBeenCalledTimes(3);
     });
 
     it('speaks inside the dialog the form stands in, where the page\'s live region is not heard', async () => {
-        vi.useFakeTimers();
         document.body.innerHTML = '<div role="dialog" aria-modal="true"><form id="f"><input name="name"></form></div>';
         fillForm(document.getElementById('f') as HTMLFormElement, { name: 'Ada' });
         await vi.advanceTimersByTimeAsync(100);

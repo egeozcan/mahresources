@@ -173,6 +173,14 @@ test.describe('/admin/settings find, filter and navigate', () => {
     await expect(page.locator('#row-remote_idle_timeout')).toBeInViewport();
   });
 
+  test('the link for a plugin without a provider lands on that form, on a phone too', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 800 });
+    await page.goto('/admin/settings#ai-plugin');
+    await expect(page.locator('#ai-plugin')).toBeFocused();
+    await expect(page.locator('#ai-plugin-provider')).toBeEnabled();
+    await expect(page.locator('#ai-plugin-provider')).toBeInViewport();
+  });
+
   test('the rail stays in view while the list scrolls', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.goto('/admin/settings');

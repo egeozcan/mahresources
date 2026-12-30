@@ -15,7 +15,7 @@
       <div class="flex flex-wrap items-center gap-2"><p class="text-sm text-stone-700">{{ aiCards.Models.SummaryText }}</p><span x-show="cardChanged('{{ aiCards.Models.Keys }}')" class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-800">Changed from default</span></div>
     <div class="grid grid-cols-1 xl:grid-cols-2 gap-5">
       <template x-for="feature in features" :key="feature.id">
-        <form class="border border-stone-200 rounded-md p-4 min-w-0" novalidate
+        <form :id="'ai-' + feature.id" tabindex="-1" class="border border-stone-200 rounded-md p-4 min-w-0 focus:outline-hidden focus:ring-2 focus:ring-amber-500" novalidate
               :data-testid="'ai-' + feature.id + '-profile'" @submit.prevent="saveProfile(feature.id)">
           <fieldset class="min-w-0 space-y-3" :disabled="busy || loading">
             <legend class="font-semibold text-stone-800 mb-3" x-text="feature.label"></legend>

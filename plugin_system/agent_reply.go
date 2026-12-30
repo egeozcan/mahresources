@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math/big"
 	"net/url"
 	"regexp"
+	"regexp/syntax"
 	"slices"
 	"strings"
 
@@ -73,6 +75,9 @@ var ErrAgentReplyTooLong = errors.New("the answer holds too many values")
 // schema it is held against, 1 more for every step that leads there, and what ownWork adds.
 const agentReplyMaxWork = 2_000_000
 
+// agentReplyMaxRead bounds the bytes that are read in vain to find the object in an answer.
+const agentReplyMaxRead = 8 << 20
+
 // Read finds the answer's object in text and returns it as plain values.
 func (f *AgentReplyFormat) Read(text string) (map[string]any, error) {
 	object, ok := findJSONObject(text)
@@ -120,15 +125,20 @@ func findJSONObject(text string) ([]byte, bool) {
 		return []byte(text), true
 	}
 	var longest []byte
-	// A cut-off answer is scanned to its end from every brace, so the tries are bounded.
-	for at, tries := 0, 0; tries < 100; tries++ {
+	// Each brace may be read far before it turns out to begin no object, so there is a bound to that.
+	for at, read := 0, 0; read < agentReplyMaxRead; {
 		next := strings.IndexByte(text[at:], '{')
 		if next < 0 {
 			break
 		}
 		at += next
 		var object json.RawMessage
-		if json.NewDecoder(strings.NewReader(text[at:])).Decode(&object) != nil {
+		if err := json.NewDecoder(strings.NewReader(text[at:])).Decode(&object); err != nil {
+			var wrong *json.SyntaxError
+			if !errors.As(err, &wrong) {
+				break // the text ends inside this one: what is in it is not the answer
+			}
+			read += int(wrong.Offset) + 500
 			at++
 			continue
 		}
@@ -222,9 +232,12 @@ func ownWork(s *jsonschema.Schema, value any) int {
 	switch v := value.(type) {
 	case map[string]any:
 		// It goes through all names, and an error keeps those that the schema does not know.
-		work += len(v)
+		patterns := 0
+		for pattern := range s.PatternProperties {
+			patterns += patternWork(pattern)
+		}
 		for name := range v {
-			work += len(s.PatternProperties) * (1 + len(name))
+			work += 1 + len(name)/100 + (1+len(name))*patterns
 		}
 	case []any:
 		work += len(v)
@@ -232,15 +245,56 @@ func ownWork(s *jsonschema.Schema, value any) int {
 			work += compareWork(v) * min(len(v), 20) // up to 20 are compared with each other
 		}
 	case string:
-		if s.Pattern != nil || s.Format != nil {
-			work += len(v)
-		} else if s.MinLength != nil || s.MaxLength != nil {
+		work += len(v) / 100 // it makes a copy, needed or not
+		if s.Pattern != nil {
+			work += (1 + len(v)) * patternWork(s.Pattern)
+		}
+		if s.Format != nil {
+			work += 20 * len(v) // most take less, but "regex" compiles it
+		}
+		if s.MinLength != nil || s.MaxLength != nil {
 			work += len(v) / 50
 		}
 	case float64:
-		work += 4
+		work += 4 // it becomes a fraction, and an error of each limit keeps that
+		for _, limit := range []*big.Rat{s.Minimum, s.Maximum, s.ExclusiveMinimum, s.ExclusiveMaximum, s.MultipleOf} {
+			if limit != nil {
+				work += 9
+			}
+		}
 	}
 	return work
+}
+
+// sizedPattern is a regular expression that knows how many steps it has. Go takes up to all of
+// them for each byte of a text: `^(\w{1,1000} ?)*$` has 3,000.
+type sizedPattern struct {
+	*regexp.Regexp
+	steps int
+}
+
+func compileSizedPattern(pattern string) (jsonschema.Regexp, error) {
+	compiled, err := regexp.Compile(pattern)
+	if err != nil {
+		return nil, err
+	}
+	parsed, err := syntax.Parse(pattern, syntax.Perl)
+	if err != nil {
+		return nil, err
+	}
+	program, err := syntax.Compile(parsed.Simplify())
+	if err != nil {
+		return nil, err
+	}
+	return sizedPattern{compiled, len(program.Inst)}, nil
+}
+
+// patternWork is what a pattern takes for each byte.
+func patternWork(pattern jsonschema.Regexp) int {
+	if p, ok := pattern.(sizedPattern); ok {
+		return 1 + p.steps/8
+	}
+	return 1
 }
 
 // compareWork is what it takes to compare a value with another. A number becomes a fraction
@@ -373,14 +427,17 @@ func describeMismatch(invalid *jsonschema.ValidationError) *AgentReplyMismatch {
 		}
 		paths[fragment+"/"+strings.Join(e.ErrorKind.KeywordPath(), "/")] = true
 		if len(problems) < agentReplyMaxProblems {
-			said := []rune(e.ErrorKind.LocalizedString(printer))
-			if len(said) > 300 {
-				said = append(said[:300], '…')
-			}
-			problems = append(problems, fmt.Sprintf("at /%s: %s", strings.Join(e.InstanceLocation, "/"), string(said)))
+			problems = append(problems, fmt.Sprintf("at /%s: %s", cutText(strings.Join(e.InstanceLocation, "/")), cutText(e.ErrorKind.LocalizedString(printer))))
 		}
 	}
 	walk(invalid)
 	names := slices.Sorted(maps.Keys(paths))
 	return &AgentReplyMismatch{Problems: problems, Paths: names[:min(len(names), agentReplyMaxProblems)]}
+}
+
+func cutText(text string) string {
+	if all := []rune(text); len(all) > 300 {
+		return string(all[:300]) + "…"
+	}
+	return text
 }

@@ -188,7 +188,7 @@ func TestManagePage_SaysThatNoProviderIsSetUp(t *testing.T) {
 		t.Helper()
 		page := getHTML(t, tc, admin, "/plugins/manage")
 		_, note, found := strings.Cut(page, `data-testid="plugin-agent-unavailable-`+name+`"`)
-		if found && !strings.Contains(strings.SplitN(note, "</p>", 2)[0], `href="/admin/settings#section-ai"`) {
+		if found && !strings.Contains(strings.SplitN(note, "</p>", 2)[0], `href="/admin/settings#ai-plugin"`) {
 			t.Errorf("%s: the note does not lead to the settings", name)
 		}
 		return found

@@ -133,7 +133,8 @@ describe('a form', () => {
         const contact = document.getElementById('contact') as HTMLFormElement;
         expect(contact.hidden).toBe(false);
         expect([...contact.querySelectorAll('input')].map((input) => input.value)).toEqual(['7', 'Ada', '']);
-        expect(document.activeElement).toBe(contact.querySelector('[name=name]'));
+        // Once the page's script has had time to follow.
+        await vi.waitFor(() => expect(document.activeElement).toBe(contact.querySelector('[name=name]')));
         expect((window as any).mahAnnounce).toHaveBeenCalledWith('Filled in. Check it before you save.');
         expect(assign).not.toHaveBeenCalled();
         expect(error).not.toHaveBeenCalled();

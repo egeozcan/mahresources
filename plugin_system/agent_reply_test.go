@@ -141,6 +141,9 @@ func TestAgentReplyThatIsMoreWorkThanItIsLong(t *testing.T) {
 		"numbers out of a long row": {`{"type":"object","properties":{"all":{"type":"array","items":{"enum":[0` + numbers(2000) + `]}}}}`, `{"all":[5000` + strings.Repeat(",5000", 9000) + `]}`},
 		"a long text at a pattern":  {strings.ReplaceAll(blocks, `{"type":"string"}`, `{"type":"string","pattern":"^[a-z]+( [a-z]+)*$"}`), nested(7, `{"text":"`+strings.Repeat("ab ", 30000)+`"}`)},
 		"lists that are compared":   {strings.ReplaceAll(blocks, `{"type":"string"}`, `{"type":"array","uniqueItems":true}`), nested(6, `{"text":[[0`+numbers(4000)+`],[0`+numbers(4000)+`]]}`)},
+		"a long text many times":    {blocks, nested(7, `{"text":"`+strings.Repeat("a", 1<<20)+`"}`)},
+		"a long name many times":    {blocks, nested(7, `{"`+strings.Repeat("a", 1<<20)+`":1}`)},
+		"a pattern of many steps":   {`{"type":"object","properties":{"a":{"type":"string","pattern":"^(\\w{1,1000} ?)*$"}}}`, `{"a":"` + strings.Repeat("a", 100_000) + `"}`},
 		"names at many patterns":    {`{"type":"object","patternProperties":{"^x0":{}` + patterns(1000) + `}}`, `{"a":1` + names(9000) + `}`},
 	} {
 		var before, after runtime.MemStats
@@ -153,6 +156,34 @@ func TestAgentReplyThatIsMoreWorkThanItIsLong(t *testing.T) {
 		} else {
 			t.Logf("%s: %s, %d MB", name, took, (after.TotalAlloc-before.TotalAlloc)>>20)
 		}
+	}
+}
+
+// An answer may end anywhere, and it may be long up to there.
+func TestAgentReplyThatIsCutOff(t *testing.T) {
+	f, started := agentFormat(t, `{"type":"object"}`), time.Now()
+	for name, text := range map[string]string{
+		"within a text":     strings.Repeat(`{"a":`, 100) + `"` + strings.Repeat("a", 4_000_000),
+		"after a whole one": `{"list":[{"name":"Ada"},{"name":"Bo`,
+		"and wrong there":   strings.Repeat(`{"a":`, 100) + `[` + strings.Repeat("1,", 2_000_000) + "x",
+		"braces alone":      strings.Repeat("{", 4_000_000),
+	} {
+		_, err := f.Read(text)
+		var mismatch *AgentReplyMismatch
+		if !errors.As(err, &mismatch) || mismatch.Paths[0] != "no JSON object" {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if took := time.Since(started); took > 5*time.Second {
+		t.Errorf("it took %s", took)
+	}
+}
+
+func TestAgentReplySaysLittleOfALongName(t *testing.T) {
+	_, err := agentFormat(t, `{"type":"object","additionalProperties":{"type":"string"}}`).Read(`{"` + strings.Repeat("a", 5000) + `":1}`)
+	var mismatch *AgentReplyMismatch
+	if !errors.As(err, &mismatch) || len(mismatch.Problems) != 1 || len(mismatch.Problems[0]) > 700 {
+		t.Errorf("%v: %d", err, len(fmt.Sprint(mismatch)))
 	}
 }
 

@@ -439,7 +439,7 @@
             <p class="mb-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"
                data-testid="plugin-agent-unavailable-{{ plugin.Name }}">
                 It may prepare requests to an AI, but no AI provider is set up for plugins.
-                <a href="/admin/settings#section-ai" class="font-semibold underline">Set one up in the settings</a>
+                <a href="/admin/settings#ai-plugin" class="font-semibold underline">Set one up in the settings</a>
             </p>
             {% endif %}
 

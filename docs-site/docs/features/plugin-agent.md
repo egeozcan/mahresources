@@ -211,7 +211,7 @@ Says whether the person whose request is being served could ask now. It asks nob
 
 What happens with the result:
 
-- **`fields`** shows the other form if it was hidden, and sets its controls by name. They are set as values and never as markup. A control that is hidden, disabled, read-only, a password or a file is left alone, so that a card that says "id: 99" cannot steer what is saved. `null`, and a value that a select does not have, leave the control as it is. What the answer before put into the form, and nobody has changed since, is taken out first, so that two cards do not mix.
+- **`fields`** shows the other form if it was hidden, and sets its controls by name. They are set as values and never as markup. A control that is hidden, disabled, read-only, a password or a file is left alone, so that a card that says "id: 99" cannot steer what is saved. That holds for the form as it is once your script has followed: a field that another one shows is filled in, and one that the answer hides gets back what it held. `null`, and a value that a select does not have, leave the control as it is. What the answer before put into the form, and nobody has changed since, is taken out first, so that two cards do not mix.
 - **`redirect`** opens a page of this server.
 
 The form fires `mah-agent-done` with `{ result, conversation }` in `event.detail`. Call `preventDefault()` in a listener to use the result yourself. `mah-agent-expired` says that a conversation is no longer kept.
@@ -291,7 +291,7 @@ On a resource, the resource is attached. On a note or group, the task gets `ctx.
 - Pictures are turned upright, made smaller (2,048 pixels on the longer side) and encoded again, which removes the location and camera details. JPEG, PNG, WebP, GIF, TIFF and BMP are read. HEIC, AVIF and JPEG XL are too where ImageMagick is installed.
 - A PDF goes out as it is, with everything in it. At most 10 MB.
 - Text files are UTF-8, at most 200 KB, and a whole message at most 200,000 characters.
-- Together the files of a request are at most 24 MB, and what the page passes beside them at most 1 MB and 10,000 values. An answer has at most 10,000 values too. A schema may refer to itself with `$ref`; `$dynamicRef` is not supported. With alternatives (`anyOf`, `oneOf`) that contain each other, checking gets several times as much work with each level. Two or three such kinds fit about four levels of an ordinary document, and beyond that the person is told that the answer was too long. One kind of block with an `enum` for its type has no such limit.
+- Together the files of a request are at most 24 MB, and what the page passes beside them at most 1 MB and 10,000 values. An answer has at most 10,000 values too. `pattern` and `format` are for short values: a text of more than about 100 KB with one of them can count as too much to check. A schema may refer to itself with `$ref`; `$dynamicRef` is not supported. With alternatives (`anyOf`, `oneOf`) that contain each other, checking gets several times as much work with each level. Two or three such kinds fit about four levels of an ordinary document, and beyond that the person is told that the answer was too long. One kind of block with an `enum` for its type has no such limit.
 - When an answer does not fit the schema, the application asks once more, with the same content, the model's own answer and what was wrong with it. The window says so.
 - The **custom** provider, which is how a model at home is set up, gets the schema as text. All others get it as a tool.
 

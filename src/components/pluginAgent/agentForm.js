@@ -131,61 +131,82 @@ const fills = new WeakMap();
  */
 function takeBack(form) {
     for (const [control, { before, after }] of fills.get(form) || []) {
-        if (held(control) !== after) continue;
-        restore(control, before);
-        tellOfChange(control);
-        // No event says that none of the radios is chosen any more.
-        if (control.type === 'radio' && !control.checked) control._x_model?.set('');
+        if (held(control) === after) giveBack(control, before);
     }
     fills.delete(form);
 }
 
+function giveBack(control, before) {
+    restore(control, before);
+    tellOfChange(control);
+    // No event says that none of the radios is chosen any more.
+    if (control.type === 'radio' && !control.checked) control._x_model?.set('');
+}
+
+/** The controls of a form that take a value, as they are now: a page's script may make more. */
+const fillable = (form) => [...form.elements].filter((control) => FILLABLE.has(control.tagName) && !BUTTONS.has(control.type));
+
+// How often the page is given time to follow: "company" may show the box for a branch, and that its address.
+const FILL_ROUNDS = 5;
+
 /**
  * Puts the answer's fields into a form as values, never as markup, shows the form and moves
  * focus to the first control that took one. What the person cannot see or change is left
- * out: a card that says "id: 99" must not steer what they save.
+ * out: a card that says "id: 99" must not steer what they save. The page's script follows a
+ * change only a moment later, so the form is looked at again until it stays as it is: a field
+ * that is shown by then is filled in, and one that is hidden by then gets back what it held.
  */
 export function fillForm(form, fields) {
     form.removeAttribute('hidden');
     takeBack(form);
-    const controls = [...form.elements].filter((control) => FILLABLE.has(control.tagName) && !BUTTONS.has(control.type));
+    const fill = new Map();
+    fills.set(form, fill);
     const filled = new Set();
-    const before = new Map(controls.map((control) => [control, held(control)]));
-    /** Fills these in; returns those whose controls cannot be seen or changed now. */
-    const put = (entries, isLast) => entries.filter(([name, value]) => {
-        const named = controls.filter((control) => control.name === name);
-        const open = named.filter((control) => !refusal(control));
-        if (named.length && !open.length && !isLast) return true;
+    let waiting = Object.entries(fields).filter(([, value]) => value !== null);
+
+    const say = (name, what, why) => console.warn(`mah-agent: "${name}" of the answer was ${what}: ${why}.`);
+    const put = ([name, value]) => {
+        const open = fillable(form).filter((control) => control.name === name && !refusal(control));
+        if (!open.length) return true;
         const were = open.map(held);
-        const { kept, why } = open.length
-            ? setControls(open, value)
-            : { kept: true, why: named.length ? refusal(named[0]) : 'the form has no such field' };
-        if (why) console.warn(`mah-agent: "${name}" of the answer was not ${kept ? '' : 'wholly '}filled in: ${why}.`);
+        const { kept, why } = setControls(open, value);
+        if (why) say(name, kept ? 'not filled in' : 'not wholly filled in', why);
         if (kept) return false;
         filled.add(open.find((box) => box.checked) || open[0]);
         const changed = open.filter((control, at) => held(control) !== were[at]);
+        open.forEach((control, at) => { if (changed.includes(control)) fill.set(control, { before: were[at], after: held(control) }); });
         for (const control of changed.length ? changed : [open[0]]) tellOfChange(control);
         return false;
-    });
-    const remember = () => {
-        const fill = new Map(controls.filter((control) => held(control) !== before.get(control))
-            .map((control) => [control, { before: before.get(control), after: held(control) }]));
-        fills.set(form, fill);
-        return fill;
     };
-    const waiting = put(Object.entries(fields).filter(([, value]) => value !== null), false);
-    const fill = remember();
-    // One field may show another: "company" that for the address. The page's script does so in a moment.
-    if (waiting.length) {
-        setTimeout(() => {
-            if (fills.get(form) !== fill) return; // another answer came
-            put(waiting, true);
-            remember();
-        }, 50);
-    }
-    const target = controls.find((control) => filled.has(control)) || controls.find((control) => !refusal(control));
-    target?.focus();
-    announceNear(form, filled.size ? 'Filled in. Check it before you save.' : 'Nothing was found to fill in.');
+    const takeOutHidden = () => {
+        for (const [control, { before, after }] of fill) {
+            const why = held(control) === after && refusal(control);
+            if (!why) continue;
+            fill.delete(control);
+            filled.delete(control);
+            giveBack(control, before);
+            say(control.name, 'not filled in', why);
+        }
+    };
+
+    const round = (left) => {
+        if (fills.get(form) !== fill) return; // another answer came
+        const were = [waiting.length, fill.size];
+        takeOutHidden();
+        waiting = waiting.filter(put);
+        if (left && (left === FILL_ROUNDS || waiting.length !== were[0] || fill.size !== were[1])) {
+            setTimeout(() => round(left - 1), 50);
+            return;
+        }
+        for (const [name] of waiting) {
+            const control = fillable(form).find((one) => one.name === name);
+            say(name, 'not filled in', control ? refusal(control) : 'the form has no such field');
+        }
+        const open = fillable(form).filter((control) => !refusal(control));
+        (open.find((control) => filled.has(control)) || open[0])?.focus();
+        announceNear(form, filled.size ? 'Filled in. Check it before you save.' : 'Nothing was found to fill in.');
+    };
+    round(FILL_ROUNDS);
 }
 
 const regions = new WeakMap();

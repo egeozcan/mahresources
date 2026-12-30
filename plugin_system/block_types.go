@@ -164,6 +164,7 @@ func compileSchema(id string, schemaJSON string) (*jsonschema.Schema, error) {
 
 	c := jsonschema.NewCompiler()
 	c.UseLoader(refuseExternalSchemaLoader{})
+	c.UseRegexpEngine(compileSizedPattern)
 	if err := c.AddResource(id, doc); err != nil {
 		return nil, fmt.Errorf("adding schema resource: %w", err)
 	}
