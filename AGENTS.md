@@ -309,6 +309,8 @@ npm run report         # View HTML test report
 
 When you add or change a command or flag in `cmd/mr/commands/`, update the corresponding `<group>_help/*.md` file. CI runs `./mr docs lint` (the `cli-docs-fresh` job) and `./mr docs check-examples` (the `cli-doctest` job) on every PR. Reference pattern: `cmd/mr/commands/resources_help/resource_get.md`.
 
+The `docs-site` job builds the docs site on every PR. MDX reads `<` and `{` outside code as markup, so put `<=` and the like in backticks; check with `cd docs-site && npm ci && npm run build`.
+
 ## MCP endpoint (`server/mcpserver/`)
 
 `-mcp` serves the Model Context Protocol at `/mcp` (stateless, 2026-07-28; older protocols on the same handler). Tools are built from the generated OpenAPI spec, and each tool call is dispatched back through the full REST handler chain as the caller, so authorization never needs a second implementation. Design: `docs/plans/2026-11-15-builtin-mcp-server.md`.

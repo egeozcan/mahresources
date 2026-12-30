@@ -502,3 +502,27 @@ jobs:
 
       - name: Run vitest
         run: npm run test:unit
+
+  # The build docs.yml deploys, before the merge instead of after it: MDX rejects
+  # text that plain Markdown accepts (a bare `<=`), and a broken link fails it too.
+  # Not on master, where docs.yml builds the same thing.
+  docs-site:
+    name: Docs site build
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: docs-site/package-lock.json
+
+      - name: Install dependencies
+        working-directory: docs-site
+        run: npm ci
+
+      - name: Build
+        working-directory: docs-site
+        run: npm run build
