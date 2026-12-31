@@ -11,7 +11,7 @@ optional presentation fields (CustomDetailTitle, CustomDetailDescription,
 CustomCardTitle, CustomCardDescription, CustomHeader, CustomDetailFooter,
 CustomSidebar, CustomSummary, CustomPanelSummary, CustomAvatar,
 CustomHoverCard, CustomCardFooter, CustomDetailBody, CustomSidebarFooter,
-CustomOwnEntities, CustomRelatedEntities, CustomListHeader, CustomListFooter,
+CustomOwnEntities, CustomStatistics, CustomRelatedEntities, CustomListHeader, CustomListFooter,
 CustomListEmpty, CustomFormGuide, CustomMRQLResult, CustomEntityPickerResult and
 CustomCSS). Groups inherit the category's
 MetaSchema for structured metadata. SectionConfig controls which sections

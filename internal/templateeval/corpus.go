@@ -57,7 +57,7 @@ var sharedSlots = []string{
 }
 
 var carrierSlots = map[string][]string{
-	"group":    {"CustomOwnEntities"},
+	"group":    {"CustomOwnEntities", "CustomStatistics"},
 	"resource": {"CustomPreview", "CustomLightbox", "CustomCell", "CustomCellHeader", "CustomDetailPreview", "CustomCardPreview"},
 	"note":     {"CustomShareHeader", "CustomShareFooter"},
 }
@@ -85,7 +85,7 @@ var browserBundleFields = []string{
 	"CustomLightbox", "CustomLightboxCSS", "CustomSummary", "CustomSummaryCSS",
 	"CustomAvatar", "CustomAvatarCSS", "CustomHoverCard", "CustomHoverCardCSS",
 	"CustomPanelSummary", "CustomPanelSummaryCSS",
-	"CustomCell", "CustomCellCSS", "CustomOwnEntities", "CustomOwnEntitiesCSS",
+	"CustomCell", "CustomCellCSS", "CustomOwnEntities", "CustomOwnEntitiesCSS", "CustomStatistics", "CustomStatisticsCSS",
 	"CustomListHeader", "CustomListHeaderCSS", "CustomListFooter", "CustomListFooterCSS",
 	"CustomMRQLResult", "CustomMRQLResultCSS", "CustomEntityPickerResult", "CustomEntityPickerResultCSS",
 	"CustomDetailTitle", "CustomDetailTitleCSS", "CustomDetailDescription", "CustomDetailDescriptionCSS",

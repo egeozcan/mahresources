@@ -11,6 +11,7 @@ import (
 	"github.com/flosch/pongo2/v8"
 	"mahresources/application_context"
 	"mahresources/auth"
+	"mahresources/contracts"
 	"mahresources/deferredtoken"
 	"mahresources/models/types"
 	"mahresources/mrql"
@@ -88,24 +89,7 @@ func (node *processShortcodesNode) render(ctx *pongo2.ExecutionContext, writer p
 		return nil
 	}
 
-	// Use request context if available, otherwise background.
-	// Attach MRQL cache once per page render: the first process_shortcodes tag
-	// creates it and stores the wrapped context back into ctx.Public so
-	// subsequent tags (header, sidebar, avatar, etc.) reuse the same cache.
-	reqCtx := context.Background()
-	if rcVal, ok := ctx.Public["_reqCtxWithCache"]; ok && rcVal != nil {
-		if rc, ok := rcVal.(context.Context); ok {
-			reqCtx = rc
-		}
-	} else {
-		if reqCtxVal, ok := ctx.Public["_requestContext"]; ok && reqCtxVal != nil {
-			if rc, ok := reqCtxVal.(context.Context); ok {
-				reqCtx = rc
-			}
-		}
-		reqCtx = buildPageRenderContext(reqCtx, appCtx)
-		ctx.Public["_reqCtxWithCache"] = reqCtx
-	}
+	reqCtx := pageRenderReqCtx(ctx, appCtx)
 
 	// A group-confined principal must never cause plugin Lua to run: it executes
 	// against the unscoped DB handle. Leaving the renderer nil makes [plugin:*]
@@ -219,7 +203,34 @@ func BuildDeferredSigner(reqCtx context.Context, key []byte) shortcodes.Deferred
 // whichever runs first on a page (the custom_css tag renders in <head>, before the
 // body's process_shortcodes tags) must install the full set — otherwise later tags
 // reuse a context missing the signer and deferral silently degrades to inline.
-func buildPageRenderContext(reqCtx context.Context, appCtx PageRenderContext) context.Context {
+// pageRenderReqCtx returns the per-page render context shared by
+// process_shortcodes and custom_css, creating and caching it on ctx.Public the
+// first time either tag runs. If the page context already loaded groupStats
+// (for displayGroup.tpl's built-in Statistics panel), it pre-seeds the
+// GroupStatsLoader cache so [stats] and [conditional stat=] tags on the same
+// page execute zero duplicate SQL statements.
+func pageRenderReqCtx(ctx *pongo2.ExecutionContext, appCtx PageRenderContext) context.Context {
+	if rcVal, ok := ctx.Public["_reqCtxWithCache"]; ok && rcVal != nil {
+		if rc, ok := rcVal.(context.Context); ok {
+			return rc
+		}
+	}
+	reqCtx := context.Background()
+	if reqCtxVal, ok := ctx.Public["_requestContext"]; ok && reqCtxVal != nil {
+		if rc, ok := reqCtxVal.(context.Context); ok {
+			reqCtx = rc
+		}
+	}
+	var preloaded []*contracts.GroupStatistics
+	if gs, ok := ctx.Public["groupStats"].(*contracts.GroupStatistics); ok && gs != nil {
+		preloaded = append(preloaded, gs)
+	}
+	reqCtx = buildPageRenderContext(reqCtx, appCtx, preloaded...)
+	ctx.Public["_reqCtxWithCache"] = reqCtx
+	return reqCtx
+}
+
+func buildPageRenderContext(reqCtx context.Context, appCtx PageRenderContext, preloadedStats ...*contracts.GroupStatistics) context.Context {
 	appCtx = pageRenderContext(appCtx)
 	reqCtx = plugin_system.WithMRQLCache(reqCtx)
 	reqCtx = application_context.WithMRQLRenderDataCache(reqCtx)
@@ -241,7 +252,7 @@ func buildPageRenderContext(reqCtx context.Context, appCtx PageRenderContext) co
 		// Page contexts are bound with WithPrincipal, so [adjacent]'s reads
 		// carry the viewer's subtree scope.
 		reqCtx = WithAdjacentResolverFor(reqCtx, appCtx)
-		reqCtx = WithEntityListers(reqCtx, appCtx)
+		reqCtx = WithEntityListers(reqCtx, appCtx, preloadedStats...)
 	}
 	return reqCtx
 }

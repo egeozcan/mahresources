@@ -276,6 +276,10 @@ components:
                     type: string
                 CustomSidebarFooterCSS:
                     type: string
+                CustomStatistics:
+                    type: string
+                CustomStatisticsCSS:
+                    type: string
                 CustomSummary:
                     type: string
                 CustomSummaryCSS:
@@ -397,6 +401,10 @@ components:
                 CustomSidebarFooter:
                     type: string
                 CustomSidebarFooterCSS:
+                    type: string
+                CustomStatistics:
+                    type: string
+                CustomStatisticsCSS:
                     type: string
                 CustomSummary:
                     type: string
@@ -986,6 +994,39 @@ components:
                 Name:
                     type: string
                 ToGroupId:
+                    type: integer
+            type: object
+        GroupStatistics:
+            properties:
+                groupId:
+                    type: integer
+                ownNotesCount:
+                    type: integer
+                ownResourcesCount:
+                    type: integer
+                ownResourcesSize:
+                    type: integer
+                ownSubgroupsCount:
+                    type: integer
+                relatedGroupsCount:
+                    type: integer
+                relatedNotesCount:
+                    type: integer
+                relatedResourcesCount:
+                    type: integer
+                relationsCount:
+                    type: integer
+                tagsCount:
+                    type: integer
+                treeMaxDepth:
+                    type: integer
+                treeNotesCount:
+                    type: integer
+                treeResourcesCount:
+                    type: integer
+                treeResourcesSize:
+                    type: integer
+                treeSubgroupsCount:
                     type: integer
             type: object
         GroupTreeNodePartial:
@@ -5222,7 +5263,7 @@ paths:
                     CustomListFooter, CustomMRQLResult, CustomEntityPickerResult, CustomDetailTitle,
                     CustomDetailDescription, CustomCardTitle, CustomCardDescription, CustomDetailBody,
                     CustomRelatedEntities, CustomSidebarFooter, CustomCardFooter, CustomListEmpty,
-                    CustomFormGuide and CustomCSS on all three carriers, plus CustomOwnEntities on a
+                    CustomFormGuide and CustomCSS on all three carriers, plus CustomOwnEntities and CustomStatistics on a
                     category, CustomPreview, CustomDetailPreview, CustomCardPreview, CustomLightbox,
                     CustomCell and CustomCellHeader on a resource category, and CustomShareHeader and
                     CustomShareFooter on a note type. Each HTML field also has a CSS companion, e.g. CustomCardTitleCSS.
@@ -7555,6 +7596,30 @@ paths:
             summary: Get concrete schema conflict for a group
             tags:
                 - Groups
+    /v1/group/stats:
+        get:
+            description: Returns direct owned counts and logical file sizes, recursive subtree totals (cycle-safe up to depth 256), and visible association counts for the requested group. Storage sizes sum resources.file_size for current resource files (excluding historical resource_versions).
+            operationId: getGroupStats
+            parameters:
+                - in: query
+                  name: id
+                  required: true
+                  schema:
+                    type: integer
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/GroupStatistics'
+                    description: Successful response
+                "401":
+                    $ref: '#/components/responses/Unauthorized'
+                "403":
+                    $ref: '#/components/responses/Forbidden'
+            summary: Get direct, subtree, and association statistics for a group
+            tags:
+                - groups
     /v1/group/tree/children:
         get:
             operationId: getGroupTreeChildren
@@ -12045,7 +12110,7 @@ paths:
                     CustomListFooter, CustomMRQLResult, CustomEntityPickerResult, CustomDetailTitle,
                     CustomDetailDescription, CustomCardTitle, CustomCardDescription, CustomDetailBody,
                     CustomRelatedEntities, CustomSidebarFooter, CustomCardFooter, CustomListEmpty,
-                    CustomFormGuide and CustomCSS on all three carriers, plus CustomOwnEntities on a
+                    CustomFormGuide and CustomCSS on all three carriers, plus CustomOwnEntities and CustomStatistics on a
                     category, CustomPreview, CustomDetailPreview, CustomCardPreview, CustomLightbox,
                     CustomCell and CustomCellHeader on a resource category, and CustomShareHeader and
                     CustomShareFooter on a note type. Each HTML field also has a CSS companion, e.g. CustomCardTitleCSS.
@@ -16364,7 +16429,7 @@ paths:
                     CustomListFooter, CustomMRQLResult, CustomEntityPickerResult, CustomDetailTitle,
                     CustomDetailDescription, CustomCardTitle, CustomCardDescription, CustomDetailBody,
                     CustomRelatedEntities, CustomSidebarFooter, CustomCardFooter, CustomListEmpty,
-                    CustomFormGuide and CustomCSS on all three carriers, plus CustomOwnEntities on a
+                    CustomFormGuide and CustomCSS on all three carriers, plus CustomOwnEntities and CustomStatistics on a
                     category, CustomPreview, CustomDetailPreview, CustomCardPreview, CustomLightbox,
                     CustomCell and CustomCellHeader on a resource category, and CustomShareHeader and
                     CustomShareFooter on a note type. Each HTML field also has a CSS companion, e.g. CustomCardTitleCSS.

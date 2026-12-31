@@ -54,7 +54,7 @@ func tagConditionProblem(attrs map[string]string, suffix string, next int) (attr
 	if strings.TrimSpace(attrs["tag"+suffix]) == "" {
 		return "tag" + suffix, "tag" + suffix + "= needs the name of a tag"
 	}
-	for _, other := range append([]string{"path", "field", "mrql", "item"}, conditionalOperators...) {
+	for _, other := range append([]string{"path", "field", "mrql", "item", "stat"}, conditionalOperators...) {
 		if _, set := attrs[other+suffix]; set {
 			n := strconv.Itoa(next)
 			return other + suffix, "tag" + suffix + "= is a complete test; use path" + n + "=, eq" + n + "= for a second one"

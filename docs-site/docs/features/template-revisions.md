@@ -17,7 +17,7 @@ Every carrier tracks `CustomDetailTitle`, `CustomDetailDescription`, `CustomCard
 
 | Carrier | Also tracked |
 |---------|--------------|
-| Category | `CustomOwnEntities` with its CSS |
+| Category | `CustomOwnEntities`, `CustomStatistics` with their CSS |
 | Resource Category | `CustomDetailPreview`, `CustomCardPreview`, `CustomPreview`, `CustomLightbox`, `CustomCell` and `CustomCellHeader`, each with its CSS, and `AutoDetectRules` |
 | Note Type | `CustomShareHeader` and `CustomShareFooter`, each with its CSS, and `ApplyTemplatesToShares` |
 

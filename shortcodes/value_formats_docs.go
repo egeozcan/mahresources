@@ -4,7 +4,7 @@ import "strings"
 
 // valueFormatShortcodes are the shortcodes whose format= takes the value
 // formats, and what part of the table each takes.
-var valueFormatShortcodes = map[string]bool{"property": true, "meta": true, "item": true, "mrql": true, "calc": true}
+var valueFormatShortcodes = map[string]bool{"property": true, "meta": true, "item": true, "mrql": true, "calc": true, "stats": true}
 
 // valueFormatNames lists the table's formats, numeric ones only when
 // numericOnly.
@@ -45,7 +45,7 @@ func withValueFormatDocs(docs []BuiltinDoc) []BuiltinDoc {
 		if !valueFormatShortcodes[d.Name] {
 			continue
 		}
-		numericOnly := d.Name == "calc"
+		numericOnly := d.Name == "calc" || d.Name == "stats"
 		have := map[string]bool{}
 		for j := range d.Attrs {
 			a := &d.Attrs[j]
@@ -57,6 +57,9 @@ func withValueFormatDocs(docs []BuiltinDoc) []BuiltinDoc {
 			case "calc":
 				a.Enum = append([]string{"number", "grouped", "percent"}, filterOut(valueFormatNames(true), "number", "grouped", "percent")...)
 				a.Description = "number is a plain decimal (1234567.89, the default); grouped puts a separator between every three integer digits (1,234,567.89, not locale-aware); percent multiplies the result by 100 and appends % (0.256 gives 25.6%). The other number formats of [property] apply too; a result one cannot show renders default. The output is HTML-escaped. " + valueFormatSummary(true)
+			case "stats":
+				a.Enum = valueFormatNames(true)
+				a.Description = "Formats the numeric statistic (plain integer when omitted). Use filesize for byte metrics (own_resource_size, tree_resource_size), grouped/compact for counts, or plural with one=/other=/zero=. The output is HTML-escaped. " + valueFormatSummary(true)
 			case "mrql":
 				// The enum stays the layouts: completion cannot tell the two
 				// modes apart, and a value format offered without value= does

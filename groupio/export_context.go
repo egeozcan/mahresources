@@ -1274,6 +1274,8 @@ func (ctx *opCtx) writeCategoryDefs(w *archive.Writer, plan *exportPlan) error {
 			CustomCardDescriptionCSS:    row.CustomCardDescriptionCSS,
 			CustomOwnEntities:           row.CustomOwnEntities,
 			CustomOwnEntitiesCSS:        row.CustomOwnEntitiesCSS,
+			CustomStatistics:            row.CustomStatistics,
+			CustomStatisticsCSS:         row.CustomStatisticsCSS,
 			CustomEntityPickerResult:    row.CustomEntityPickerResult,
 			CustomEntityPickerResultCSS: row.CustomEntityPickerResultCSS,
 			CustomMRQLResult:            row.CustomMRQLResult,

@@ -72,6 +72,8 @@ func entityProblem(tk token, entityType string, carrier bool) string {
 		return thumbnailTypeProblem
 	case tk.name == "similar" && (carrier || entityType != "resource"):
 		return similarTypeProblem
+	case tk.name == "stats" && (carrier || entityType != "group"):
+		return statsTypeProblem
 	}
 	return ""
 }

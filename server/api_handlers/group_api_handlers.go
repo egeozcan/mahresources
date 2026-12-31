@@ -70,6 +70,25 @@ func GetGroupHandler(ctx contracts.GroupReader) func(writer http.ResponseWriter,
 	}
 }
 
+func GetGroupStatsHandler(ctx contracts.GroupStatsReader) func(writer http.ResponseWriter, request *http.Request) {
+	return func(writer http.ResponseWriter, request *http.Request) {
+		rawID := http_utils.GetIntQueryParameter(request, "id", 0)
+		if rawID <= 0 {
+			http_utils.HandleError(errors.New("group id is required"), writer, request, http.StatusBadRequest)
+			return
+		}
+
+		stats, err := ctx.GetGroupStatistics(request.Context(), uint(rawID))
+		if err != nil {
+			http_utils.HandleError(err, writer, request, statusCodeForError(err, http.StatusInternalServerError))
+			return
+		}
+
+		writer.Header().Set("Content-Type", constants.JSON)
+		_ = json.NewEncoder(writer).Encode(stats)
+	}
+}
+
 func GetGroupsParentsHandler(ctx contracts.GroupReader) func(writer http.ResponseWriter, request *http.Request) {
 	return func(writer http.ResponseWriter, request *http.Request) {
 		id := uint(http_utils.GetIntQueryParameter(request, "id", 0))

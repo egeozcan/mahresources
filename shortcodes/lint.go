@@ -162,7 +162,7 @@ func KnownFromBuiltins() KnownShortcodes {
 var conditionalOperators = []string{"eq", "neq", "gt", "lt", "gte", "lte", "in", "contains", "matches", "before", "after", "on", "empty", "not-empty"}
 
 // builtinBaseNames is used for near-miss detection of misspelled shortcodes.
-var builtinBaseNames = []string{"meta", "datetime", "pills", "property", "calc", "mrql", "conditional", "link", "each", "item", "partial", "lazy", "details", "reload", "autorefresh", "using", "similar", "thumbnail", "gallery", "calendar", "inspect", "adjacent", "excerpt", "comment", "action", "tabs", "pivot", "chart", "relations"}
+var builtinBaseNames = []string{"meta", "datetime", "pills", "property", "calc", "mrql", "conditional", "link", "each", "item", "partial", "lazy", "details", "reload", "autorefresh", "using", "similar", "thumbnail", "gallery", "calendar", "inspect", "adjacent", "excerpt", "comment", "action", "tabs", "pivot", "chart", "relations", "stats"}
 
 // looseBracketPattern finds bracket expressions that lead with an identifier,
 // used to detect shortcode-looking brackets that did not parse as real
@@ -469,8 +469,8 @@ func lintText(input string, opts LintOptions) []LintIssue {
 			if tk.name == "meta" {
 				label = "[meta inline]"
 			}
-			// [calc] has no raw= and always escapes.
-			raw := tk.attrs["raw"] == "true" && tk.name != "calc"
+			// [calc] and [stats] have no raw= and always escape.
+			raw := tk.attrs["raw"] == "true" && tk.name != "calc" && tk.name != "stats"
 			on := valueContexts[tk.start]
 			off, differs := valueContextsOff[tk.start]
 			seen := map[string]bool{}
@@ -659,15 +659,25 @@ func lintText(input string, opts LintOptions) []LintIssue {
 			}
 		case "property":
 			lintRelationPath(w, tk, "path", otherEntity, add)
+		case "stats":
+			if metric := strings.TrimSpace(tk.attrs["metric"]); metric != "" && !isValidGroupStatMetric(metric) {
+				start, end := attrOffsetW(w, tk, "metric")
+				add(start, end, SeverityError, fmt.Sprintf(`[stats] unknown metric %q`, metric))
+			}
+			if format := strings.TrimSpace(tk.attrs["format"]); format != "" && !statsFormatAllowed(format) {
+				start, end := attrOffsetW(w, tk, "format")
+				add(start, end, SeverityError, fmt.Sprintf(`[stats] format %q is not a numeric format supported by [stats]`, format))
+			}
 		case "conditional":
 			lintRelationPath(w, tk, "field", otherEntity, add)
 			_, isTag := tk.attrs["tag"]
-			if _, item := tk.attrs["item"]; !item && !isTag &&
+			_, isStat := tk.attrs["stat"]
+			if _, item := tk.attrs["item"]; !item && !isTag && !isStat &&
 				strings.TrimSpace(tk.attrs["path"]) == "" &&
 				strings.TrimSpace(tk.attrs["field"]) == "" &&
 				strings.TrimSpace(tk.attrs["mrql"]) == "" {
 				add(tk.start, tk.end, SeverityError,
-					"[conditional] needs a \"path\", \"field\", or \"mrql\" attribute to test, or a \"tag\", or \"item\" in a loop")
+					"[conditional] needs a \"path\", \"field\", or \"mrql\" attribute to test, or a \"tag\", \"stat\", or \"item\" in a loop")
 			}
 			if !isTag && !hasAnyOperator(tk.attrs) {
 				add(tk.start, tk.end, SeverityError,
@@ -696,7 +706,11 @@ func lintText(input string, opts LintOptions) []LintIssue {
 					}
 				}
 			}
-			lintConditionSets(w, lm, tk, condInner[tk.start], bindings[tk.start], noEntity, pageProps(tk.start), tagExists, add)
+			condEntityType := ""
+			if onPage {
+				condEntityType = opts.EntityType
+			}
+			lintConditionSets(w, lm, tk, condInner[tk.start], bindings[tk.start], noEntity, condEntityType, pageProps(tk.start), tagExists, add)
 			if inner, ok := condInner[tk.start]; ok && w.charge(1+len(inner)/8) && countTopLevelElseM(lm, inner) > 1 {
 				add(tk.start, tk.end, SeverityError,
 					"[conditional] has more than one [else] divider")

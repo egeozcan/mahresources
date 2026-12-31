@@ -32,6 +32,7 @@ func TestResolveGroupSectionConfig_NilInput(t *testing.T) {
 	assert.True(t, cfg.Relations.ReverseRelations)
 
 	// All states should default to CollapsibleDefault
+	assert.Equal(t, string(CollapsibleDefault), cfg.Statistics.State)
 	assert.Equal(t, string(CollapsibleDefault), cfg.OwnEntities.State)
 	assert.Equal(t, string(CollapsibleDefault), cfg.RelatedEntities.State)
 	assert.Equal(t, string(CollapsibleDefault), cfg.Relations.State)
@@ -58,17 +59,19 @@ func TestResolveGroupSectionConfig_EmptyJSON(t *testing.T) {
 	assert.True(t, cfg.RelatedEntities.RelatedNotes)
 	assert.True(t, cfg.Relations.ForwardRelations)
 	assert.True(t, cfg.Relations.ReverseRelations)
+	assert.Equal(t, string(CollapsibleDefault), cfg.Statistics.State)
 	assert.Equal(t, string(CollapsibleDefault), cfg.OwnEntities.State)
 	assert.Equal(t, string(CollapsibleDefault), cfg.RelatedEntities.State)
 	assert.Equal(t, string(CollapsibleDefault), cfg.Relations.State)
 }
 
 func TestResolveGroupSectionConfig_PartialJSON(t *testing.T) {
-	input := types.JSON(`{"tags": false, "ownEntities": {"state": "collapsed"}}`)
+	input := types.JSON(`{"tags": false, "statistics": {"state": "open"}, "ownEntities": {"state": "collapsed"}}`)
 	cfg := ResolveGroupSectionConfig(&input)
 
 	// Explicit false should be preserved
 	assert.False(t, cfg.Tags)
+	assert.Equal(t, string(CollapsibleOpen), cfg.Statistics.State)
 
 	// Unset bools should default to true
 	assert.True(t, cfg.MetaJson)
@@ -106,6 +109,9 @@ func TestResolveGroupSectionConfig_CompleteJSON(t *testing.T) {
 		"breadcrumb": false,
 		"description": false,
 		"metaSchemaDisplay": false,
+		"statistics": {
+			"state": "off"
+		},
 		"ownEntities": {
 			"state": "open",
 			"ownNotes": false,
@@ -136,6 +142,7 @@ func TestResolveGroupSectionConfig_CompleteJSON(t *testing.T) {
 	assert.False(t, cfg.Description)
 	assert.False(t, cfg.MetaSchemaDisplay)
 
+	assert.Equal(t, string(CollapsibleOff), cfg.Statistics.State)
 	assert.Equal(t, string(CollapsibleOpen), cfg.OwnEntities.State)
 	assert.False(t, cfg.OwnEntities.OwnNotes)
 	assert.False(t, cfg.OwnEntities.OwnGroups)

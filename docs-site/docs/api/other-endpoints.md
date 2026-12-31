@@ -313,6 +313,7 @@ POST /v1/category
 | `CustomHoverCard` | string | Hover-card template; falls back to `CustomSummary` when empty |
 | `CustomPanelSummary` | string | Replaces `CustomSummary` on cards inside another entity's detail page panels; falls back to `CustomSummary` when empty |
 | `CustomOwnEntities` | string | Replaces the body of the group detail page's Own Entities section |
+| `CustomStatistics` | string | Replaces the body of the group detail page's Statistics section |
 | `CustomDetailBody` | string | Template in the main column of the detail page, before the built-in lists |
 | `CustomRelatedEntities` | string | Replaces the body of the group detail page's Related Entities section |
 | `CustomSidebarFooter` | string | Template at the bottom of the detail page sidebar |

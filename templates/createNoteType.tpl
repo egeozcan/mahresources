@@ -295,6 +295,11 @@
 [else]No resources[/relations]</code></pre>
                     </div>
                     <div>
+                        <code class="bg-stone-100 px-1 rounded">[stats metric="..."]</code>
+                        &mdash; render a direct, subtree, or association statistic for a group (target a group with <code class="bg-stone-100 px-1 rounded">[using type="group" ...]</code>). Supports numeric formats such as <span class="font-mono">format="filesize"</span> and <span class="font-mono">format="grouped"</span>.
+                        <pre class="mt-1 bg-stone-50 border border-stone-200 rounded p-2 text-[11px] leading-relaxed whitespace-pre-wrap break-words"><code>[using type="group" id-property="OwnerId"][stats metric="tree_resources" format="grouped"] resources[/using]</code></pre>
+                    </div>
+                    <div>
                         <code class="bg-stone-100 px-1 rounded">[link to="self"]</code>
                         &mdash; resolve a detail-page URL. Inline it renders just the URL; as a block it wraps its content in an anchor.
                         <br><span class="text-stone-600 ml-4">

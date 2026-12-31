@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"mahresources/application_context"
+	"mahresources/contracts"
 	"mahresources/models"
 	"mahresources/shortcodes"
 )
@@ -64,17 +65,19 @@ func BuildGalleryLister(appCtx GalleryListerContext) shortcodes.GalleryLister {
 type EntityListersContext interface {
 	RelationListerContext
 	GalleryListerContext
+	GroupStatsLoaderContext
 }
 
-// WithEntityListers installs the lookups [relations] and [gallery] make beyond
-// the query executor. A surface that installs one always installs the other.
-func WithEntityListers(ctx context.Context, appCtx EntityListersContext) context.Context {
+// WithEntityListers installs the lookups [relations], [gallery], and [stats]
+// make beyond the query executor. A surface that installs one installs them all.
+func WithEntityListers(ctx context.Context, appCtx EntityListersContext, preloadedStats ...*contracts.GroupStatistics) context.Context {
 	ctx = shortcodes.WithRelationLister(ctx, BuildRelationLister(appCtx))
-	return shortcodes.WithGalleryLister(ctx, BuildGalleryLister(appCtx))
+	ctx = shortcodes.WithGalleryLister(ctx, BuildGalleryLister(appCtx))
+	return shortcodes.WithGroupStatsLoader(ctx, BuildGroupStatsLoader(appCtx, preloadedStats...))
 }
 
 // WithoutEntityListers removes them, for a surface that must not look anything
 // up beyond its own queries.
 func WithoutEntityListers(ctx context.Context) context.Context {
-	return shortcodes.WithGalleryLister(shortcodes.WithRelationLister(ctx, nil), nil)
+	return shortcodes.WithGroupStatsLoader(shortcodes.WithGalleryLister(shortcodes.WithRelationLister(ctx, nil), nil), nil)
 }

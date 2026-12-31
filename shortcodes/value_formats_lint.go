@@ -113,9 +113,10 @@ func activeFormatAttrs(format string, layoutSet bool) map[string]bool {
 // [meta], [item], [mrql] and [calc]. zones is the lint pass's tz= allowance.
 func lintValueFormat(tk token, zones *zoneLookups, add func(start, end int, severity, msg string)) {
 	label := "[" + tk.name + "]"
-	// The renderer matches the name exactly, except [calc], which trims it.
+	// The renderer matches the name exactly, except [calc] and [stats], which trim it.
 	format := tk.attrs["format"]
-	if tk.name == "calc" {
+	numericOnly := tk.name == "calc" || tk.name == "stats"
+	if numericOnly {
 		format = strings.TrimSpace(format)
 	}
 	// The renderer's own mode predicates.
@@ -148,22 +149,25 @@ func lintValueFormat(tk token, zones *zoneLookups, add func(start, end int, seve
 	if tk.name == "calc" && !calcFormatAllowed(format) {
 		return // lintCalc reports the format; rendering reads no option
 	}
+	if tk.name == "stats" && !statsFormatAllowed(format) {
+		return // case "stats" in Lint reports the format; rendering reads no option
+	}
 	_, known := valueFormatByName[format]
-	if format != "" && !known && tk.name != "calc" {
+	if format != "" && !known && !numericOnly {
 		add(tk.start, tk.end, SeverityWarning,
 			label+` format="`+format+`" is not a known format, so it is ignored`)
 	}
 	// Options as the renderer reads them (formatSpec.attr): one over
-	// maxAttrBytes is unset. [calc] has no layout, so it never activates
-	// the timestamp options.
+	// maxAttrBytes is unset. [calc] and [stats] have no layout, so they never
+	// activate the timestamp options.
 	opt := formatSpecFrom(tk.attrs).attr
 	_, layoutSet := tk.attrs["layout"]
-	if tk.name == "calc" {
+	if numericOnly {
 		layoutSet = false
 	}
 	active := activeFormatAttrs(format, layoutSet && tk.attrs["layout"] != "")
 	indexMode := tk.name == "item" && tk.attrs["index"] == "true" && !isNewValueFormat(format)
-	if layout := tk.attrs["layout"]; tk.name != "calc" && !indexMode && active["layout"] && len(layout) > maxAttrBytes && (format == "unix" || opt("unit") != "") {
+	if layout := tk.attrs["layout"]; !numericOnly && !indexMode && active["layout"] && len(layout) > maxAttrBytes && (format == "unix" || opt("unit") != "") {
 		add(tk.start, tk.end, SeverityWarning, label+" layout= is longer than "+itoa(maxAttrBytes)+" bytes, so a timestamp number ignores it")
 	}
 	if layout := tk.attrs["layout"]; len(layout) > maxAttrBytes && !isNewValueFormat(format) &&
@@ -187,7 +191,7 @@ func lintValueFormat(tk token, zones *zoneLookups, add func(start, end int, seve
 	if format == "" {
 		shown = "no format"
 	}
-	if _, set := tk.attrs["layout"]; set && tk.attrs["layout"] != "" && tk.name != "calc" && known && !active["layout"] {
+	if _, set := tk.attrs["layout"]; set && tk.attrs["layout"] != "" && !numericOnly && known && !active["layout"] {
 		add(tk.start, tk.end, SeverityWarning, label+" layout= has no effect with "+shown)
 	}
 	names := make([]string, 0, len(tk.attrs))
@@ -202,8 +206,8 @@ func lintValueFormat(tk token, zones *zoneLookups, add func(start, end int, seve
 		}
 		if !active[name] {
 			// An unknown format still renders (the legacy path), so its
-			// inactive options are reported too; [calc] errors instead.
-			if known || format == "" || tk.name != "calc" {
+			// inactive options are reported too; [calc] and [stats] error instead.
+			if known || format == "" || !numericOnly {
 				add(tk.start, tk.end, SeverityWarning, label+" "+name+"= has no effect with "+shown)
 			}
 			continue

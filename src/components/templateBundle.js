@@ -52,6 +52,8 @@ const SLOT_FIELDS = {
   cellCSS: 'CustomCellCSS',
   ownEntities: 'CustomOwnEntities',
   ownEntitiesCSS: 'CustomOwnEntitiesCSS',
+  statistics: 'CustomStatistics',
+  statisticsCSS: 'CustomStatisticsCSS',
   listHeader: 'CustomListHeader',
   listHeaderCSS: 'CustomListHeaderCSS',
   listFooter: 'CustomListFooter',

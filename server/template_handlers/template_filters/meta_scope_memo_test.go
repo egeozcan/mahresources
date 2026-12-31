@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/flosch/pongo2/v8"
+	"mahresources/contracts"
 	"mahresources/models"
 	"mahresources/models/types"
 	"mahresources/shortcodes"
@@ -41,6 +42,14 @@ func (c *countingPageContext) ListGroupRelationsForTemplate(context.Context, sho
 
 func (c *countingPageContext) ListGalleryImagesForTemplate(context.Context, shortcodes.GalleryRequest) ([]shortcodes.GalleryImage, int64, error) {
 	return nil, 0, nil
+}
+
+func (c *countingPageContext) IsGroupVisibleForStats(uint) (bool, error) {
+	return false, nil
+}
+
+func (c *countingPageContext) GetGroupStatistics(context.Context, uint) (*contracts.GroupStatistics, error) {
+	return nil, nil
 }
 
 func (c *countingPageContext) LoadRelatedGroupDetails(context.Context, []uint) ([]models.Group, error) {

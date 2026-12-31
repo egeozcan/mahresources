@@ -299,6 +299,8 @@ func slotRoleLine(slot, entityType string) string {
 		return "CustomCell renders as one extra table cell per row in the resources details table, only when the list is filtered to exactly this resource category. Output the cell body only, no <td> wrapper, and keep it to a few characters or a short link — it shares a horizontally scrolling table."
 	case "CustomOwnEntities":
 		return "CustomOwnEntities replaces the body of the group detail page's \"Own Entities\" section, which otherwise lists owned notes, sub-groups and resources as card grids. It does not enable a section disabled by Section Config. An [mrql] table of the group's children is the usual reason to set it."
+	case "CustomStatistics":
+		return "CustomStatistics replaces the body of the group detail page's \"Statistics\" section, which otherwise shows direct and subtree counts and logical storage sizes. It does not enable a section disabled by Section Config. Use [stats metric=\"...\"] and [conditional stat=\"...\"] to render custom metric layouts."
 	case "CustomListHeader":
 		return "CustomListHeader renders once at the top of a list page filtered to exactly this one category/type, against the category itself: [property path=\"Name\"] is the category's own name, [meta] renders its empty state because a category carries no Meta, and [mrql] runs at global scope."
 	case "CustomListFooter":
@@ -341,6 +343,7 @@ func slotRoleLine(slot, entityType string) string {
 // askedOnlySlots replace a built-in part of a page or publish to visitors, so a
 // request for a whole template leaves them empty unless it names their surface.
 var askedOnlySlots = map[string]string{
+	"CustomStatistics":      "the statistics section",
 	"CustomRelatedEntities": "the related entities",
 	"CustomListEmpty":       "the empty list",
 	"CustomFormGuide":       "the create or edit form",
@@ -387,7 +390,7 @@ func carrierRuntimeLines(entityType string) []string {
 		alpineSlots = append(alpineSlots, "CustomPreview", "CustomLightbox")
 		serverOnlySlots = append(serverOnlySlots, "CustomCell")
 	case "group":
-		alpineSlots = append(alpineSlots, "CustomOwnEntities")
+		alpineSlots = append(alpineSlots, "CustomOwnEntities", "CustomStatistics")
 	}
 	serverOnlySlots = append(serverOnlySlots, "CustomListHeader", "CustomListFooter", "CustomListEmpty", "CustomDetailTitle", "CustomCardTitle")
 	switch entityType {

@@ -296,6 +296,17 @@
 [else]None[/relations]</code></pre>
                     </div>
                     <div>
+                        <code class="bg-stone-100 px-1 rounded">[stats metric="..."]</code>
+                        &mdash; render a direct, subtree, or association statistic for the current group (or a group targeted with <code class="bg-stone-100 px-1 rounded">[using type="group" ...]</code>). Storage metrics report the logical sum of <span class="font-mono">resources.file_size</span> in bytes; add <span class="font-mono">format="filesize"</span> for human-readable units. Multiple <code class="bg-stone-100 px-1 rounded">[stats]</code> tags for one group share a single cached query.
+                        <br><span class="text-stone-600 ml-4">
+                            <b class="text-stone-500">metric</b>="own_resources|own_resource_size|own_subgroups|own_notes|tree_resources|tree_resource_size|tree_subgroups|tree_depth|tree_notes|related_resources|related_notes|related_groups|relations|tags"
+                            &middot; <b class="text-stone-500">format</b>="filesize|grouped|compact|plural|..."
+                            &middot; <b class="text-stone-500">default</b>="fallback"
+                        </span>
+                        <pre class="mt-1 bg-stone-50 border border-stone-200 rounded p-2 text-[11px] leading-relaxed whitespace-pre-wrap break-words"><code>[stats metric="tree_resources" format="grouped"] resources ([stats metric="tree_resource_size" format="filesize"])
+[conditional stat="tree_subgroups" gt="0"][stats metric="tree_subgroups" format="plural" one="subgroup" other="subgroups"][/conditional]</code></pre>
+                    </div>
+                    <div>
                         <code class="bg-stone-100 px-1 rounded">[link to="self"]</code>
                         &mdash; resolve a detail-page URL. Inline it renders just the URL; as a block it wraps its content in an anchor.
                         <br><span class="text-stone-600 ml-4">
@@ -512,6 +523,7 @@
             {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomDetailBody" label="Detail Body" title="Custom Detail Body" hint="In the main column, before the built-in lists" description="In the main column of the group detail page, below the description and the schema fields and above Own Entities." group="Detail page" value=category.CustomDetailBody cssValue=category.CustomDetailBodyCSS %}
             {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomSidebar" label="Sidebar" title="Custom Sidebar" hint="The detail page sidebar" description="The group detail page sidebar" group="Detail page" value=category.CustomSidebar cssValue=category.CustomSidebarCSS %}
             {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomSidebarFooter" label="Sidebar Footer" title="Custom Sidebar Footer" hint="The last thing in the detail page sidebar" description="At the bottom of the group detail page sidebar, below every built-in and plugin section." group="Detail page" value=category.CustomSidebarFooter cssValue=category.CustomSidebarFooterCSS %}
+            {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomStatistics" label="Statistics" title="Custom Statistics" hint="Replaces the group statistics grid" description="Replaces the body of the Statistics section, which otherwise shows direct and subtree counts and logical storage sizes. Use <code>[stats metric=&quot;...&quot;]</code> and <code>[conditional stat=&quot;...&quot;]</code> to compose custom layouts. The section's own visibility is still governed by Section Config" group="Detail page" value=category.CustomStatistics cssValue=category.CustomStatisticsCSS %}
             {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomOwnEntities" label="Own Entities" title="Custom Own Entities" hint="Replaces the owned notes, groups and resources lists" description="Replaces the body of the Own Entities section, which otherwise lists owned notes, sub-groups and resources as card grids. The section's own visibility is still governed by Section Config" group="Detail page" value=category.CustomOwnEntities cssValue=category.CustomOwnEntitiesCSS %}
             {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomRelatedEntities" label="Related Entities" title="Custom Related Entities" hint="Replaces the related groups, notes and resources lists" description="Replaces the body of the Related Entities section. The section's own visibility is still governed by Section Config" group="Detail page" value=category.CustomRelatedEntities cssValue=category.CustomRelatedEntitiesCSS %}
             {% include "/partials/form/templateSlotCluster.tpl" with slot="CustomDetailFooter" label="Detail Footer" title="Custom Detail Footer" hint="Bottom of the detail page" description="Bottom of the group detail page, below every built-in section" group="Detail page" value=category.CustomDetailFooter cssValue=category.CustomDetailFooterCSS %}

@@ -379,6 +379,8 @@ type CategoryDef struct {
 	CustomCardDescriptionCSS    string         `json:"custom_card_description_css,omitempty"`
 	CustomOwnEntities           string         `json:"custom_own_entities,omitempty"`
 	CustomOwnEntitiesCSS        string         `json:"custom_own_entities_css,omitempty"`
+	CustomStatistics            string         `json:"custom_statistics,omitempty"`
+	CustomStatisticsCSS         string         `json:"custom_statistics_css,omitempty"`
 	CustomMRQLResult            string         `json:"custom_mrql_result"`
 	CustomMRQLResultCSS         string         `json:"custom_mrql_result_css"`
 	CustomEntityPickerResult    string         `json:"custom_entity_picker_result,omitempty"`

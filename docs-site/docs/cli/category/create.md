@@ -112,6 +112,8 @@ ID=$(mr category create --name "Location" --description "Places you know about" 
 | `--custom-css` | string | `` | CSS injected as a &lt;style&gt; block on the group detail page and its list pages |
 | `--custom-own-entities` | string | `` | Replaces the body of the group detail page's Own Entities section |
 | `--custom-own-entities-css` | string | `` | Global CSS for CustomOwnEntities |
+| `--custom-statistics` | string | `` | Replaces the body of the group detail page's Statistics section |
+| `--custom-statistics-css` | string | `` | Global CSS for CustomStatistics |
 ### Inherited global flags
 
 | Flag | Type | Default | Description |

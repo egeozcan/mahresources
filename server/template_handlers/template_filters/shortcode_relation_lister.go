@@ -84,6 +84,12 @@ func BuildRelationLister(appCtx RelationListerContext) shortcodes.RelationLister
 
 // chargeLookupStatement takes one unit of the page budget for one statement.
 func chargeLookupStatement(reqCtx context.Context, appCtx budgetLogger) error {
+	return chargeLookupStatementWith(reqCtx, appCtx, shortcodes.ErrRelationsBudget)
+}
+
+// chargeLookupStatementWith takes one unit of the page budget for one
+// statement and wraps sentinel when the budget is exceeded.
+func chargeLookupStatementWith(reqCtx context.Context, appCtx budgetLogger, sentinel error) error {
 	budget := shortcodes.QueryBudgetFrom(reqCtx)
 	if budget == nil || budget.Allow() {
 		return nil
@@ -92,7 +98,7 @@ func chargeLookupStatement(reqCtx context.Context, appCtx budgetLogger) error {
 		logPageQueryBudgetExceeded(appCtx, budget.Limit())
 	}
 	return fmt.Errorf("%w: inline query budget exceeded (%d per page); refine templates or raise -mrql-page-query-budget",
-		shortcodes.ErrRelationsBudget, budget.Limit())
+		sentinel, budget.Limit())
 }
 
 // lookupRelations runs the listing statement and, for typed relations when

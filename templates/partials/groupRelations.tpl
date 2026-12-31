@@ -20,26 +20,41 @@
         (function () {
             try {
                 var d = document.currentScript.parentElement;
-                var h = window.location.hash;
-                if (h !== '#relations' && !/^#relation-[0-9]+$/.test(h)) return;
-                d.open = true;
-                if (h !== '#relations' && !d.querySelector('[id="' + h.slice(1) + '"]')) {
-                    d.querySelector('summary').scrollIntoView({ block: 'start' });
-                }
-                if (document.readyState === 'complete') return;
-                var events = ['wheel', 'touchmove', 'keydown'];
-                var forget = function () {
-                    events.forEach(function (t) { window.removeEventListener(t, drop, true); });
-                    window.removeEventListener('load', forget);
-                };
-                var drop = function () {
-                    forget();
-                    if (window.location.hash === h) {
-                        history.replaceState(history.state, '', window.location.pathname + window.location.search);
+                var openForHash = function (h) {
+                    if (h !== '#relations' && !/^#relation-[0-9]+$/.test(h)) return false;
+                    d.open = true;
+                    if (h !== '#relations' && !d.querySelector('[id="' + h.slice(1) + '"]')) {
+                        d.querySelector('summary').scrollIntoView({ block: 'start' });
                     }
+                    return true;
                 };
-                events.forEach(function (t) { window.addEventListener(t, drop, { capture: true, passive: true }); });
-                window.addEventListener('load', forget);
+                var h = window.location.hash;
+                if (openForHash(h) && document.readyState !== 'complete') {
+                    var events = ['wheel', 'touchmove', 'keydown'];
+                    var forget = function () {
+                        events.forEach(function (t) { window.removeEventListener(t, drop, true); });
+                        window.removeEventListener('load', forget);
+                    };
+                    var drop = function () {
+                        forget();
+                        if (window.location.hash === h) {
+                            history.replaceState(history.state, '', window.location.pathname + window.location.search);
+                        }
+                    };
+                    events.forEach(function (t) { window.addEventListener(t, drop, { capture: true, passive: true }); });
+                    window.addEventListener('load', forget);
+                }
+                window.addEventListener('hashchange', function () {
+                    openForHash(window.location.hash);
+                });
+                document.addEventListener('click', function (ev) {
+                    var a = ev.target && ev.target.closest ? ev.target.closest('a[href="#relations"]') : null;
+                    if (!a) return;
+                    d.open = true;
+                    if (window.location.hash === '#relations') {
+                        d.scrollIntoView({ block: 'start' });
+                    }
+                });
             } catch (e) {}
         })();
     </script>
