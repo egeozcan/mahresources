@@ -59,6 +59,16 @@ func TestAction_HappyPathExactMarkup(t *testing.T) {
 	assert.Equal(t, uint(42), f.calls[0].ctx.EntityID)
 }
 
+// The element opens the review window for it and posts nothing to the run endpoint.
+func TestAction_AnAgentActionSaysSo(t *testing.T) {
+	f := &fakeAction{button: ActionButton{Label: "Describe", Agent: "describe"}}
+	got := renderAction(t, f, `[action plugin="p" name="a"]`, actionCtx())
+	assert.Contains(t, got, ` data-agent="describe" data-params=`)
+
+	got = renderAction(t, &fakeAction{button: ActionButton{Label: "Go"}}, `[action plugin="p" name="a"]`, actionCtx())
+	assert.NotContains(t, got, "data-agent")
+}
+
 func TestAction_OnlyParamAttrsReachTheResolver(t *testing.T) {
 	f := &fakeAction{button: ActionButton{Label: "Go"}}
 	renderAction(t, f, `[action plugin="p" name="a" label="L" confirm="C" param-x="1" param-y=""]`, actionCtx())
@@ -73,7 +83,7 @@ func TestAction_OnlyParamAttrsReachTheResolver(t *testing.T) {
 
 func TestAction_EscapesEveryValue(t *testing.T) {
 	evil := `<b>"x"</b>`
-	f := &fakeAction{button: ActionButton{Label: "ignored", Confirm: evil, Params: map[string]any{"note": evil}}}
+	f := &fakeAction{button: ActionButton{Label: "ignored", Confirm: evil, Agent: evil, Params: map[string]any{"note": evil}}}
 	got := renderAction(t, f, `[action plugin="p" name="a" label='<b>"x"</b>']`, actionCtx())
 	assert.NotContains(t, got, "<b>")
 	assert.Contains(t, got, `data-label="&lt;b&gt;&#34;x&#34;&lt;/b&gt;"`)

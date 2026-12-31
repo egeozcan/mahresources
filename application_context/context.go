@@ -626,6 +626,9 @@ type MahresourcesContext struct {
 	// templateDisclosureLimiter rate-limits template generation dry runs, which
 	// call no provider, separately so reviewing does not use up generation slots.
 	templateDisclosureLimiter *MRQLGenerationRateLimiter
+	// pluginAgents carries plugins' requests to an AI provider. One for the process,
+	// so that a request prepared through one derived context is found through another.
+	pluginAgents *PluginAgents
 	// rootAdmin caches a snapshot of the oldest enabled admin (the "root" user).
 	// It is a pointer so the shallow copies made by WithRequest/WithPrincipal/
 	// WithTransaction all share the same live cache. Read on the hot create path
@@ -1193,6 +1196,8 @@ func NewMahresourcesContext(filesystem afero.Fs, db *gorm.DB, readOnlyDB *sqlx.D
 		}
 	})
 
+	ctx.pluginAgents = newPluginAgents(ctx)
+
 	// Initialize plugin manager unless disabled
 	if !config.PluginsDisabled {
 		pluginPath := config.PluginPath
@@ -1227,6 +1232,8 @@ func NewMahresourcesContext(filesystem afero.Fs, db *gorm.DB, readOnlyDB *sqlx.D
 			pm.SetConsentStore(&pluginConsentStore{ctx: ctx})
 			mrqlAdapter := &pluginMRQLAdapter{ctx: ctx}
 			pm.SetMRQLExecutor(mrqlAdapter)
+			// What mah.agent.status() says about the providers set up for plugins.
+			pm.SetAgentProviders(ctx.PluginAgentProviders())
 
 			// A download a plugin submitted runs under that plugin's own
 			// network list, not the host policy. Wired here rather than through
@@ -1417,6 +1424,9 @@ func (ctx *MahresourcesContext) MRQLGenerationRateLimiter() *MRQLGenerationRateL
 func (ctx *MahresourcesContext) SetMRQLGenerationRateLimiter(l *MRQLGenerationRateLimiter) {
 	ctx.mrqlGenerationLimiter = l
 }
+
+// PluginAgents returns the process's service for plugins' requests to an AI.
+func (ctx *MahresourcesContext) PluginAgents() *PluginAgents { return ctx.pluginAgents }
 
 // TemplateGenerator returns the configured natural-language template generator.
 func (ctx *MahresourcesContext) TemplateGenerator() TemplateGenerator {

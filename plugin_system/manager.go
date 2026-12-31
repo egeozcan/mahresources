@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -216,6 +217,7 @@ type PluginManager struct {
 	shortcodes     map[string][]*PluginShortcode      // pluginName -> shortcodes
 	docs           map[string][]*PluginDoc            // pluginName -> general doc entries
 	schedules      map[string][]ScheduleRegistration  // pluginName -> recurring work
+	agentTasks     map[string][]*agentTask            // pluginName -> requests to an AI it can describe
 	mu             sync.RWMutex
 	vmLocks        map[*lua.LState]*vmMutex
 	generations    map[*lua.LState]uint64
@@ -233,6 +235,7 @@ type PluginManager struct {
 	downloadSubmitter atomic.Value
 	commandSubmitter  atomic.Value
 	exchangeMediator  atomic.Value
+	agentProviders    atomic.Value
 
 	// commandAdmissionMu linearizes command/import admission against plugin
 	// disable. Callers hold the read side until their host submission returns.
@@ -368,6 +371,7 @@ func NewPluginManager(dir string) (*PluginManager, error) {
 		shortcodes:             make(map[string][]*PluginShortcode),
 		docs:                   make(map[string][]*PluginDoc),
 		schedules:              make(map[string][]ScheduleRegistration),
+		agentTasks:             make(map[string][]*agentTask),
 		vmLocks:                make(map[*lua.LState]*vmMutex),
 		generations:            make(map[*lua.LState]uint64),
 		pluginSettings:         make(map[string]map[string]any),
@@ -614,6 +618,9 @@ const enableHandoffPoll = 5 * time.Millisecond
 // it cannot detect the case by asking whether the plugin is loaded, because
 // during that window it is not yet.
 var ErrEnableInProgress = errors.New("an enable of this plugin is already in flight")
+
+// ErrAlreadyEnabled is returned by an enable of a plugin that is running.
+var ErrAlreadyEnabled = errors.New("is already enabled")
 
 // checkDependencies enforces the only honest semantic available without a Lua
 // module loader: the named plugin must be enabled right now.
@@ -915,9 +922,6 @@ func (pm *PluginManager) loadPlugin(dp DiscoveredPlugin) error {
 			header.Name, header.Manifest.MinAppVersion)
 	}
 
-	grants := header.Manifest.Capabilities()
-	logGrants(header.Name, header.Manifest, grants)
-
 	L := lua.NewState(lua.Options{SkipOpenLibs: true})
 	openPluginLibraries(L)
 	removeUnsafeBaseFunctions(L)
@@ -1038,10 +1042,15 @@ func (pm *PluginManager) loadPlugin(dp DiscoveredPlugin) error {
 	// It is the last thing before registerMahModule, which is the only place a
 	// mah key is ever set, and init() at the bottom of this function is the
 	// first Lua that could observe one. So a refusal here has granted nothing.
-	if err := pm.enforceConsent(header.Name, header.Manifest); err != nil {
+	var grants CapabilitySet
+	if grants, err = pm.enforceConsent(header.Name, header.Manifest); err != nil {
 		abandon()
 		return err
 	}
+	logGrants(header.Name, header.Manifest, grants)
+	// Whoever asks the running plugin's manifest what it may do is answered with
+	// what was granted, not with what the file declares.
+	header.Manifest.granted = grants
 
 	// Only now does the plugin get its host functions, and only the granted
 	// ones. Closures in registerMahModule capture the name pointer.
@@ -1088,6 +1097,10 @@ func (pm *PluginManager) loadPlugin(dp DiscoveredPlugin) error {
 			return pm.pluginCallError(dp.Name, "calling init()", err)
 		}
 	}
+	if err := pm.checkAgentActions(header.Name, L); err != nil {
+		abandon()
+		return err
+	}
 	pm.logPageNotices(header.Name)
 
 	pm.mu.Lock()
@@ -1125,7 +1138,7 @@ func (pm *PluginManager) jobOwnedBy(jobID, pluginName string) (*ActionJob, bool)
 
 // logGrants records what a plugin was given, and what it was not.
 //
-// A plugin with no manifest gets everything, which is the one case an operator
+// A plugin with no manifest gets everything but mah.agent, which is the one case an operator
 // most needs told: it is the state the manifest exists to replace, and it is
 // invisible in the code. For a plugin that does declare one, the withheld
 // modules are named because an ungranted key is simply absent — which keeps
@@ -1133,7 +1146,7 @@ func (pm *PluginManager) jobOwnedBy(jobID, pluginName string) (*ActionJob, bool)
 // nil value" somewhere inside the plugin.
 func logGrants(name string, manifest Manifest, grants CapabilitySet) {
 	if !manifest.Declared {
-		log.Printf("[plugin] %s: no manifest — running with full access to every mah module. "+
+		log.Printf("[plugin] %s: no manifest — running with full access to every mah module but mah.agent. "+
 			"Add `api_version = %d` and a `capabilities` list to limit it; unmanifested plugins "+
 			"stop being accepted at the next api_version bump.", name, PluginAPIVersion)
 		return
@@ -1155,6 +1168,9 @@ func logGrants(name string, manifest Manifest, grants CapabilitySet) {
 	}
 	if len(withheld) > 0 {
 		log.Printf("[plugin] %s: not installed: %s", name, strings.Join(withheld, "; "))
+	}
+	if len(manifest.UnknownOptional) > 0 {
+		log.Printf("[plugin] %s: optional capabilities not known here: %s", name, strings.Join(manifest.UnknownOptional, ", "))
 	}
 }
 
@@ -1729,6 +1745,9 @@ func (pm *PluginManager) registerMahModule(L *lua.LState, pluginNamePtr *string,
 
 		name := *pluginNamePtr
 		key := method + ":" + path
+		if route, ok := strings.CutPrefix(path, "agent/"); ok && slices.Contains(AgentRouteNames, route) {
+			log.Printf("[plugin] warning: %s: the api path %q belongs to the host and is never reached", name, path)
+		}
 
 		pm.mu.Lock()
 		if !pm.stateMayRegisterLocked(L) {
@@ -2102,6 +2121,9 @@ func (pm *PluginManager) registerMahModule(L *lua.LState, pluginNamePtr *string,
 	if grants.Has(CapDBWrite) {
 		pm.registerDownloadModule(L, mahMod, pluginNamePtr, egress)
 	}
+	if grants.Has(CapAgent) {
+		pm.registerAgentModule(L, mahMod, pluginNamePtr, grants.Has(CapDBRead))
+	}
 	// Always installed: neither reads nor writes anything outside the plugin.
 	pm.registerJsonModule(L, mahMod)
 	pm.registerUtilModule(L, mahMod)
@@ -2152,7 +2174,7 @@ func (pm *PluginManager) EnablePlugin(name string) error {
 	for _, p := range pm.plugins {
 		if p.Name == name {
 			pm.mu.RUnlock()
-			return fmt.Errorf("plugin %q is already enabled", name)
+			return fmt.Errorf("plugin %q %w", name, ErrAlreadyEnabled)
 		}
 	}
 	pm.mu.RUnlock()
@@ -2378,6 +2400,8 @@ func (pm *PluginManager) unregisterPluginLocked(name string, state *lua.LState) 
 	} else {
 		pm.actions[name] = filteredActions
 	}
+
+	pm.unregisterAgentTasksLocked(name, state)
 
 	// Block types also live in a process-global registry.
 	var filteredBlocks []*PluginBlockType
@@ -3210,6 +3234,7 @@ func (pm *PluginManager) Close() {
 	pm.shortcodes = make(map[string][]*PluginShortcode)
 	pm.docs = make(map[string][]*PluginDoc)
 	pm.schedules = make(map[string][]ScheduleRegistration)
+	pm.agentTasks = make(map[string][]*agentTask)
 	// Settings hold operator secrets (a password-typed setting is an API key),
 	// so they go with everything else rather than outliving the manager.
 	pm.pluginSettings = make(map[string]map[string]any)

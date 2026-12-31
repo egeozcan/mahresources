@@ -644,6 +644,7 @@ func main() {
 		defer context.PluginManager().Close()
 	}
 	defer context.DownloadManager().Shutdown()
+	defer context.PluginAgents().Close()
 
 	for _, asset := range template_context_providers.MissingBuiltAssets(".") {
 		log.Printf("Warning: %s is missing, pages will load without it; run `npm run build`", asset)

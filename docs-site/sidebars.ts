@@ -78,6 +78,7 @@ const sidebars: SidebarsConfig = {
         'features/plugin-actions',
         'features/plugin-hooks',
         'features/plugin-lua-api',
+        'features/plugin-agent',
         'features/built-in-plugins',
         'features/shortcodes',
         'features/mentions',

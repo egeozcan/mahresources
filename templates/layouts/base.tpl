@@ -16,6 +16,15 @@
     <link rel="stylesheet" href="/public/tailwind.css?v={{ assetVersion }}">
     <link rel="stylesheet" href="/public/jsonTable.css?v={{ assetVersion }}">
     <script type="module" src="/public/dist/main.js?v={{ assetVersion }}"></script>
+    {# A press on a plugin's data-mah-agent form before main.js has run would send the form #}
+    {# the native way and lose the chosen file. Hold it; setupPluginAgent takes it up.       #}
+    <script>
+        addEventListener('submit', function (e) {
+            if (window.mahAgent || !e.target.hasAttribute('data-mah-agent')) return;
+            e.preventDefault();
+            window.mahAgentHeld = { form: e.target, submitter: e.submitter };
+        }, true);
+    </script>
     <link rel="apple-touch-icon" sizes="57x57" href="/public/favicon/apple-icon-57x57.png">
     <link rel="apple-touch-icon" sizes="60x60" href="/public/favicon/apple-icon-60x60.png">
     <link rel="apple-touch-icon" sizes="72x72" href="/public/favicon/apple-icon-72x72.png">

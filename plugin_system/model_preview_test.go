@@ -82,6 +82,7 @@ mah.shortcode({name = "documenter", label = "d", render = function(ctx) mah.doc(
 	pm.SetEntityQuerier(w)
 	pm.SetEntityWriter(w)
 	pm.SetMRQLExecutor(&mockMRQLExecutor{})
+	approve(t, pm, "pv")
 	if err := pm.EnablePlugin("pv"); err != nil {
 		t.Fatal(err)
 	}
@@ -178,19 +179,26 @@ func flattenMah(tbl *lua.LTable, prefix string, out map[string]*lua.LFunction) {
 	})
 }
 
-// Drift guard: a plugin granted every capability. Any function in the live mah
-// table must be on the allow-list or refuse under the mark, so a function added
-// later cannot silently become reachable from a model preview.
-func TestModelPreview_EveryLiveFunctionIsAllowListedOrRefused(t *testing.T) {
-	dir := t.TempDir()
+// everyMahFunction loads a plugin granted every capability and answers its VM and
+// every function of its live mah table by dotted name.
+func everyMahFunction(t *testing.T) (*lua.LState, map[string]*lua.LFunction) {
+	t.Helper()
 	caps := `"` + strings.Join(AllCapabilities, `","`) + `"`
-	pm := mustEnable(t, dir, "all", fmt.Sprintf(`plugin = { name = "all", version = "1.0", api_version = 1, capabilities = { %s } }`, caps))
+	pm := mustEnableApproved(t, t.TempDir(), "all", fmt.Sprintf(`plugin = { name = "all", version = "1.0", api_version = 1, capabilities = { %s } }`, caps))
 	L := stateForPlugin(t, pm, "all")
 	live := map[string]*lua.LFunction{}
 	flattenMah(L.GetGlobal("mah").(*lua.LTable), "", live)
 	if len(live) < 100 {
 		t.Fatalf("walked only %d functions; the mah table did not load fully", len(live))
 	}
+	return L, live
+}
+
+// Drift guard: a plugin granted every capability. Any function in the live mah
+// table must be on the allow-list or refuse under the mark, so a function added
+// later cannot silently become reachable from a model preview.
+func TestModelPreview_EveryLiveFunctionIsAllowListedOrRefused(t *testing.T) {
+	L, live := everyMahFunction(t)
 	for name := range modelPreviewAllowed {
 		if _, ok := live[name]; !ok {
 			t.Errorf("allow-list names %q, which no longer exists", name)

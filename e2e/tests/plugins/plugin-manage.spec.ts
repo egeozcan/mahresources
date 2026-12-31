@@ -158,12 +158,12 @@ test.describe('Plugin Management', () => {
  * needs to be enabled — the panel renders for a discovered plugin either way.
  */
 test.describe('Plugin Management - Access panel', () => {
-  // Every capability the host grants. A legacy plugin holds all of them, which
-  // is the number this pins.
+  // Every capability a legacy plugin holds: all the host grants but `agent`,
+  // which nobody holds without having been asked for it.
   //
   // Written out rather than derived, because deriving it from the page would
   // make the assertion "the page agrees with itself". It must be moved by hand
-  // whenever plugin_system.AllCapabilities grows, and this failing is the
+  // whenever plugin_system.legacyCapabilities grows, and this failing is the
   // intended way to find out: a new capability silently widening what a
   // manifest-less plugin holds is exactly what the legacy warning exists to
   // make visible. Last moved for `media`, which a manifest-less plugin now also
@@ -173,7 +173,7 @@ test.describe('Plugin Management - Access panel', () => {
   // even though execution additionally requires explicit persistent acknowledgement.
   const ALL_CAPABILITY_COUNT = 16;
 
-  test('legacy plugin is flagged and holds every capability', async ({ page }) => {
+  test('legacy plugin is flagged and holds every capability but agent', async ({ page }) => {
     await page.goto('/plugins/manage');
     await page.waitForLoadState('load');
 
@@ -186,6 +186,7 @@ test.describe('Plugin Management - Access panel', () => {
 
     const capabilities = page.getByTestId('plugin-capabilities-test-banner');
     await expect(capabilities.locator('li')).toHaveCount(ALL_CAPABILITY_COUNT);
+    await expect(capabilities).not.toContainText('AI');
 
     // No manifest means no declared API version to show.
     await expect(page.getByTestId('plugin-api-version-test-banner')).toHaveCount(0);

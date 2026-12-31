@@ -171,6 +171,112 @@ func GetPluginActionsHandler(ctx PluginActionRunner) func(http.ResponseWriter, *
 	}
 }
 
+// ActionRefusal says why somebody may not run an action: Err, or Errors, one per
+// parameter or entity, which the run route answers as {"errors": …}.
+type ActionRefusal struct {
+	Status int
+	Err    error
+	Errors []plugin_system.ValidationError
+}
+
+func (refusal *ActionRefusal) write(w http.ResponseWriter, r *http.Request) {
+	if refusal.Err != nil {
+		http_utils.HandleError(refusal.Err, w, r, refusal.Status)
+		return
+	}
+	w.Header().Set("Content-Type", constants.JSON)
+	w.WriteHeader(refusal.Status)
+	_ = json.NewEncoder(w).Encode(map[string]any{"errors": refusal.Errors})
+}
+
+// CheckActionRun is every check between "this action exists" and "it runs", for
+// the run route and for the route that prepares an action's request to an AI. nil
+// means that the person whose request r is may run it on these entities with these
+// params, from which the values of hidden params are dropped in place. ctx must be
+// scoped to r.
+//
+// It does not look at action.Agent: which of the two routes an action belongs to
+// is theirs to say.
+func CheckActionRun(ctx PluginActionRunner, r *http.Request, action plugin_system.ActionRegistration, ids []uint, params map[string]any) *ActionRefusal {
+	refuse := func(status int, format string, args ...any) *ActionRefusal {
+		return &ActionRefusal{Status: status, Err: fmt.Errorf(format, args...)}
+	}
+
+	// Enforce BulkMax limit if the action defines one.
+	if action.BulkMax > 0 && len(ids) > action.BulkMax {
+		return refuse(http.StatusBadRequest, "action allows at most %d entities per request, got %d", action.BulkMax, len(ids))
+	}
+
+	// And the deployment-wide ceiling, which is a different thing from
+	// BulkMax: that one is the action author's policy and defaults to
+	// unlimited, so it bounds nothing for the actions that never set it.
+	// The async branch of the run route creates a goroutine, a job-map entry and
+	// an SSE notification per id before any of them runs, and its 1MB body
+	// limit still admits on the order of 10^5 ids.
+	if max := ctx.MaxActionEntities(); len(ids) > max {
+		return refuse(http.StatusBadRequest, "at most %d entities may be submitted in one action run, got %d", max, len(ids))
+	}
+
+	if !actionPluginAccess(ctx, r)(action.PluginName) {
+		return refuse(http.StatusForbidden, "this plugin is not available to group-limited accounts")
+	}
+
+	// RBAC: a group-limited principal may only run an action on entities
+	// inside its subtree. The entity-ref params are scoped automatically
+	// because the entity-ref reader runs on this request-scoped context, but
+	// the primary entity_ids must be checked explicitly.
+	if actionScopeRestricted(auth.PrincipalFromContext(r.Context())) {
+		for _, id := range ids {
+			if !entityVisibleForAction(ctx, action.Entity, id) {
+				return refuse(http.StatusForbidden, "one or more target entities are outside your scope")
+			}
+		}
+	}
+
+	// Drop the values of params show_when hides, once, here at the boundary.
+	// The modal already strips them; a direct API caller does not, and a
+	// handler is entitled to read a hidden param's absence as absence.
+	plugin_system.StripHiddenParams(action, params)
+
+	// Validate params upfront.
+	if errs := plugin_system.ValidateActionParams(action, params); len(errs) > 0 {
+		return &ActionRefusal{Status: http.StatusBadRequest, Errors: errs}
+	}
+
+	// DB-backed entity_ref validation happens here exactly once. RunAction and
+	// RunActionAsync repeat the cheaper structural ValidateActionParams check
+	// for defense-in-depth, but never call ValidateActionEntityRefs, so no
+	// redundant DB round-trips occur during bulk fan-out.
+	reader := ctx.ActionEntityRefReader()
+	if reader == nil {
+		return refuse(http.StatusInternalServerError, "entity ref reader unavailable")
+	}
+	refErrs, err := plugin_system.ValidateActionEntityRefs(reader, action, params)
+	if err != nil {
+		return refuse(http.StatusInternalServerError, "entity ref validation: %w", err)
+	}
+	if len(refErrs) > 0 {
+		return &ActionRefusal{Status: http.StatusBadRequest, Errors: refErrs}
+	}
+
+	// The action's own Filters decide which entities the UI OFFERS it for.
+	// Re-apply them here, over the same predicate, so a direct POST cannot
+	// run a PNG-only action on a PDF. One read for the whole batch, beside
+	// the entity_ref read above, and skipped entirely for an action that
+	// declares no filters. A mismatch — including an entity that came back
+	// missing, so deleted or out of scope — vetoes the whole batch.
+	if plugin_system.ActionHasEntityFilters(action) {
+		filterErrs, err := plugin_system.ValidateActionEntityFilters(ctx.ActionEntityDataReader(), action, ids)
+		if err != nil {
+			return refuse(http.StatusInternalServerError, "entity filter validation: %w", err)
+		}
+		if len(filterErrs) > 0 {
+			return &ActionRefusal{Status: http.StatusBadRequest, Errors: filterErrs}
+		}
+	}
+	return nil
+}
+
 // GetActionRunHandler handles POST /v1/jobs/action/run
 // JSON body: { "plugin": "...", "action": "...", "entity_ids": [...], "params": {...} }
 func GetActionRunHandler(ctx PluginActionRunner) func(http.ResponseWriter, *http.Request) {
@@ -205,106 +311,14 @@ func GetActionRunHandler(ctx PluginActionRunner) func(http.ResponseWriter, *http
 			return
 		}
 
-		// Enforce BulkMax limit if the action defines one.
-		if action.BulkMax > 0 && len(req.EntityIDs) > action.BulkMax {
-			http_utils.HandleError(
-				fmt.Errorf("action allows at most %d entities per request, got %d", action.BulkMax, len(req.EntityIDs)),
-				w, r, http.StatusBadRequest,
-			)
+		if action.Agent != "" {
+			http_utils.HandleError(plugin_system.ErrAgentAction, w, r, http.StatusBadRequest)
 			return
 		}
 
-		// And the deployment-wide ceiling, which is a different thing from
-		// BulkMax: that one is the action author's policy and defaults to
-		// unlimited, so it bounds nothing for the actions that never set it.
-		// The async branch below creates a goroutine, a job-map entry and an
-		// SSE notification per id before any of them runs, and the 1MB body
-		// limit still admits on the order of 10^5 ids.
-		if max := ctx.MaxActionEntities(); len(req.EntityIDs) > max {
-			http_utils.HandleError(
-				fmt.Errorf("at most %d entities may be submitted in one action run, got %d", max, len(req.EntityIDs)),
-				w, r, http.StatusBadRequest,
-			)
+		if refusal := CheckActionRun(ctx, r, action, req.EntityIDs, req.Params); refusal != nil {
+			refusal.write(w, r)
 			return
-		}
-
-		reqPrincipal := auth.PrincipalFromContext(r.Context())
-		if !actionPluginAccess(ctx, r)(req.Plugin) {
-			http_utils.HandleError(
-				fmt.Errorf("this plugin is not available to group-limited accounts"),
-				w, r, http.StatusForbidden,
-			)
-			return
-		}
-
-		// RBAC: a group-limited principal may only run an action on entities
-		// inside its subtree. The entity-ref params are scoped automatically
-		// because the entity-ref reader runs on this request-scoped context, but
-		// the primary entity_ids must be checked explicitly.
-		if actionScopeRestricted(reqPrincipal) {
-			for _, eid := range req.EntityIDs {
-				if !entityVisibleForAction(ctx, action.Entity, eid) {
-					http_utils.HandleError(
-						fmt.Errorf("one or more target entities are outside your scope"),
-						w, r, http.StatusForbidden,
-					)
-					return
-				}
-			}
-		}
-
-		// Drop the values of params show_when hides, once, here at the boundary.
-		// The modal already strips them; a direct API caller does not, and a
-		// handler is entitled to read a hidden param's absence as absence.
-		plugin_system.StripHiddenParams(action, req.Params)
-
-		// Validate params upfront.
-		if validationErrs := plugin_system.ValidateActionParams(action, req.Params); len(validationErrs) > 0 {
-			w.Header().Set("Content-Type", constants.JSON)
-			w.WriteHeader(http.StatusBadRequest)
-			_ = json.NewEncoder(w).Encode(map[string]any{"errors": validationErrs})
-			return
-		}
-
-		// DB-backed entity_ref validation happens here exactly once. RunAction and
-		// RunActionAsync repeat the cheaper structural ValidateActionParams check
-		// for defense-in-depth, but never call ValidateActionEntityRefs, so no
-		// redundant DB round-trips occur during bulk fan-out.
-		reader := ctx.ActionEntityRefReader()
-		if reader == nil {
-			http_utils.HandleError(fmt.Errorf("entity ref reader unavailable"), w, r, http.StatusInternalServerError)
-			return
-		}
-		refErrs, err := plugin_system.ValidateActionEntityRefs(reader, action, req.Params)
-		if err != nil {
-			http_utils.HandleError(fmt.Errorf("entity ref validation: %w", err), w, r, http.StatusInternalServerError)
-			return
-		}
-		if len(refErrs) > 0 {
-			w.Header().Set("Content-Type", constants.JSON)
-			w.WriteHeader(http.StatusBadRequest)
-			_ = json.NewEncoder(w).Encode(map[string]any{"errors": refErrs})
-			return
-		}
-
-		// The action's own Filters decide which entities the UI OFFERS it for.
-		// Re-apply them here, over the same predicate, so a direct POST cannot
-		// run a PNG-only action on a PDF. One read for the whole batch, beside
-		// the entity_ref read above, and skipped entirely for an action that
-		// declares no filters. A mismatch — including an entity that came back
-		// missing, so deleted or out of scope — vetoes the whole batch.
-		if plugin_system.ActionHasEntityFilters(action) {
-			filterErrs, err := plugin_system.ValidateActionEntityFilters(ctx.ActionEntityDataReader(), action, req.EntityIDs)
-			if err != nil {
-				http_utils.HandleError(fmt.Errorf("entity filter validation: %w", err), w, r, http.StatusInternalServerError)
-				return
-			}
-			if len(filterErrs) > 0 {
-				w.Header().Set("Content-Type", constants.JSON)
-				w.WriteHeader(http.StatusBadRequest)
-				_ = json.NewEncoder(w).Encode(map[string]any{"errors": filterErrs})
-				return
-			}
 		}
 
 		// The executors resolve the action by id, and an id is not a
@@ -324,7 +338,7 @@ func GetActionRunHandler(ctx PluginActionRunner) func(http.ResponseWriter, *http
 			// and the answer says exactly which ids were accepted and why the rest
 			// were not. Reporting only the first failure made a partial batch
 			// indistinguishable from a total one.
-			owner := principalOwnerID(reqPrincipal)
+			owner := principalOwnerID(auth.PrincipalFromContext(r.Context()))
 			jobs := make([]map[string]any, 0, len(req.EntityIDs))
 			failures := make([]map[string]any, 0)
 			for _, eid := range req.EntityIDs {

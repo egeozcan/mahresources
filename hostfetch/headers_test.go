@@ -309,3 +309,23 @@ func TestAnEmptyCallerUserAgentFallsBackToTheDefault(t *testing.T) {
 		t.Fatalf("User-Agent was %q, want the default", seen.ua)
 	}
 }
+
+// The host's own routes take Sec-Fetch-Site as a browser's word, so no download says it.
+// The rest of the family is what tools hand on for a media endpoint.
+func TestADownloadDoesNotClaimToBeAPage(t *testing.T) {
+	var got http.Header
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = r.Header }))
+	defer srv.Close()
+	headers := map[string]string{"sec-fetch-site": "same-origin", "Sec-Fetch-Mode": "navigate"}
+	if err := ValidateHeaders(headers); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := Decorate(&http.Client{}, "", headers, srv.URL).Get(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if got.Get("Sec-Fetch-Site") != "" || got.Get("Sec-Fetch-Mode") != "navigate" {
+		t.Errorf("sent %v", got)
+	}
+}

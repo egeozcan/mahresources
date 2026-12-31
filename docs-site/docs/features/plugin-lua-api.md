@@ -1584,6 +1584,17 @@ mah.log("error", "External API failed", { status = 500, url = "https://api.examp
 
 Log entries appear in the activity log with the plugin name as the entity name.
 
+## mah.agent -- Requests to an AI
+
+Needs the capability `agent`, best as an [optional one](./plugin-permissions.md#optional-capabilities). [Asking an AI from a Plugin](./plugin-agent.md) has the full description and a complete example.
+
+| Function | Description |
+|----------|-------------|
+| `mah.agent.task(config)` | Registers a task in `init()`: `id`, `label`, `purpose`, `files`, `prepare(ctx)` and `done(ctx)`. |
+| `mah.agent.status()` | `available`, `reason`, `provider`, `model`, `images` and `pdf` for the person whose request is being served. |
+
+`prepare` describes a request and `done` gets the answer. Neither sends anything: a person sees each request in the review window and presses Send there.
+
 ## mah.start_job -- Background Jobs
 
 ```lua
@@ -1777,7 +1788,7 @@ end)
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `headers` | table | Key-value pairs of HTTP headers |
+| `headers` | table | Key-value pairs of HTTP headers. `Sec-Fetch-Site` is left out: it is a browser's word about a page |
 | `timeout` | number | Request timeout in seconds (max 120) |
 | `body` | string | Request body (for `request()` only) |
 
@@ -1851,6 +1862,8 @@ mah.json.encode({1, 2, 3})           -- '[1,2,3]'
 mah.json.encode({a = 1, b = 2})      -- '{"a":1,"b":2}'
 mah.json.encode({1, 2, a = 3})       -- '{"1":1,"2":2,"a":3}' (mixed = object)
 ```
+
+A table that contains itself, tables nested more than 200 deep, and a value that comes to more than 2,000,000 values once it is written out are errors. So they are for `mah.kv.set`, `ctx.json` and what a task of `mah.agent` returns.
 
 ### mah.json.decode(string)
 
@@ -2717,6 +2730,7 @@ end
 - [Plugin System](./plugin-system.md) -- discovery, lifecycle, settings, and management
 - [Plugin Permissions](./plugin-permissions.md): the capabilities a manifest declares, and which module each one installs
 - [Plugin Actions](./plugin-actions.md) -- action registration, parameters, filters, and execution
+- [Asking an AI from a Plugin](./plugin-agent.md): requests to an AI that a person reads and sends
 - [Plugin Hooks, Injections, Pages & Menus](./plugin-hooks.md) -- hooks, HTML injections, custom pages, and menu items
 - [Custom Block Types](./custom-block-types.md) -- adding new block types (built-in and plugin-based)
 

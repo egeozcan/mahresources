@@ -174,7 +174,7 @@ func enableCommandPlugin(t *testing.T, capabilities string, host *commandLuaHost
 	if discovered == nil {
 		t.Fatal("command plugin was not discovered")
 	}
-	grants, err := GrantsForEnable(discovered.Manifest, true)
+	grants, err := GrantsForEnable(discovered.Manifest, true, Grants{}, OptionalChoice{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ function init() end`)
 	defer pm.Close()
 	store := newSharedConsentStore()
 	discovered := pm.GetDiscoveredPlugin("plain")
-	grants, err := GrantsForEnable(discovered.Manifest, true)
+	grants, err := GrantsForEnable(discovered.Manifest, true, Grants{}, OptionalChoice{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -512,7 +512,7 @@ func TestCommandsRunRefusesInputsForACommandThatDeclaresNone(t *testing.T) {
 	if discovered == nil {
 		t.Fatal("command plugin was not discovered")
 	}
-	grants, err := GrantsForEnable(discovered.Manifest, true)
+	grants, err := GrantsForEnable(discovered.Manifest, true, Grants{}, OptionalChoice{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -693,7 +693,7 @@ func TestCommandAdmissionClosedBeforeEnableBlocksThePublishedGeneration(t *testi
 	pm.SetCommandSubmitter(host)
 	store := newSharedConsentStore()
 	discovered := pm.GetDiscoveredPlugin("commander")
-	grants, err := GrantsForEnable(discovered.Manifest, true)
+	grants, err := GrantsForEnable(discovered.Manifest, true, Grants{}, OptionalChoice{})
 	if err != nil {
 		t.Fatal(err)
 	}

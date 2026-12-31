@@ -11,7 +11,27 @@ import (
 // the whole conversation, with the previous output items replayed as input.
 
 // responsesSkeleton is the fixed protocol strings of the Responses adapter.
-var responsesSkeleton = []string{"user", "assistant", "function_call", "function_call_output", "function", "auto", "reasoning.encrypted_content"}
+var responsesSkeleton = []string{"user", "assistant", "function_call", "function_call_output", "function", "auto", "reasoning.encrypted_content", "input_text", "input_image", "input_file"}
+
+// responsesUserContent is the text alone or one input item each.
+func responsesUserContent(m ConversationMessage) any {
+	if len(m.Parts) == 0 {
+		return m.Text
+	}
+	content := make([]map[string]any, 0, len(m.Parts))
+	for _, part := range m.Parts {
+		switch part.Type {
+		case ConversationPartImage:
+			// OpenAI's schema requires detail; "auto" is its default.
+			content = append(content, map[string]any{"type": "input_image", "detail": "auto", "image_url": part.dataURL()})
+		case ConversationPartDocument:
+			content = append(content, map[string]any{"type": "input_file", "filename": part.Name, "file_data": part.dataURL()})
+		default:
+			content = append(content, map[string]any{"type": "input_text", "text": part.Text})
+		}
+	}
+	return content
+}
 
 func (p *generationConversationProvider) converseResponses(ctx context.Context, req ConversationRequest) (ConversationResponse, error) {
 	splice := newRawSplicer()
@@ -51,7 +71,7 @@ func (p *generationConversationProvider) converseResponses(ctx context.Context, 
 				}
 			}
 		default:
-			err = add(map[string]any{"role": "user", "content": m.Text})
+			err = add(map[string]any{"role": "user", "content": responsesUserContent(m)})
 		}
 		if err != nil {
 			return ConversationResponse{}, err
@@ -65,8 +85,13 @@ func (p *generationConversationProvider) converseResponses(ctx context.Context, 
 	}
 	body := map[string]any{
 		"model": req.Model, "instructions": req.System, "input": input,
-		"tools": tools, "tool_choice": "auto", "store": false,
-		"include": []string{"reasoning.encrypted_content"}, "max_output_tokens": req.MaxTokens, "stream": false,
+		"store": false, "max_output_tokens": req.MaxTokens, "stream": false,
+	}
+	if !req.NoReplay {
+		body["include"] = []string{"reasoning.encrypted_content"}
+	}
+	if len(tools) > 0 {
+		body["tools"], body["tool_choice"] = tools, "auto"
 	}
 
 	var decoded struct {

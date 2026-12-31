@@ -54,6 +54,7 @@ var moduleCapabilities = map[string]string{
 	// under none -- fails rather than silently widening what a "jobs" or
 	// "db:read" plugin can do.
 	"registerDownloadModule": "CapDBWrite",
+	"registerAgentModule":    "CapAgent",
 }
 
 // ungatedFunctions are the root-level mah functions installed for every plugin,

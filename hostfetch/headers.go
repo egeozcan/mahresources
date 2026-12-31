@@ -66,6 +66,16 @@ var forbiddenHeaders = map[string]string{
 // said Proxy-* did not.
 const forbiddenPrefix = "proxy-"
 
+// ClaimsToBeAPage reports a header that is left out of every request the host makes for
+// somebody else, whoever set it. Browsers alone say with Sec-Fetch-Site which site's page
+// is asking, and no script can set it. The host's own routes go by that where a person has
+// to have pressed something (docs/architecture/plugin-agent.md), so a request the host sent
+// to itself must not be able to say it. It is dropped and not refused: the header sets that
+// tools hand on for a media endpoint hold others of the family, which pass.
+func ClaimsToBeAPage(name string) bool {
+	return strings.EqualFold(strings.TrimSpace(name), "Sec-Fetch-Site")
+}
+
 // MaxHeaderNameLen bounds a header name, for the same reason MaxHeaderValueLen
 // bounds a value: the map is persisted on the history row, and a bound on the
 // values alone is not a bound on the row.
@@ -220,6 +230,9 @@ func Decorate(client *http.Client, userAgent string, headers map[string]string, 
 		for k, v := range headers {
 			if strings.EqualFold(k, "User-Agent") {
 				userAgent = v
+				continue
+			}
+			if ClaimsToBeAPage(k) {
 				continue
 			}
 			trimmed[k] = v

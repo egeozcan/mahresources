@@ -85,3 +85,21 @@ _Avoid_: user data, content, PII
 **Placeholder**:
 What the provider sees in place of an Entity value under Privacy mode. Within one Generation run, equal values get the same Placeholder. It tells the model the value's shape (kind, rough length, one line or markdown), never its content.
 _Avoid_: token (that is the provider's billing unit), mask, redaction
+
+### Requests to an AI from plugins
+
+**Agent task**:
+Something a plugin can ask an AI, registered by its `init()`: "Read a business card". It describes a Request and receives the answer; it cannot send.
+_Avoid_: agent (nothing here acts on its own), prompt, tool
+
+**Request**:
+What one start of an Agent task would send: the plugin's instructions, its message, the attached material and the form of the answer. It is frozen before a person sees it, and what they see is what goes out.
+_Avoid_: call (that is one exchange with the provider), job
+
+**Review window**:
+The application's window over a plugin's page in which a person reads a Request and presses Send. Its content is a sandboxed frame that the page's script can neither read nor operate.
+_Avoid_: consent dialog, Disclosure (that is the statement before a Generation run), popup
+
+**Destination**:
+One provider with its model and address that a Request could go to. The person chooses among those the administrator put on offer.
+_Avoid_: backend, endpoint

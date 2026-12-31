@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -35,11 +36,20 @@ type pluginDisplay struct {
 	Legacy     bool
 	APIVersion int
 
-	// Capabilities is the effective set (db:write implies db:read), and
+	// Capabilities is what the plugin requires (db:write implies db:read), and
 	// CapabilityLabels is the human sentence for each one, so an operator reads
 	// a described power rather than a slug.
 	Capabilities     []string
 	CapabilityLabels map[string]string
+
+	// Optional is what the plugin can do without, and what became of it.
+	// UnknownOptional names the ones this server does not know.
+	Optional        []optionalDisplay
+	UnknownOptional []string
+
+	// AgentUnavailable is set for a running plugin that may prepare requests to an
+	// AI while none is set up for plugins: allowed, and yet nothing works.
+	AgentUnavailable bool
 
 	// Network is the declared egress allowlist in canonical display form. An
 	// empty list means "any public host" — the broadest policy, not the absence
@@ -80,6 +90,49 @@ type pluginDisplay struct {
 	SourceLastChecked  string
 	FollowsVersionTags bool
 	MissingSettings    []string
+}
+
+// optionalDisplay is one optional capability with what its controls send.
+type optionalDisplay struct {
+	plugin_system.OptionalCapability
+	// Ticked presets the box that decides about it at the next enable: ticked
+	// unless it was refused.
+	Ticked bool
+	// OthersAllowed are the other allowed ones. Allow and Withdraw decide about one
+	// name, but an enable decides about all, so they send these along.
+	OthersAllowed []string
+}
+
+func optionalDisplays(m plugin_system.Manifest, record plugin_system.Grants) []optionalDisplay {
+	states := plugin_system.OptionalCapabilities(m, record)
+	out := make([]optionalDisplay, 0, len(states))
+	for _, c := range states {
+		d := optionalDisplay{
+			OptionalCapability: c,
+			Ticked:             c.State == plugin_system.OptionalAllowed || c.State == plugin_system.OptionalUndecided,
+		}
+		for _, other := range states {
+			if other.Name != c.Name && other.State == plugin_system.OptionalAllowed {
+				d.OthersAllowed = append(d.OthersAllowed, other.Name)
+			}
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// presetOptional ticks what the enable that led to the command confirmation
+// decided. Only capabilities the plugin declares are there to be ticked, and the
+// confirmation shows them, whoever wrote the address.
+func presetOptional(optional []optionalDisplay, decided []string) []optionalDisplay {
+	if decided == nil {
+		return optional
+	}
+	out := slices.Clone(optional)
+	for i := range out {
+		out[i].Ticked = slices.Contains(decided, out[i].Name)
+	}
+	return out
 }
 
 // pluginSourceLister is the optional capability this page uses to show git
@@ -273,14 +326,16 @@ func PluginManageContextProvider(appCtx PluginManagePageContext) func(request *h
 		stateMap := make(map[string]struct {
 			enabled     bool
 			settings    string
+			grants      string
 			allowScoped bool
 		})
 		for _, s := range states {
 			stateMap[s.PluginName] = struct {
 				enabled     bool
 				settings    string
+				grants      string
 				allowScoped bool
-			}{s.Enabled, s.SettingsJSON, s.AllowScopedPrincipals}
+			}{s.Enabled, s.SettingsJSON, s.GrantsJSON, s.AllowScopedPrincipals}
 		}
 
 		sourceLister, _ := appCtx.(pluginSourceLister)
@@ -295,8 +350,12 @@ func PluginManageContextProvider(appCtx PluginManagePageContext) func(request *h
 			ctx["gitSourceCount"] = len(sources)
 		}
 
+		agentAvailable := pm.AgentStatus().Available
+
 		var plugins []pluginDisplay
 		for _, dp := range discovered {
+			// An unreadable record reads as one that decided nothing.
+			record, _, _ := plugin_system.ParseGrants(stateMap[dp.Name].grants)
 			caps := dp.Manifest.Capabilities().Sorted()
 			pd := pluginDisplay{
 				Name:                dp.Name,
@@ -309,6 +368,8 @@ func PluginManageContextProvider(appCtx PluginManagePageContext) func(request *h
 				APIVersion:          dp.Manifest.APIVersion,
 				Capabilities:        caps,
 				CapabilityLabels:    capabilityLabels(caps),
+				Optional:            optionalDisplays(dp.Manifest, record),
+				UnknownOptional:     dp.Manifest.UnknownOptional,
 				Network:             dp.Manifest.NetworkDisplay(),
 				AllowPrivateHosts:   dp.Manifest.AllowPrivateHosts,
 				Dependencies:        dp.Manifest.Dependencies,
@@ -333,6 +394,7 @@ func PluginManageContextProvider(appCtx PluginManagePageContext) func(request *h
 			if s, ok := stateMap[dp.Name]; ok {
 				pd.Enabled = s.enabled
 				pd.AllowScopedPrincipals = s.allowScoped
+				pd.AgentUnavailable = s.enabled && !agentAvailable && dp.Manifest.CapabilitiesUnder(record).Has(plugin_system.CapAgent)
 				if s.settings != "" {
 					json.Unmarshal([]byte(s.settings), &pd.Values)
 				}
@@ -352,6 +414,7 @@ func PluginManageContextProvider(appCtx PluginManagePageContext) func(request *h
 		ctx["capabilityLabels"] = plugin_system.CapabilityLabels
 		if confirmation := commandConfirmationPlugin(plugins, request.URL.Query().Get("confirm_commands")); confirmation != nil {
 			ctx["commandConfirmation"] = confirmation
+			ctx["commandConfirmationOptional"] = presetOptional(confirmation.Optional, request.URL.Query()["optional"])
 		}
 		return ctx
 	}

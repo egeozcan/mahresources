@@ -26,6 +26,10 @@ func AdminSettingsContextProvider(ctx AdminSettingsPageContext) func(r *http.Req
 			"settingsSections": buildSettingsSections(views),
 			"aiCards":          buildAICards(views),
 			"bootOnly":         bootOnlyFields(ctx.Configuration(), !ctx.ShareServerListening()),
+			// Browsers send Sec-Fetch-* only over https and to localhost. Where they
+			// are missing, plugins cannot ask an AI (settings key
+			// ai_plugin_allow_plain_http), and the AI card says so.
+			"servedOverPlainHTTP": r.Header.Get("Sec-Fetch-Site") == "" || r.Header.Get("Sec-Fetch-Dest") == "",
 		}.Update(baseContext)
 	}
 }

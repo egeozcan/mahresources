@@ -757,6 +757,14 @@ func (s *RuntimeSettings) NoteAppsBrowserApproval() bool {
 	return n != 0
 }
 
+// PluginAIAllowPlainHTTP reports whether plugins may ask an AI over a connection
+// on which the approval cannot be protected (setting == 1).
+func (s *RuntimeSettings) PluginAIAllowPlainHTTP() bool {
+	v, _ := s.getRaw(settingAIPluginAllowPlainHTTP)
+	n, _ := v.(int)
+	return n != 0
+}
+
 // MarkUnavailable records why a setting cannot take effect in this deployment.
 // List reports it as Unavailable with the text in Reason, which the settings
 // page shows beside a disabled control. The setting's value is untouched.

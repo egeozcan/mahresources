@@ -14,6 +14,11 @@ import (
 	"mahresources/models"
 )
 
+// manifestShortClaim is a claim that a test can outlast. claimed_until is in whole
+// seconds, so that one of a single second lapses at the next tick, which can be a
+// millisecond away.
+const manifestShortClaim = 2 * time.Second
+
 func manifestClaimPlugin() string {
 	return hookTagPlugin(map[string]string{"after_resource_delete": "after"})
 }
@@ -117,7 +122,7 @@ func testManifestLostClaimSkipsHook(t *testing.T, ctx *MahresourcesContext) {
 // row that is still undone, so an already-fired hook never replays.
 func testManifestFiredHookDoesNotReplayAfterStall(t *testing.T, ctx *MahresourcesContext) {
 	old := manifestClaimTTL
-	manifestClaimTTL = time.Second
+	manifestClaimTTL = manifestShortClaim
 	t.Cleanup(func() { manifestClaimTTL = old })
 
 	for i, n := range []string{"a", "b"} {
@@ -131,8 +136,8 @@ func testManifestFiredHookDoesNotReplayAfterStall(t *testing.T, ctx *Mahresource
 			return
 		}
 		rival = true
-		time.Sleep(2200 * time.Millisecond) // the second hook outlasts the claim
-		ctx.drainManifestOp("stall", true)  // a competing claimer arrives
+		time.Sleep(manifestShortClaim + 1200*time.Millisecond) // the second hook outlasts the claim
+		ctx.drainManifestOp("stall", true)                     // a competing claimer arrives
 	}
 	t.Cleanup(func() { manifestAfterHookGap = nil })
 
@@ -148,7 +153,7 @@ func testManifestFiredHookDoesNotReplayAfterStall(t *testing.T, ctx *Mahresource
 // successor now holds.
 func testManifestExpiredDrainDoesNotMarkSuccessorsFilesDone(t *testing.T, ctx *MahresourcesContext) {
 	old := manifestClaimTTL
-	manifestClaimTTL = time.Second
+	manifestClaimTTL = manifestShortClaim
 	t.Cleanup(func() { manifestClaimTTL = old })
 
 	loc := "/resources/successor"
@@ -160,7 +165,7 @@ func testManifestExpiredDrainDoesNotMarkSuccessorsFilesDone(t *testing.T, ctx *M
 			return
 		}
 		stolen = true
-		time.Sleep(2200 * time.Millisecond)
+		time.Sleep(manifestShortClaim + 1200*time.Millisecond)
 		require.NoError(t, ctx.db.Exec("UPDATE resource_cleanup_manifest SET claimed_by = 'successor', claimed_until = ? WHERE op = 'succ'",
 			time.Now().Add(time.Hour).Unix()).Error)
 	}

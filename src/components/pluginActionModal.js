@@ -1,4 +1,5 @@
 import { focusedElement, restoreFocus } from '../utils/focus.js';
+import { runAgentAction } from './pluginAgent.js';
 
 export function pluginActionModal() {
     return {
@@ -53,6 +54,7 @@ export function pluginActionModal() {
                 confirm: detail.confirm,
                 filters: detail.filters || {},
                 bulk_max: detail.bulk_max,
+                agent: detail.agent,
             };
             this.action = action;
             this.selection = detail.selection || null;
@@ -73,6 +75,11 @@ export function pluginActionModal() {
                     }
                     this.formValues[param.name] = param.default ?? (param.type === 'boolean' ? false : '');
                 }
+            }
+            // Nothing to ask here: the review window is the confirmation.
+            if (action.agent && !action.params?.length) {
+                this.startAgent({});
+                return;
             }
             this.isOpen = true;
             // Focus trap: focus the first input after render
@@ -265,6 +272,21 @@ export function pluginActionModal() {
             return `${failures} of ${total} failed`;
         },
 
+        /**
+         * Hand an action with an agent task over to the review window. This modal closes
+         * first and the window opens a tick later, as the jobs panel does below: neither
+         * opens over the other.
+         */
+        startAgent(params) {
+            const { plugin, action, label, entityType, entityIds } = this.action;
+            const opener = this._opener;
+            this.close({ handOff: true });
+            this.$nextTick(() => {
+                runAgentAction({ plugin, action, label, entityType, entityId: Number(entityIds[0]), params, opener })
+                    .catch((error) => console.error(error));
+            });
+        },
+
         async submit() {
             if (this.submitting) return;
 
@@ -304,6 +326,11 @@ export function pluginActionModal() {
                 }
             } else {
                 Object.assign(visibleParams, this.formValues);
+            }
+
+            if (this.action.agent) {
+                this.startAgent(visibleParams);
+                return;
             }
 
             this.submitting = true;

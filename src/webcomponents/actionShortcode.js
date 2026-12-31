@@ -9,12 +9,17 @@
 // for screen readers: the span is not a live region of its own, so nothing is
 // announced twice, and an announcement survives the refresh below.
 //
+// An action with an agent task (data-agent) posts nothing here: the click opens the review
+// window, where the person sees what an AI would get and sends it or not. The window says
+// everything about that request itself, and its result is the page it leads to.
+//
 // A successful run is reported to [autorefresh] as a save of this entity, made
 // from where the button sits, so the blocks for this entity and the one around
 // the button re-render. A failed or abandoned run reports nothing.
 
 import { askToConfirm } from '../components/confirmDialog.js';
 import { presentState, terminalStates } from '../components/jobStates.js';
+import { runAgentAction } from '../components/pluginAgent.js';
 
 const TAG = 'action-shortcode';
 export const POLL_MS = 2000;
@@ -48,7 +53,7 @@ function parseParams(raw) {
 }
 
 export class ActionShortcode extends HTMLElement {
-  static observedAttributes = ['data-plugin', 'data-action', 'data-entity-type', 'data-entity-id', 'data-params', 'data-label', 'data-confirm', 'data-async'];
+  static observedAttributes = ['data-plugin', 'data-action', 'data-entity-type', 'data-entity-id', 'data-params', 'data-label', 'data-confirm', 'data-async', 'data-agent'];
 
   _payloadVersion = 0;
   _attachmentVersion = 0;
@@ -111,7 +116,7 @@ export class ActionShortcode extends HTMLElement {
     if (this._activeRun) return;
     // List morphs reuse hosts by position. Freeze the request before asking,
     // and treat a changed or disconnected host as a cancelled confirmation.
-    const { plugin, action, entityType, params, confirm } = this.dataset;
+    const { plugin, action, entityType, params, confirm, agent } = this.dataset;
     const entityId = Number(this.dataset.entityId);
     const run = {
       payloadVersion: this._payloadVersion,
@@ -132,8 +137,20 @@ export class ActionShortcode extends HTMLElement {
           fallbackFocus: () => this._isCurrent(run) ? this.querySelector(':scope > button') : null,
         });
         if (!confirmed) return;
+        // The confirmation leaves the page and hands focus back a macrotask later; the
+        // review window opens beside no other dialog.
+        if (agent) await new Promise((resolve) => setTimeout(resolve));
       }
       if (!this._isCurrent(run)) return;
+      if (agent) {
+        await runAgentAction({
+          plugin, action, entityType, entityId,
+          label: run.label,
+          params: parseParams(params),
+          opener: this.querySelector(':scope > button'),
+        });
+        return;
+      }
       keepRunning = await this._run(run);
     } finally {
       if (!keepRunning) this._finish(run);

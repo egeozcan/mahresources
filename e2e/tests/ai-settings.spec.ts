@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test';
 import { test, expect } from '../fixtures/base.fixture';
 
 test.describe('runtime AI settings', () => {
@@ -154,5 +155,116 @@ test.describe('runtime AI settings', () => {
     await expect(profile.getByRole('status')).toContainText('0 to 65536');
     const unchanged = await (await request.get('/v1/admin/settings')).json();
     expect(unchanged.find((entry: any) => entry.key === 'ai_template_anthropic_max_tokens').current).toBe(0);
+  });
+
+  test('plugins are off until a provider is chosen, also with a key and a plugin model', async ({ page, request }) => {
+    const seed = await request.put('/v1/admin/settings', {
+      data: { values: { ai_openai_api_key: 'fake-key-for-e2e', ai_plugin_openai_model: 'openai-example' } },
+    });
+    expect(seed.ok()).toBeTruthy();
+    await page.goto('/admin/settings');
+    const profile = page.getByTestId('ai-plugin-profile');
+    const provider = profile.getByLabel('Provider', { exact: true });
+    await expect(provider).toBeEnabled();
+    await expect(provider).toHaveValue('off');
+    await expect(page.getByTestId('ai-plugin-destinations')).toHaveText('Plugins can send to: nobody');
+    await expect(profile.getByLabel('Model ID', { exact: true })).toBeHidden();
+    await expect(profile.getByLabel('Also over plain HTTP')).toBeHidden();
+    // Off is a choice for plugins alone.
+    await expect(page.getByTestId('ai-mrql-profile').getByLabel('Provider', { exact: true }).locator('option[value="off"]')).toHaveCount(0);
+
+    await provider.selectOption('openai');
+    await profile.getByLabel('What this model can read').selectOption('images');
+    const model = profile.getByLabel('Model ID', { exact: true });
+    await expect(model).toHaveValue('openai-example');
+    await model.press('Enter');
+    await expect(profile.getByRole('status')).toContainText('Saved. Plugins can send to: OpenAI.');
+    await expect(page.getByTestId('ai-plugin-destinations')).toHaveText('Plugins can send to: OpenAI');
+    await page.reload();
+    await expect(provider).toHaveValue('openai');
+    await expect(profile.getByLabel('What this model can read')).toHaveValue('images');
+
+    await provider.selectOption('off');
+    await profile.getByRole('button', { name: 'Save profile' }).click();
+    await expect(profile.getByRole('status')).toContainText('Saved. Plugins cannot ask an AI.');
+    await expect(page.getByTestId('ai-plugin-destinations')).toHaveText('Plugins can send to: nobody');
+  });
+
+  test('a provider beside the chosen one is on offer only while it is ticked', async ({ page, request }) => {
+    const seed = await request.put('/v1/admin/settings', {
+      data: {
+        values: {
+          ai_openai_api_key: 'fake-key-for-e2e', ai_plugin_openai_model: 'openai-example',
+          ai_anthropic_api_key: 'fake-key-for-e2e', // no plugin model
+          ai_custom_base_url: 'http://llm.invalid:8080/v1', ai_plugin_custom_model: 'local-example',
+          ai_plugin_provider: 'custom',
+        },
+      },
+    });
+    expect(seed.ok()).toBeTruthy();
+    await page.goto('/admin/settings');
+    const profile = page.getByTestId('ai-plugin-profile');
+    const line = page.getByTestId('ai-plugin-destinations');
+    await expect(profile.getByLabel('Provider', { exact: true })).toHaveValue('custom');
+    await expect(line).toHaveText('Plugins can send to: the model at llm.invalid');
+    const offer = profile.getByRole('group', { name: 'Also let people send to' });
+    await expect(offer.getByRole('checkbox')).toHaveCount(1);
+    const openai = offer.getByRole('checkbox', { name: 'OpenAI, openai-example' });
+    await expect(openai).not.toBeChecked();
+
+    await openai.focus();
+    await page.keyboard.press('Space');
+    await expect(openai).toBeChecked();
+    // The line is what holds on the server, so it waits for the save.
+    await expect(line).toHaveText('Plugins can send to: the model at llm.invalid');
+    await profile.getByRole('button', { name: 'Save profile' }).click();
+    await expect(line).toHaveText('Plugins can send to: the model at llm.invalid, OpenAI');
+
+    await page.reload();
+    await expect(openai).toBeChecked();
+    await openai.uncheck();
+    await profile.getByRole('button', { name: 'Save profile' }).click();
+    await expect(line).toHaveText('Plugins can send to: the model at llm.invalid');
+    const saved = await (await request.get('/v1/admin/settings')).json();
+    expect(saved.find((entry: any) => entry.key === 'ai_plugin_also_offer').current).toBe('');
+  });
+
+  // A browser sends no Sec-Fetch-* headers to an http address other than
+  // localhost, where these tests run, so the page is fetched without them.
+  async function serveWithoutSecFetch(page: Page) {
+    await page.route('**/admin/settings', async route => {
+      if (route.request().resourceType() !== 'document') return route.fallback();
+      const headers = Object.fromEntries(Object.entries(await route.request().allHeaders())
+        .filter(([name]) => !name.startsWith('sec-fetch-') && !name.startsWith(':')));
+      await route.fulfill({ response: await route.fetch({ headers }) });
+    });
+  }
+
+  test('the card says why plugins cannot ask from here, until the plain-HTTP switch is on', async ({ page, request }) => {
+    const sentence = 'You are here without a secure connection. Plugins cannot ask an AI from here until this is https or the switch is on.';
+    const seed = await request.put('/v1/admin/settings', {
+      data: { values: { ai_openai_api_key: 'fake-key-for-e2e', ai_plugin_openai_model: 'openai-example', ai_plugin_provider: 'openai' } },
+    });
+    expect(seed.ok()).toBeTruthy();
+    await page.goto('/admin/settings');
+    const profile = page.getByTestId('ai-plugin-profile');
+    const box = profile.getByLabel('Also over plain HTTP');
+    await expect(box).toBeVisible();
+    await expect(box).not.toBeChecked();
+    await expect(box).toHaveAccessibleDescription(/^A plugin written to do so could then send without anybody pressing Send\./);
+    await expect(page.getByText(sentence)).toHaveCount(0);
+
+    await serveWithoutSecFetch(page);
+    await page.goto('/admin/settings');
+    await expect(page.getByText(sentence)).toBeVisible();
+    await expect(box).toHaveAccessibleDescription(new RegExp(`permission\\. ${sentence.replaceAll('.', '\\.')}$`));
+    await box.check();
+    await expect(page.getByText(sentence)).toBeVisible();
+    await profile.getByRole('button', { name: 'Save profile' }).click();
+    await expect(profile.getByRole('status')).toContainText('Saved.');
+    await expect(page.getByText(sentence)).toBeHidden();
+    await expect(box).toHaveAccessibleDescription(/this permission\.$/);
+    const saved = await (await request.get('/v1/admin/settings')).json();
+    expect(saved.find((entry: any) => entry.key === 'ai_plugin_allow_plain_http').current).toBe(1);
   });
 });

@@ -115,6 +115,7 @@ import { pluginSettings } from './components/pluginSettings.js';
 import { pluginScheduleRun } from './components/pluginScheduleRun.js';
 import { pluginGitAction } from './components/pluginGitAction.js';
 import { pluginActionModal } from './components/pluginActionModal.js';
+import { setupPluginAgent } from './components/pluginAgent.js';
 import { massEditModal } from './components/massEdit.js';
 import { cardActionMenu } from './components/cardActionMenu.js';
 import { mentionTextarea } from './components/mentionTextarea.js';
@@ -348,6 +349,9 @@ document.addEventListener('DOMContentLoaded', () => {
   Alpine.store('lightbox').init();
   Alpine.store('lightbox').initFromDOM();
 });
+
+// AI requests of plugins: window.mahAgent and the forms that carry data-mah-agent
+setupPluginAgent();
 
 // Setup bulk selection listeners
 setupBulkSelectionListeners();

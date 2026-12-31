@@ -12,8 +12,9 @@ function settings() {
   const rows: any[] = [];
   for (const provider of providers) {
     rows.push({ ...setting(`ai_${provider}_api_key`, null), secret: true, configured: false, bootConfigured: false });
-    for (const feature of ['mrql', 'template']) {
-      rows.push(setting(`ai_${feature}_${provider}_model`, provider === 'deepseek' ? 'deepseek-flash' : ''));
+    rows.push(setting(`ai_plugin_${provider}_input`, ['deepseek', 'custom'].includes(provider) ? 'images' : 'images_pdf'));
+    for (const feature of ['mrql', 'template', 'plugin']) {
+      rows.push(setting(`ai_${feature}_${provider}_model`, provider === 'deepseek' && feature !== 'plugin' ? 'deepseek-flash' : ''));
       rows.push(setting(`ai_${feature}_${provider}_max_tokens`, 0, 'int'));
       rows.push(setting(`ai_${feature}_${provider}_timeout`, 0, 'duration'));
       if (feature === 'template') {
@@ -27,17 +28,19 @@ function settings() {
   }
   rows.push(setting('ai_custom_base_url', ''));
   rows.push(setting('ai_mrql_provider', 'deepseek'), setting('ai_template_provider', 'deepseek'));
+  rows.push(setting('ai_plugin_provider', 'off'), setting('ai_plugin_also_offer', ''), setting('ai_plugin_allow_plain_http', 0, 'int'));
   rows.push(setting('ai_template_generation_mode', 'harness'), setting('ai_template_max_turns', 10, 'int'),
     setting('ai_template_run_deadline', 300e9, 'duration'), setting('ai_template_run_token_budget', 400000, 'int'));
   return rows;
 }
 
-function serve(rows = settings()) {
+function serve(rows = settings(), plugin: any = { provider: 'off', model: '', maxTokens: 8192, timeout: '2m0s', configured: false }) {
   const fetcher = vi.fn(async (url: string, options?: RequestInit) => {
     if (url.endsWith('/ai-profiles')) {
       return Response.json({
         mrql: { provider: 'deepseek', model: 'deepseek-flash', maxTokens: 800, timeout: '20s', configured: false },
         template: { provider: 'deepseek', model: 'deepseek-flash', configured: false, profiles: [] },
+        plugin,
       });
     }
     return Response.json(rows);
@@ -481,5 +484,168 @@ describe('AI settings page integration', () => {
     await component.init();
     await component.resetProfile('mrql');
     expect(component.profiles.mrql.flash).toBe('Reset this feature to its startup defaults.');
+  });
+});
+
+describe('requests from plugins', () => {
+  // A server that has the cloud provider and the model at home set up for plugins.
+  function configured(overrides: Record<string, string | number> = {}) {
+    const rows = settings();
+    const set = (key: string, value: string | number) => { rows.find(row => row.key === key).current = value; };
+    rows.find(row => row.key === 'ai_openai_api_key').configured = true;
+    rows.find(row => row.key === 'ai_anthropic_api_key').configured = true;
+    set('ai_custom_base_url', 'http://nas.example.org:8080/v1');
+    set('ai_plugin_openai_model', 'gpt-example');
+    set('ai_plugin_custom_model', 'local-example');
+    set('ai_plugin_provider', 'custom');
+    for (const [key, value] of Object.entries(overrides)) set(key, value);
+    return rows;
+  }
+  const ids = (component: any) => component.offerableProviders().map((provider: any) => provider.id);
+
+  test('are off by default, and only they can be off', async () => {
+    serve();
+    const component = aiSettings();
+    await component.init();
+    expect(component.profiles.plugin).toMatchObject({ provider: 'off', model: '' });
+    expect(component.providerChoices('plugin').map(provider => provider.id)).toEqual(['off', ...providers]);
+    expect(component.providerChoices('mrql').map(provider => provider.id)).toEqual(providers);
+    expect(component.startupProfile('plugin')).toBe('Off');
+    expect(component.destinationsText()).toBe('Plugins can send to: nobody');
+    expect(component.readinessText('plugin')).toContain('until you choose a provider');
+  });
+
+  test('missing plugin settings read as off, not as DeepSeek', async () => {
+    serve(settings().filter(row => !row.key.startsWith('ai_plugin_')));
+    const component = aiSettings();
+    await component.init();
+    expect(component.profiles.plugin.provider).toBe('off');
+    expect(component.startupProfile('plugin')).toBe('Off');
+  });
+
+  test('Off is saved alone, without asking for a model', async () => {
+    const fetcher = serve(configured());
+    const component = aiSettings();
+    await component.init();
+    component.profiles.plugin.provider = 'off';
+    component.selectProvider('plugin');
+    await component.saveProfile('plugin');
+    expect(component.profiles.plugin.error).toBe('');
+    expect(lastPayload(fetcher).values).toEqual({ ai_plugin_provider: 'off' });
+  });
+
+  test('a provider needs a model, which is never implied', async () => {
+    const fetcher = serve();
+    const component = aiSettings();
+    await component.init();
+    component.profiles.plugin.provider = 'deepseek';
+    component.selectProvider('plugin');
+    await component.saveProfile('plugin');
+    expect(component.profiles.plugin.error).toContain('model');
+    expect(fetcher.mock.calls.filter(([, options]) => options?.method === 'PUT')).toHaveLength(0);
+  });
+
+  test('what the model reads is loaded and saved for each provider', async () => {
+    const fetcher = serve(configured({ ai_plugin_openai_input: 'text' }));
+    const component = aiSettings();
+    await component.init();
+    expect(component.profiles.plugin.input).toBe('images');
+    component.profiles.plugin.provider = 'openai';
+    component.selectProvider('plugin');
+    expect(component.profiles.plugin.input).toBe('text');
+    component.profiles.plugin.input = 'images_pdf';
+    await component.saveProfile('plugin');
+    expect(lastPayload(fetcher).values).toEqual({
+      ai_plugin_provider: 'openai',
+      ai_plugin_openai_model: 'gpt-example',
+      ai_plugin_openai_max_tokens: '0',
+      ai_plugin_openai_timeout: '0s',
+      ai_plugin_openai_input: 'images_pdf',
+      ai_plugin_also_offer: '',
+      ai_plugin_allow_plain_http: '0',
+    });
+  });
+
+  test('offers a tick only for other providers with a key and a plugin model', async () => {
+    serve(configured());
+    const component = aiSettings();
+    await component.init();
+    // Anthropic has a key and no plugin model; DeepSeek has neither.
+    expect(ids(component)).toEqual(['openai']);
+    component.profiles.plugin.provider = 'openai';
+    component.selectProvider('plugin');
+    expect(ids(component)).toEqual(['custom']);
+    component.endpoint.saved = '';
+    expect(ids(component)).toEqual([]);
+  });
+
+  test('a tick is saved, and one without a box is not kept', async () => {
+    const fetcher = serve(configured({ ai_plugin_also_offer: 'anthropic, openai' }));
+    const component = aiSettings();
+    await component.init();
+    expect(component.pluginAccess.offer).toEqual(['anthropic', 'openai']);
+    await component.saveProfile('plugin');
+    expect(lastPayload(fetcher).values.ai_plugin_also_offer).toBe('openai');
+    component.pluginAccess.offer = [];
+    await component.saveProfile('plugin');
+    expect(lastPayload(fetcher).values.ai_plugin_also_offer).toBe('');
+  });
+
+  test('switching the provider in the form keeps the other edits of the plugin form', async () => {
+    serve(configured());
+    const component = aiSettings();
+    await component.init();
+    component.pluginAccess.offer = ['openai'];
+    component.pluginAccess.allowPlainHTTP = true;
+    component.profiles.plugin.provider = 'anthropic';
+    component.selectProvider('plugin');
+    expect(component.pluginAccess).toEqual({ offer: ['openai'], allowPlainHTTP: true });
+  });
+
+  test('the line says who the server sends to, not what the form says', async () => {
+    serve(configured(), { provider: 'custom', model: 'local-example', configured: true, maxTokens: 8192, timeout: '2m0s', destinations: [
+      { provider: 'custom', label: 'your own model', model: 'local-example', host: 'nas.lan:8080' },
+      { provider: 'openai', label: 'OpenAI', model: 'gpt-example', host: 'api.openai.com' },
+    ] });
+    const component = aiSettings();
+    await component.init();
+    component.pluginAccess.offer = [];
+    expect(component.destinationsText()).toBe('Plugins can send to: your own model (nas.lan:8080), OpenAI');
+    expect(component.readinessText('plugin')).toBe('Ready for requests from plugins.');
+    await component.saveProfile('plugin');
+    expect(component.profiles.plugin.flash).toBe('Saved. Plugins can send to: your own model (nas.lan:8080), OpenAI.');
+  });
+
+  test('the plain-HTTP switch is saved with the form and read back from the server', async () => {
+    const rows = configured();
+    const fetcher = serve(rows);
+    const component = aiSettings();
+    await component.init();
+    expect(component.plainHTTPAllowed()).toBe(false);
+    component.pluginAccess.allowPlainHTTP = true;
+    // The warning beside it follows what is saved, not the box.
+    expect(component.plainHTTPAllowed()).toBe(false);
+    rows.find(row => row.key === 'ai_plugin_allow_plain_http').current = 1;
+    await component.saveProfile('plugin');
+    expect(lastPayload(fetcher).values.ai_plugin_allow_plain_http).toBe('1');
+    expect(component.plainHTTPAllowed()).toBe(true);
+    expect(component.pluginAccess.allowPlainHTTP).toBe(true);
+  });
+
+  test('Reset takes the ticks and the switch back too, and no key', async () => {
+    const rows = configured({ ai_plugin_also_offer: 'openai', ai_plugin_allow_plain_http: 1 });
+    const fetcher = serve(rows);
+    const component = aiSettings();
+    await component.init();
+    expect(component.pluginAccess).toEqual({ offer: ['openai'], allowPlainHTTP: true });
+    fetcher.mockImplementation(async (url: string) => Response.json(url.endsWith('/ai-profiles') ? {} : settings()));
+    await component.resetProfile('plugin');
+    const payload = lastPayload(fetcher);
+    for (const key of ['ai_plugin_provider', 'ai_plugin_also_offer', 'ai_plugin_allow_plain_http', 'ai_plugin_openai_input']) {
+      expect(payload.reset).toContain(key);
+    }
+    expect(payload.reset.every((key: string) => key.startsWith('ai_plugin_'))).toBe(true);
+    expect(component.profiles.plugin.provider).toBe('off');
+    expect(component.pluginAccess).toEqual({ offer: [], allowPlainHTTP: false });
   });
 });

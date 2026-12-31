@@ -164,6 +164,7 @@ func TestRuntimeSettings_OpenAPIIncludesSafeStatusesAndEffectiveCallProfiles(t *
 	for name, fields := range map[string][]string{
 		"SettingViewPartial":             {"secret", "configured", "bootConfigured", "current", "bootDefault", "overridden"},
 		"AIGenerationCallProfilePartial": {"kind", "model", "reasoningMode", "maxTokens", "timeout"},
+		"AIGenerationDestinationPartial": {"provider", "label", "model", "host"},
 	} {
 		schema := spec.Components.Schemas[name]
 		if schema == nil || schema.Value == nil {

@@ -67,11 +67,11 @@ export function registerEntityPickerStore(Alpine, { source = createHttpEntityBro
 
     // Compatibility with blocks and plugin action parameters. These consumers
     // still receive IDs, but eligibility and pagination use the same session.
-    open({ entityType, noteId = null, existingIds = [], lockedFilters = {}, multiSelect = true, onConfirm }) {
+    open({ entityType, noteId = null, existingIds = [], lockedFilters = {}, multiSelect = true, maximum, onConfirm, onClose }) {
       getEntityConfig(entityType);
       const mode = { tab: entityType === 'resource' && noteId ? 'note' : 'all' };
       const existing = existingIds.map(ID => ({ ID: Number(ID), Name: `#${ID}` }));
-      const metadata = { entity: entityType, multiple: multiSelect, excludedKeys: () => [], parameters: () => ({
+      const metadata = { entity: entityType, multiple: multiSelect, maximum, excludedKeys: () => [], parameters: () => ({
         ...(lockedFilters.content_types?.length ? { ContentTypes: lockedFilters.content_types } : {}),
         ...(lockedFilters.category_ids?.length ? { Categories: lockedFilters.category_ids } : {}),
         ...(lockedFilters.note_type_ids?.length ? { NoteTypeIds: lockedFilters.note_type_ids } : {}),
@@ -89,7 +89,7 @@ export function registerEntityPickerStore(Alpine, { source = createHttpEntityBro
       this.openField({ browse: metadata, existing,
         title: `Select ${getEntityConfig(entityType).entityLabel}`, legacy: { noteId, mode },
         onConfirm: async values => (await bridge.confirm(values)) && (await callbackResult) !== false,
-        onDispose: bridge.destroy,
+        onDispose: () => { bridge.destroy();onClose?.(); },
       }, typeof document === 'undefined' ? null : document.activeElement);
     },
     close() { session.cancel(); },

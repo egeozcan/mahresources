@@ -84,8 +84,7 @@ func (pm *PluginManager) registerKvModule(L *lua.LState, mahMod *lua.LTable, plu
 			L.RaiseError("kv store not available")
 			return 0
 		}
-		goVal := luaValueToGoForJson(val)
-		jsonBytes, err := json.Marshal(goVal)
+		jsonBytes, err := luaValueToJSON(val)
 		if err != nil {
 			L.RaiseError("failed to serialize value: %s", err.Error())
 			return 0
@@ -127,7 +126,7 @@ func (pm *PluginManager) registerKvModule(L *lua.LState, mahMod *lua.LTable, plu
 		}
 		var expected *string
 		if expectedVal != lua.LValue(absent) {
-			expectedJSON, err := json.Marshal(luaValueToGoForJson(expectedVal))
+			expectedJSON, err := luaValueToJSON(expectedVal)
 			if err != nil {
 				L.RaiseError("failed to serialize expected value: %s", err.Error())
 				return 0
@@ -137,7 +136,7 @@ func (pm *PluginManager) registerKvModule(L *lua.LState, mahMod *lua.LTable, plu
 			asString := string(expectedJSON)
 			expected = &asString
 		}
-		jsonBytes, err := json.Marshal(luaValueToGoForJson(val))
+		jsonBytes, err := luaValueToJSON(val)
 		if err != nil {
 			L.RaiseError("failed to serialize value: %s", err.Error())
 			return 0

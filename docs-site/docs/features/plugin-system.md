@@ -116,6 +116,7 @@ plugin = {
 | `settings` | No | Array of setting definitions |
 | `api_version` | No | Declares a permission manifest. See [Plugin Permissions](./plugin-permissions.md) |
 | `capabilities` | No | The `mah` modules to install. Requires `api_version` |
+| `optional_capabilities` | No | `mah` modules the plugin can do without. Requires `api_version`. See [Optional capabilities](./plugin-permissions.md#optional-capabilities) |
 | `network` | No | Outbound host allowlist. Requires `api_version` |
 | `commands` | No | Fixed server-command declarations. Requires `api_version` and the `commands` capability |
 | `download_limits` | No | Per-domain pacing for this plugin's own `mah.download.submit` jobs. Requires `api_version` |

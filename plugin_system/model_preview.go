@@ -66,11 +66,13 @@ var modelPreviewAllowed = map[string]bool{
 	"vm_contended": true,
 
 	"image.pad_to_aspect_ratio": true, "image.to_png": true,
+
+	"agent.status": true,
 }
 
 // guardMahTable wraps every Go function in the mah table, recursively, so that
-// under the model-preview mark a function off the allow-list raises instead of
-// running. It runs once, after the whole table is built, so a function added to
+// under the model-preview mark, or while an agent task runs (agent_api.go), a
+// function off that allow-list raises instead of running. It runs once, after the whole table is built, so a function added to
 // registerMahModule later is refused by default.
 func (pm *PluginManager) guardMahTable(L *lua.LState, tbl *lua.LTable, prefix string) {
 	type entry struct {
@@ -89,10 +91,14 @@ func (pm *PluginManager) guardMahTable(L *lua.LState, tbl *lua.LTable, prefix st
 				continue
 			}
 			inner := v.GFunction
-			allowed := modelPreviewAllowed[name]
+			allowed, inTask := modelPreviewAllowed[name], mayCallInAgentTask(name)
 			tbl.RawSet(e.key, L.NewFunction(func(L *lua.LState) int {
 				if !allowed && pm.isModelPreview(L) {
 					L.RaiseError("mah.%s is %s", name, "not allowed in a model preview")
+					return 0
+				}
+				if !inTask && isAgentTask(pm.luaContext(L)) {
+					L.RaiseError("%s", agentTaskRefusal(name))
 					return 0
 				}
 				return inner(L)

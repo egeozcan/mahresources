@@ -32,7 +32,7 @@ export default defineConfig({
       // under the dedicated `auth` project below.
       name: 'default',
       use: { ...devices['Desktop Chrome'] },
-      testIgnore: ['**/cli/**', '**/auth/**', '**/note-apps-frame-engines.spec.ts', '**/note-editing-text-engines.spec.ts'],
+      testIgnore: ['**/cli/**', '**/auth/**', '**/note-apps-frame-engines.spec.ts', '**/note-editing-text-engines.spec.ts', '**/plugin-agent-engines.spec.ts'],
     },
     {
       // Per-role RBAC browser specs. Each worker starts its own auth-enabled
@@ -63,9 +63,10 @@ export default defineConfig({
       use: {},
       workers: 1,
     },
-    // Firefox and WebKit run only the frame canary and the keyboard RSVP flow
-    // (sandboxed-frame behaviour differs most between engines). The spec
-    // launches both engines itself, so one project covers them. Opt in with
+    // Firefox and WebKit run only the frame canary, the keyboard RSVP flow and
+    // a plugin's request to an AI (sandboxed-frame behaviour differs most
+    // between engines). The specs launch both engines themselves, so one
+    // project covers them. Opt in with
     // PW_ENGINES=1 so a normal run needs no extra browsers installed; run it
     // with `npx playwright install firefox webkit` then
     // `PW_ENGINES=1 npx playwright test --project=engines`.
@@ -73,7 +74,7 @@ export default defineConfig({
       ? [
           {
             name: 'engines',
-            testMatch: /(note-apps-frame-engines|note-editing-text-engines)\.spec\.ts/,
+            testMatch: /(note-apps-frame-engines|note-editing-text-engines|plugin-agent-engines)\.spec\.ts/,
             fullyParallel: false,
             workers: 1,
             use: {},

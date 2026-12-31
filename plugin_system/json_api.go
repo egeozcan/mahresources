@@ -2,6 +2,8 @@ package plugin_system
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 
 	lua "github.com/yuin/gopher-lua"
 )
@@ -17,8 +19,7 @@ func (pm *PluginManager) registerJsonModule(L *lua.LState, mahMod *lua.LTable) {
 	// mah.json.encode(value) -> string or (nil, error)
 	jsonMod.RawSetString("encode", L.NewFunction(func(L *lua.LState) int {
 		val := L.CheckAny(1)
-		goVal := luaValueToGoForJson(val)
-		bytes, err := json.Marshal(goVal)
+		bytes, err := luaValueToJSON(val)
 		if err != nil {
 			L.Push(lua.LNil)
 			L.Push(lua.LString(err.Error()))
@@ -71,10 +72,48 @@ func markJSONArray(L *lua.LState, tbl *lua.LTable) {
 	tbl.Metatable = metatable
 }
 
+// What a table may be to become JSON. A table inside itself has no end, and tables that
+// share others are written out once for each place they stand in, so a few of them can
+// become more than fits into memory. Either would end the whole server, and what is
+// written has to be whole, so it is an error and nothing is left out.
+const (
+	luaJSONMaxDepth  = 200
+	luaJSONMaxValues = 2_000_000
+)
+
 // luaValueToGoForJson converts a Lua value to a Go value suitable for JSON marshaling.
-// Unlike luaValueToGo, this detects array-like Lua tables (consecutive integer keys 1..N)
-// and returns []any instead of map[string]any.
-func luaValueToGoForJson(v lua.LValue) any {
+// Lua tables with consecutive integer keys starting from 1 are converted to []any;
+// all other tables are converted to map[string]any.
+func luaValueToGoForJson(v lua.LValue) (any, error) {
+	c := luaJSONConverter{open: map[*lua.LTable]struct{}{}, left: luaJSONMaxValues}
+	value := c.value(v)
+	return value, c.err
+}
+
+// luaValueToJSON is v as JSON.
+func luaValueToJSON(v lua.LValue) ([]byte, error) {
+	value, err := luaValueToGoForJson(v)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(value)
+}
+
+// luaJSONConverter holds the tables that are being converted, from the outermost in.
+type luaJSONConverter struct {
+	open map[*lua.LTable]struct{}
+	left int
+	err  error
+}
+
+func (c *luaJSONConverter) value(v lua.LValue) any {
+	if c.err != nil {
+		return nil
+	}
+	if c.left--; c.left < 0 {
+		c.err = fmt.Errorf("more than %d values, which usually means that a table stands in many places", luaJSONMaxValues)
+		return nil
+	}
 	switch val := v.(type) {
 	case lua.LBool:
 		return bool(val)
@@ -83,17 +122,24 @@ func luaValueToGoForJson(v lua.LValue) any {
 	case lua.LString:
 		return string(val)
 	case *lua.LTable:
-		return luaTableToGoForJson(val)
-	case *lua.LNilType:
-		return nil
+		if _, inside := c.open[val]; inside {
+			c.err = errors.New("a table contains itself")
+			return nil
+		}
+		if len(c.open) >= luaJSONMaxDepth {
+			c.err = fmt.Errorf("tables are nested more than %d deep", luaJSONMaxDepth)
+			return nil
+		}
+		return c.table(val)
 	default:
 		return nil
 	}
 }
 
-// luaTableToGoForJson converts a Lua table to either []any (if array-like) or map[string]any.
 // A table is array-like if it has only consecutive integer keys starting from 1 with no gaps.
-func luaTableToGoForJson(tbl *lua.LTable) any {
+func (c *luaJSONConverter) table(tbl *lua.LTable) any {
+	c.open[tbl] = struct{}{}
+	defer delete(c.open, tbl)
 	maxN := tbl.MaxN() // highest consecutive integer key from 1
 	explicitArray := false
 	if metatable, ok := tbl.Metatable.(*lua.LTable); ok {
@@ -109,7 +155,7 @@ func luaTableToGoForJson(tbl *lua.LTable) any {
 			// Pure array
 			arr := make([]any, maxN)
 			for i := 1; i <= maxN; i++ {
-				arr[i-1] = luaValueToGoForJson(tbl.RawGetInt(i))
+				arr[i-1] = c.value(tbl.RawGetInt(i))
 			}
 			return arr
 		}
@@ -120,10 +166,10 @@ func luaTableToGoForJson(tbl *lua.LTable) any {
 	tbl.ForEach(func(key, value lua.LValue) {
 		switch k := key.(type) {
 		case lua.LString:
-			result[string(k)] = luaValueToGoForJson(value)
+			result[string(k)] = c.value(value)
 		case lua.LNumber:
 			// Use numeric string key for mixed tables
-			result[lua.LVAsString(key)] = luaValueToGoForJson(value)
+			result[lua.LVAsString(key)] = c.value(value)
 		}
 	})
 	return result

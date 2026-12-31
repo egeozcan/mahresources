@@ -212,6 +212,16 @@ type PluginEnableOptions struct {
 	// the grants the page offering the enable displayed. The enable is refused
 	// when the plugin declares other grants now.
 	GrantsFingerprint string
+	// DecideOptional decides about every optional capability the plugin declares:
+	// those named in Optional are allowed and the others refused. Without it an
+	// enable allows what nobody decided about yet and leaves refused what is
+	// refused. On a running plugin it records the decision and reloads the plugin.
+	DecideOptional bool
+	Optional       []string
+	// keepOptional decides nothing about optional capabilities: an update, its
+	// rollback and a restart take over what stands in the record. Unexported: every
+	// enable from outside is somebody's decision.
+	keepOptional bool
 	// forReload disables without refusing over enabled dependents, for an
 	// update that loads the new version straight after. Unexported: only the
 	// updater may stop a dependency under a running dependent.
@@ -260,15 +270,161 @@ func (ctx *MahresourcesContext) SetPluginEnabled(pluginName string, enabled bool
 // update reads the enabled state, then swaps the plugin's files, and an enable
 // between the two would start the old version over files about to change.
 // Like the manager's own in-flight refusals, it refuses rather than waits.
+//
+// An enable that decides about optional capabilities excludes every other state
+// change of the plugin. Two of them at once could record one decision and run
+// under the other.
 func (ctx *MahresourcesContext) SetPluginEnabledWithOptions(pluginName string, enabled bool, opts PluginEnableOptions) error {
+	var dp *plugin_system.DiscoveredPlugin
+	if ctx.pluginManager != nil {
+		dp = ctx.findDiscoveredPlugin(pluginName)
+	}
+	decides := enabled && opts.DecideOptional && dp != nil && len(dp.Manifest.OptionalList) > 0
 	if ctx.pluginSources != nil {
-		done, err := ctx.pluginSources.beginStateChange(pluginName)
+		begin := ctx.pluginSources.beginStateChange
+		if decides {
+			begin = ctx.pluginSources.beginDecision
+		}
+		done, err := begin(pluginName)
 		if err != nil {
 			return fmt.Errorf("plugin %q: %w", pluginName, err)
 		}
 		defer done()
 	}
+	if decides && ctx.pluginManager.IsEnabled(pluginName) {
+		return ctx.reloadWithOptional(*dp, opts)
+	}
 	return ctx.setPluginEnabled(pluginName, enabled, opts)
+}
+
+// reloadWithOptional applies a decision about the optional capabilities of a
+// running plugin: it records the decision and loads the plugin again under it.
+//
+// If the plugin does not start under it, a decision that only allowed something
+// is taken back, and the plugin runs as before. One that withdrew something
+// stands, and the plugin stays off: starting it would mean giving back what an
+// administrator has just taken.
+func (ctx *MahresourcesContext) reloadWithOptional(dp plugin_system.DiscoveredPlugin, opts PluginEnableOptions) error {
+	name := dp.Name
+	if ctx.pluginManager.EnableInFlight(name) {
+		return fmt.Errorf("plugin %q: %w", name, ErrPluginStateChangeInProgress)
+	}
+	// Whatever would keep the plugin from starting again is refused while it
+	// still runs.
+	if missing := ctx.missingPluginSettings(dp); len(missing) > 0 {
+		return fmt.Errorf("missing required settings: %v", missing)
+	}
+	onDisk, err := ctx.pluginManager.InspectPluginDir(dp.Dir)
+	if err != nil {
+		return err
+	}
+	if onDisk.Name != name || !onDisk.Manifest.Equal(dp.Manifest) {
+		return fmt.Errorf("plugin.lua of %q declares something else than when the server read it; restart the server first", name)
+	}
+	state, err := ctx.GetPluginState(name)
+	if err != nil {
+		return err
+	}
+	prior, _, err := plugin_system.ParseGrants(state.GrantsJSON)
+	if err != nil {
+		return err
+	}
+	// This decides about optional capabilities and nothing else. A running plugin
+	// is covered by its record; were it not, this must not be what covers it.
+	if delta := plugin_system.CompareGrants(prior, dp.Manifest); !delta.Empty() {
+		return fmt.Errorf("%w: %s. Disable %s and enable it again to review it", plugin_system.ErrGrantsChanged, delta.Describe(), name)
+	}
+	opts.ConfirmCommands = true
+	consent, err := ctx.consentForEnable(dp, opts)
+	if err != nil {
+		return err
+	}
+	granted := dp.Manifest.CapabilitiesUnder(consent)
+	var withdrawn []string
+	for _, c := range dp.Manifest.CapabilitiesUnder(prior).Sorted() {
+		if !granted.Has(c) {
+			withdrawn = append(withdrawn, c)
+		}
+	}
+
+	// Recorded before the plugin stops: a crash in between leaves the decision.
+	if err := (&pluginConsentStore{ctx: ctx}).RecordConsent(name, consent); err != nil {
+		return err
+	}
+	// An error after the VM is gone has been logged by the disable; only a plugin
+	// still running stops the reload, as for an update.
+	if err := ctx.setPluginEnabled(name, false, PluginEnableOptions{forReload: true}); err != nil && ctx.pluginManager.IsEnabled(name) {
+		ctx.restoreGrants(name, state.GrantsJSON)
+		return fmt.Errorf("stopping the running plugin: %w", err)
+	}
+	cause := ctx.setPluginEnabled(name, true, PluginEnableOptions{ConfirmCommands: true, keepOptional: true})
+	if cause == nil {
+		return nil
+	}
+	if len(withdrawn) > 0 {
+		ctx.Logger().Warning("system", "plugin", nil, name, "plugin does not start without a withdrawn capability and stays off",
+			map[string]interface{}{"error": cause.Error(), "withdrawn": withdrawn})
+		return fmt.Errorf("%q does not start without %s and stays off: %w", name, strings.Join(withdrawn, ", "), cause)
+	}
+	if err := ctx.restartPlugin(name, state.GrantsJSON); err != nil {
+		return fmt.Errorf("%q did not start with what was allowed (%w), and could not be started as it was either: %v", name, cause, err)
+	}
+	return fmt.Errorf("%q did not start with what was allowed, so it runs as before: %w", name, cause)
+}
+
+// restartPlugin starts a plugin that was stopped for a reload under the consent
+// it ran with. The restart decides nothing, so the record is put back verbatim
+// after it too.
+func (ctx *MahresourcesContext) restartPlugin(name, grants string) error {
+	ctx.restoreGrants(name, grants)
+	err := ctx.setPluginEnabled(name, true, PluginEnableOptions{ConfirmCommands: true, keepOptional: true})
+	ctx.restoreGrants(name, grants)
+	return err
+}
+
+// PluginOptionalCapabilities reports what became of a plugin's optional
+// capabilities, by its consent record.
+func (ctx *MahresourcesContext) PluginOptionalCapabilities(name string) []plugin_system.OptionalCapability {
+	if ctx.pluginManager == nil {
+		return nil
+	}
+	dp := ctx.findDiscoveredPlugin(name)
+	if dp == nil {
+		return nil
+	}
+	record, _, err := (&pluginConsentStore{ctx: ctx}).ConsentFor(name)
+	if err != nil {
+		return nil
+	}
+	return plugin_system.OptionalCapabilities(dp.Manifest, record)
+}
+
+func (ctx *MahresourcesContext) missingPluginSettings(dp plugin_system.DiscoveredPlugin) []string {
+	settings, _ := ctx.loadPluginSettingsMap(dp.Name)
+	return plugin_system.CheckRequiredSettings(dp.Settings, settings)
+}
+
+// consentForEnable checks an enable against what its page showed and builds the
+// consent record it gives.
+func (ctx *MahresourcesContext) consentForEnable(dp plugin_system.DiscoveredPlugin, opts PluginEnableOptions) (plugin_system.Grants, error) {
+	// Commands are also part of the grants. Report a stale command
+	// confirmation first so the browser can show the new command list.
+	if opts.ConfirmCommands && opts.CommandsFingerprint != "" &&
+		opts.CommandsFingerprint != plugin_system.CommandsFingerprint(dp.Manifest) {
+		return plugin_system.Grants{}, plugin_system.ErrCommandsChangedSinceReview
+	}
+	if opts.GrantsFingerprint != "" &&
+		opts.GrantsFingerprint != plugin_system.GrantsFingerprint(plugin_system.GrantsFromManifest(dp.Manifest)) {
+		return plugin_system.Grants{}, plugin_system.ErrPermissionsChangedSinceReview
+	}
+	prior, present, err := (&pluginConsentStore{ctx: ctx}).ConsentFor(dp.Name)
+	if err != nil && (!present || (len(dp.Manifest.OptionalList) > 0 && !opts.DecideOptional)) {
+		// A corrupt record is replaced by a new consent, as ever, unless what was
+		// refused in it still matters here.
+		return plugin_system.Grants{}, err
+	}
+	choice := plugin_system.OptionalChoice{Decide: opts.DecideOptional, Allowed: opts.Optional, AllowUndecided: !opts.keepOptional}
+	return plugin_system.GrantsForEnable(dp.Manifest, opts.ConfirmCommands, prior, choice)
 }
 
 // setPluginEnabled is SetPluginEnabledWithOptions without the update guard,
@@ -285,9 +441,14 @@ func (ctx *MahresourcesContext) setPluginEnabled(pluginName string, enabled bool
 			return fmt.Errorf("plugin %q not found", pluginName)
 		}
 
-		settings, _ := ctx.loadPluginSettingsMap(pluginName)
-		missing := plugin_system.CheckRequiredSettings(dp.Settings, settings)
-		if len(missing) > 0 {
+		if ctx.pluginManager.IsEnabled(pluginName) {
+			// Before anything is recorded: this enable changes nothing about the
+			// running plugin, so its record must not say that it did.
+			defer ctx.reconcileEnabledState(pluginName)
+			return fmt.Errorf("plugin %q %w", pluginName, plugin_system.ErrAlreadyEnabled)
+		}
+
+		if missing := ctx.missingPluginSettings(*dp); len(missing) > 0 {
 			return fmt.Errorf("missing required settings: %v", missing)
 		}
 
@@ -298,17 +459,7 @@ func (ctx *MahresourcesContext) setPluginEnabled(pluginName string, enabled bool
 		//
 		// Before the enabled column too, so a consent write that fails leaves
 		// the row exactly as it was and there is nothing to revert.
-		// Commands are also part of the grants. Report a stale command
-		// confirmation first so the browser can show the new command list.
-		if opts.ConfirmCommands && opts.CommandsFingerprint != "" &&
-			opts.CommandsFingerprint != plugin_system.CommandsFingerprint(dp.Manifest) {
-			return plugin_system.ErrCommandsChangedSinceReview
-		}
-		if opts.GrantsFingerprint != "" &&
-			opts.GrantsFingerprint != plugin_system.GrantsFingerprint(plugin_system.GrantsFromManifest(dp.Manifest)) {
-			return plugin_system.ErrPermissionsChangedSinceReview
-		}
-		consent, err := plugin_system.GrantsForEnable(dp.Manifest, opts.ConfirmCommands)
+		consent, err := ctx.consentForEnable(*dp, opts)
 		if err != nil {
 			return err
 		}
@@ -332,6 +483,7 @@ func (ctx *MahresourcesContext) setPluginEnabled(pluginName string, enabled bool
 		defer ctx.reconcileEnabledState(pluginName)
 
 		// Load settings into plugin manager memory
+		settings, _ := ctx.loadPluginSettingsMap(pluginName)
 		ctx.pluginManager.SetPluginSettings(pluginName, settings)
 
 		if err := ctx.pluginManager.EnablePlugin(pluginName); err != nil {

@@ -35,6 +35,7 @@ plugin = {
 |---|---|---|
 | `api_version` | Yes, for a manifest to exist | Compared against the host's `PluginAPIVersion`. A higher value is refused at load. |
 | `capabilities` | No | The `mah` modules to install. Unknown names are an error. |
+| `optional_capabilities` | No | `mah` modules the plugin can do without. See [below](#optional-capabilities). |
 | `commands` | No | Fixed argv declarations; requires the `commands` capability and explicit persistent acknowledgement. |
 | `network` | No | Host allowlist for outbound requests. **Absent means any public host.** |
 | `download_limits` | No | Per-domain pacing for this plugin's own `mah.download.submit` jobs. Requires `api_version`; grants no new capability. |
@@ -77,6 +78,7 @@ An ungranted module is **absent**, not stubbed, so `if mah.kv then` works and a 
 | `jobs` | `mah.start_job`, and the `job_*` reporters |
 | `schedule` | `mah.schedule` |
 | `job_events` | `mah.on` for the `after_job_*` events |
+| `agent` | `mah.agent`: requests to the AI provider set up on this server. Whoever uses the plugin sees each one and sends it; see [Asking an AI from a Plugin](./plugin-agent.md) |
 | `commands` | declared `mah.commands` execution and mediated `mah.fs` exchange access; importing Resources and setting their thumbnails additionally need `db:write` |
 
 Always installed, no capability required: `mah.json`, `mah.util`, `mah.log`, `mah.html_escape`, `mah.sleep`, `mah.abort`, `mah.doc`, `mah.get_setting`, `mah.vm_contended`. None reads or writes anything outside the plugin itself.
@@ -92,6 +94,23 @@ Always installed, no capability required: `mah.json`, `mah.util`, `mah.log`, `ma
 **`schedule` is separate from `jobs`** for the same kind of reason. `jobs` runs work a user just asked for; `schedule` runs work nobody asked for, on a timer, including while nobody is logged in. Folding it into `jobs` would have silently widened every plugin an operator had already consented to. Because it is its own name, a plugin adding `mah.schedule` refuses to load until the operator re-enables it and sees the new line.
 
 **`inject` is separate from `render`** because it is not author-invoked. Six injection slots live in the base layout, so an injection runs on every page, while a shortcode or block runs only where a template author placed it. Consenting to "may render blocks" is not consenting to "emits HTML and `<script>` on every page".
+
+**Nobody has `agent` from before.** A plugin without a manifest does not get it, and neither does one whose consent is older than this capability. As a required capability it waits for an administrator like any other new one.
+
+### Optional capabilities
+
+```lua
+capabilities = { "pages", "db:write" },
+optional_capabilities = { "agent" },
+```
+
+A capability in `optional_capabilities` is one the plugin works without. Its module is `nil` until somebody allows it, so the plugin asks: `if mah.agent then`.
+
+- **An unknown name is no obstacle.** In `capabilities` it keeps the whole plugin from loading. Here it is logged, and the management page shows it as not known. Older servers ignore the field.
+- **A new one does not stop the plugin.** An update that adds an optional capability loads without it. The management page offers **Allow**.
+- **An administrator decides about each one.** The enable form has a checkbox for each, and the plugin's card has **Allow** and **Withdraw** later. `mr plugin enable <name> --optional agent` does the same; see the [CLI reference](../cli/plugin/enable.md).
+- **A refusal stays.** Updates, rollbacks and restarts change nothing about it.
+- `commands` cannot be optional, because it has an acknowledgement of its own.
 
 ### Trusted server commands
 

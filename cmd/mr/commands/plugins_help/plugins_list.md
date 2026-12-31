@@ -1,5 +1,5 @@
 ---
-outputShape: Array of plugins; each entry has name, version, description, enabled, legacy (bool), capabilities ([]string), capability_labels (object), allow_private_hosts (bool), settings (nullable array of setting descriptors), and the optional api_version (int), network ([]string), dependencies ([]string), min_app_version (string) and values (object of stored configuration values)
+outputShape: Array of plugins; each entry has name, version, description, enabled, legacy (bool), capabilities ([]string), capability_labels (object), allow_private_hosts (bool), settings (nullable array of setting descriptors), and the optional api_version (int), optional_capabilities (array of name, label, state), unknown_optional_capabilities ([]string), network ([]string), dependencies ([]string), min_app_version (string) and values (object of stored configuration values)
 exitCodes: 0 on success; 1 on any error
 relatedCmds: plugin enable, plugin disable, plugin settings
 ---
@@ -18,13 +18,18 @@ keyed by setting name.
 Each entry also reports what the plugin is granted, which is the same
 information the management page shows before you enable it. `legacy`
 is `true` for a plugin that declares no manifest: it says nothing about
-what it needs, so nothing is withheld from it, and `capabilities` is
-correctly the full list. `api_version` is the plugin API generation a
+what it needs, so nothing but `agent` is withheld from it, and
+`capabilities` is correctly the list of all others. `api_version` is the plugin API generation a
 manifest declares, and is absent for a legacy plugin.
 
 `capabilities` is the effective set, not the literal declaration:
 `db:write` implies `db:read`, so a plugin that declared only the former
-lists both. `capability_labels` maps each capability to the human
+lists both. For an enabled plugin it is what was granted; for a disabled
+one, what it requires. `optional_capabilities` lists what the plugin can do
+without, each with its `state`: `allowed`, `refused`, `undecided` (withheld
+until an administrator decides) or `included` (a refused `db:read` that
+comes with `db:write`). `unknown_optional_capabilities` names those this
+server does not know. `capability_labels` maps each capability to the human
 sentence describing that power; prefer it over the slug when showing
 capabilities to a person.
 
@@ -56,7 +61,7 @@ plugin reports, so `plugins list` always emits JSON; piping through
   # Find plugins that may reach any public host (no declared allowlist)
   mr plugins list | jq -r '.[] | select((.network // []) == []) | .name'
 
-  # Find plugins running without a manifest, which hold every capability
+  # Find plugins running without a manifest, which hold every capability but agent
   mr plugins list | jq -r '.[] | select(.legacy == true) | .name'
 
   # mr-doctest: assert the response is an array (empty or populated)

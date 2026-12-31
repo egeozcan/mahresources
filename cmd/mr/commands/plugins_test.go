@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -122,6 +123,60 @@ func TestPluginEnableConfirmCommandsPostsAcknowledgement(t *testing.T) {
 	}
 	if gotForm.Get("name") != "media" || gotForm.Get("confirm_commands") != "1" {
 		t.Fatalf("confirmed form = %v", gotForm)
+	}
+}
+
+// What an enable decides about optional capabilities: nothing without the flag,
+// about every one of them with it, also when it names none.
+func TestPluginEnableOptionalSendsTheDecisionAndPrintsWhatBecameOfIt(t *testing.T) {
+	var gotForm url.Values
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			t.Fatal(err)
+		}
+		gotForm = r.Form
+		w.Header().Set("Content-Type", "application/json")
+		if r.Form.Get("name") == "media" {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":"command confirmation required","requiresCommandConfirmation":true,"commands":[]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true,"name":"hub","enabled":true,"optional_capabilities":[
+			{"name":"agent","label":"Prepare requests","state":"allowed"},{"name":"kv","label":"Store data","state":"refused"}]}`))
+	}))
+	defer server.Close()
+
+	for _, c := range []struct {
+		args []string
+		want []string
+	}{
+		{nil, nil},
+		{[]string{"--optional="}, []string{""}},
+		{[]string{"--optional", "agent"}, []string{"", "agent"}},
+		{[]string{"--optional", "agent,kv"}, []string{"", "agent", "kv"}},
+	} {
+		out, err := runPluginCmd(t, server.URL, append([]string{"enable", "hub"}, c.args...)...)
+		if err != nil {
+			t.Fatalf("%v: %v (output %s)", c.args, err, out)
+		}
+		if got, sent := gotForm["optional"]; !slices.Equal(got, c.want) || sent != (c.want != nil) {
+			t.Errorf("%v sent optional = %q, want %q", c.args, got, c.want)
+		}
+		for _, want := range []string{"allowed: agent (Prepare requests)", "refused: kv (Store data)"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%v: output %q does not say %q", c.args, out, want)
+			}
+		}
+	}
+
+	// The second step for commands hands the decision on, as the page does.
+	for flag, want := range map[string]string{
+		"--optional=":      "mr plugin enable media --confirm-commands --optional=\n",
+		"--optional=agent": "mr plugin enable media --confirm-commands --optional=agent\n",
+	} {
+		if out, _ := runPluginCmd(t, server.URL, "enable", "media", flag); !strings.Contains(out, want) {
+			t.Errorf("%s: output %q does not contain %q", flag, out, want)
+		}
 	}
 }
 

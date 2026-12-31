@@ -960,10 +960,11 @@ export class ApiClient {
     return response.json();
   }
 
-  async enablePlugin(name: string): Promise<void> {
+  /** `optional` is the one optional capability to grant; without it none is decided about. */
+  async enablePlugin(name: string, optional?: string): Promise<void> {
     await this.withRetry(async () => {
       const response = await this.request.post(`${this.baseUrl}/v1/plugin/enable`, {
-        form: { name },
+        form: { name, ...(optional === undefined ? {} : { optional }) },
       });
       if (response.status() === 400) {
         const text = await response.text();

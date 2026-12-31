@@ -395,7 +395,7 @@ function init() end
 
 	// Same manager, same store, a widened declaration.
 	widened := Manifest{Declared: true, APIVersion: 1, CapabilityList: []string{CapDBRead, CapDBWrite}}
-	if err := pm.enforceConsent("unwired", widened); !errors.Is(err, ErrGrantsChanged) {
+	if _, err := pm.enforceConsent("unwired", widened); !errors.Is(err, ErrGrantsChanged) {
 		t.Fatalf("the built-in store accepted a widening: %v", err)
 	}
 }
@@ -413,7 +413,7 @@ func TestConsentRefusalNamesWhatChanged(t *testing.T) {
 	pm.SetConsentStore(store)
 
 	widened := Manifest{Declared: true, APIVersion: 1, CapabilityList: []string{CapDBRead, CapHTTP}}
-	err = pm.enforceConsent("chatty", widened)
+	_, err = pm.enforceConsent("chatty", widened)
 	if err == nil {
 		t.Fatal("expected a refusal")
 	}

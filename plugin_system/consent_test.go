@@ -327,10 +327,10 @@ func TestCommandGrantsRequireAcknowledgementAndRoundTripDeclarations(t *testing.
 		t.Fatalf("command declaration was not recorded in grants: %+v", unacknowledged.Commands)
 	}
 
-	if _, err := GrantsForEnable(manifest, false); !errors.Is(err, ErrCommandConfirmationRequired) {
+	if _, err := GrantsForEnable(manifest, false, Grants{}, OptionalChoice{}); !errors.Is(err, ErrCommandConfirmationRequired) {
 		t.Fatalf("unconfirmed command enable err = %v, want ErrCommandConfirmationRequired", err)
 	}
-	confirmed, err := GrantsForEnable(manifest, true)
+	confirmed, err := GrantsForEnable(manifest, true, Grants{}, OptionalChoice{})
 	if err != nil {
 		t.Fatalf("confirmed command grants: %v", err)
 	}
@@ -346,7 +346,7 @@ func TestCommandConsentComparisonDetectsEveryWideningBeforeLegacy(t *testing.T) 
 	baseManifest := manifestFor(t, declaring(`capabilities = {"commands"}, commands = {
 		{name = "download", argv = {"tool", "--", "{{url}}"}, timeout = 7200, sensitive_params = {"url"}}
 	}`))
-	base, err := GrantsForEnable(baseManifest, true)
+	base, err := GrantsForEnable(baseManifest, true, Grants{}, OptionalChoice{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,7 +404,7 @@ func TestRemovingACommandIsANarrowing(t *testing.T) {
 		{name = "download", argv = {"tool", "{{url}}"}},
 		{name = "probe", argv = {"probe"}}
 	}`))
-	consented, err := GrantsForEnable(consentedManifest, true)
+	consented, err := GrantsForEnable(consentedManifest, true, Grants{}, OptionalChoice{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,7 +420,7 @@ func TestCommandInputsArePartOfConsentIdentity(t *testing.T) {
 	baseManifest := manifestFor(t, declaring(`capabilities = {"commands"}, commands = {
 		{name = "download", argv = {"tool", "--cookies", "cookies.txt", "{{url}}"}, inputs = {"cookies.txt"}, sensitive_params = {"url"}}
 	}`))
-	base, err := GrantsForEnable(baseManifest, true)
+	base, err := GrantsForEnable(baseManifest, true, Grants{}, OptionalChoice{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -452,7 +452,7 @@ func TestCommandInputsArePartOfConsentIdentity(t *testing.T) {
 			{name = "probe", argv = {"probe"}, inputs = {"`+first+`", "`+second+`"}}
 		}`))
 	}
-	consented, err := GrantsForEnable(twoNames("a.txt", "b.txt"), true)
+	consented, err := GrantsForEnable(twoNames("a.txt", "b.txt"), true, Grants{}, OptionalChoice{})
 	if err != nil {
 		t.Fatal(err)
 	}

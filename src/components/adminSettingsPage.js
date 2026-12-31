@@ -415,14 +415,15 @@ export function settingsPage() {
       } catch {
         return;
       }
-      let target = document.getElementById(id);
-      const ai = document.getElementById('section-ai');
-      if (!target || !ai) return;
-      const atOrAfterAI = target === ai || ai.contains(target)
-        || (ai.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING);
-      if (!atOrAfterAI) return;
-      if (this.aiFailed && ai.contains(target)) target = ai;
+      // Some of its fields are drawn only once their values are there.
       this.$nextTick(() => requestAnimationFrame(() => {
+        let target = document.getElementById(id);
+        const ai = document.getElementById('section-ai');
+        if (!target || !ai) return;
+        const atOrAfterAI = target === ai || ai.contains(target)
+          || (ai.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING);
+        if (!atOrAfterAI) return;
+        if (this.aiFailed && ai.contains(target)) target = ai;
         const labelId = target.getAttribute('aria-labelledby');
         const focusTarget = (labelId && document.getElementById(labelId)) || target;
         if (focusTarget.matches('[tabindex], a, input, select, textarea, button')) focusTarget.focus();

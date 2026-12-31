@@ -10,6 +10,8 @@ import (
 	"time"
 
 	lua "github.com/yuin/gopher-lua"
+
+	"mahresources/hostfetch"
 )
 
 const (
@@ -365,9 +367,7 @@ func (pm *PluginManager) executeSyncHttpRequest(egress NetworkPolicy, method, ur
 	}
 
 	req.Header.Set("User-Agent", httpUserAgent)
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
+	setPluginHeaders(req, headers)
 
 	resp, err := pm.httpClientFor(egress).Do(req)
 	if err != nil {
@@ -534,9 +534,7 @@ func (pm *PluginManager) executeHttpRequest(egress NetworkPolicy, method, url, b
 	req.Header.Set("User-Agent", httpUserAgent)
 
 	// Apply custom headers (may override User-Agent)
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
+	setPluginHeaders(req, headers)
 
 	resp, err := pm.httpClientFor(egress).Do(req)
 	if err != nil {
@@ -733,5 +731,14 @@ func (pm *PluginManager) runOneCallback(cb httpCallback) {
 
 	if err != nil {
 		log.Printf("[plugin] warning: HTTP callback error: %v", pm.pluginCallError(pm.pluginNameFor(cb.vm), "callback", err))
+	}
+}
+
+// setPluginHeaders adds the headers a plugin asked for, but for what only a browser may say.
+func setPluginHeaders(req *http.Request, headers map[string]string) {
+	for k, v := range headers {
+		if !hostfetch.ClaimsToBeAPage(k) {
+			req.Header.Set(k, v)
+		}
 	}
 }

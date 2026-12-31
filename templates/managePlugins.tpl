@@ -55,6 +55,18 @@
             <input type="hidden" name="confirm_commands" value="1">
             <input type="hidden" name="commands_fingerprint" value="{{ commandConfirmation.CommandsFingerprint }}">
             <input type="hidden" name="grants_fingerprint" value="{{ commandConfirmation.GrantsFingerprint }}">
+            <input type="hidden" name="optional" value="">
+            {% if commandConfirmationOptional %}
+            <fieldset class="mb-4 text-sm" data-testid="plugin-command-confirmation-optional-{{ commandConfirmation.Name }}">
+                <legend class="font-semibold">Optional: untick what the plugin should do without</legend>
+                {% for capability in commandConfirmationOptional %}
+                <label class="mt-1 flex items-start gap-2">
+                    <input type="checkbox" name="optional" value="{{ capability.Name }}" class="mt-1 shrink-0"{% if capability.Ticked %} checked{% endif %}>
+                    <span>{{ capability.Label }}</span>
+                </label>
+                {% endfor %}
+            </fieldset>
+            {% endif %}
             <button type="submit"
                     class="inline-flex justify-center rounded-md border border-transparent bg-red-700 px-4 py-2 font-mono text-sm font-medium text-white shadow-sm hover:bg-red-800 focus:outline-hidden focus:ring-2 focus:ring-red-600 focus:ring-offset-2">
                 Confirm and enable
@@ -168,10 +180,12 @@
                     {% endif %}
                 </div>
                 <div class="flex gap-2 shrink-0">
-                    <form method="POST"
+                    <form method="POST" id="plugin-toggle-form-{{ plugin.Name }}"
                           action="{% if plugin.Enabled %}/v1/plugin/disable{% else %}/v1/plugin/enable{% endif %}">
                         <input type="hidden" name="name" value="{{ plugin.Name }}">
-                        {% if not plugin.Enabled %}<input type="hidden" name="grants_fingerprint" value="{{ plugin.GrantsFingerprint }}">{% endif %}
+                        {# "optional" is sent once without a value: the boxes in the Access section belong to this form, and a browser says nothing about an unticked one. #}
+                        {% if not plugin.Enabled %}<input type="hidden" name="grants_fingerprint" value="{{ plugin.GrantsFingerprint }}">
+                        <input type="hidden" name="optional" value="">{% endif %}
                         <button type="submit"
                                 class="inline-flex justify-center py-2 px-4 border shadow-sm text-sm font-medium font-mono rounded-md focus:outline-hidden focus:ring-2 focus:ring-offset-2 {% if plugin.Enabled %}border-stone-300 text-stone-700 bg-white hover:bg-stone-50 focus:ring-amber-600{% else %}border-transparent text-white bg-amber-700 hover:bg-amber-800 focus:ring-amber-600{% endif %}"
                                 data-testid="plugin-toggle-{{ plugin.Name }}">
@@ -340,6 +354,16 @@
                 {% else %}
                 <p class="mt-1 text-sm">The plugin is disabled, so updating only replaces its files. Enabling it afterwards shows what it will be granted.</p>
                 {% endif %}
+                {% if not update.Error and update.Delta.NewOptional %}
+                <div class="mt-2 text-sm" data-testid="plugin-update-optional-{{ plugin.Name }}">
+                    <p>It could also use the following. The update leaves it withheld; you decide about it under Access.</p>
+                    <ul class="mt-1 list-disc space-y-1 pl-5">
+                        {% for capability in update.Delta.NewOptional %}
+                        <li>{{ capabilityLabels|lookup:capability|default:capability }} <span class="font-mono text-xs">({{ capability }})</span></li>
+                        {% endfor %}
+                    </ul>
+                </div>
+                {% endif %}
 
                 {% if gitInstallAvailable %}
                 <form method="POST" action="/v1/plugin/update"
@@ -376,9 +400,9 @@
                data-testid="plugin-legacy-warning-{{ plugin.Name }}">
                 <span aria-hidden="true">&#9888;</span>
                 <strong class="font-semibold">Warning: this plugin declares no manifest.</strong>
-                It says nothing about what it needs, so nothing is withheld from it: it receives
-                the full plugin surface &mdash; every capability listed below &mdash; and it may
-                make outbound requests to any public host.
+                It says nothing about what it needs, so nothing but requests to an AI is withheld
+                from it: it receives every capability listed below, and it may make outbound
+                requests to any public host.
             </p>
             {% endif %}
 
@@ -411,6 +435,14 @@
             </div>
             {% endif %}
 
+            {% if plugin.AgentUnavailable %}
+            <p class="mb-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"
+               data-testid="plugin-agent-unavailable-{{ plugin.Name }}">
+                It may prepare requests to an AI, but no AI provider is set up for plugins.
+                <a href="/admin/settings#ai-plugin" class="font-semibold underline">Set one up in the settings</a>
+            </p>
+            {% endif %}
+
             <dl class="text-sm text-stone-700 space-y-3">
                 <div>
                     <dt class="font-semibold text-stone-800">
@@ -430,6 +462,58 @@
                         {% endif %}
                     </dd>
                 </div>
+
+                {% if plugin.Optional or plugin.UnknownOptional %}
+                <div data-testid="plugin-optional-{{ plugin.Name }}">
+                    <dt class="font-semibold text-stone-800" id="plugin-optional-heading-{{ plugin.Name }}">
+                        {% if plugin.Enabled %}It works with or without:{% else %}Optional: untick what it should do without{% endif %}
+                    </dt>
+                    <dd class="mt-1">
+                        <ul class="space-y-2" aria-labelledby="plugin-optional-heading-{{ plugin.Name }}">
+                            {% for capability in plugin.Optional %}
+                            <li data-testid="plugin-optional-{{ plugin.Name }}-{{ capability.Name }}">
+                                {% if plugin.Enabled %}
+                                <div class="flex flex-wrap items-start justify-between gap-2">
+                                    <p class="min-w-0 flex-1 basis-64">
+                                        <strong class="font-semibold">{% if capability.State == "allowed" %}Allowed:{% elif capability.State == "included" %}Comes with db:write:{% elif capability.State == "refused" %}Refused:{% else %}Not decided, withheld:{% endif %}</strong>
+                                        {{ capability.Label }}
+                                    </p>
+                                    {% if capability.State != "included" %}
+                                    <form method="POST" action="/v1/plugin/enable" class="shrink-0">
+                                        <input type="hidden" name="name" value="{{ plugin.Name }}">
+                                        <input type="hidden" name="grants_fingerprint" value="{{ plugin.GrantsFingerprint }}">
+                                        <input type="hidden" name="optional" value="">
+                                        {% for other in capability.OthersAllowed %}<input type="hidden" name="optional" value="{{ other }}">{% endfor %}
+                                        {% if capability.State != "allowed" %}<input type="hidden" name="optional" value="{{ capability.Name }}">{% endif %}
+                                        <button type="submit"
+                                                class="inline-flex justify-center py-1 px-3 border shadow-sm text-sm font-medium font-mono rounded-md focus:outline-hidden focus:ring-2 focus:ring-offset-2 border-stone-300 text-stone-700 bg-white hover:bg-stone-50 focus:ring-amber-600"
+                                                aria-label="{% if capability.State == "allowed" %}Withdraw{% else %}Allow{% endif %} {{ capability.Name }} for {{ plugin.Name }}"
+                                                title="The plugin is started again under the new decision."
+                                                data-testid="plugin-optional-toggle-{{ plugin.Name }}-{{ capability.Name }}">
+                                            {% if capability.State == "allowed" %}Withdraw{% else %}Allow{% endif %}
+                                        </button>
+                                    </form>
+                                    {% endif %}
+                                </div>
+                                {% else %}
+                                <label class="flex items-start gap-2">
+                                    <input type="checkbox" name="optional" value="{{ capability.Name }}" form="plugin-toggle-form-{{ plugin.Name }}"
+                                           class="mt-1 shrink-0"{% if capability.Ticked %} checked{% endif %}
+                                           data-testid="plugin-optional-box-{{ plugin.Name }}-{{ capability.Name }}">
+                                    <span>{{ capability.Label }}</span>
+                                </label>
+                                {% endif %}
+                            </li>
+                            {% endfor %}
+                            {% for name in plugin.UnknownOptional %}
+                            <li data-testid="plugin-optional-unknown-{{ plugin.Name }}-{{ name }}">
+                                <span class="font-mono text-xs">{{ name }}</span>: not known here. The plugin runs without it.
+                            </li>
+                            {% endfor %}
+                        </ul>
+                    </dd>
+                </div>
+                {% endif %}
 
                 <div>
                     <dt class="font-semibold text-stone-800">Outbound network</dt>

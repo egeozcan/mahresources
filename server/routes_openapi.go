@@ -3708,6 +3708,61 @@ func registerImportRoutes(r *openapi.Registry) {
 	})
 }
 
+// registerPluginAgentOpenAPI documents the routes of a plugin's requests to an AI.
+func registerPluginAgentOpenAPI(r *openapi.Registry) {
+	jsonOnly := []openapi.ContentType{openapi.ContentTypeJSON}
+	register := func(route openapi.RouteInfo) {
+		route.Tags = []string{"plugins"}
+		route.PathParams = []openapi.PathParam{{Name: "pluginName", Type: "string", Description: "The plugin name"}}
+		if route.ResponseContentTypes == nil {
+			route.ResponseContentTypes = jsonOnly
+		}
+		r.Register(route)
+	}
+	id := []openapi.QueryParam{{Name: "id", Type: "string", Required: true, Description: "The request's id, from prepare"}}
+	const base = "/v1/plugins/{pluginName}/agent/"
+	register(openapi.RouteInfo{
+		Method: http.MethodPost, Path: base + "prepare", OperationID: "preparePluginAgentRequest",
+		Summary:             "Prepare a plugin's request to an AI",
+		Description:         "Runs the prepare function of one of the plugin's agent tasks and freezes what it wants to send. Nothing leaves the server. The multipart form holds task, or action with entity (type:id), and optionally conversation, params (a JSON object), resources (ids with commas), file_fields (a JSON list with the form field of each file) and file, repeated. Returns the request's id. Needs a browser session that may write.",
+		RequestContentTypes: []openapi.ContentType{openapi.ContentTypeMultipart}, HasFileUpload: true, FileFieldName: "file", MultipleFiles: true,
+	})
+	register(openapi.RouteInfo{
+		Method: http.MethodGet, Path: base + "review", OperationID: "reviewPluginAgentRequest",
+		Summary:          "Show a prepared request in the review window",
+		Description:      "Returns the sandboxed document in which a person reads what would be sent and presses Send. Answers a browser's frame of the same origin only: it alone carries the one-time tokens that send takes.",
+		ExtraQueryParams: id, ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeHTML},
+	})
+	register(openapi.RouteInfo{
+		Method: http.MethodGet, Path: base + "state", OperationID: "getPluginAgentRequestState",
+		Summary:          "How a prepared request stands",
+		Description:      "Returns state (ready, sending, answered, finished or gone) and the seconds since the call began.",
+		ExtraQueryParams: id,
+	})
+	register(openapi.RouteInfo{
+		Method: http.MethodPost, Path: base + "send", OperationID: "sendPluginAgentRequest",
+		Summary:     "Send a prepared request to the AI",
+		Description: "Takes id and the token that the review window showed for one destination. A token works once, and only in the session that prepared the request. The answer comes later: ask state.",
+		RequestType: reflect.TypeFor[pluginAgentBody](), RequestContentTypes: jsonOnly,
+	})
+	register(openapi.RouteInfo{
+		Method: http.MethodPost, Path: base + "stop", OperationID: "stopPluginAgentRequest",
+		Summary: "Stop a running call to the AI", Description: "Takes id. The request stays and can be sent again.",
+		RequestType: reflect.TypeFor[pluginAgentBody](), RequestContentTypes: jsonOnly,
+	})
+	register(openapi.RouteInfo{
+		Method: http.MethodPost, Path: base + "finish", OperationID: "finishPluginAgentRequest",
+		Summary:     "Hand the AI's answer to the plugin",
+		Description: "Takes id. Runs the task's done function once and returns its result and the conversation's id, next where the plugin prepared another message for the person to approve, failed where it raised an error, or gone.",
+		RequestType: reflect.TypeFor[pluginAgentBody](), RequestContentTypes: jsonOnly,
+	})
+	register(openapi.RouteInfo{
+		Method: http.MethodPost, Path: base + "discard", OperationID: "discardPluginAgentRequest",
+		Summary: "Discard a prepared request", Description: "Takes id. Stops a running call and forgets the request.",
+		RequestType: reflect.TypeFor[pluginAgentBody](), RequestContentTypes: jsonOnly,
+	})
+}
+
 func registerPluginRoutes(r *openapi.Registry) {
 	r.Register(openapi.RouteInfo{
 		Method: http.MethodPost, Path: "/v1/plugins/block/render-batch", OperationID: "renderPluginBlocks",
@@ -3758,6 +3813,8 @@ func registerPluginRoutes(r *openapi.Registry) {
 		RequestContentTypes:  []openapi.ContentType{openapi.ContentTypeJSON},
 		ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeJSON},
 	})
+
+	registerPluginAgentOpenAPI(r)
 
 	// Plugin management routes
 	r.Register(openapi.RouteInfo{
@@ -3842,6 +3899,7 @@ func registerPluginRoutes(r *openapi.Registry) {
 			{Name: "confirm_commands", Type: "boolean", Description: "Acknowledge the external commands a command-bearing plugin may run. Without it, enabling such a plugin is refused."},
 			{Name: "grants_fingerprint", Type: "string", Description: "Optional. The fingerprint of the permissions the page offering the enable displayed. When it differs from what the plugin declares now, the enable is refused with 409."},
 			{Name: "commands_fingerprint", Type: "string", Description: "Optional. The fingerprint of the commands the confirmation displayed. When it differs from the commands the plugin declares now, the enable is refused with 409."},
+			{Name: "optional", Type: "array", ItemType: "string", Description: "Decides about the plugin's optional capabilities: those named are allowed and the others refused; empty values are ignored, so a single empty one refuses all. On a running plugin the decision is recorded and the plugin reloaded. Without the field, optional capabilities nobody decided about are allowed and refused ones stay refused."},
 		},
 		ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeJSON},
 	})
@@ -4088,6 +4146,7 @@ func registerAdminRoutes(r *openapi.Registry) {
 	settingViewListType := reflect.TypeOf([]application_context.SettingView{})
 	r.SetPartialFields("SettingView", "Key", "Label", "Description", "Group", "Type", "Current", "BootDefault", "Overridden", "UpdatedAt", "Reason", "MinNumeric", "MaxNumeric", "AllowZero", "Secret", "Configured", "BootConfigured")
 	r.SetPartialFields("AIGenerationCallProfile", "Kind", "Model", "ReasoningMode", "MaxTokens", "Timeout")
+	r.SetPartialFields("AIGenerationDestination", "Provider", "Label", "Model", "Host")
 	settingsErrors := map[int]string{
 		http.StatusBadRequest:          "Invalid settings request or value",
 		http.StatusForbidden:           "Administrator role or valid CSRF token required",
@@ -4098,7 +4157,7 @@ func registerAdminRoutes(r *openapi.Registry) {
 	r.Register(openapi.RouteInfo{
 		Method: http.MethodGet, Path: "/v1/admin/settings/ai-profiles", OperationID: "getAIGenerationProfiles",
 		Summary:     "Inspect effective AI generation profiles",
-		Description: "Administrator-only resolved provider, model, configured status, token budgets and timeouts for MRQL and template generation, including per-call template profiles. Credentials are never returned.",
+		Description: "Administrator-only resolved provider, model, configured status, token budgets and timeouts for MRQL generation, template generation and plugins, including per-call template profiles and who plugins can send to. Credentials are never returned.",
 		Tags:        []string{"admin"}, ResponseType: reflect.TypeOf(contracts.AIGenerationProfiles{}),
 		ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeJSON},
 		ErrorResponses:       map[int]string{http.StatusForbidden: "Administrator role required"},

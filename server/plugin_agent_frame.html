@@ -1,0 +1,119 @@
+{{define "segment"}}
+{{- if .File}}{{template "file" .File}}
+{{- else}}<div class="text {{.From}}" data-long><div class="body">{{shown .Text}}</div></div>{{end}}
+{{- end}}
+
+{{define "file"}}
+<figure class="file">
+{{- if eq .Kind "image"}}
+<button type="button" class="picture" aria-expanded="false" data-picture><img src="{{pictureURL .}}" alt="{{plain .Name}}, as it goes out" width="{{.Width}}" height="{{.Height}}"></button>
+{{- end}}
+<figcaption><strong>{{shown .Name}}</strong>
+<span>{{size .Size}}{{if .Width}}, {{.Width}} × {{.Height}} as it goes out{{end}}{{if .Pages}}, {{.Pages}} {{if eq .Pages 1}}page{{else}}pages{{end}}{{end}}</span>
+{{- if .ResourceID}} <span>from your library{{if .Owner}}, owned by {{shown .Owner}}{{end}}. <a href="/resource?id={{.ResourceID}}" target="_blank" rel="noopener noreferrer">Open it in a new tab</a></span>
+{{- else}} <span>added on this page</span>{{end}}
+{{- if eq .Kind "pdf"}} <span>The AI gets all of it.</span>{{end}}</figcaption>
+</figure>
+{{- end}}
+
+{{define "row"}}
+<div class="actions">
+<button type="button" class="quiet" data-post="cancel">Cancel</button>
+{{- if eq .State "done_failed"}}
+<button type="button" class="main" data-post="finish">Try again</button>
+{{- else if and (eq .State "ready") .Destinations}}
+<button type="button" class="main" data-send aria-disabled="true" aria-describedby="why">{{if .StopOther}}Stop it and send to{{else}}Send to{{end}} <span data-name>{{shown (index .Destinations 0).Label}}</span></button>
+{{- end}}
+</div>
+{{- if and (eq .State "ready") .Destinations}}
+<p id="why" class="why" data-why>Keep this page open until the answer is there.</p>
+{{- end}}
+{{end}}
+
+{{define "gone" -}}
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Request to an AI</title><style nonce="{{.Nonce}}">{{.CSS}}</style></head>
+<body data-state="gone"><div class="sheet"><main aria-label="Request to an AI"><div class="content">
+<h1 tabindex="-1" data-focus>This request is no longer kept</h1>
+<p>If it was being sent, the AI may have got it already. Start again.</p>
+<div class="actions"><button type="button" class="main" data-post="cancel">Close</button></div>
+</div></main></div><script nonce="{{.Nonce}}">{{.JS}}</script></body></html>
+{{- end}}
+
+{{define "review" -}}
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Request to an AI</title><style nonce="{{.Nonce}}">{{.CSS}}</style></head>
+{{- with .View}}
+<body data-state="{{.State}}" data-seconds="{{.Seconds}}"><div class="sheet" data-sheet><main aria-label="Request to an AI"><div class="content">
+<h1 tabindex="-1" {{if not .Outcome}}data-focus{{end}}><strong>{{shown .Plugin}}</strong> wants to ask an AI</h1>
+<p class="task"><strong>{{shown .Label}}</strong>{{if .Purpose}}: {{shown .Purpose}}{{end}}</p>
+{{- if .Outcome}}
+<p class="outcome" tabindex="-1" data-focus>{{shown .Outcome}}</p>
+{{- end}}
+{{- if .Destinations}}
+<section class="to" data-must-see>
+{{- if gt (len .Destinations) 1}}
+<label for="to">To</label> <select id="to" data-to aria-describedby="to-more">
+{{- range .Destinations}}<option value="{{.Provider}}" data-token="{{.Token}}" data-name="{{.Label}}">{{plain .Label}}</option>{{end}}</select>
+<p id="to-more">{{range $i, $d := .Destinations}}<span data-for="{{.Provider}}" {{if $i}}hidden{{end}}>{{shown .Model}}, {{shown .Host}}</span>{{end}}</p>
+{{- else}}{{with index .Destinations 0}}
+<span class="to-label">To</span> <span data-to data-value="{{.Provider}}" data-token="{{.Token}}" data-name="{{.Label}}"><strong>{{shown .Label}}</strong>, {{shown .Model}}, {{shown .Host}}</span>
+{{- end}}{{end}}
+{{- range .NotOffered}}
+<p class="hint">Not offered: {{shown .}}.</p>
+{{- end}}
+</section>
+{{- else if eq .State "ready"}}
+<p class="outcome">No AI that is set up for plugins can read this any more. Close this window and ask an administrator.</p>
+{{- end}}
+<section>
+{{- if .Earlier}}
+<details><summary>Sent before in this conversation, and goes out again ({{len .Earlier}} {{if eq (len .Earlier) 1}}message{{else}}messages{{end}})</summary>
+{{- range .Earlier}}
+<h3>Sent</h3>{{range .Message}}{{template "segment" .}}{{end}}
+<h3>Answered</h3><div class="text answer" data-long><div class="body">{{shown .Answer}}</div></div>
+{{- end}}
+</details>
+{{- end}}
+<h2 data-must-see>{{if .Earlier}}What is new{{else}}What is sent{{end}}: {{amount .Message}}</h2>
+{{- range .Message}}{{template "segment" .}}{{end}}
+{{- range .NotSent}}
+<p class="hint">Not sent: {{shown .}}</p>
+{{- end}}
+</section>
+<section>
+<details><summary>Instructions from {{shown .Plugin}} ({{letters .Instructions}} characters)</summary>
+{{- range .Instructions}}{{template "segment" .}}{{end}}
+</details>
+{{- range $i, $d := .Destinations}}{{if .Format}}
+<details data-for="{{.Provider}}" {{if $i}}hidden{{end}}><summary>Answer format ({{formatLetters $d}} characters)</summary>
+{{- range .Format}}{{template "segment" .}}{{end}}
+{{- with .Tool}}
+<p class="hint">Declared beside them, the tool “{{.Name}}”: {{.Description}}</p>
+<div class="text plugin" data-long><div class="body">{{shown .Schema}}</div></div>
+{{- end}}
+</details>
+{{- end}}{{end}}
+</section>
+<ul class="notes">
+{{- if .PlainHTTP}}
+<li><strong>This page is not on a secure connection, so this window cannot keep the plugin from pressing Send itself.</strong></li>
+{{- end}}
+{{- range $i, $d := .Destinations}}{{range .Notes}}<li data-for="{{$d.Provider}}" {{if $i}}hidden{{end}}>{{.}}</li>{{end}}{{end}}
+{{- range .Notes}}<li>{{shown .}}</li>{{end}}
+</ul>
+</div>
+<div class="foot" data-row="ready">{{template "row" .}}</div>
+<div class="foot" data-row="sending" hidden>
+<div class="actions">
+<p class="waiting" tabindex="-1" data-waiting>Waiting for <span data-name>{{if .Destinations}}{{shown (index .Destinations 0).Label}}{{end}}</span>… <span class="count" aria-hidden="true" data-count></span></p>
+<button type="button" class="quiet" data-post="stop">Stop</button>
+</div>
+<p class="why">Keep this page open until the answer is there.</p>
+</div>
+</main>
+<p class="unseen" role="status" data-said></p>
+</div>
+{{- end}}
+<script nonce="{{.Nonce}}">{{.JS}}</script></body></html>
+{{- end}}

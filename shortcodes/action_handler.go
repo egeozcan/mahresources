@@ -14,10 +14,14 @@ import (
 // run on the current entity: the registration's label, confirmation text and
 // sync/async mode, and the params the button posts, already coerced and
 // validated against the registration.
+//
+// Agent is the task of an action that asks an AI. Its click opens the review
+// window and posts nothing to the run endpoint.
 type ActionButton struct {
 	Label   string
 	Confirm string
 	Async   bool
+	Agent   string
 	Params  map[string]any
 }
 
@@ -131,6 +135,9 @@ func RenderActionShortcode(reqCtx context.Context, sc Shortcode, ctx MetaShortco
 		strconv.FormatBool(button.Async), html.EscapeString(label))
 	if confirm != "" {
 		fmt.Fprintf(&b, ` data-confirm="%s"`, html.EscapeString(confirm))
+	}
+	if button.Agent != "" {
+		fmt.Fprintf(&b, ` data-agent="%s"`, html.EscapeString(button.Agent))
 	}
 	fmt.Fprintf(&b, ` data-params="%s">`, html.EscapeString(string(encoded)))
 	fmt.Fprintf(&b, `<button type="button" class="action-shortcode-button">%s</button><span class="action-shortcode-status"></span></action-shortcode>`,

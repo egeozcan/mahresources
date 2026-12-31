@@ -12,7 +12,7 @@ func (f fakeClientIP) ClientIP(*http.Request) string { return f.ip }
 
 func TestGenerationRateKeyAuthOffNormalizesIPv6(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "/", nil) // no principal on the context
-	key := func(ip string) string { return generationRateKey(fakeClientIP{ip}, r) }
+	key := func(ip string) string { return GenerationRateKey(fakeClientIP{ip}, r) }
 
 	if key("2001:db8:1:2::1") != key("2001:db8:1:2:ffff::9") {
 		t.Error("addresses in one /64 must share a key")

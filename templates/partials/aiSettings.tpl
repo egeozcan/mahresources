@@ -15,30 +15,46 @@
       <div class="flex flex-wrap items-center gap-2"><p class="text-sm text-stone-700">{{ aiCards.Models.SummaryText }}</p><span x-show="cardChanged('{{ aiCards.Models.Keys }}')" class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-amber-100 text-amber-800">Changed from default</span></div>
     <div class="grid grid-cols-1 xl:grid-cols-2 gap-5">
       <template x-for="feature in features" :key="feature.id">
-        <form class="border border-stone-200 rounded-md p-4 min-w-0" novalidate
+        <form :id="'ai-' + feature.id" tabindex="-1" class="border border-stone-200 rounded-md p-4 min-w-0 focus:outline-hidden focus:ring-2 focus:ring-amber-500" novalidate
               :data-testid="'ai-' + feature.id + '-profile'" @submit.prevent="saveProfile(feature.id)">
           <fieldset class="min-w-0 space-y-3" :disabled="busy || loading">
             <legend class="font-semibold text-stone-800 mb-3" x-text="feature.label"></legend>
             <div>
               <label :for="'ai-' + feature.id + '-provider'" class="block text-sm font-medium text-stone-800">Provider</label>
               <select :id="'ai-' + feature.id + '-provider'" x-model="profiles[feature.id].provider" @change="selectProvider(feature.id)"
+                      :aria-describedby="feature.id === 'plugin' ? 'ai-plugin-provider-hint' : null"
                       class="mt-1 w-full border border-stone-300 rounded px-2 py-1 text-sm focus:outline-hidden focus:ring-2 focus:ring-amber-500">
-                <template x-for="provider in providers" :key="provider.id">
+                <template x-for="provider in providerChoices(feature.id)" :key="provider.id">
                   <option :value="provider.id" x-text="provider.label"></option>
                 </template>
               </select>
+              <template x-if="feature.id === 'plugin'">
+                <p id="ai-plugin-provider-hint" class="text-xs text-stone-600 mt-1">Plugins that have the permission can prepare a request. Nothing goes out until a person has seen it and pressed Send. The provider bills your key.</p>
+              </template>
             </div>
-            <div>
+            <div x-show="profiles[feature.id].provider !== 'off'">
               <label :for="'ai-' + feature.id + '-model'" class="block text-sm font-medium text-stone-800">Model ID</label>
               <input type="text" :id="'ai-' + feature.id + '-model'" x-model="profiles[feature.id].model" required autocomplete="off" spellcheck="false"
                      :aria-describedby="'ai-' + feature.id + '-model-hint'"
                      class="mt-1 w-full border border-stone-300 rounded px-2 py-1 text-sm font-mono focus:outline-hidden focus:ring-2 focus:ring-amber-500" />
               <p :id="'ai-' + feature.id + '-model-hint'" class="text-xs text-stone-600 mt-1">Enter the exact model ID from the selected provider. Default (set at startup): <span class="font-mono" x-text="fieldStartupDefault(feature.id, '', 'model')"></span></p>
             </div>
+            <template x-if="feature.id === 'plugin'">
+              <div x-show="profiles.plugin.provider !== 'off'">
+                <label for="ai-plugin-input" class="block text-sm font-medium text-stone-800">What this model can read</label>
+                <select id="ai-plugin-input" x-model="profiles.plugin.input" aria-describedby="ai-plugin-input-hint"
+                        class="mt-1 w-full border border-stone-300 rounded px-2 py-1 text-sm focus:outline-hidden focus:ring-2 focus:ring-amber-500">
+                  <template x-for="input in inputs" :key="input.id">
+                    <option :value="input.id" x-text="input.label"></option>
+                  </template>
+                </select>
+                <p id="ai-plugin-input-hint" class="text-xs text-stone-600 mt-1">Saved for each provider. Only what the model reads can be sent to it. Default (set at startup): <span x-text="fieldStartupDefault('plugin', '', 'input')"></span></p>
+              </div>
+            </template>
             <p class="text-xs text-stone-600">Default (set at startup): <span x-text="startupProfile(feature.id)"></span></p>
 
-            <details data-advanced class="border-t border-stone-200 pt-3">
-              <summary @click="releaseDetails($event)" class="text-sm font-medium text-stone-700 cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-amber-500">Advanced limits and template call profiles</summary>
+            <details data-advanced x-show="profiles[feature.id].provider !== 'off'" class="border-t border-stone-200 pt-3">
+              <summary @click="releaseDetails($event)" class="text-sm font-medium text-stone-700 cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-amber-500" x-text="feature.id === 'plugin' ? 'Advanced limits' : 'Advanced limits and template call profiles'"></summary>
               <div class="space-y-4 mt-3">
                 <p class="text-xs text-stone-600">Output limits include reasoning where the provider counts it.</p>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -93,12 +109,39 @@
               </div>
             </details>
 
+            <template x-if="feature.id === 'plugin'">
+              <div class="border-t border-stone-200 pt-3 space-y-3">
+                <p x-show="effective.plugin" class="text-sm font-medium text-stone-800 break-words" data-testid="ai-plugin-destinations" x-text="destinationsText()"></p>
+                <fieldset x-show="profiles.plugin.provider !== 'off'" class="min-w-0 space-y-1" aria-describedby="ai-plugin-offer-hint" data-testid="ai-plugin-offer">
+                  <legend class="text-sm font-medium text-stone-800">Also let people send to</legend>
+                  <p id="ai-plugin-offer-hint" class="text-xs text-stone-600" x-text="offerableProviders().length ? 'The person chooses among these in the review window. Without a tick, a provider gets nothing from plugins.' : 'No other provider has a key and a model saved for plugins. To add one, choose it above, name its model and save, then go back to this one.'"></p>
+                  <template x-for="provider in offerableProviders()" :key="provider.id">
+                    <label class="flex items-center gap-2 text-sm text-stone-800">
+                      <input type="checkbox" :value="provider.id" x-model="pluginAccess.offer"
+                             class="h-6 w-6 shrink-0 rounded border-stone-300 text-amber-700 focus:outline-hidden focus:ring-2 focus:ring-amber-500" />
+                      <span class="min-w-0 break-words"><span x-text="provider.label"></span>, <span class="font-mono" x-text="pluginModel(provider.id)"></span></span>
+                    </label>
+                  </template>
+                </fieldset>
+                <div x-show="profiles.plugin.provider !== 'off'">
+                  <label class="flex items-center gap-2 text-sm font-medium text-stone-800">
+                    <input type="checkbox" id="ai-plugin-plain-http" x-model="pluginAccess.allowPlainHTTP"
+                           {% if servedOverPlainHTTP %}:aria-describedby="plainHTTPAllowed() ? 'ai-plugin-plain-http-hint' : 'ai-plugin-plain-http-hint ai-plugin-plain-http-here'"{% else %}aria-describedby="ai-plugin-plain-http-hint"{% endif %}
+                           class="h-6 w-6 shrink-0 rounded border-stone-300 text-amber-700 focus:outline-hidden focus:ring-2 focus:ring-amber-500" />
+                    Also over plain HTTP
+                  </label>
+                  <p id="ai-plugin-plain-http-hint" class="text-xs text-stone-600 mt-1">A plugin written to do so could then send without anybody pressing Send. Turn this on only if you trust every plugin that has this permission.</p>
+                  {% if servedOverPlainHTTP %}<p id="ai-plugin-plain-http-here" x-show="!plainHTTPAllowed()" class="text-sm text-amber-800 mt-1">You are here without a secure connection. Plugins cannot ask an AI from here until this is https or the switch is on.</p>{% endif %}
+                </div>
+              </div>
+            </template>
+
             <template x-if="effective[feature.id]">
               <div class="text-xs text-stone-600 space-y-1" :data-testid="'ai-' + feature.id + '-effective'">
-                <p><span class="font-medium">Currently saved:</span> <span x-text="providerLabel(effective[feature.id].provider)"></span> / <span class="font-mono" x-text="effective[feature.id].model || 'no model configured'"></span></p>
-                <p x-text="effective[feature.id].configured ? 'Ready to generate.' : unavailableHint(effective[feature.id].provider)"></p>
-                <template x-if="feature.id === 'mrql'">
-                  <p x-text="effective.mrql.maxTokens + ' output tokens; ' + effective.mrql.timeout + ' timeout.'"></p>
+                <p><span class="font-medium">Currently saved:</span> <span x-text="providerLabel(effective[feature.id].provider)"></span> <span x-show="effective[feature.id].provider !== 'off'">/ <span class="font-mono" x-text="effective[feature.id].model || 'no model configured'"></span></span></p>
+                <p x-text="readinessText(feature.id)"></p>
+                <template x-if="feature.id !== 'template' && effective[feature.id].provider !== 'off'">
+                  <p x-text="effective[feature.id].maxTokens + ' output tokens; ' + effective[feature.id].timeout + ' timeout.'"></p>
                 </template>
                 <template x-if="feature.id === 'template'">
                   <div class="space-y-1">
