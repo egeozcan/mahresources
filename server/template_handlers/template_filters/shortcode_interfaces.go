@@ -13,9 +13,9 @@ import (
 // preserve shortcode behavior when handlers receive decorated contexts.
 
 var (
-	_ PartialResolverContext = (*application_context.MahresourcesContext)(nil)
-	_ QueryExecutorContext   = (*application_context.MahresourcesContext)(nil)
-	_ MetaScopeResolver      = (*application_context.MahresourcesContext)(nil)
+	_ PartialResolverContext  = (*application_context.MahresourcesContext)(nil)
+	_ QueryExecutorContext    = (*application_context.MahresourcesContext)(nil)
+	_ MetaScopeResolver       = (*application_context.MahresourcesContext)(nil)
 	_ RelationListerContext   = (*application_context.MahresourcesContext)(nil)
 	_ ResultRelationsContext  = (*application_context.MahresourcesContext)(nil)
 	_ GroupStatsLoaderContext = (*application_context.MahresourcesContext)(nil)
