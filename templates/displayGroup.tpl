@@ -30,6 +30,19 @@
 
     {% include "/partials/entitySlot.tpl" with slot=group.Category.CustomDetailBody slotEntity=group slotClass="custom-detail-body mb-6" %}
 
+    {% if sc.Statistics.State != "off" and (group.Category.CustomStatistics|wordcount or groupStats) %}
+    <details id="statistics" class="detail-collapsible mb-6" {% if sc.Statistics.State == "open" %}open{% elif sc.Statistics.State == "collapsed" %}{% elif group.Category.CustomStatistics|wordcount or (groupStats and groupStats.HasAny) %}open{% endif %}>
+        <summary>Statistics</summary>
+        <div class="detail-panel-body">
+            {% if group.Category.CustomStatistics|wordcount %}
+            {% include "/partials/entitySlot.tpl" with slot=group.Category.CustomStatistics slotEntity=group slotClass="custom-statistics" %}
+            {% else %}
+            {% include "/partials/groupStatistics.tpl" %}
+            {% endif %}
+        </div>
+    </details>
+    {% endif %}
+
     {# CustomOwnEntities counts as own content: it is what the section will render, so it drives the auto-open here and suppresses Related Entities' auto-open below, exactly as real owned entities do. #}
     {% with hasOwn=(group.OwnNotes || group.OwnGroups || group.OwnResources || group.Category.CustomOwnEntities) %}
 

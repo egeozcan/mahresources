@@ -10,6 +10,7 @@ import (
 
 	"mahresources/application_context"
 	"mahresources/auth"
+	"mahresources/contracts"
 	"mahresources/models"
 	"mahresources/models/types"
 	"mahresources/shortcodes"
@@ -236,6 +237,14 @@ func (c *relationPageContext) ListGroupRelationsForTemplate(ctx context.Context,
 
 func (c *relationPageContext) ListGalleryImagesForTemplate(ctx context.Context, req shortcodes.GalleryRequest) ([]shortcodes.GalleryImage, int64, error) {
 	return c.f.ListGalleryImagesForTemplate(ctx, req)
+}
+
+func (c *relationPageContext) IsGroupVisibleForStats(id uint) (bool, error) {
+	return c.f.IsGroupVisibleForStats(id)
+}
+
+func (c *relationPageContext) GetGroupStatistics(ctx context.Context, id uint) (*contracts.GroupStatistics, error) {
+	return c.f.GetGroupStatistics(ctx, id)
 }
 
 func (c *relationPageContext) LoadRelatedGroupDetails(ctx context.Context, ids []uint) ([]models.Group, error) {

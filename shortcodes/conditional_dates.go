@@ -174,7 +174,7 @@ func observeUnreadableDate(ctx context.Context, attrs map[string]string, suffix 
 	}
 	name := "the query result"
 	if attrs["mrql"+suffix] == "" {
-		for _, source := range []string{"field", "item", "path"} {
+		for _, source := range []string{"stat", "field", "item", "path"} {
 			if name = attrs[source+suffix]; name != "" {
 				break
 			}
@@ -221,6 +221,15 @@ func conditionProblem(attrs map[string]string, bound bool) (attr, problem string
 				return "item" + suffix, "item= only works inside [each] or [relations], and not in a [partial] there"
 			case strings.TrimSpace(path) == "":
 				return "item" + suffix, `item is empty; use item="." for the element itself`
+			}
+		}
+		if rawStat, ok := attrs["stat"+suffix]; ok {
+			metric := strings.TrimSpace(rawStat)
+			if metric == "" {
+				return "stat" + suffix, "stat" + suffix + "= needs a group statistic metric name"
+			}
+			if !isValidGroupStatMetric(metric) {
+				return "stat" + suffix, fmt.Sprintf("unknown stat %q in stat%s=", metric, suffix)
 			}
 		}
 		for _, op := range conditionalDateOperators {

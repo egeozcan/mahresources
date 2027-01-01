@@ -33,6 +33,7 @@ Each Category (for Groups), Resource Category (for Resources), and Note Type (fo
 | **CustomSidebarFooter** | Bottom of the same sidebar, below every built-in and plugin section |
 | **CustomPreview** | *Resource Categories only.* Sidebar, above the built-in preview image (see [CustomPreview](#custompreview)) |
 | **CustomOwnEntities** | *Categories only.* Replaces the body of the group detail page's Own Entities section (see [CustomOwnEntities](#customownentities)) |
+| **CustomStatistics** | *Categories only.* Replaces the body of the group detail page's Statistics section (see [CustomStatistics](#customstatistics)) |
 | **CustomRelatedEntities** | Replaces the related entities on the detail page (see [CustomRelatedEntities](#customrelatedentities)) |
 | **CustomDetailFooter** | Bottom of the entity detail page, below every built-in section |
 
@@ -68,7 +69,7 @@ Each Category (for Groups), Resource Category (for Resources), and Note Type (fo
 
 Every slot above holds HTML markup except `CustomCSS`, which holds raw CSS and exists so the others can be styled globally without inlining `<style>` tags in each.
 
-Leaving a slot empty keeps the built-in appearance. See [Replacing titles, descriptions and previews](#replacing-titles-descriptions-and-previews) for how replacements work. Some other slots have their own **fallbacks**. `CustomHoverCard` and `CustomPanelSummary` fall back to `CustomSummary`, `CustomLightbox` falls back to `CustomSidebar`, `CustomShareHeader` falls back to `CustomHeader`, and `CustomOwnEntities`, `CustomRelatedEntities` and `CustomListEmpty` fall back to the built-in content. Setting one of those is only worthwhile when that surface should differ from the slot it borrows from.
+Leaving a slot empty keeps the built-in appearance. See [Replacing titles, descriptions and previews](#replacing-titles-descriptions-and-previews) for how replacements work. Some other slots have their own **fallbacks**. `CustomHoverCard` and `CustomPanelSummary` fall back to `CustomSummary`, `CustomLightbox` falls back to `CustomSidebar`, `CustomShareHeader` falls back to `CustomHeader`, and `CustomOwnEntities`, `CustomStatistics`, `CustomRelatedEntities` and `CustomListEmpty` fall back to the built-in content. Setting one of those is only worthwhile when that surface should differ from the slot it borrows from.
 
 "Empty" means **unset** for the hover card, the panel summary, the share header and the Own and Related Entities bodies, which are chosen server-side from the stored template. It means **renders nothing** for the empty-list message, which must tell the reader something, and for the lightbox, whose content arrives pre-rendered in the JSON detail response, where an unset slot and a slot whose shortcodes produced no output are the same empty string. The two only diverge for a slot that is set to something which renders nothing -- `[conditional]` with no matching branch, an `[mrql]` with no results, `[meta … inline="true" hide-empty="true"]` on an absent value. In that case the lightbox shows `CustomSidebar`, and the hover card and the panel card show nothing.
 
@@ -129,7 +130,7 @@ The app keeps the link that opens the lightbox or original file. To add an inter
 Custom template content is processed in two ways:
 
 - **Shortcodes** (`[meta]`, `[property]`, `[mrql]`, `[conditional]`, `[link]`, `[each]`, `[partial]`, `[using]`, and plugin shortcodes) are expanded server-side.
-- **Alpine.js directives** (`x-text`, `x-if`, `:class`, `@click`, etc.) work in the slots the outer page template wraps in an `x-data` scope, including CustomDetailDescription, CustomCardDescription, CustomHeader, CustomDetailBody, CustomSidebar, CustomSidebarFooter, CustomPreview, CustomOwnEntities, CustomRelatedEntities, CustomDetailFooter, CustomSummary, CustomPanelSummary, CustomCardFooter, CustomAvatar, CustomHoverCard and CustomLightbox. The full entity is available there as `entity`. Title and preview replacements accept static markup only. Alpine directives also do **not** work in `CustomMRQLResult`, `CustomEntityPickerResult`, `CustomCell`, the share page slots, or the slots that bind the carrier: `CustomListHeader`, `CustomListFooter`, `CustomListEmpty` and `CustomCellHeader`. The first three the shortcode engine renders server-side into a table cell or card, and a share page has no `entity` object. The carrier slots have no `x-data` wrapper and bind the category or type rather than a member entity, so there is no `entity` to read either. `CustomFormGuide` binds the category or type too, but Alpine directives do work in it, without an `entity`. Use shortcodes instead: `[meta]`, `[property]` and `[conditional]` in the first three and on share pages, `[property]` and `[conditional]` in the carrier slots, where `[meta]` renders its empty state.
+- **Alpine.js directives** (`x-text`, `x-if`, `:class`, `@click`, etc.) work in the slots the outer page template wraps in an `x-data` scope, including CustomDetailDescription, CustomCardDescription, CustomHeader, CustomDetailBody, CustomSidebar, CustomSidebarFooter, CustomPreview, CustomOwnEntities, CustomStatistics, CustomRelatedEntities, CustomDetailFooter, CustomSummary, CustomPanelSummary, CustomCardFooter, CustomAvatar, CustomHoverCard and CustomLightbox. The full entity is available there as `entity`. Title and preview replacements accept static markup only. Alpine directives also do **not** work in `CustomMRQLResult`, `CustomEntityPickerResult`, `CustomCell`, the share page slots, or the slots that bind the carrier: `CustomListHeader`, `CustomListFooter`, `CustomListEmpty` and `CustomCellHeader`. The first three the shortcode engine renders server-side into a table cell or card, and a share page has no `entity` object. The carrier slots have no `x-data` wrapper and bind the category or type rather than a member entity, so there is no `entity` to read either. `CustomFormGuide` binds the category or type too, but Alpine directives do work in it, without an `entity`. Use shortcodes instead: `[meta]`, `[property]` and `[conditional]` in the first three and on share pages, `[property]` and `[conditional]` in the carrier slots, where `[meta]` renders its empty state.
 
 :::caution Pongo2 expressions do not work
 
@@ -441,6 +442,24 @@ Two rules to keep in mind:
 
 - **The section's visibility is still governed by Section Config.** Setting this slot while Own Entities is switched off renders nothing -- the slot replaces the section body, it does not re-enable the section.
 - **The section auto-opens when it has content**, and a `CustomOwnEntities` body counts as content. A group that owns nothing but whose category sets this slot still opens the section, and Related Entities no longer auto-opens in its place.
+
+## CustomStatistics
+
+*Categories only.* The group detail page has a **Statistics** section showing direct and subtree counts (resources, logical storage size, subgroups, tree depth, notes) plus visible associations. `CustomStatistics` replaces the body of that section.
+
+Compose it with [`[stats]`](./shortcodes.md#stats----group-statistics) and `[conditional stat="..."]`:
+
+```html
+<div>
+  <strong>[stats metric="tree_resources" format="grouped"]</strong> resources
+  ([stats metric="tree_resource_size" format="filesize"])
+  [conditional stat="tree_subgroups" gt="0"]
+    across [stats metric="tree_subgroups" format="plural" one="subgroup" other="subgroups"]
+  [/conditional]
+</div>
+```
+
+The rules match [CustomOwnEntities](#customownentities): Section Config still governs visibility (setting `statistics` to `off` hides the section even when `CustomStatistics` is set), and a non-empty `CustomStatistics` slot auto-opens the Statistics section in the `default` state.
 
 ## CustomRelatedEntities
 

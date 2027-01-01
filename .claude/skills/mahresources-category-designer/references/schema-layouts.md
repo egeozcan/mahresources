@@ -54,6 +54,7 @@ These are stored on the category/type record itself:
 - `CustomMRQLResult`
 - `CustomCSS`
 - `CustomOwnEntities` (`Category` only)
+- `CustomStatistics` (`Category` only)
 - `CustomPreview`, `CustomLightbox`, `CustomCell`, `CustomCellHeader` (`ResourceCategory` only)
 - `CustomShareHeader`, `CustomShareFooter` (`NoteType` only)
 
@@ -91,6 +92,7 @@ Carrier-specific slots:
 | Slot | Carrier | Location |
 | --- | --- | --- |
 | `CustomOwnEntities` | `Category` | replaces the body of the group detail page's Own Entities section; still gated by that section's `SectionConfig` state, and it counts as own content for the section's auto-open |
+| `CustomStatistics` | `Category` | replaces the body of the group detail page's Statistics section; still gated by that section's `SectionConfig` state, and auto-opens the Statistics section when set |
 | `CustomPreview` | `ResourceCategory` | resource detail sidebar, above the built-in preview image; adds to it rather than replacing it |
 | `CustomLightbox` | `ResourceCategory` | the lightbox details panel; falls back to `CustomSidebar` |
 | `CustomCell` | `ResourceCategory` | one extra cell per row in the resources details table (`/resources/details`), only on a list filtered to exactly that category. Emit the cell body, not a `<td>` |
@@ -109,6 +111,7 @@ For the standard rendered custom fields:
 - `CustomSidebar` -- yes
 - `CustomPreview` -- yes (`ResourceCategory`)
 - `CustomOwnEntities` -- yes (`Category`)
+- `CustomStatistics` -- yes (`Category`)
 - `CustomDetailFooter` -- yes
 - `CustomSummary` -- yes
 - `CustomAvatar` -- yes (all three entity types)

@@ -399,6 +399,10 @@ func processWithDepth(reqCtx context.Context, input string, ctx MetaShortcodeCon
 			// Renders the "unavailable" comment unless the surface installed a
 			// lister (WithRelationLister).
 			replacement = RenderRelationsShortcode(renderCtx, sc, ctx, renderer, executor, depth)
+		case sc.Name == "stats":
+			// Renders the "unavailable" comment unless the surface installed a
+			// loader (WithGroupStatsLoader).
+			replacement = RenderStatsShortcode(renderCtx, sc, ctx)
 		case sc.Name == "lazy":
 			replacement = RenderLazyShortcode(renderCtx, sc, ctx, renderer, executor, depth)
 		case sc.Name == "details":

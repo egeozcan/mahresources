@@ -35,6 +35,8 @@ export interface Category extends Entity, ExtraSlots {
   CustomPanelSummary?: string;
   CustomPanelSummaryCSS?: string;
   CustomOwnEntities?: string;
+  CustomStatistics?: string;
+  CustomStatisticsCSS?: string;
   CustomMRQLResult?: string;
   CustomCSS?: string;
   MetaSchema?: string;
@@ -282,6 +284,8 @@ export class ApiClient {
     if (options?.CustomPanelSummary) formData.append('CustomPanelSummary', options.CustomPanelSummary);
     if (options?.CustomPanelSummaryCSS) formData.append('CustomPanelSummaryCSS', options.CustomPanelSummaryCSS);
     if (options?.CustomOwnEntities) formData.append('CustomOwnEntities', options.CustomOwnEntities);
+    if (options?.CustomStatistics) formData.append('CustomStatistics', options.CustomStatistics);
+    if (options?.CustomStatisticsCSS) formData.append('CustomStatisticsCSS', options.CustomStatisticsCSS);
     if (options?.CustomMRQLResult) formData.append('CustomMRQLResult', options.CustomMRQLResult);
     appendExtraSlots(formData, options);
     if (options?.CustomCSS) formData.append('CustomCSS', options.CustomCSS);

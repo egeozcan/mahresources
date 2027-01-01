@@ -107,6 +107,9 @@ func DescribeSectionConfig(entityType, raw string, hasSchema bool) []string {
 	if entityType == "group" && !shown["ownEntities"] {
 		consequences = append(consequences, "The Own Entities section is off, so CustomOwnEntities never renders: return an empty CustomOwnEntities and an empty CustomOwnEntitiesCSS.")
 	}
+	if entityType == "group" && !shown["statistics"] {
+		consequences = append(consequences, "The Statistics section is off, so CustomStatistics never renders: return an empty CustomStatistics and an empty CustomStatisticsCSS.")
+	}
 	relatedOff := map[string]string{
 		"group":    "The Related Entities section is off",
 		"resource": "The Notes and Groups panels are off",

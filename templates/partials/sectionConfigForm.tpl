@@ -55,6 +55,15 @@
                     {% endif %}
 
                     {% if sectionConfigType == "group" %}
+                    <div class="sv-panel" role="group" aria-labelledby="sv-statistics-title" :class="{ 'sv-panel--off': config.statistics.state === 'off', 'sv-panel--open': config.statistics.state === 'open' }">
+                        <div class="sv-panel-head">
+                            <span class="sv-panel-title" id="sv-statistics-title">Statistics</span>
+                            {% include "/partials/sectionConfig/stateSwitch.tpl" with svKey="statistics" svLabel="Statistics" %}
+                        </div>
+                        <p class="sv-panel-hint">Auto opens when the group has items or Custom Statistics is set.</p>
+                        {% include "/partials/sectionConfig/slot.tpl" with svLabel="Custom Statistics" svSmall=true %}
+                    </div>
+
                     <div class="sv-panel" role="group" aria-labelledby="sv-ownEntities-title" :class="{ 'sv-panel--off': config.ownEntities.state === 'off', 'sv-panel--open': config.ownEntities.state === 'open' }">
                         <div class="sv-panel-head">
                             <span class="sv-panel-title" id="sv-ownEntities-title">Own Entities</span>

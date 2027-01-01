@@ -81,6 +81,8 @@ var carrierOnlyCustomSlots = map[string][]customSlotFlag{
 	"group": {
 		{"custom-own-entities", "CustomOwnEntities", "Replaces the body of the group detail page's Own Entities section"},
 		{"custom-own-entities-css", "CustomOwnEntitiesCSS", "Global CSS for CustomOwnEntities"},
+		{"custom-statistics", "CustomStatistics", "Replaces the body of the group detail page's Statistics section"},
+		{"custom-statistics-css", "CustomStatisticsCSS", "Global CSS for CustomStatistics"},
 	},
 	"resource": {
 		{"custom-detail-preview", "CustomDetailPreview", "Replace the image inside the detail preview link with static markup"},

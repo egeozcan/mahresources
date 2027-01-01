@@ -898,7 +898,7 @@ var templateRunSlotNames = func() map[string]bool {
 	m := map[string]bool{"MetaSchema": true, "SectionConfig": true, "CustomCSS": true}
 	for _, slot := range []string{
 		"CustomHeader", "CustomSidebar", "CustomSummary", "CustomAvatar", "CustomDetailFooter", "CustomHoverCard",
-		"CustomPanelSummary", "CustomPreview", "CustomLightbox", "CustomCell", "CustomOwnEntities", "CustomListHeader", "CustomListFooter",
+		"CustomPanelSummary", "CustomPreview", "CustomLightbox", "CustomCell", "CustomOwnEntities", "CustomStatistics", "CustomListHeader", "CustomListFooter",
 		"CustomMRQLResult", "CustomEntityPickerResult",
 		"CustomDetailTitle", "CustomDetailDescription", "CustomCardTitle", "CustomCardDescription", "CustomDetailPreview", "CustomCardPreview",
 		"CustomDetailBody", "CustomRelatedEntities", "CustomSidebarFooter", "CustomCardFooter", "CustomListEmpty",

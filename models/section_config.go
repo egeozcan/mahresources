@@ -17,6 +17,7 @@ const (
 
 // GroupSectionConfig controls which sections are visible on a group detail page.
 type GroupSectionConfig struct {
+	Statistics        GroupStatisticsConfig      `json:"statistics"`
 	OwnEntities       GroupOwnEntitiesConfig     `json:"ownEntities"`
 	RelatedEntities   GroupRelatedEntitiesConfig `json:"relatedEntities"`
 	Relations         GroupRelationsConfig       `json:"relations"`
@@ -30,6 +31,10 @@ type GroupSectionConfig struct {
 	Breadcrumb        bool                       `json:"breadcrumb"`
 	Description       bool                       `json:"description"`
 	MetaSchemaDisplay bool                       `json:"metaSchemaDisplay"`
+}
+
+type GroupStatisticsConfig struct {
+	State string `json:"state"` // plain string so pongo2 comparisons work
 }
 
 type GroupOwnEntitiesConfig struct {
@@ -81,6 +86,7 @@ type ResourceTechnicalDetailsConfig struct {
 // --- raw (pointer-based) intermediates for unmarshaling ---
 
 type rawGroupSectionConfig struct {
+	Statistics        *rawGroupStatistics      `json:"statistics"`
 	OwnEntities       *rawGroupOwnEntities     `json:"ownEntities"`
 	RelatedEntities   *rawGroupRelatedEntities `json:"relatedEntities"`
 	Relations         *rawGroupRelations       `json:"relations"`
@@ -94,6 +100,10 @@ type rawGroupSectionConfig struct {
 	Breadcrumb        *bool                    `json:"breadcrumb"`
 	Description       *bool                    `json:"description"`
 	MetaSchemaDisplay *bool                    `json:"metaSchemaDisplay"`
+}
+
+type rawGroupStatistics struct {
+	State *CollapsibleState `json:"state"`
 }
 
 type rawGroupOwnEntities struct {
@@ -163,6 +173,9 @@ func stateDefault(p *CollapsibleState, def CollapsibleState) string {
 // missing keys with defaults (bools default to true, states to "default").
 func ResolveGroupSectionConfig(data *types.JSON) GroupSectionConfig {
 	defaults := GroupSectionConfig{
+		Statistics: GroupStatisticsConfig{
+			State: string(CollapsibleDefault),
+		},
 		OwnEntities: GroupOwnEntitiesConfig{
 			State: string(CollapsibleDefault), OwnNotes: true, OwnGroups: true, OwnResources: true,
 		},
@@ -196,6 +209,14 @@ func ResolveGroupSectionConfig(data *types.JSON) GroupSectionConfig {
 		Breadcrumb:        boolDefault(raw.Breadcrumb, true),
 		Description:       boolDefault(raw.Description, true),
 		MetaSchemaDisplay: boolDefault(raw.MetaSchemaDisplay, true),
+	}
+
+	if raw.Statistics != nil {
+		cfg.Statistics = GroupStatisticsConfig{
+			State: stateDefault(raw.Statistics.State, CollapsibleDefault),
+		}
+	} else {
+		cfg.Statistics = defaults.Statistics
 	}
 
 	if raw.OwnEntities != nil {

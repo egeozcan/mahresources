@@ -65,7 +65,7 @@ var (
 	categoryTemplateSlots = []TemplateSlot{
 		templateSlot("CustomHeader"), templateSlot("CustomDetailBody"), templateSlot("CustomDetailFooter"), templateSlot("CustomSidebar"), templateSlot("CustomSidebarFooter"),
 		templateSlot("CustomSummary"), templateSlot("CustomAvatar"), templateSlot("CustomHoverCard"), templateSlot("CustomPanelSummary"), templateSlot("CustomCardFooter"),
-		templateSlot("CustomOwnEntities"), templateSlot("CustomRelatedEntities"), templateSlot("CustomListHeader"), templateSlot("CustomListFooter"), templateSlot("CustomListEmpty"), templateSlot("CustomFormGuide"),
+		templateSlot("CustomOwnEntities"), templateSlot("CustomStatistics"), templateSlot("CustomRelatedEntities"), templateSlot("CustomListHeader"), templateSlot("CustomListFooter"), templateSlot("CustomListEmpty"), templateSlot("CustomFormGuide"),
 		templateSlot("CustomMRQLResult"), templateSlot("CustomEntityPickerResult"),
 		templateSlot("CustomDetailTitle"), templateSlot("CustomDetailDescription"),
 		templateSlot("CustomCardTitle"), templateSlot("CustomCardDescription"),

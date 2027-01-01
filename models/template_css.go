@@ -41,6 +41,9 @@ func (c Category) TemplateCSSParts() []string {
 	if c.CustomOwnEntitiesCSS != "" {
 		parts = append(parts, c.CustomOwnEntitiesCSS)
 	}
+	if c.CustomStatisticsCSS != "" {
+		parts = append(parts, c.CustomStatisticsCSS)
+	}
 	if c.CustomListHeaderCSS != "" {
 		parts = append(parts, c.CustomListHeaderCSS)
 	}

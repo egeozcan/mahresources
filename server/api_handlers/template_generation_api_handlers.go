@@ -36,7 +36,7 @@ var templateGenerateSharedSlots = []string{
 }
 
 var templateGenerateCarrierSlots = map[string][]string{
-	"group":    {"CustomOwnEntities"},
+	"group":    {"CustomOwnEntities", "CustomStatistics"},
 	"resource": {"CustomPreview", "CustomLightbox", "CustomCell", "CustomCellHeader", "CustomDetailPreview", "CustomCardPreview"},
 	"note":     {"CustomShareHeader", "CustomShareFooter"},
 }

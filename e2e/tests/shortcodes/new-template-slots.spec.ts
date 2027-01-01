@@ -131,7 +131,7 @@ test.describe('Own entities slot', () => {
 
     // The group owns nothing, so without the slot counting as content the
     // section would render collapsed around it.
-    const section = page.locator('details.detail-collapsible').first();
+    const section = page.locator('details.detail-collapsible:has(summary:text-is("Own Entities"))');
     await expect(section).toHaveAttribute('open', '');
     // The built-in card grids are replaced, not appended.
     await expect(section.getByText('Sub-Groups')).toHaveCount(0);

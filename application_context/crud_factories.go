@@ -141,6 +141,8 @@ func buildCategory(creator *query_models.CategoryCreator) (models.Category, erro
 		CustomCardDescriptionCSS:    creator.CustomCardDescriptionCSS,
 		CustomOwnEntities:           creator.CustomOwnEntities,
 		CustomOwnEntitiesCSS:        creator.CustomOwnEntitiesCSS,
+		CustomStatistics:            creator.CustomStatistics,
+		CustomStatisticsCSS:         creator.CustomStatisticsCSS,
 		CustomEntityPickerResult:    creator.CustomEntityPickerResult,
 		CustomEntityPickerResultCSS: creator.CustomEntityPickerResultCSS,
 		CustomMRQLResult:            creator.CustomMRQLResult,

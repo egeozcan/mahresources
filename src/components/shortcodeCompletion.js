@@ -420,10 +420,10 @@ function valueOptionsFor(doc, attrName, schemaProvider, opener = () => '') {
   // unit (s or ms) everywhere else (another format, or layout= alone), as the
   // renderer and lint read it.
   if (attrName === 'unit' && attr && Array.isArray(attr.enum)) {
-    // Only [calc] trims format= on the server; elsewhere " duration " is an
-    // unknown format, so layout= reads unit as a timestamp unit.
+    // Only [calc] and [stats] trim format= on the server; elsewhere " duration "
+    // is an unknown format, so layout= reads unit as a timestamp unit.
     const rawFormat = openerAttrs(opener()).format || '';
-    const format = doc.name === 'calc' ? goTrimSpace(rawFormat) : rawFormat;
+    const format = (doc.name === 'calc' || doc.name === 'stats') ? goTrimSpace(rawFormat) : rawFormat;
     if (format !== 'duration') {
       return attr.enum.filter((u) => u === 's' || u === 'ms');
     }

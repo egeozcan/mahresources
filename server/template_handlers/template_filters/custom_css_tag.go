@@ -177,24 +177,12 @@ func customCSSForCarrier(cat reflect.Value, entityType string) (string, uint, st
 	return entityType, uint(idField.Uint()), css, true
 }
 
-// customCSSReqCtx mirrors process_shortcodes: reuse the per-render MRQL-cache-wrapped request
-// context if one exists, otherwise create it and stash it for subsequent tags.
+// customCSSReqCtx shares the exact page render context builder with
+// process_shortcodes so whichever tag runs first (custom_css in <head> or
+// process_shortcodes in <body>) installs the full cache, signers, and preloaded
+// groupStats.
 func customCSSReqCtx(ctx *pongo2.ExecutionContext) context.Context {
-	if rcVal, ok := ctx.Public["_reqCtxWithCache"]; ok && rcVal != nil {
-		if rc, ok := rcVal.(context.Context); ok {
-			return rc
-		}
-	}
-	reqCtx := context.Background()
-	if v, ok := ctx.Public["_requestContext"]; ok && v != nil {
-		if rc, ok := v.(context.Context); ok {
-			reqCtx = rc
-		}
-	}
-	appCtx := pageRenderContext(ctx.Public["_appContext"])
-	reqCtx = buildPageRenderContext(reqCtx, appCtx)
-	ctx.Public["_reqCtxWithCache"] = reqCtx
-	return reqCtx
+	return pageRenderReqCtx(ctx, pageRenderContext(ctx.Public["_appContext"]))
 }
 
 func customCSSPluginRenderer(ctx *pongo2.ExecutionContext, reqCtx context.Context) shortcodes.PluginRenderer {

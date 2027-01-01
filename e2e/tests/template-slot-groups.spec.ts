@@ -12,7 +12,7 @@ import { test, expect } from '../fixtures/base.fixture';
 
 const MEMBERS: Record<string, Record<string, string[]>> = {
   '/category/new': {
-    'Detail page': ['CustomHeader', 'CustomDetailTitle', 'CustomDetailDescription', 'CustomDetailBody', 'CustomSidebar', 'CustomSidebarFooter', 'CustomOwnEntities', 'CustomRelatedEntities', 'CustomDetailFooter'],
+    'Detail page': ['CustomHeader', 'CustomDetailTitle', 'CustomDetailDescription', 'CustomDetailBody', 'CustomSidebar', 'CustomSidebarFooter', 'CustomStatistics', 'CustomOwnEntities', 'CustomRelatedEntities', 'CustomDetailFooter'],
     'Cards and previews': ['CustomCardTitle', 'CustomCardDescription', 'CustomSummary', 'CustomAvatar', 'CustomHoverCard', 'CustomPanelSummary', 'CustomCardFooter'],
     'List pages': ['CustomListHeader', 'CustomListFooter', 'CustomListEmpty'],
     Forms: ['CustomFormGuide'],

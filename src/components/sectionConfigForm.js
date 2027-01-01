@@ -4,6 +4,7 @@ import { announceDiscarded } from './revisionApplied.js';
 // ('group', 'note', anything else is a resource).
 export function sectionConfigDefaults(type) {
     const groupDefaults = {
+        statistics: { state: 'default' },
         ownEntities: { state: 'default', ownNotes: true, ownGroups: true, ownResources: true },
         relatedEntities: { state: 'default', relatedGroups: true, relatedResources: true, relatedNotes: true },
         relations: { state: 'default', forwardRelations: true, reverseRelations: true },

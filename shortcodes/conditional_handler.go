@@ -51,6 +51,34 @@ func resolveConditionalValue(reqCtx context.Context, attrs map[string]string, su
 		}
 		return extractScalarFromResult(result, "count"), nil
 	}
+	if statMetric, hasStat := attrs["stat"+suffix]; hasStat {
+		// Check loader before entity type so surfaces without a loader (public
+		// shares, entity pickers, template-run tools) emit the unavailable
+		// comment rather than a wrong-entity error box.
+		loader := groupStatsLoaderFrom(reqCtx)
+		if loader == nil {
+			return nil, ErrStatsUnavailable
+		}
+		if ctx.EntityType != "group" || ctx.EntityID == 0 {
+			return nil, errStatsWrongEntity
+		}
+		metric := strings.TrimSpace(statMetric)
+		if !isValidGroupStatMetric(metric) {
+			return nil, &templateMistake{msg: fmt.Sprintf("unknown stat %q", metric)}
+		}
+		stats, err := loader(reqCtx, ctx.EntityID)
+		if err != nil {
+			if errors.Is(err, ErrStatsUnavailable) {
+				return nil, ErrStatsUnavailable
+			}
+			return nil, &statsLookupError{err: err}
+		}
+		val, ok := statsMetricValue(stats, metric)
+		if !ok {
+			return nil, nil
+		}
+		return val, nil
+	}
 	if fieldName := attr("field"); fieldName != "" && ctx.Entity != nil {
 		field, ok, err := ctx.property(fieldName)
 		if err != nil || !ok {
@@ -69,7 +97,7 @@ func resolveConditionalValue(reqCtx context.Context, attrs map[string]string, su
 // multi-value suffix loop. An empty tag= or item= counts: it is a mistake
 // conditionProblem reports.
 func hasConditionSource(attrs map[string]string, suffix string) bool {
-	for _, source := range []string{"tag", "item"} {
+	for _, source := range []string{"tag", "item", "stat"} {
 		if _, ok := attrs[source+suffix]; ok {
 			return true
 		}
@@ -280,8 +308,15 @@ func renderConditional(reqCtx context.Context, sc Shortcode, ctx MetaShortcodeCo
 				if errors.Is(err, errTagsUnavailable) {
 					return shortcodeComment("conditional tag= unavailable in this context")
 				}
+				if errors.Is(err, ErrStatsUnavailable) {
+					return shortcodeComment("conditional stat= unavailable in this context")
+				}
 				if m.Err() != nil && !errors.Is(err, ErrQueryUnavailable) {
 					return ""
+				}
+				var statsErr *statsLookupError
+				if errors.As(err, &statsErr) {
+					return statsErrorHTML("conditional", statsErr.err)
 				}
 				// Not "no match": no [elseif] or [else] arm may be taken, so
 				// the failure stands for the whole conditional.

@@ -43,6 +43,8 @@ const SLOTS = [
   { name: 'CustomCellHeaderCSS', label: 'Table Cell Header CSS', only: 'resource' },
   { name: 'CustomOwnEntities', label: 'Own Entities', only: 'group' },
   { name: 'CustomOwnEntitiesCSS', label: 'Own Entities CSS', only: 'group' },
+  { name: 'CustomStatistics', label: 'Statistics', only: 'group' },
+  { name: 'CustomStatisticsCSS', label: 'Statistics CSS', only: 'group' },
   { name: 'CustomListHeader', label: 'List Header' },
   { name: 'CustomListHeaderCSS', label: 'List Header CSS' },
   { name: 'CustomListFooter', label: 'List Footer' },

@@ -36,6 +36,8 @@ type CategoryCreator struct {
 	CustomFormGuideCSS          string
 	CustomOwnEntities           string
 	CustomOwnEntitiesCSS        string
+	CustomStatistics            string
+	CustomStatisticsCSS         string
 	CustomMRQLResult            string
 	CustomMRQLResultCSS         string
 	CustomEntityPickerResult    string

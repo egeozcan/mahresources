@@ -77,6 +77,7 @@ func TestGenerationOffersNoSlotTheCarrierLacks(t *testing.T) {
 func TestCarrierOnlySlotsAreNotOfferedElsewhere(t *testing.T) {
 	only := map[string]string{
 		"CustomOwnEntities": "group",
+		"CustomStatistics":  "group",
 		"CustomPreview":     "resource",
 		"CustomLightbox":    "resource",
 		"CustomCell":        "resource",

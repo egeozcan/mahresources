@@ -204,6 +204,9 @@ func setupTestEnvOn(t *testing.T, db *gorm.DB, mutate func(*application_context.
 	if err := models.EnsureResourceTagIndexes(db); err != nil {
 		t.Fatalf("Failed to create resource tag indexes: %v", err)
 	}
+	if err := models.EnsureGroupStatsIndexes(db); err != nil {
+		t.Fatalf("Failed to create group statistics indexes: %v", err)
+	}
 
 	seed.AddInitialData(db)
 

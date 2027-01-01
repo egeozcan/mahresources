@@ -51,6 +51,7 @@ Attribute values can be double-quoted, single-quoted, or unquoted. When a key ap
 | `[each]` | Block | Iterate an array in Meta |
 | `[item]` | Inline | Render the current element inside an `[each]` or `[relations]` block |
 | `[relations]` | Inline or block | List the entities linked to this one: a resource's groups and notes, a note's groups and resources, a group's typed relations or related entities |
+| `[stats]` | Inline | Render a direct, subtree, or association statistic for the current group (resource counts, logical storage bytes, subgroups, tree depth, notes, relations, tags) |
 | `[partial]` | Inline | Expand a named Template Partial |
 | `[lazy]` | Block | Defer server rendering until the block scrolls into view |
 | `[details]` | Block | Defer server rendering until a disclosure is opened |
@@ -1096,6 +1097,7 @@ Conditionally renders content based on a metadata value, entity field, or query 
 | `tag` | No* | -- | Name of a tag. True when the entity has it. Takes no operator, see [Testing a tag](#testing-a-tag) |
 | `mrql` | No* | -- | MRQL query expression; result is used as the condition value |
 | `item` | No* | -- | Inside `[each]` or `[relations]`: dot-path into the current element, e.g. `done`; `.` is the element itself. See [Testing a loop's element](#testing-a-loops-element) |
+| `stat` | No* | -- | Group statistic metric to test on a group entity (same metric names as `[stats]`, e.g. `tree_subgroups`, `tree_resources`, `tree_resource_size`). Supports numbered suffixes (`stat2`, `stat3`, …) |
 | `scope` | No | `entity` | Scope for MRQL queries: `entity`, `parent`, `root`, `global`, or a numeric group ID |
 | `aggregate` | No* | -- | Column name for aggregated MRQL results. `total` on a query that lists entities compares the number of matches. *Required when the `mrql` source returns aggregated rows; the block renders an error if it is unset |
 | `limit` | No | `20` | Result limit for the `mrql` condition source |
@@ -1433,6 +1435,31 @@ For an array of objects, `[item path="..."]` reads a field of each element. Inne
   <a href="/archive/[item path='slug']">[item path="label" default="Link"]</a>
 [/each]
 ```
+
+## `[stats]` -- Group statistics
+
+`[stats]` renders a single direct, subtree, or association statistic for the current group entity (or a group targeted with `[using type="group" ...]`).
+
+```html
+[stats metric="own_resources" format="grouped"] direct
+([stats metric="tree_resources" format="grouped"] in tree,
+ [stats metric="tree_resource_size" format="filesize"])
+```
+
+### Attributes
+
+| Attribute | Required | Default | Description |
+|---|---|---|---|
+| `metric` | Yes | -- | One of: `own_resources`, `own_resource_size`, `own_subgroups`, `own_notes`, `tree_resources`, `tree_resource_size`, `tree_subgroups`, `tree_depth`, `tree_notes`, `related_resources`, `related_notes`, `related_groups`, `relations`, `tags` |
+| `format` | No | -- | Any numeric value format (`filesize`, `grouped`, `compact`, `number`, `percent`, `currency`, `pad`, `plural`, `ordinal`, `duration`). Plain integer when omitted |
+| `default` | No | `""` | Fallback text when the group cannot be resolved (0 renders as `0`; use `format="plural"` with `zero=` for zero text) |
+
+### Semantics and performance
+
+- **Storage sizes** (`own_resource_size`, `tree_resource_size`) sum `resources.file_size` across current owned resources (logical total size; historical versions are excluded). Pass `format="filesize"` for human-readable units.
+- **Subtree metrics** (`tree_*`) traverse descendants cycle-safely up to depth 256 and include the group itself for resource/note totals (`tree_subgroups` excludes the group itself, so leaf groups report `0`).
+- **Scoping:** For group-limited principals, associations (`related_*`, `relations`) count only visible in-scope entities.
+- **Caching and budget:** Multiple `[stats]` and `[conditional stat="..."]` calls for the same group on one page share a single cached database query (at most 1 unit of the page query budget, or 0 extra queries when the group detail page already loaded built-in statistics). On public shares and entity pickers, `[stats]` renders an unavailable comment.
 
 ## `[relations]` -- Relations and links
 

@@ -453,6 +453,12 @@ func CreateCategoryHandler(ctx contracts.CategoryCRUDReader) http.HandlerFunc {
 				if !fieldWasSent("CustomOwnEntitiesCSS") {
 					editor.CustomOwnEntitiesCSS = existing.CustomOwnEntitiesCSS
 				}
+				if !fieldWasSent("CustomStatistics") {
+					editor.CustomStatistics = existing.CustomStatistics
+				}
+				if !fieldWasSent("CustomStatisticsCSS") {
+					editor.CustomStatisticsCSS = existing.CustomStatisticsCSS
+				}
 				if !fieldWasSent("CustomMRQLResult") {
 					editor.CustomMRQLResult = existing.CustomMRQLResult
 				}

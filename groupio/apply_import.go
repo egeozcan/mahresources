@@ -711,6 +711,8 @@ func (s *applyState) applySchemaDefDecisions() error {
 				cat.CustomCardDescriptionCSS = def.CustomCardDescriptionCSS
 				cat.CustomOwnEntities = def.CustomOwnEntities
 				cat.CustomOwnEntitiesCSS = def.CustomOwnEntitiesCSS
+				cat.CustomStatistics = def.CustomStatistics
+				cat.CustomStatisticsCSS = def.CustomStatisticsCSS
 				cat.CustomMRQLResult = def.CustomMRQLResult
 				cat.CustomMRQLResultCSS = def.CustomMRQLResultCSS
 				cat.CustomEntityPickerResult = def.CustomEntityPickerResult

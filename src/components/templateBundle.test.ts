@@ -158,10 +158,10 @@ describe('whole-template generation pairs', () => {
 
     it('offers the sections the form has an editor for', () => {
       const tb = templateBundle({ carrier: 'category' }) as Record<string, any>;
-      const present = new Set(['CustomHeader', 'CustomSidebar', 'CustomOwnEntities', 'CustomCSS', 'CustomHeaderCSS']);
+      const present = new Set(['CustomHeader', 'CustomSidebar', 'CustomStatistics', 'CustomOwnEntities', 'CustomCSS', 'CustomHeaderCSS']);
       vi.stubGlobal('document', { querySelector: (selector: string) => (present.has(selector.slice(7, -2)) ? {} : null) });
-      expect(tb.sectionOptions().map((o: { field: string }) => o.field)).toEqual(['CustomHeader', 'CustomSidebar', 'CustomOwnEntities', 'CustomCSS']);
-      expect(tb.sectionOptions().map((o: { label: string }) => o.label)).toEqual(['Header', 'Sidebar', 'Own Entities', 'Shared CSS (CustomCSS)']);
+      expect(tb.sectionOptions().map((o: { field: string }) => o.field)).toEqual(['CustomHeader', 'CustomSidebar', 'CustomOwnEntities', 'CustomStatistics', 'CustomCSS']);
+      expect(tb.sectionOptions().map((o: { label: string }) => o.label)).toEqual(['Header', 'Sidebar', 'Own Entities', 'Statistics', 'Shared CSS (CustomCSS)']);
     });
   });
 

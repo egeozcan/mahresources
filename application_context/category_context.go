@@ -132,6 +132,8 @@ func (ctx *MahresourcesContext) CreateCategory(categoryQuery *query_models.Categ
 		CustomCardDescriptionCSS:    categoryQuery.CustomCardDescriptionCSS,
 		CustomOwnEntities:           categoryQuery.CustomOwnEntities,
 		CustomOwnEntitiesCSS:        categoryQuery.CustomOwnEntitiesCSS,
+		CustomStatistics:            categoryQuery.CustomStatistics,
+		CustomStatisticsCSS:         categoryQuery.CustomStatisticsCSS,
 		CustomMRQLResult:            categoryQuery.CustomMRQLResult,
 		CustomMRQLResultCSS:         categoryQuery.CustomMRQLResultCSS,
 		CustomEntityPickerResult:    categoryQuery.CustomEntityPickerResult,
@@ -292,6 +294,8 @@ func applyCategoryEditor(category *models.Category, categoryQuery *query_models.
 	category.CustomCardDescriptionCSS = categoryQuery.CustomCardDescriptionCSS
 	category.CustomOwnEntities = categoryQuery.CustomOwnEntities
 	category.CustomOwnEntitiesCSS = categoryQuery.CustomOwnEntitiesCSS
+	category.CustomStatistics = categoryQuery.CustomStatistics
+	category.CustomStatisticsCSS = categoryQuery.CustomStatisticsCSS
 	category.CustomMRQLResult = categoryQuery.CustomMRQLResult
 	category.CustomMRQLResultCSS = categoryQuery.CustomMRQLResultCSS
 	category.CustomEntityPickerResult = categoryQuery.CustomEntityPickerResult

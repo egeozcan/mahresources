@@ -16,6 +16,7 @@ import (
 	"mahresources/server/template_handlers/template_entities"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"gorm.io/gorm"
 )
@@ -433,6 +434,23 @@ func groupContextProviderImpl(context contracts.GroupReader) func(request *http.
 			sectionConfig = models.ResolveGroupSectionConfig(nil)
 		}
 
+		// Load built-in group statistics only when the Statistics section is
+		// enabled and not overridden by CustomStatistics. When CustomStatistics
+		// (or another slot) uses [stats], the per-page GroupStatsLoader computes
+		// and caches it lazily on demand. When loaded here, pageRenderReqCtx
+		// pre-seeds the loader cache with result["groupStats"] so any [stats]
+		// shortcodes on the same page reuse it with zero extra SQL queries.
+		var groupStats *contracts.GroupStatistics
+		customStatsSet := group.Category != nil && strings.TrimSpace(group.Category.CustomStatistics) != ""
+		if sectionConfig.Statistics.State != string(models.CollapsibleOff) && !customStatsSet {
+			if statsReader, ok := context.(contracts.GroupStatsReader); ok {
+				groupStats, err = statsReader.GetGroupStatistics(request.Context(), group.ID)
+				if err != nil {
+					return addErrContext(err, baseContext)
+				}
+			}
+		}
+
 		result := pongo2.Context{
 			"pageTitle": displayType + ": " + group.GetName(),
 			"prefix":    prefix,
@@ -448,6 +466,9 @@ func groupContextProviderImpl(context contracts.GroupReader) func(request *http.
 			},
 			"mainEntity":     group,
 			"mainEntityType": "group",
+		}
+		if groupStats != nil {
+			result["groupStats"] = groupStats
 		}
 
 		if sectionConfig.Breadcrumb {

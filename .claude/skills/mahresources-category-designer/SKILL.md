@@ -37,6 +37,7 @@ Carrier-specific slots, available on one carrier only because the surface they
 render on exists on one carrier only:
 
 - `CustomOwnEntities` -- `Category` only
+- `CustomStatistics` -- `Category` only
 - `CustomPreview`, `CustomLightbox`, `CustomCell`, `CustomCellHeader` -- `ResourceCategory` only
 - `CustomShareHeader`, `CustomShareFooter` -- `NoteType` only
 
@@ -49,9 +50,9 @@ Especially important:
 - Category templates are stored as raw HTML strings.
 - The current implementation expands shortcodes inside those strings, then writes the resulting HTML.
 - Do **not** assume nested Pongo2 expressions like `{{ group.Name }}` inside a stored `CustomHeader` are re-evaluated as a second template pass.
-- For every detail-page and card slot -- `CustomHeader`, `CustomDetailBody`, `CustomSidebar`, `CustomSidebarFooter`, `CustomPreview`, `CustomOwnEntities`, `CustomRelatedEntities`, `CustomDetailFooter`, `CustomSummary`, `CustomPanelSummary`, `CustomCardFooter`, `CustomAvatar`, `CustomHoverCard`, `CustomLightbox` -- the surrounding page template already provides Alpine `x-data` with `entity` JSON, so stored markup can use Alpine directives such as `x-text="entity.Name"`.
+- For every detail-page and card slot -- `CustomHeader`, `CustomDetailBody`, `CustomSidebar`, `CustomSidebarFooter`, `CustomPreview`, `CustomOwnEntities`, `CustomStatistics`, `CustomRelatedEntities`, `CustomDetailFooter`, `CustomSummary`, `CustomPanelSummary`, `CustomCardFooter`, `CustomAvatar`, `CustomHoverCard`, `CustomLightbox` -- the surrounding page template already provides Alpine `x-data` with `entity` JSON, so stored markup can use Alpine directives such as `x-text="entity.Name"`.
 - `CustomMRQLResult` and `CustomCell` are different: both are processed by the shortcode engine, not by Pongo2, and neither is wrapped in an Alpine `entity` context. Build them with static HTML plus shortcodes.
-- Some slots fall back rather than rendering nothing when empty: `CustomHoverCard` and `CustomPanelSummary` fall back to `CustomSummary`, `CustomLightbox` falls back to `CustomSidebar`, `CustomShareHeader` falls back to `CustomHeader`, `CustomCellHeader` falls back to "Custom", and `CustomOwnEntities`, `CustomRelatedEntities` and `CustomListEmpty` fall back to the built-in content. Only set one when that surface should differ.
+- Some slots fall back rather than rendering nothing when empty: `CustomHoverCard` and `CustomPanelSummary` fall back to `CustomSummary`, `CustomLightbox` falls back to `CustomSidebar`, `CustomShareHeader` falls back to `CustomHeader`, `CustomCellHeader` falls back to "Custom", and `CustomOwnEntities`, `CustomStatistics`, `CustomRelatedEntities` and `CustomListEmpty` fall back to the built-in content. Only set one when that surface should differ.
 - `CustomListHeader`, `CustomListFooter`, `CustomListEmpty`, `CustomFormGuide` and `CustomCellHeader` bind the **carrier**, not a member entity: `[property path="Name"]` is the category name, `[meta]` is empty, and `[mrql]` runs at global scope. The list slots and the cell header render only on a list filtered to exactly that one carrier; the form guide renders above the create and edit forms while that carrier is chosen.
 - `CustomShareHeader` and `CustomShareFooter` render only on the public `/s/<token>` page, and only with `ApplyTemplatesToShares` on. Queries, plugin shortcodes, `[relations]` and `[action]` render nothing there, `[meta]` is read-only, and there is no `entity`. Put nothing private in them. A share header set to a comment keeps `CustomHeader` off the page.
 - Detail-page descriptions also process shortcodes. Truncated list previews do not.

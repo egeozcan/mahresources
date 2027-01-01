@@ -975,6 +975,21 @@ func main() {
 		return
 	}
 
+	// Group statistics covering indexes on group_tags(group_id, tag_id) and
+	// resources(owner_id, file_size): CONCURRENTLY beside the server on
+	// PostgreSQL, serialized with the other resource-table builds; before
+	// serving on SQLite.
+	if db.Dialector.Name() == "postgres" {
+		resourceIndexBuilds = append(resourceIndexBuilds, func() {
+			ensureIndexesUntilBuilt("group statistics indexes", oneResourceIndexBuildAtATime(func() error {
+				return models.EnsureGroupStatsIndexesOnOwnConnection(context.Config.DbDsn)
+			}), jobFilterIndexRetryInterval)
+		})
+	} else if err := models.EnsureGroupStatsIndexes(db); err != nil {
+		fail("Error when creating group statistics indexes: %v", err)
+		return
+	}
+
 	// previews' (resource_id, width, height) index (and cleanup of the legacy
 	// idx_preview_lookup): CONCURRENTLY beside the server on PostgreSQL, on a
 	// connection of its own; before serving on SQLite.

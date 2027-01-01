@@ -12,6 +12,7 @@ import (
 	"mahresources/application_context"
 	"mahresources/auth"
 	"mahresources/constants"
+	"mahresources/contracts"
 	"mahresources/models"
 	"mahresources/mrql"
 	"mahresources/plugin_system"
@@ -444,7 +445,11 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 		// them each query shortcode here would run unbudgeted and uncached.
 		reqCtx = application_context.WithMRQLRenderDataCache(reqCtx)
 		reqCtx = shortcodes.WithQueryBudget(reqCtx, appCtx.MRQLPageQueryBudget())
-		reqCtx = template_filters.WithEntityListers(reqCtx, appCtx)
+		var preloadedStats []*contracts.GroupStatistics
+		if gs, ok := ctx["groupStats"].(*contracts.GroupStatistics); ok && gs != nil {
+			preloadedStats = append(preloadedStats, gs)
+		}
+		reqCtx = template_filters.WithEntityListers(reqCtx, appCtx, preloadedStats...)
 		if slots == jsonSlotsLightbox {
 			// Before the signer, which seals it into deferred bodies.
 			reqCtx = shortcodes.WithinLightbox(reqCtx)
@@ -597,6 +602,7 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 			g.Category.CustomSidebarFooter = processSlot(g.Category.CustomSidebarFooter, metaCtx)
 			g.Category.CustomCardFooter = processSlot(g.Category.CustomCardFooter, metaCtx)
 			g.Category.CustomOwnEntities = processSlot(g.Category.CustomOwnEntities, metaCtx)
+			g.Category.CustomStatistics = processSlot(g.Category.CustomStatistics, metaCtx)
 			g.Category.CustomDetailTitle = processReplacement("CustomDetailTitle", g.Category.CustomDetailTitle, metaCtx)
 			g.Category.CustomDetailDescription = processReplacement("CustomDetailDescription", g.Category.CustomDetailDescription, metaCtx)
 			g.Category.CustomCardTitle = processReplacement("CustomCardTitle", g.Category.CustomCardTitle, metaCtx)
@@ -826,6 +832,7 @@ func registerRoutes(router *mux.Router, appContext *application_context.Mahresou
 	router.Methods(http.MethodGet).Path("/v1/groups").HandlerFunc(scopedAPI(appContext, api_handlers.GetGroupsHandler))
 	router.Methods(http.MethodGet).Path("/v1/groups/meta/keys").HandlerFunc(scopedAPI(appContext, api_handlers.GetGroupMetaKeysHandler))
 	router.Methods(http.MethodGet).Path("/v1/group").HandlerFunc(scopedAPI(appContext, api_handlers.GetGroupHandler))
+	router.Methods(http.MethodGet).Path("/v1/group/stats").HandlerFunc(scopedAPI(appContext, api_handlers.GetGroupStatsHandler))
 	router.Methods(http.MethodGet).Path("/v1/group/parents").HandlerFunc(scopedAPI(appContext, api_handlers.GetGroupsParentsHandler))
 	router.Methods(http.MethodGet).Path("/v1/group/tree/children").HandlerFunc(scopedAPI(appContext, api_handlers.GetGroupTreeChildrenHandler))
 	router.Methods(http.MethodPost).Path("/v1/group/clone").HandlerFunc(scopedAPI(appContext, api_handlers.GetDuplicateGroupHandler))

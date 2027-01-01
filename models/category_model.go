@@ -83,6 +83,14 @@ type Category struct {
 	// processed server-side; an Alpine entity variable is available.
 	CustomOwnEntities    string `gorm:"type:text"`
 	CustomOwnEntitiesCSS string `gorm:"type:text"`
+	// CustomStatistics replaces the body of the "Statistics" section on the group detail
+	// page, which otherwise displays direct and subtree counts and logical storage sizes.
+	// When empty the built-in body renders. The section's own visibility is still governed
+	// by SectionConfig: setting this while Statistics is "off" renders nothing. Shortcodes
+	// (including [stats] and [conditional stat=...]) are processed server-side; an Alpine
+	// entity variable is available.
+	CustomStatistics    string `gorm:"type:text"`
+	CustomStatisticsCSS string `gorm:"type:text"`
 	// CustomListHeader is rendered at the top of group list pages when the list is
 	// filtered to exactly this one category. It is processed with the category itself
 	// as the entity: [property path="Name"] yields the category name, [meta] renders its

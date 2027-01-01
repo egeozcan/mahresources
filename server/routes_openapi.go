@@ -1347,6 +1347,19 @@ func registerGroupRoutes(r *openapi.Registry) {
 
 	r.Register(openapi.RouteInfo{
 		Method:               http.MethodGet,
+		Path:                 "/v1/group/stats",
+		OperationID:          "getGroupStats",
+		Summary:              "Get direct, subtree, and association statistics for a group",
+		Description:          "Returns direct owned counts and logical file sizes, recursive subtree totals (cycle-safe up to depth 256), and visible association counts for the requested group. Storage sizes sum resources.file_size for current resource files (excluding historical resource_versions).",
+		Tags:                 []string{"groups"},
+		IDQueryParam:         "id",
+		IDRequired:           true,
+		ResponseType:         reflect.TypeOf(contracts.GroupStatistics{}),
+		ResponseContentTypes: []openapi.ContentType{openapi.ContentTypeJSON},
+	})
+
+	r.Register(openapi.RouteInfo{
+		Method:               http.MethodGet,
 		Path:                 "/v1/group/parents",
 		OperationID:          "getGroupParents",
 		Summary:              "Get parents of a group",
@@ -2870,7 +2883,7 @@ Request body fields:
     CustomListFooter, CustomMRQLResult, CustomEntityPickerResult, CustomDetailTitle,
     CustomDetailDescription, CustomCardTitle, CustomCardDescription, CustomDetailBody,
     CustomRelatedEntities, CustomSidebarFooter, CustomCardFooter, CustomListEmpty,
-    CustomFormGuide and CustomCSS on all three carriers, plus CustomOwnEntities on a
+    CustomFormGuide and CustomCSS on all three carriers, plus CustomOwnEntities and CustomStatistics on a
     category, CustomPreview, CustomDetailPreview, CustomCardPreview, CustomLightbox,
     CustomCell and CustomCellHeader on a resource category, and CustomShareHeader and
     CustomShareFooter on a note type. Each HTML field also has a CSS companion, e.g. CustomCardTitleCSS.

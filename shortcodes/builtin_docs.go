@@ -243,10 +243,11 @@ func builtinDocsBase() []BuiltinDoc {
 			Description: "Renders its inner content only when a condition holds. Test a meta path, an entity field, an MRQL result count or, inside [each] and [relations], the current element (item) against one or more operators, or test for a tag with tag=, which takes no operator. Every operator present must pass (use combine=\"any\" for OR). Add numbered-suffix sources (path2, eq2, …) for extra conditions. Supports [elseif …] and [else] dividers inside the block; the first matching branch renders. [elseif] and [else] are dividers with no closing tag: never write [/elseif] or [/else], they render as literal text.",
 			IsBlock:     BlockRequired,
 			Attrs: []DocAttr{
-				{Name: "path", Type: "string", Required: false, Description: "Meta path to test. Provide one of path / field / tag / mrql / item."},
-				{Name: "field", Type: "string", Required: false, Description: "Entity field name or dot path to test, e.g. Name or Owner.Name. Provide one of path / field / tag / mrql / item."},
+				{Name: "path", Type: "string", Required: false, Description: "Meta path to test. Provide one of path / field / tag / mrql / item / stat."},
+				{Name: "field", Type: "string", Required: false, Description: "Entity field name or dot path to test, e.g. Name or Owner.Name. Provide one of path / field / tag / mrql / item / stat."},
 				{Name: "tag", Type: "string", Required: false, Description: "Tag name: true when the entity has a tag with exactly this name, ignoring case. A complete test, so no operator. One name per attribute; add a second as tag2."},
-				{Name: "mrql", Type: "string", Required: false, Description: "MRQL query whose result count (or aggregate) is tested. Provide one of path / field / tag / mrql / item. $this.id and the other $this values work as in [mrql query=]."},
+				{Name: "stat", Type: "enum", Required: false, Description: "Group statistic metric to test on a group entity (same metric names as [stats]). Supports numbered suffixes (stat2, stat3, …).", Enum: groupStatMetrics},
+				{Name: "mrql", Type: "string", Required: false, Description: "MRQL query whose result count (or aggregate) is tested. Provide one of path / field / tag / mrql / item / stat. $this.id and the other $this values work as in [mrql query=]."},
 				{Name: "item", Type: "string", Required: false, Description: `Dot-path into the current [each] element or [relations] entry to test, as [item path=] reads it; item="." is the element itself. path reads the page's Meta even inside a loop. Works directly in the item branch, before the loop's [else], and in a [conditional] there; elsewhere it is an error.`},
 				{Name: "eq", Type: "string", Required: false, Description: "Condition: value equals this."},
 				{Name: "neq", Type: "string", Required: false, Description: "Condition: value does not equal this."},
@@ -278,6 +279,23 @@ func builtinDocsBase() []BuiltinDoc {
 				{Title: "Overdue and due today", Code: "[conditional path=\"due\" before=\"today\"]Overdue[elseif path=\"due\" on=\"today\"]Due today[/conditional]", Notes: "A missing value or text that is not a date matches neither."},
 				{Title: "Test each element of a loop", Code: "[each path=\"tasks\"]<li>[conditional item=\"done\" eq=\"true\"]&#10003; [/conditional][item path=\"title\"]</li>[/each]"},
 				{Title: "Due within 30 days", Code: "[conditional path=\"warranty_until\" after=\"yesterday\" before=\"+30d\"]Warranty ends soon[/conditional]"},
+				{Title: "Branch on group subtree statistics", Code: "[conditional stat=\"tree_subgroups\" gt=\"0\"][stats metric=\"tree_resources\" format=\"grouped\"] resources in tree[else][stats metric=\"own_resources\" format=\"grouped\"] resources[/conditional]"},
+			},
+		},
+		{
+			Name:        "stats",
+			Syntax:      `[stats metric="..." format="..."]`,
+			Description: "Renders a direct, subtree, or association statistic for the current group entity (or a group targeted with [using type=\"group\" …]). Storage metrics (own_resource_size, tree_resource_size) report the logical sum of resources.file_size in bytes; pass format=\"filesize\" to display human-readable units. Multiple [stats] calls for the same group on one page share a single cached database query.",
+			IsBlock:     BlockNo,
+			Attrs: []DocAttr{
+				{Name: "metric", Type: "enum", Required: true, Description: "Which group statistic to render: direct (own_resources, own_resource_size, own_subgroups, own_notes), recursive subtree inclusive of self (tree_resources, tree_resource_size, tree_subgroups, tree_depth, tree_notes), or visible associations (related_resources, related_notes, related_groups, relations, tags).", Enum: groupStatMetrics},
+				{Name: "format", Type: "enum", Required: false, Description: "Numeric value format (plain integer when omitted)."},
+				{Name: "default", Type: "string", Required: false, Description: "Fallback text when the group cannot be resolved (0 renders as 0; use format=\"plural\" with zero= to customize zero text)."},
+			},
+			Examples: []DocExample{
+				{Title: "Direct and subtree resource counts", Code: `[stats metric="own_resources" format="grouped"] direct / [stats metric="tree_resources" format="grouped"] in tree`},
+				{Title: "Subtree storage size", Code: `[stats metric="tree_resource_size" format="filesize"]`},
+				{Title: "Pluralized subgroup label with zero text", Code: `[stats metric="tree_subgroups" format="plural" one="subgroup" other="subgroups" zero="No subgroups"]`},
 			},
 		},
 		{
