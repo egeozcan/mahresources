@@ -663,6 +663,22 @@ func TestComprehensive_ChildrenTagsTraversal(t *testing.T) {
 func TestComprehensive_DateFunctions(t *testing.T) {
 	db := setupTestDB(t)
 
+	// Pin a mid-year midday clock so START_OF_DAY(), START_OF_MONTH(), and
+	// START_OF_YEAR() assertions are deterministic on any calendar day (e.g.,
+	// Jan 1, when now-45d falls in the previous year).
+	fixedNow := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+	recent := fixedNow.Add(-time.Minute)
+	older := fixedNow.Add(-24 * 45 * time.Hour)
+	if err := db.Model(&testResource{}).Where("id IN ?", []uint{1, 2, 3}).Update("created_at", recent).Error; err != nil {
+		t.Fatalf("update recent resources: %v", err)
+	}
+	if err := db.Model(&testResource{}).Where("id = ?", 4).Update("created_at", older).Error; err != nil {
+		t.Fatalf("update older resource: %v", err)
+	}
+	if err := db.Model(&testNote{}).Where("id IN ?", []uint{1, 2}).Update("created_at", recent).Error; err != nil {
+		t.Fatalf("update recent notes: %v", err)
+	}
+
 	tests := []struct {
 		name       string
 		query      string
@@ -691,7 +707,7 @@ func TestComprehensive_DateFunctions(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := parseAndTranslate(t, tt.query, tt.entityType, db)
+			result := parseAndTranslate(t, tt.query, tt.entityType, db, TranslateOptions{Now: fixedNow})
 
 			switch tt.entityType {
 			case EntityResource:
