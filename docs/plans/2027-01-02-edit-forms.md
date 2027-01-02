@@ -108,7 +108,7 @@ Chosen by `x-editor` in the schema, never by pattern, so they touch no other cat
 - [x] Host: `x-form` and `readOnly`, tests first
 - [x] Hub: layout and schema, then controls one by one, then guide and setup
 - [x] Docs, screenshots, review section in the plan
-- [ ] All suites again; commit and push each repo to `claude/tender-cray-91su6d` (no pull request unless you ask)
+- [x] All suites again; commit and push each repo to `claude/tender-cray-91su6d` (no pull request unless you ask)
 
 The host part must be released first for the full effect; the hub part works without it, with long forms.
 
