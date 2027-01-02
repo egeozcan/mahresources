@@ -120,7 +120,7 @@ func assistantRun[T any](run func(ctx context.Context, in T) (assistantAnswer, e
 
 // tools lists what the assistant may call in this step.
 func (d *assistantDesk) tools() []assistantTool {
-	return slices.Concat(d.readTools(), d.showTools(), []assistantTool{d.askTool()}, d.proposalTools(), d.definitionTools())
+	return slices.Concat(d.readTools(), d.showTools(), []assistantTool{d.askTool(), d.linkTool()}, d.proposalTools(), d.definitionTools())
 }
 
 func assistantToolSpecs(tools []assistantTool) []ToolSpec {

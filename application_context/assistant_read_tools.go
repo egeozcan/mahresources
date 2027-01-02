@@ -429,7 +429,7 @@ func (d *assistantDesk) viewResource(ctx context.Context, in struct {
 	case file.Kind == PluginAgentImage && !d.destination.Images, file.Kind == PluginAgentPDF && !d.destination.PDF:
 		return assistantAnswer{}, refuseAssistant("This is one of the %s, which you cannot read with the settings of this library. Tell the person.", pluginAgentKindNames[file.Kind][1])
 	}
-	kept, err := d.person.keepAssistantFile(d.person.db, file, nil, d.transcript.Chat.ID)
+	kept, err := d.person.keepAssistantFile(d.person.db, file, nil, models.AssistantFile{ChatID: d.transcript.Chat.ID})
 	if err != nil {
 		return assistantAnswer{}, err
 	}

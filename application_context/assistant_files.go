@@ -38,12 +38,13 @@ func (ctx *MahresourcesContext) AttachAssistantFile(parent context.Context, name
 	if err != nil {
 		return nil, err
 	}
-	return ctx.keepAssistantFile(ctx.db, prepared, data, 0)
+	return ctx.keepAssistantFile(ctx.db, prepared, data, models.AssistantFile{})
 }
 
 // keepAssistantFile writes a prepared file, and its original if there is one, and its
-// row. What a failure leaves on the disk goes with the next sweep.
-func (ctx *MahresourcesContext) keepAssistantFile(db *gorm.DB, file *PluginAgentFile, original []byte, chatID uint) (*models.AssistantFile, error) {
+// row, of which the caller gives the chat and the link. What a failure leaves on the disk
+// goes with the next sweep.
+func (ctx *MahresourcesContext) keepAssistantFile(db *gorm.DB, file *PluginAgentFile, original []byte, of models.AssistantFile) (*models.AssistantFile, error) {
 	write := func(data []byte, ending string) (string, error) {
 		location := path.Join(assistantFileRoot, newPluginAgentID()+ending)
 		if err := ctx.fs.MkdirAll(assistantFileRoot, 0o700); err != nil {
@@ -52,7 +53,7 @@ func (ctx *MahresourcesContext) keepAssistantFile(db *gorm.DB, file *PluginAgent
 		return location, afero.WriteFile(ctx.fs, location, data, 0o600)
 	}
 	row := &models.AssistantFile{
-		CreatedAt: time.Now(), UserID: ctx.actingUserID(), ChatID: chatID, Name: file.Name, Kind: file.Kind,
+		CreatedAt: time.Now(), UserID: ctx.actingUserID(), ChatID: of.ChatID, URL: of.URL, Name: file.Name, Kind: file.Kind,
 		Size: file.Size, MediaType: file.MediaType, ResourceID: file.ResourceID,
 	}
 	out := file.Data

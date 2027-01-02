@@ -103,6 +103,8 @@ type AssistantFile struct {
 	SentSize   int64  `gorm:"not null"`
 	MediaType  string `gorm:"not null;default:''"`
 	ResourceID uint   `gorm:"not null;default:0"`
+	// URL is where a loaded link came from.
+	URL string `gorm:"not null;default:''"`
 }
 
 // Values of AssistantRequest.Kind.

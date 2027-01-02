@@ -252,6 +252,13 @@ func (ctx *MahresourcesContext) notInAssistantReach(parent context.Context, chat
 
 // carryOut does what a request asks for.
 func (a *Assistants) carryOut(person *MahresourcesContext, r models.AssistantRequest, in AssistantDecision) (assistantDone, error) {
+	if r.Kind == models.AssistantRequestURL {
+		var link AssistantLink
+		if err := json.Unmarshal([]byte(r.Payload), &link); err != nil {
+			return assistantDone{}, err
+		}
+		return person.applyAssistantLink(r.ChatID, link)
+	}
 	if err := person.requireWriteRole("change the library through the assistant"); err != nil {
 		return assistantDone{}, err
 	}
