@@ -45,6 +45,11 @@ type scopeFilter struct {
 	// then empty, and every scoped statement fails with err instead of
 	// answering an empty result as if the principal could see nothing.
 	err error
+	// reach is set on the filter of an assistant chat (assistant_access.go). It
+	// reads what allowed gives and, per table, the single rows listed here, and
+	// nothing may be written through it. A group listed here shows itself and not
+	// what it owns; readers that only know allowed therefore show less, never more.
+	reach *reachRows
 
 	membershipOnce  sync.Once
 	membership      map[uint]struct{}
@@ -60,6 +65,34 @@ func (sf *scopeFilter) containsGroup(id uint) bool {
 		}
 	})
 	_, ok := sf.membership[id]
+	return ok
+}
+
+// reachRows are the single rows a reach adds to the trees, by table name.
+type reachRows struct {
+	rows     map[string][]uint
+	rowsJSON map[string]string
+
+	groupsOnce sync.Once
+	groups     map[uint]struct{}
+}
+
+// seesGroup reports whether the group itself may be shown. Unlike containsGroup
+// it says nothing about what the group owns.
+func (sf *scopeFilter) seesGroup(id uint) bool {
+	if sf.containsGroup(id) {
+		return true
+	}
+	if sf.reach == nil {
+		return false
+	}
+	sf.reach.groupsOnce.Do(func() {
+		sf.reach.groups = make(map[uint]struct{}, len(sf.reach.rows["groups"]))
+		for _, id := range sf.reach.rows["groups"] {
+			sf.reach.groups[id] = struct{}{}
+		}
+	})
+	_, ok := sf.reach.groups[id]
 	return ok
 }
 
@@ -245,6 +278,12 @@ func (ctx *MahresourcesContext) WithListVisibilityPrincipal(parent context.Conte
 // request-bound callers retain the current request deadline and cancellation.
 // It answers the error of a subtree lookup that failed, after failing closed.
 func applyPrincipalScope(dst *MahresourcesContext, base *MahresourcesContext, p *auth.Principal, parent context.Context) error {
+	// A handle bound to a chat's reach stays bound to it, whoever it is handed to.
+	if sf := base.groupScopeFilter(); sf != nil && sf.reach != nil {
+		dst.principal = base.principal
+		dst.db = base.db.WithContext(context.WithValue(parent, scopeCtxKey{}, sf))
+		return sf.err
+	}
 	// resolveActingUserID: just p.UserID (0 when p == nil). No root lookup here —
 	// under no-auth the principal already carries the root id (Phase 7), so this
 	// stays an allocation-free, DB-free read on the hot create path.
@@ -610,14 +649,19 @@ func registerScopeCallbacks(ctx *MahresourcesContext) {
 
 	u := db.Callback().Update()
 	_ = u.Before("gorm:update").Register("mahresources:scope_update", scopeReadCallback)
+	_ = u.Before("gorm:update").Register("mahresources:reach_update", refuseReachWrite)
 
 	d := db.Callback().Delete()
 	_ = d.Before("gorm:delete").Register("mahresources:scope_delete", scopeReadCallback)
+	_ = d.Before("gorm:delete").Register("mahresources:reach_delete", refuseReachWrite)
 	_ = d.Before("gorm:delete").Register("mahresources:global_cascade_delete", globalCascadeDeleteCallback)
 
 	c := db.Callback().Create()
 	_ = c.Before("gorm:create").Register("mahresources:scope_create", scopeCreateCallback)
+	_ = c.Before("gorm:create").Register("mahresources:reach_create", refuseReachWrite)
 	_ = c.Before("gorm:create").Register("mahresources:stamp_created_by", ctx.stampCreatedByCallback)
+
+	_ = db.Callback().Raw().Before("gorm:raw").Register("mahresources:reach_exec", refuseReachExec)
 }
 
 // stampCreatedByCallback sets CreatedByUserId on every row of a create with the
@@ -676,6 +720,11 @@ func scopeReadCallback(db *gorm.DB) {
 	}
 	if sf.err != nil {
 		_ = db.AddError(sf.err) // the subtree could not be read: fail, not empty
+		return
+	}
+	if sf.reach != nil {
+		cond, args := sf.reachCondition(db, table, col)
+		db.Where(cond, args...)
 		return
 	}
 	if len(sf.allowed) == 0 {

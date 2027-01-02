@@ -25,6 +25,16 @@
             window.mahAgentHeld = { form: e.target, submitter: e.submitter };
         }, true);
     </script>
+    {% if assistantOpen %}
+    {# A link in an answer could carry what the assistant read in its host's name, and the browser would look that up unasked. #}
+    <meta http-equiv="x-dns-prefetch-control" content="off">
+    {# The chat was open on the page before: keep its room from the first paint on (assistantPanel.js mark). #}
+    <script>
+        try {
+            if (JSON.parse(sessionStorage.getItem('assistant:{% if currentUser %}{{ currentUser.UserID }}{% else %}0{% endif %}')).isOpen) document.documentElement.classList.add('assistant-open');
+        } catch (e) { /* it was not */ }
+    </script>
+    {% endif %}
     <link rel="apple-touch-icon" sizes="57x57" href="/public/favicon/apple-icon-57x57.png">
     <link rel="apple-touch-icon" sizes="60x60" href="/public/favicon/apple-icon-60x60.png">
     <link rel="apple-touch-icon" sizes="72x72" href="/public/favicon/apple-icon-72x72.png">
@@ -71,6 +81,7 @@
             {# teleports the panel it opens into `.overlays`, so the markup below is #}
             {# in the header but the dialog never renders in it.                     #}
             {% include "/partials/jobPanel.tpl" %}
+            {% if assistantOpen %}{% include "/partials/assistantPanel.tpl" %}{% endif %}
             <div x-cloak x-data="{ active: false }" class="settings relative">
                 <button class="p-1 text-lg" @click="active = !active" @click.outside="setTimeout(() => active = false, 100)" title="Settings" aria-label="Settings" :aria-expanded="active.toString()" aria-haspopup="true"><span aria-hidden="true">⚙</span></button>
                 <div x-show="active" x-cloak class="absolute right-0 top-full mt-1 w-48 bg-white shadow-lg ring-1 ring-black/5 z-50 p-3 rounded">

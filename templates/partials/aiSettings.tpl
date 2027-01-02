@@ -22,14 +22,14 @@
             <div>
               <label :for="'ai-' + feature.id + '-provider'" class="block text-sm font-medium text-stone-800">Provider</label>
               <select :id="'ai-' + feature.id + '-provider'" x-model="profiles[feature.id].provider" @change="selectProvider(feature.id)"
-                      :aria-describedby="feature.id === 'plugin' ? 'ai-plugin-provider-hint' : null"
+                      :aria-describedby="optIn(feature.id) ? 'ai-' + feature.id + '-provider-hint' : null"
                       class="mt-1 w-full border border-stone-300 rounded px-2 py-1 text-sm focus:outline-hidden focus:ring-2 focus:ring-amber-500">
                 <template x-for="provider in providerChoices(feature.id)" :key="provider.id">
                   <option :value="provider.id" x-text="provider.label"></option>
                 </template>
               </select>
-              <template x-if="feature.id === 'plugin'">
-                <p id="ai-plugin-provider-hint" class="text-xs text-stone-600 mt-1">Plugins that have the permission can prepare a request. Nothing goes out until a person has seen it and pressed Send. The provider bills your key.</p>
+              <template x-if="optIn(feature.id)">
+                <p :id="'ai-' + feature.id + '-provider-hint'" class="text-xs text-stone-600 mt-1" x-text="optIn(feature.id).hint"></p>
               </template>
             </div>
             <div x-show="profiles[feature.id].provider !== 'off'">
@@ -39,22 +39,22 @@
                      class="mt-1 w-full border border-stone-300 rounded px-2 py-1 text-sm font-mono focus:outline-hidden focus:ring-2 focus:ring-amber-500" />
               <p :id="'ai-' + feature.id + '-model-hint'" class="text-xs text-stone-600 mt-1">Enter the exact model ID from the selected provider. Default (set at startup): <span class="font-mono" x-text="fieldStartupDefault(feature.id, '', 'model')"></span></p>
             </div>
-            <template x-if="feature.id === 'plugin'">
-              <div x-show="profiles.plugin.provider !== 'off'">
-                <label for="ai-plugin-input" class="block text-sm font-medium text-stone-800">What this model can read</label>
-                <select id="ai-plugin-input" x-model="profiles.plugin.input" aria-describedby="ai-plugin-input-hint"
+            <template x-if="optIn(feature.id)">
+              <div x-show="profiles[feature.id].provider !== 'off'">
+                <label :for="'ai-' + feature.id + '-input'" class="block text-sm font-medium text-stone-800">What this model can read</label>
+                <select :id="'ai-' + feature.id + '-input'" x-model="profiles[feature.id].input" :aria-describedby="'ai-' + feature.id + '-input-hint'"
                         class="mt-1 w-full border border-stone-300 rounded px-2 py-1 text-sm focus:outline-hidden focus:ring-2 focus:ring-amber-500">
                   <template x-for="input in inputs" :key="input.id">
                     <option :value="input.id" x-text="input.label"></option>
                   </template>
                 </select>
-                <p id="ai-plugin-input-hint" class="text-xs text-stone-600 mt-1">Saved for each provider. Only what the model reads can be sent to it. Default (set at startup): <span x-text="fieldStartupDefault('plugin', '', 'input')"></span></p>
+                <p :id="'ai-' + feature.id + '-input-hint'" class="text-xs text-stone-600 mt-1">Saved for each provider. Only what the model reads can be sent to it. Default (set at startup): <span x-text="fieldStartupDefault(feature.id, '', 'input')"></span></p>
               </div>
             </template>
             <p class="text-xs text-stone-600">Default (set at startup): <span x-text="startupProfile(feature.id)"></span></p>
 
             <details data-advanced x-show="profiles[feature.id].provider !== 'off'" class="border-t border-stone-200 pt-3">
-              <summary @click="releaseDetails($event)" class="text-sm font-medium text-stone-700 cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-amber-500" x-text="feature.id === 'plugin' ? 'Advanced limits' : 'Advanced limits and template call profiles'"></summary>
+              <summary @click="releaseDetails($event)" class="text-sm font-medium text-stone-700 cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-amber-500" x-text="optIn(feature.id) ? 'Advanced limits' : 'Advanced limits and template call profiles'"></summary>
               <div class="space-y-4 mt-3">
                 <p class="text-xs text-stone-600">Output limits include reasoning where the provider counts it.</p>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -109,30 +109,50 @@
               </div>
             </details>
 
-            <template x-if="feature.id === 'plugin'">
+            <template x-if="optIn(feature.id)">
               <div class="border-t border-stone-200 pt-3 space-y-3">
-                <p x-show="effective.plugin" class="text-sm font-medium text-stone-800 break-words" data-testid="ai-plugin-destinations" x-text="destinationsText()"></p>
-                <fieldset x-show="profiles.plugin.provider !== 'off'" class="min-w-0 space-y-1" aria-describedby="ai-plugin-offer-hint" data-testid="ai-plugin-offer">
+                <p x-show="effective[feature.id]" class="text-sm font-medium text-stone-800 break-words" :data-testid="'ai-' + feature.id + '-destinations'" x-text="destinationsText(feature.id)"></p>
+                <fieldset x-show="profiles[feature.id].provider !== 'off'" class="min-w-0 space-y-1" :aria-describedby="'ai-' + feature.id + '-offer-hint'" :data-testid="'ai-' + feature.id + '-offer'">
                   <legend class="text-sm font-medium text-stone-800">Also let people send to</legend>
-                  <p id="ai-plugin-offer-hint" class="text-xs text-stone-600" x-text="offerableProviders().length ? 'The person chooses among these in the review window. Without a tick, a provider gets nothing from plugins.' : 'No other provider has a key and a model saved for plugins. To add one, choose it above, name its model and save, then go back to this one.'"></p>
-                  <template x-for="provider in offerableProviders()" :key="provider.id">
+                  <p :id="'ai-' + feature.id + '-offer-hint'" class="text-xs text-stone-600" x-text="offerableProviders(feature.id).length ? optIn(feature.id).offer : optIn(feature.id).noOffer"></p>
+                  <template x-for="provider in offerableProviders(feature.id)" :key="provider.id">
                     <label class="flex items-center gap-2 text-sm text-stone-800">
-                      <input type="checkbox" :value="provider.id" x-model="pluginAccess.offer"
+                      <input type="checkbox" :value="provider.id" x-model="access[feature.id].offer"
                              class="h-6 w-6 shrink-0 rounded border-stone-300 text-amber-700 focus:outline-hidden focus:ring-2 focus:ring-amber-500" />
-                      <span class="min-w-0 break-words"><span x-text="provider.label"></span>, <span class="font-mono" x-text="pluginModel(provider.id)"></span></span>
+                      <span class="min-w-0 break-words"><span x-text="provider.label"></span>, <span class="font-mono" x-text="savedModel(feature.id, provider.id)"></span></span>
                     </label>
                   </template>
                 </fieldset>
-                <div x-show="profiles.plugin.provider !== 'off'">
-                  <label class="flex items-center gap-2 text-sm font-medium text-stone-800">
-                    <input type="checkbox" id="ai-plugin-plain-http" x-model="pluginAccess.allowPlainHTTP"
-                           {% if servedOverPlainHTTP %}:aria-describedby="plainHTTPAllowed() ? 'ai-plugin-plain-http-hint' : 'ai-plugin-plain-http-hint ai-plugin-plain-http-here'"{% else %}aria-describedby="ai-plugin-plain-http-hint"{% endif %}
-                           class="h-6 w-6 shrink-0 rounded border-stone-300 text-amber-700 focus:outline-hidden focus:ring-2 focus:ring-amber-500" />
-                    Also over plain HTTP
-                  </label>
-                  <p id="ai-plugin-plain-http-hint" class="text-xs text-stone-600 mt-1">A plugin written to do so could then send without anybody pressing Send. Turn this on only if you trust every plugin that has this permission.</p>
-                  {% if servedOverPlainHTTP %}<p id="ai-plugin-plain-http-here" x-show="!plainHTTPAllowed()" class="text-sm text-amber-800 mt-1">You are here without a secure connection. Plugins cannot ask an AI from here until this is https or the switch is on.</p>{% endif %}
-                </div>
+                <template x-if="feature.id === 'plugin'">
+                  <div x-show="profiles.plugin.provider !== 'off'">
+                    <label class="flex items-center gap-2 text-sm font-medium text-stone-800">
+                      <input type="checkbox" id="ai-plugin-plain-http" x-model="access.plugin.allowPlainHTTP"
+                             {% if servedOverPlainHTTP %}:aria-describedby="plainHTTPAllowed() ? 'ai-plugin-plain-http-hint' : 'ai-plugin-plain-http-hint ai-plugin-plain-http-here'"{% else %}aria-describedby="ai-plugin-plain-http-hint"{% endif %}
+                             class="h-6 w-6 shrink-0 rounded border-stone-300 text-amber-700 focus:outline-hidden focus:ring-2 focus:ring-amber-500" />
+                      Also over plain HTTP
+                    </label>
+                    <p id="ai-plugin-plain-http-hint" class="text-xs text-stone-600 mt-1">A plugin written to do so could then send without anybody pressing Send. Turn this on only if you trust every plugin that has this permission.</p>
+                    {% if servedOverPlainHTTP %}<p id="ai-plugin-plain-http-here" x-show="!plainHTTPAllowed()" class="text-sm text-amber-800 mt-1">You are here without a secure connection. Plugins cannot ask an AI from here until this is https or the switch is on.</p>{% endif %}
+                  </div>
+                </template>
+                <template x-if="feature.id === 'assistant'">
+                  <fieldset x-show="profiles.assistant.provider !== 'off'" class="min-w-0 space-y-1" aria-describedby="ai-assistant-tag-names-hint" data-testid="ai-assistant-tag-names">
+                    <legend class="text-sm font-medium text-stone-800">Tag names</legend>
+                    <p id="ai-assistant-tag-names-hint" class="text-xs text-stone-600">The assistant always sees the tags on the items that were added to a chat; the names of other tags can give things away.</p>
+                    <label class="flex items-center gap-2 text-sm text-stone-800">
+                      <input type="checkbox" id="ai-assistant-all-tags" x-model="access.assistant.allTags"
+                             class="h-6 w-6 shrink-0 rounded border-stone-300 text-amber-700 focus:outline-hidden focus:ring-2 focus:ring-amber-500" />
+                      Let the assistant see the names of all tags
+                    </label>
+                    {# Mounted after loading: Browse reads the disabled state of the fieldset only once. #}
+                    <template x-if="!loading">
+                      <div x-show="!access.assistant.allTags" x-init="$nextTick(() => showTags(access.assistant.tags))">
+                        {% include "/partials/form/autocompleter.tpl" with profile='multi' entity='tag' usage='resource' elName='ai_assistant_tags' title='Tags it may always see and suggest' onChange='setAssistantTags' id='ai-assistant-tags' %}
+                        <p x-show="tagNamesError" x-text="tagNamesError" class="text-xs text-amber-800 mt-1" role="status"></p>
+                      </div>
+                    </template>
+                  </fieldset>
+                </template>
               </div>
             </template>
 

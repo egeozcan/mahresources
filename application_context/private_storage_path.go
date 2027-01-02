@@ -63,6 +63,7 @@ func (ctx *MahresourcesContext) isPrivatePhysicalStoragePath(mountRoot, rel stri
 			filepath.Join(fileSavePath, "_imports"),
 			filepath.Join(fileSavePath, jobs.JobReplayKeyFileName),
 			filepath.Join(fileSavePath, "_plugin_commands"),
+			filepath.Join(fileSavePath, assistantFileRoot),
 		)
 	}
 	for _, root := range privateRoots {

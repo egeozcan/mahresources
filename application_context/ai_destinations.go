@@ -38,10 +38,10 @@ func customDestinationName(hostname string) string {
 	return "the model at " + hostname
 }
 
-// pluginAIDestination is one provider a plugin's request can go to, as the
+// aiDestination is one provider a plugin's request or a chat can go to, as the
 // settings were when it was looked up. It holds the credential: never encode or
 // log one.
-type pluginAIDestination struct {
+type aiDestination struct {
 	Provider, Label, Model, Host, Endpoint string
 	// Unencrypted is set for an http:// address that is not this machine.
 	Unencrypted bool
@@ -52,36 +52,36 @@ type pluginAIDestination struct {
 	profile     aiResolvedProfile
 }
 
-// pluginDestinations is who a plugin's request can go to now: the chosen
-// provider, then the ones ticked beside it, and of these only those that are set
-// up. Nobody else is on it, whatever keys and models are saved.
-func (g *runtimeAIGeneration) pluginDestinations() []pluginAIDestination {
-	return g.destinationsIn(g.snapshot())
+// destinations is who an opt-in feature can send to now: the chosen provider,
+// then the ones ticked beside it, and of these only those that are set up. Nobody
+// else is on it, whatever keys and models are saved.
+func (g *runtimeAIGeneration) destinations(feature string) []aiDestination {
+	return g.destinationsIn(g.snapshot(), feature)
 }
 
-func (g *runtimeAIGeneration) destinationsIn(values map[string]any) []pluginAIDestination {
-	chosen, _ := values[settingAIPluginProvider].(string)
-	if chosen == "" || chosen == aiPluginOff {
+func (g *runtimeAIGeneration) destinationsIn(values map[string]any, feature string) []aiDestination {
+	chosen, _ := values[aiProviderKey(feature)].(string)
+	if chosen == "" || chosen == aiProviderOff {
 		return nil
 	}
-	also, _ := values[settingAIPluginAlsoOffer].(string)
+	also, _ := values[aiAlsoOfferKey(feature)].(string)
 	providers := []string{chosen}
-	for _, provider := range splitAIPluginAlsoOffer(also) {
+	for _, provider := range splitAIList(also) {
 		if !slices.Contains(providers, provider) {
 			providers = append(providers, provider)
 		}
 	}
-	var destinations []pluginAIDestination
+	var destinations []aiDestination
 	for _, provider := range providers {
-		p := g.resolveProvider(values, aiPluginFeature, provider)
-		conv, err := g.pluginConversation(pluginAIDestination{profile: p})
+		p := g.resolveProvider(values, feature, provider)
+		conv, err := g.conversationTo(aiDestination{profile: p})
 		if err != nil {
 			continue
 		}
-		input, _ := values[aiProfileKey(aiPluginFeature, provider, "", "input")].(string)
-		d := pluginAIDestination{
+		input, _ := values[aiProfileKey(feature, provider, "", "input")].(string)
+		d := aiDestination{
 			Provider: provider, Label: aiProviderNames[provider], Model: p.model, Endpoint: conv.Endpoint(),
-			Images: input == aiPluginInputImages || input == aiPluginInputImagesPDF, PDF: input == aiPluginInputImagesPDF,
+			Images: input == aiInputImages || input == aiInputImagesPDF, PDF: input == aiInputImagesPDF,
 			MaxTokens: p.maxTokens, Timeout: p.timeout, profile: p,
 		}
 		if u, err := url.Parse(d.Endpoint); err == nil {
@@ -96,8 +96,8 @@ func (g *runtimeAIGeneration) destinationsIn(values map[string]any) []pluginAIDe
 	return destinations
 }
 
-// pluginConversation builds the provider d was looked up with. It calls nobody.
-func (g *runtimeAIGeneration) pluginConversation(d pluginAIDestination) (TemplateConversationProvider, error) {
+// conversationTo builds the provider d was looked up with. It calls nobody.
+func (g *runtimeAIGeneration) conversationTo(d aiDestination) (TemplateConversationProvider, error) {
 	p := d.profile
 	if !p.configured() {
 		return nil, ErrPluginAINotConfigured
@@ -121,9 +121,9 @@ func (p PluginAIProviders) AgentStatus() plugin_system.AgentStatus {
 	}
 	g := p.ctx.aiGeneration()
 	values := g.snapshot()
-	destinations := g.destinationsIn(values)
+	destinations := g.destinationsIn(values, aiPluginFeature)
 	if len(destinations) == 0 {
-		if chosen, _ := values[settingAIPluginProvider].(string); chosen == "" || chosen == aiPluginOff {
+		if chosen, _ := values[aiProviderKey(aiPluginFeature)].(string); chosen == "" || chosen == aiProviderOff {
 			return plugin_system.AgentStatus{Reason: "off"}
 		}
 		return plugin_system.AgentStatus{Reason: "not_configured"}

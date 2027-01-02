@@ -215,6 +215,7 @@ func wrapContextWithPlugins(appContext *application_context.MahresourcesContext,
 		actionAccess := auth.PluginActionAccessFor(request.Context(), appContext.PluginAllowsScopedPrincipals)
 
 		setPrincipalTemplateFields(appContext, request, ctx)
+		ctx["assistantOpen"] = assistantOpen(appContext, request) && len(appContext.Assistants().Destinations()) > 0
 		// An atomic read, so the menu badge costs no query per page.
 		ctx["pluginUpdateCount"] = appContext.PluginUpdateCount()
 		ctx["jobCenterCutoverEnabled"] = template_context_providers.JobCenterCutoverEnabled
@@ -1353,6 +1354,7 @@ func registerRoutes(router *mux.Router, appContext *application_context.Mahresou
 
 	// A plugin's requests to an AI provider (must be before the catch-all)
 	registerPluginAgentRoutes(router, appContext)
+	registerAssistantRoutes(router, appContext)
 
 	// Plugin JSON API endpoints (handler validates methods and returns JSON errors)
 	router.PathPrefix("/v1/plugins/").HandlerFunc(api_handlers.PluginAPIHandler(appContext))

@@ -39,6 +39,7 @@ var mrqlGroupByConsumers = map[string]string{
 	"application_context/mass_edit_mrql.go":          "rejects aggregated queries (summaries included)",
 	"application_context/mrql_template_check.go":     "treats a summary as aggregated",
 	"application_context/plugin_mrql_adapter.go":     "grouped path for plugins",
+	"application_context/assistant_read_tools.go":    "the assistant's query tool: a summary is aggregated, with its one row (TestAssistantReadTools)",
 	"application_context/note_app_validate_query.go": "refuses GROUP BY and summaries in a note app grant's query (TestValidateAppGrants_QueryRules)",
 	"server/api_handlers/mrql_api_handlers.go":       "run, saved run, list render",
 	"server/api_handlers/mrql_export_handler.go":     "CSV/JSON export of aggregated rows",

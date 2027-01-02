@@ -1580,6 +1580,11 @@ func (a *pluginDBAdapter) PatchGroup(id uint, opts map[string]any) (map[string]a
 	if err != nil {
 		return nil, err
 	}
+	// GetGroup reads only the first of them, and the editor takes its list as all.
+	related, err := a.ctx.relatedGroupIDs(id)
+	if err != nil {
+		return nil, err
+	}
 	var urlStr string
 	if group.URL != nil {
 		u := url.URL(*group.URL)
@@ -1595,7 +1600,7 @@ func (a *pluginDBAdapter) PatchGroup(id uint, opts map[string]any) (map[string]a
 			CategoryId:  patchUint(opts, "category_id", uintPtrVal(group.CategoryId)),
 			OwnerId:     patchUint(opts, "owner_id", uintPtrVal(group.OwnerId)),
 			Tags:        patchUintSlice(opts, "tags", extractTagIDs(group.Tags)),
-			Groups:      patchUintSlice(opts, "groups", extractGroupIDs(group.RelatedGroups)),
+			Groups:      patchUintSlice(opts, "groups", related),
 		},
 	}
 	result, err := a.ctx.UpdateGroup(editor)

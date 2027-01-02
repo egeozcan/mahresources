@@ -154,7 +154,7 @@ func TestPluginAgentMemory(t *testing.T) {
 
 func TestPluginAgentTokens(t *testing.T) {
 	r := agentRequestOf("a", pluginAgentReady, time.Now())
-	r.destinations = []pluginAIDestination{{Provider: "openai"}, {Provider: "custom"}}
+	r.destinations = []aiDestination{{Provider: "openai"}, {Provider: "custom"}}
 	first := r.mintLocked()
 	second := r.mintLocked()
 	if first["openai"] == second["openai"] || len(second) != 2 {

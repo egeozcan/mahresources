@@ -85,8 +85,8 @@ token-exhausted template response remains a truncation result, while MRQL
 requires a complete response. Operator overrides can tune budgets and call
 timeouts but do not remove the whole-template deadline.
 
-For plugins every provider, DeepSeek included, defaults to 8192 tokens and 120s.
-`pluginDestinations` (`ai_plugin_destinations.go`) is who a plugin's request can
+For plugins and for the assistant every provider, DeepSeek included, defaults to 8192 tokens and 120s.
+`destinations` (`ai_destinations.go`) is who a plugin's request can
 go to: the chosen provider, then those in `ai_plugin_also_offer`, and of these
 only the ones with a key (or base URL) and a model. A provider that is neither
 chosen nor ticked is never on it, whatever is saved for it. The profile's
@@ -195,7 +195,7 @@ configured state, keyless and keyed requests in MRQL, classic and harness mode,
 and its Disclosure.
 Existing DeepSeek tests pin compatibility. `ai_generation_test.go` covers live
 settings, provider-specific profiles, snapshots and shared admission, and
-`ai_plugin_destinations_test.go` who plugins can send to.
+`ai_destinations_test.go` who plugins can send to.
 Runtime-settings tests cover masked views, load/set/clear/reset, audit, batch
 rollback and SQL diagnostics; API and browser tests cover authorization, CSRF,
 persistence and accessible controls. These tests use mocks or ephemeral servers,

@@ -40,7 +40,7 @@ func newStampTestContext(t *testing.T, authEnabled bool) *MahresourcesContext {
 		&models.GroupRelationType{},
 		&models.Resource{},
 		&models.User{},
-		&models.SavedSearch{}, &models.UserSetting{},
+		&models.SavedSearch{}, &models.AssistantChat{}, &models.AssistantMessage{}, &models.AssistantAccess{}, &models.AssistantFile{}, &models.AssistantRequest{}, &models.UserSetting{},
 		&models.Note{},
 		&models.ResourceVersion{},
 		&models.NoteBlock{},

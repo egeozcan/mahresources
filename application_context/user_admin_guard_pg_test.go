@@ -41,7 +41,7 @@ func newPostgresUserJobContext(t *testing.T) *MahresourcesContext {
 		&models.ResourceCategory{}, &models.NoteType{}, &models.TemplateRevision{}, &models.SavedMRQLQuery{},
 		&models.TemplatePartial{}, &models.Group{}, &models.GroupRelationType{},
 		&models.Resource{}, &models.Note{}, &models.ResourceVersion{}, &models.NoteBlock{},
-		&models.GroupRelation{}, &models.User{}, &models.SavedSearch{}, &models.UserSetting{},
+		&models.GroupRelation{}, &models.User{}, &models.SavedSearch{}, &models.AssistantChat{}, &models.AssistantMessage{}, &models.AssistantAccess{}, &models.AssistantFile{}, &models.AssistantRequest{}, &models.UserSetting{},
 		&models.Session{}, &models.ApiToken{},
 		&models.DownloadHistoryEntry{}, &models.ScheduledDownload{}, &models.PluginSchedule{},
 		&models.ResourceReduction{}, &models.PluginCommandRun{}, &models.PluginCommandImport{},

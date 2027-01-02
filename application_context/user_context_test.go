@@ -45,7 +45,7 @@ func newAuthTestContext(t *testing.T) *MahresourcesContext {
 		&models.GroupRelation{},
 		// Auth models.
 		&models.User{},
-		&models.SavedSearch{}, &models.UserSetting{},
+		&models.SavedSearch{}, &models.AssistantChat{}, &models.AssistantMessage{}, &models.AssistantAccess{}, &models.AssistantFile{}, &models.AssistantRequest{}, &models.UserSetting{},
 		&models.Session{},
 		&models.ApiToken{},
 		&models.DownloadHistoryEntry{},

@@ -100,6 +100,25 @@ var excluded = map[string]string{
 	"finishPluginAgentRequest":   "a person approves it in the browser",
 	"discardPluginAgentRequest":  "a person approves it in the browser",
 
+	// The assistant's chats: a person decides there what an AI may read and change.
+	"getAssistant":              "a person's chat with the assistant, in the browser",
+	"getAssistantViewing":       "a person's chat with the assistant, in the browser",
+	"previewAssistantAccess":    "a person's chat with the assistant, in the browser",
+	"sendAssistantMessage":      "a person's words, which also say what an AI may read; it must not be sendable by an agent",
+	"attachAssistantFile":       "a person's chat with the assistant, in the browser",
+	"getAssistantFile":          "a person's chat with the assistant, in the browser",
+	"detachAssistantFile":       "a person's chat with the assistant, in the browser",
+	"listAssistantChats":        "a person's chat with the assistant, in the browser",
+	"getAssistantChat":          "a person's chat with the assistant, in the browser",
+	"deleteAssistantChat":       "a person's chat with the assistant, in the browser",
+	"getAssistantChatUpdates":   "a person's chat with the assistant, in the browser",
+	"stopAssistantChat":         "a person's chat with the assistant, in the browser",
+	"continueAssistantChat":     "a person's chat with the assistant, in the browser",
+	"saveAssistantAnswer":       "a person's chat with the assistant, in the browser",
+	"decideAssistantRequest":    "a person's approval; it must not be sendable by an agent",
+	"removeAssistantAccess":     "a person's chat with the assistant, in the browser",
+	"forgetAssistantDomainRule": "a person's chat with the assistant, in the browser",
+
 	// Note apps' owner surface: a document, and a browser-only check.
 	"noteAppFrame":       "returns the sandboxed app document for the owner's preview",
 	"recordNoteAppCheck": "the browser's accessibility result; it must not be sendable by the agent whose draft it judges",

@@ -83,8 +83,11 @@ func (p *generationConversationProvider) converseChat(ctx context.Context, req C
 		tools = append(tools, map[string]any{"type": "function", "function": map[string]any{"name": t.Name, "description": t.Description, "parameters": splice.ref(rawOrEmptyObject(t.Parameters))}})
 	}
 	body := map[string]any{
-		"model": req.Model, "stream": false, "max_tokens": req.MaxTokens,
+		"model": req.Model, "stream": req.OnDelta != nil, "max_tokens": req.MaxTokens,
 		"messages": messages,
+	}
+	if req.OnDelta != nil {
+		body["stream_options"] = map[string]bool{"include_usage": true}
 	}
 	if len(tools) > 0 {
 		body["tools"], body["tool_choice"] = tools, "auto"
@@ -134,7 +137,7 @@ func (p *generationConversationProvider) converseChat(ctx context.Context, req C
 	if err != nil {
 		return ConversationResponse{}, newGenerationFailure("provider request encoding failed", GenerationErrorClassDecode, 0)
 	}
-	if err := p.transport.postPayload(ctx, p.transport.endpoint, payload, &decoded); err != nil {
+	if err := p.transport.exchange(ctx, p.transport.endpoint, payload, req.OnDelta, &chatAssembler{}, &decoded); err != nil {
 		return ConversationResponse{}, err
 	}
 	if nonEmptyRaw(decoded.Error) {

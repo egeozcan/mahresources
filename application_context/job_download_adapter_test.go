@@ -78,7 +78,7 @@ func newJobHarnessContext(t *testing.T, withRuntime bool) *MahresourcesContext {
 		&models.Category{}, &models.Preview{}, &models.ImageHash{}, &models.GroupRelation{},
 		&models.GroupRelationType{}, &models.NoteBlock{}, &models.User{}, &models.LogEntry{},
 		&models.PluginKV{}, &models.PluginState{}, &models.RuntimeSetting{}, &models.DownloadHistoryEntry{}, &models.ScheduledDownload{},
-		&models.Query{}, &models.SavedMRQLQuery{}, &models.SavedSearch{}, &models.UserSetting{}, &models.Session{}, &models.ApiToken{}, &models.TemplatePartial{}, &models.ResourceSimilarity{},
+		&models.Query{}, &models.SavedMRQLQuery{}, &models.SavedSearch{}, &models.AssistantChat{}, &models.AssistantMessage{}, &models.AssistantAccess{}, &models.AssistantFile{}, &models.AssistantRequest{}, &models.UserSetting{}, &models.Session{}, &models.ApiToken{}, &models.TemplatePartial{}, &models.ResourceSimilarity{},
 		&models.PluginSchedule{}, &models.PluginCommandRun{}, &models.PluginCommandImport{}, &models.ResourceReduction{},
 		&models.ReductionClusterRow{}, &models.ReductionMemberRow{}, &models.ReductionExtentResource{}, &models.ReductionExtentGroup{}, &models.ReductionExtentRow{}, &models.ReductionSeed{}, &models.ReductionDeletedID{}, &models.ResourceCleanupManifest{}, &models.ReductionMigrationRow{}, &models.ReductionMigration{},
 		&models.Job{}, &models.JobResourceReceipt{}, &models.JobEvent{}, &models.JobEventSequence{}, &models.JobLink{},

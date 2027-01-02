@@ -62,6 +62,11 @@ var savedSQLTables = map[string]bool{
 	// Another account's private data.
 	"user_settings":       false,
 	"saved_searches":      false,
+	"assistant_chats":     false, // chats with the assistant, and what was sent along
+	"assistant_messages":  false,
+	"assistant_access":    false,
+	"assistant_files":     false,
+	"assistant_requests":  false,
 	"resource_reductions": false, // visible to the owner and admins only
 	// A Reduction's plan as rows: owner-only like the Reduction itself, and
 	// the staging, spool and cleanup tables behind it.

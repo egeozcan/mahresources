@@ -20,17 +20,19 @@ func TestPluginAgentSendsFromOneRouteOnly(t *testing.T) {
 		service = "application_context/plugin_agent.go"
 		call    = "application_context/plugin_agent_call.go"
 		routes  = "server/plugin_agent_handlers.go"
+		// The assistant's own way out, which no plugin reaches (assistant_reach_test.go).
+		assistant = "application_context/assistant_turn.go callProvider"
 	)
 	steps := map[string][]string{
-		"pluginConversation": {"application_context/ai_plugin_destinations.go destinationsIn", service + " Send"},
-		"ask":                {service + " Send"},
-		"callProvider":       {call + " ask", call + " ask"},
-		"Converse":           {"application_context/template_run.go callProvider", "internal/templateeval/recorder.go Converse", call + " callProvider"},
-		"Send":               {routes + " send"},
-		"Prepare":            {routes + " prepare"},
-		"Finish":             {routes + " finish"},
-		"PrepareAgentTask":   {service + " Prepare"},
-		"FinishAgentTask":    {service + " Finish"},
+		"conversationTo":   {"application_context/ai_destinations.go destinationsIn", assistant, service + " Send"},
+		"ask":              {service + " Send"},
+		"callProvider":     {call + " ask", call + " ask"},
+		"Converse":         {"application_context/template_run.go callProvider", "internal/templateeval/recorder.go Converse", assistant, call + " callProvider"},
+		"Send":             {routes + " send"},
+		"Prepare":          {routes + " prepare"},
+		"Finish":           {routes + " finish"},
+		"PrepareAgentTask": {service + " Prepare"},
+		"FinishAgentTask":  {service + " Finish"},
 	}
 	// Methods of the same name that are something else.
 	other := func(receiver, name string) bool {

@@ -449,6 +449,8 @@ export function jobPanel() {
             this._broadcast = openJobPreferenceChannel(message => this.hearPreferenceBroadcast(message));
             this.$watch?.('isOpen', open => {
                 if (open) {
+                    // The chat has its window in the same place and gives way.
+                    window.dispatchEvent(new CustomEvent('jobs-panel-opened'));
                     this.startClock();
                     // A list read that failed is tried again as the reader
                     // opens the drawer to look; otherwise only the rows whose
@@ -625,7 +627,8 @@ export function jobPanel() {
 
         blockingModal() {
             if (typeof document === 'undefined') return null;
-            return blockingModal([this._root, this.$refs?.panel]);
+            // The chat closes as this drawer opens, unless it is asking something itself.
+            return blockingModal([this._root, this.$refs?.panel, document.querySelector?.('#assistant-panel:not(:has(dialog[open]))')]);
         },
 
         // `jobIds` names the Jobs whatever asked for the drawer just started (a

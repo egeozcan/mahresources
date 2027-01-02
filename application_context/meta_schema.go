@@ -43,28 +43,8 @@ func ValidateMetaSchemaContext(ctx context.Context, schemaJSON string) error {
 		return nil
 	}
 
-	// The compiler cannot be interrupted, so what it may see is admitted first.
-	if err := admitMetaSchema(ctx, schemaJSON); err != nil {
+	if _, err := compileMetaSchema(ctx, schemaJSON); err != nil {
 		return err
-	}
-
-	doc, err := jsonschema.UnmarshalJSON(strings.NewReader(schemaJSON))
-	if err != nil {
-		return fmt.Errorf("meta JSON schema is not valid JSON: %w", err)
-	}
-
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	c := jsonschema.NewCompiler()
-	c.UseRegexpEngine(meterRegexpEngine(ctx))
-	c.UseLoader(refuseExternalSchemaLoader{})
-	const id = "mem://meta-schema.json"
-	if err := c.AddResource(id, doc); err != nil {
-		return fmt.Errorf("meta JSON schema is not a valid JSON Schema: %w", err)
-	}
-	if _, err := c.Compile(id); err != nil {
-		return fmt.Errorf("meta JSON schema is not a valid JSON Schema: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -82,6 +62,33 @@ func ValidateMetaSchemaContext(ctx context.Context, schemaJSON string) error {
 		return err
 	}
 	return ctx.Err()
+}
+
+// compileMetaSchema compiles a whole Meta JSON Schema, not only its concrete part.
+func compileMetaSchema(ctx context.Context, schemaJSON string) (*jsonschema.Schema, error) {
+	// The compiler cannot be interrupted, so what it may see is admitted first.
+	if err := admitMetaSchema(ctx, schemaJSON); err != nil {
+		return nil, err
+	}
+	doc, err := jsonschema.UnmarshalJSON(strings.NewReader(schemaJSON))
+	if err != nil {
+		return nil, fmt.Errorf("meta JSON schema is not valid JSON: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	c := jsonschema.NewCompiler()
+	c.UseRegexpEngine(meterRegexpEngine(ctx))
+	c.UseLoader(refuseExternalSchemaLoader{})
+	const id = "mem://meta-schema.json"
+	if err := c.AddResource(id, doc); err != nil {
+		return nil, fmt.Errorf("meta JSON schema is not a valid JSON Schema: %w", err)
+	}
+	schema, err := c.Compile(id)
+	if err != nil {
+		return nil, fmt.Errorf("meta JSON schema is not a valid JSON Schema: %w", err)
+	}
+	return schema, nil
 }
 
 // errExternalSchemaRef refuses every URL the compiler would fetch. The default

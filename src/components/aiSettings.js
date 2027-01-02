@@ -1,3 +1,5 @@
+import { createHttpEntityBrowseSource } from '../selector/httpEntityBrowseSource.ts';
+import { selectorRegistry } from '../selector/selectorRegistry.ts';
 import { focusedElement, restoreFocus } from '../utils/focus.js';
 import { humanizeDuration, parseDurationForEcho } from './settingValues.js';
 
@@ -11,11 +13,34 @@ const PROVIDERS = [
 
 const CUSTOM_BASE_URL = 'ai_custom_base_url';
 
-// Only plugins can be off, and they are until an administrator chooses.
 const OFF = 'off';
-const PLUGIN_OFF = { id: OFF, label: 'Off' };
-const ALSO_OFFER = 'ai_plugin_also_offer';
+const OFF_CHOICE = { id: OFF, label: 'Off' };
 const PLAIN_HTTP = 'ai_plugin_allow_plain_http';
+const ALL_TAGS = 'ai_assistant_all_tags';
+const TAGS = 'ai_assistant_tags';
+
+// The features that are off until an administrator chooses a provider, and what
+// their forms say. Each has a saved input per provider and can offer further ones.
+const OPT_IN = {
+  plugin: {
+    hint: 'Plugins that have the permission can prepare a request. Nothing goes out until a person has seen it and pressed Send. The provider bills your key.',
+    off: 'Plugins cannot ask an AI until you choose a provider.',
+    ready: 'Ready for requests from plugins.',
+    savedOff: 'Saved. Plugins cannot ask an AI.',
+    destinations: 'Plugins can send to',
+    offer: 'The person chooses among these in the review window. Without a tick, a provider gets nothing from plugins.',
+    noOffer: 'No other provider has a key and a model saved for plugins. To add one, choose it above, name its model and save, then go back to this one.',
+  },
+  assistant: {
+    hint: 'People can chat with this model about items they add to a chat. It reads nothing else in the library. The provider bills your key.',
+    off: 'The chat is hidden until you choose a provider.',
+    ready: 'Ready to chat.',
+    savedOff: 'Saved. The chat is hidden.',
+    destinations: 'Chats can go to',
+    offer: 'People can choose one of these for a chat. Without a tick, a provider gets nothing from chats.',
+    noOffer: 'No other provider has a key and a model saved for the assistant. To add one, choose it above, name its model and save, then go back to this one.',
+  },
+};
 
 const INPUTS = [
   { id: 'text', label: 'Text only' },
@@ -24,7 +49,11 @@ const INPUTS = [
 ];
 
 function defaultProvider(feature) {
-  return feature === 'plugin' ? OFF : 'deepseek';
+  return OPT_IN[feature] ? OFF : 'deepseek';
+}
+
+function listed(view) {
+  return String(view?.current || '').split(',').map(entry => entry.trim()).filter(Boolean);
 }
 
 const KINDS = [
@@ -70,12 +99,14 @@ export function aiSettings() {
     providers: PROVIDERS,
     kinds: KINDS,
     inputs: INPUTS,
-    features: [{ id: 'mrql', label: 'MRQL generation' }, { id: 'template', label: 'Template generation' }, { id: 'plugin', label: 'Requests from plugins' }],
+    features: [{ id: 'mrql', label: 'MRQL generation' }, { id: 'template', label: 'Template generation' }, { id: 'plugin', label: 'Requests from plugins' }, { id: 'assistant', label: 'Assistant' }],
     settings: {},
-    profiles: { mrql: emptyProfile(), template: emptyProfile(), plugin: emptyProfile(OFF) },
-    // What the plugin form edits beside the selected provider's profile:
-    // the ticked further providers and the plain-HTTP switch.
-    pluginAccess: { offer: [], allowPlainHTTP: false },
+    profiles: { mrql: emptyProfile(), template: emptyProfile(), plugin: emptyProfile(OFF), assistant: emptyProfile(OFF) },
+    // What the opt-in forms edit beside the selected provider's profile: the
+    // ticked further providers, and for plugins the plain-HTTP switch, for the
+    // assistant the tags ({ ID, Name }) it may see.
+    access: { plugin: { offer: [], allowPlainHTTP: false }, assistant: { offer: [], allTags: false, tags: [] } },
+    tagNamesError: '',
     credentials: Object.fromEntries(PROVIDERS.map(provider => [provider.id, {
       value: '', configured: false, bootConfigured: false, overridden: false, error: '', flash: '',
     }])),
@@ -110,10 +141,8 @@ export function aiSettings() {
         const views = await responseData(response);
         if (this._disposed) return;
         this._adoptViews(views);
-        this._loadProfile('mrql');
-        this._loadProfile('template');
-        this._loadProfile('plugin');
-        this._loadPluginAccess();
+        for (const { id } of this.features) this._loadProfile(id);
+        for (const feature of Object.keys(OPT_IN)) this._loadAccess(feature);
         this._loadRun();
         this._loadEndpoint();
         this.loaded = true;
@@ -195,17 +224,52 @@ export function aiSettings() {
           }
         }
       }
-      if (feature === 'plugin') {
-        profile.input = this.settings[`ai_plugin_${provider}_input`]?.current || profile.input;
+      if (OPT_IN[feature]) {
+        profile.input = this.settings[`ai_${feature}_${provider}_input`]?.current || profile.input;
       }
       this.profiles[feature] = profile;
     },
 
-    _loadPluginAccess() {
-      this.pluginAccess = {
-        offer: String(this.settings[ALSO_OFFER]?.current || '').split(',').map(id => id.trim()).filter(Boolean),
-        allowPlainHTTP: this.plainHTTPAllowed(),
-      };
+    _loadAccess(feature) {
+      const access = this.access[feature];
+      access.offer = listed(this.settings[`ai_${feature}_also_offer`]);
+      if (feature === 'plugin') access.allowPlainHTTP = this.plainHTTPAllowed();
+      if (feature === 'assistant') {
+        access.allTags = Number(this.settings[ALL_TAGS]?.current) === 1;
+        this._loadTags();
+      }
+    },
+
+    // Only ids are saved. A tag goes by its number until the server has told its
+    // name, so a form saved before that, or without an answer, loses none.
+    async _loadTags() {
+      const ids = [...new Set(listed(this.settings[TAGS]).map(Number))];
+      const known = new Map(this.access.assistant.tags.map(tag => [tag.ID, tag]));
+      this.showTags(ids.map(ID => known.get(ID) || { ID, Name: `Tag #${ID}` }));
+      this.tagNamesError = '';
+      if (!ids.length) return;
+      try {
+        const found = await createHttpEntityBrowseSource().resolve({ entity: 'tag', constraints: '', ids }, this._controller?.signal);
+        if (this._disposed) return;
+        const names = new Map(found.map(tag => [tag.ID, tag.Name]));
+        // What is in the picker by now, which may not be what was saved.
+        this.showTags(this.access.assistant.tags.map(tag => (ids.includes(tag.ID)
+          ? { ID: tag.ID, Name: names.get(tag.ID) ?? `Tag #${tag.ID} (deleted)` } : tag)));
+      } catch {
+        if (!this._disposed) this.tagNamesError = 'Could not load the names of these tags.';
+      }
+    },
+
+    // Also called by the picker when it appears, for what was loaded before that.
+    showTags(tags) {
+      this.access.assistant.tags = tags;
+      const form = globalThis.document?.getElementById('ai-assistant');
+      selectorRegistry.get(form, TAGS)?.replaceRawValues(tags, { silent: true });
+    },
+
+    // The tag picker reports each choice here.
+    setAssistantTags(change) {
+      this.access.assistant.tags = change.current.map(option => option.raw);
     },
 
     // The saved switch, not the box in the form.
@@ -213,33 +277,38 @@ export function aiSettings() {
       return Number(this.settings[PLAIN_HTTP]?.current) === 1;
     },
 
-    providerChoices(feature) {
-      return feature === 'plugin' ? [PLUGIN_OFF, ...this.providers] : this.providers;
+    // The copy of an opt-in feature, undefined for the others.
+    optIn(feature) {
+      return OPT_IN[feature];
     },
 
-    pluginModel(provider) {
-      return this.settings[`ai_plugin_${provider}_model`]?.current || '';
+    providerChoices(feature) {
+      return OPT_IN[feature] ? [OFF_CHOICE, ...this.providers] : this.providers;
+    },
+
+    savedModel(feature, provider) {
+      return this.settings[`ai_${feature}_${provider}_model`]?.current || '';
     },
 
     // Providers that can stand beside the selected one: those with a key (or,
-    // for the custom one, a base URL) and a saved model for plugins.
-    offerableProviders() {
-      return this.providers.filter(({ id }) => id !== this.profiles.plugin.provider && this.pluginModel(id)
+    // for the custom one, a base URL) and a saved model for this feature.
+    offerableProviders(feature) {
+      return this.providers.filter(({ id }) => id !== this.profiles[feature].provider && this.savedModel(feature, id)
         && (id === 'custom' ? this.endpoint.saved : this.credentials[id].configured));
     },
 
-    // Who plugins can send to as the server has it, whatever the form says.
-    destinationsText() {
-      const names = (this.effective.plugin?.destinations || [])
+    // Who the feature can send to as the server has it, whatever the form says.
+    destinationsText(feature) {
+      const names = (this.effective[feature]?.destinations || [])
         .map(to => to.label === 'your own model' ? `${to.label} (${to.host})` : to.label);
-      return `Plugins can send to: ${names.join(', ') || 'nobody'}`;
+      return `${OPT_IN[feature].destinations}: ${names.join(', ') || 'nobody'}`;
     },
 
     readinessText(feature) {
       const profile = this.effective[feature];
-      if (profile.provider === OFF) return 'Plugins cannot ask an AI until you choose a provider.';
+      if (profile.provider === OFF) return OPT_IN[feature].off;
       if (!profile.configured) return this.unavailableHint(profile.provider);
-      return feature === 'plugin' ? 'Ready for requests from plugins.' : 'Ready to generate.';
+      return OPT_IN[feature]?.ready || 'Ready to generate.';
     },
 
     _loadRun() {
@@ -300,7 +369,7 @@ export function aiSettings() {
     // The provider and model this feature would use with no overrides.
     startupProfile(feature) {
       const provider = this.settings[`ai_${feature}_provider`]?.bootDefault || defaultProvider(feature);
-      if (provider === OFF) return PLUGIN_OFF.label;
+      if (provider === OFF) return OFF_CHOICE.label;
       const model = this.settings[`ai_${feature}_${provider}_model`]?.bootDefault || '';
       return `${this.providerLabel(provider)} / ${model || 'no model'}`;
     },
@@ -329,7 +398,7 @@ export function aiSettings() {
     },
 
     providerLabel(id) {
-      return [PLUGIN_OFF, ...this.providers].find(provider => provider.id === id)?.label || id;
+      return [OFF_CHOICE, ...this.providers].find(provider => provider.id === id)?.label || id;
     },
 
     kindLabel(id) {
@@ -364,7 +433,8 @@ export function aiSettings() {
       this.busy = true;
       target.error = '';
       target.flash = '';
-      this.profiles.plugin.flash = ''; // it names who plugins could send to before this
+      // They name who could be sent to before this.
+      for (const feature of Object.keys(OPT_IN)) this.profiles[feature].flash = '';
       try {
         const response = await fetch('/v1/admin/settings', {
           method: 'PUT',
@@ -400,8 +470,8 @@ export function aiSettings() {
         // The rest of the form is hidden and stays as it is saved.
         if (await this._apply({ [`ai_${feature}_provider`]: OFF }, [], profile.reason, profile)) {
           this._loadProfile(feature);
-          this._loadPluginAccess();
-          this.profiles[feature].flash = 'Saved. Plugins cannot ask an AI.';
+          this._loadAccess(feature);
+          this.profiles[feature].flash = OPT_IN[feature].savedOff;
         }
         return;
       }
@@ -428,19 +498,24 @@ export function aiSettings() {
           if (!addFields(profile.kinds[kind.id], `${prefix}${kind.id}_`)) return;
         }
       }
-      if (feature === 'plugin') {
+      if (OPT_IN[feature]) {
+        const access = this.access[feature];
         values[`${prefix}input`] = profile.input;
         // Only what the form shows a box for: a tick whose provider lost its key
         // or model must not come back with them.
-        values[ALSO_OFFER] = this.offerableProviders().map(({ id }) => id)
-          .filter(id => this.pluginAccess.offer.includes(id)).join(',');
-        values[PLAIN_HTTP] = this.pluginAccess.allowPlainHTTP ? '1' : '0';
+        values[`ai_${feature}_also_offer`] = this.offerableProviders(feature).map(({ id }) => id)
+          .filter(id => access.offer.includes(id)).join(',');
+        if (feature === 'plugin') values[PLAIN_HTTP] = access.allowPlainHTTP ? '1' : '0';
+        if (feature === 'assistant') {
+          values[ALL_TAGS] = access.allTags ? '1' : '0';
+          values[TAGS] = access.tags.map(tag => tag.ID).join(',');
+        }
       }
       if (await this._apply(values, [], profile.reason, profile)) {
         this._loadProfile(feature);
-        if (feature === 'plugin') {
-          this._loadPluginAccess();
-          this.profiles.plugin.flash = this.effective.plugin ? `Saved. ${this.destinationsText()}.` : 'Saved.';
+        if (OPT_IN[feature]) {
+          this._loadAccess(feature);
+          this.profiles[feature].flash = this.effective[feature] ? `Saved. ${this.destinationsText(feature)}.` : 'Saved.';
           return;
         }
         this.profiles[feature].flash = 'Saved. New generation requests use this profile.';
@@ -453,7 +528,7 @@ export function aiSettings() {
       if (await this._apply({}, keys, profile.reason, profile)) {
         this._loadProfile(feature);
         if (feature === 'template') this._loadRun();
-        if (feature === 'plugin') this._loadPluginAccess();
+        if (OPT_IN[feature]) this._loadAccess(feature);
         this.profiles[feature].flash = 'Reset this feature to its startup defaults.';
       }
     },

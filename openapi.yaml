@@ -68,6 +68,8 @@ components:
             type: object
         AIGenerationProfiles:
             properties:
+                assistant:
+                    $ref: '#/components/schemas/AIGenerationProfile'
                 mrql:
                     $ref: '#/components/schemas/AIGenerationProfile'
                 plugin:
@@ -116,6 +118,129 @@ components:
                 - name
                 - prefix
                 - disabled
+            type: object
+        AssistantAccessItemPartial:
+            properties:
+                id:
+                    type: integer
+            type: object
+        AssistantAccessPreviewPartial:
+            properties:
+                id:
+                    type: integer
+                name:
+                    type: string
+            type: object
+        AssistantAccessViewPartial:
+            properties:
+                id:
+                    type: integer
+                name:
+                    type: string
+            type: object
+        AssistantDecision:
+            properties:
+                action:
+                    type: string
+                answers:
+                    items:
+                        $ref: '#/components/schemas/AssistantReplyPartial'
+                    type: array
+                domain:
+                    type: boolean
+                goOn:
+                    type: boolean
+                ownerId:
+                    nullable: true
+                    type: integer
+            type: object
+        AssistantDestinationPartial:
+            type: object
+        AssistantDomainViewPartial:
+            type: object
+        AssistantEntryViewPartial:
+            type: object
+        AssistantFileView:
+            properties:
+                id:
+                    type: integer
+                kind:
+                    type: string
+                name:
+                    type: string
+                resourceId:
+                    type: integer
+                size:
+                    type: integer
+                url:
+                    type: string
+            type: object
+        AssistantItem:
+            properties:
+                id:
+                    type: integer
+                type:
+                    type: string
+            type: object
+        AssistantReachCounts:
+            properties:
+                groups:
+                    type: integer
+                notes:
+                    type: integer
+                resources:
+                    type: integer
+            type: object
+        AssistantReplyPartial:
+            type: object
+        AssistantSave:
+            properties:
+                anyway:
+                    type: boolean
+                callId:
+                    type: string
+                messageId:
+                    type: integer
+                name:
+                    type: string
+                ownerId:
+                    type: integer
+            type: object
+        AssistantTarget:
+            properties:
+                host:
+                    type: string
+                model:
+                    type: string
+                provider:
+                    type: string
+            type: object
+        AssistantView:
+            properties:
+                access:
+                    items:
+                        $ref: '#/components/schemas/AssistantAccessViewPartial'
+                    type: array
+                domains:
+                    items:
+                        $ref: '#/components/schemas/AssistantDomainViewPartial'
+                    type: array
+                entries:
+                    items:
+                        $ref: '#/components/schemas/AssistantEntryViewPartial'
+                    type: array
+                id:
+                    type: integer
+                problem:
+                    type: string
+                revision:
+                    type: integer
+                state:
+                    type: string
+                target:
+                    $ref: '#/components/schemas/AssistantTarget'
+                title:
+                    type: string
             type: object
         AuthMeResponse:
             properties:
@@ -4232,6 +4357,95 @@ components:
                 versionId:
                     type: integer
             type: object
+        assistantAccessAnswer:
+            properties:
+                added:
+                    $ref: '#/components/schemas/AssistantReachCounts'
+                items:
+                    items:
+                        $ref: '#/components/schemas/AssistantAccessPreviewPartial'
+                    type: array
+            type: object
+        assistantAccessBody:
+            properties:
+                chatId:
+                    type: integer
+                items:
+                    items:
+                        $ref: '#/components/schemas/AssistantAccessItemPartial'
+                    type: array
+            type: object
+        assistantChatRowPartial:
+            properties:
+                id:
+                    type: integer
+            type: object
+        assistantDone:
+            properties:
+                ok:
+                    type: boolean
+            type: object
+        assistantMessageBody:
+            properties:
+                access:
+                    items:
+                        $ref: '#/components/schemas/AssistantAccessItemPartial'
+                    type: array
+                chatId:
+                    type: integer
+                files:
+                    items:
+                        type: integer
+                    type: array
+                newTarget:
+                    type: boolean
+                target:
+                    $ref: '#/components/schemas/AssistantTarget'
+                text:
+                    type: string
+            type: object
+        assistantSent:
+            properties:
+                chatId:
+                    type: integer
+            type: object
+        assistantStatus:
+            properties:
+                destinations:
+                    items:
+                        $ref: '#/components/schemas/AssistantDestinationPartial'
+                    type: array
+                lastChat:
+                    type: integer
+            type: object
+        assistantUpdate:
+            properties:
+                html:
+                    type: string
+                revision:
+                    type: integer
+                running:
+                    type: boolean
+                steps:
+                    items:
+                        type: string
+                    type: array
+                stored:
+                    type: integer
+            type: object
+        assistantViewing:
+            properties:
+                gone:
+                    type: boolean
+                id:
+                    type: integer
+                name:
+                    type: string
+                readable:
+                    type: boolean
+                type:
+                    type: string
+            type: object
         entitySchemaConflictResponseDoc:
             properties:
                 conflict:
@@ -4892,6 +5106,568 @@ paths:
             summary: Retry failed image hashes
             tags:
                 - admin
+    /v1/assistant:
+        get:
+            description: 'No destinations: the assistant is switched off.'
+            operationId: getAssistant
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/assistantStatus'
+                    description: Successful response
+                "400":
+                    description: Invalid input
+                "401":
+                    description: Authentication required or credentials invalid
+                "403":
+                    description: Insufficient permissions
+                "404":
+                    description: User or token not found
+                "409":
+                    description: Username, administrator invariant, scope dependency, or token limit conflict
+            summary: Who the assistant sends to, and the last chat
+            tags:
+                - assistant
+    /v1/assistant/access/preview:
+        post:
+            description: Counts the groups, notes and resources behind each item and behind what it links to, and what all of them add to the chat. Nothing is changed.
+            operationId: previewAssistantAccess
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/assistantAccessBody'
+                required: true
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/assistantAccessAnswer'
+                    description: Successful response
+                "400":
+                    description: Invalid input
+                "401":
+                    description: Authentication required or credentials invalid
+                "403":
+                    description: Insufficient permissions
+                "404":
+                    description: User or token not found
+                "409":
+                    description: Username, administrator invariant, scope dependency, or token limit conflict
+            summary: What adding items would let the assistant read
+            tags:
+                - assistant
+    /v1/assistant/chats:
+        get:
+            description: The last used comes first.
+            operationId: listAssistantChats
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                items:
+                                    $ref: '#/components/schemas/assistantChatRowPartial'
+                                type: array
+                    description: Successful response
+                "400":
+                    description: Invalid input
+                "401":
+                    description: Authentication required or credentials invalid
+                "403":
+                    description: Insufficient permissions
+                "404":
+                    description: User or token not found
+                "409":
+                    description: Username, administrator invariant, scope dependency, or token limit conflict
+            summary: List the person's chats
+            tags:
+                - assistant
+    /v1/assistant/chats/{id}:
+        delete:
+            description: Ends an answer that is being written.
+            operationId: deleteAssistantChat
+            parameters:
+                - description: The chat's id
+                  in: path
+                  name: id
+                  required: true
+                  schema:
+                    type: integer
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/assistantDone'
+                    description: Successful response
+                "400":
+                    description: Invalid input
+                "401":
+                    description: Authentication required or credentials invalid
+                "403":
+                    description: Insufficient permissions
+                "404":
+                    description: User or token not found
+                "409":
+                    description: Username, administrator invariant, scope dependency, or token limit conflict
+            summary: Delete a chat with its files
+            tags:
+                - assistant
+        get:
+            operationId: getAssistantChat
+            parameters:
+                - description: The chat's id
+                  in: path
+                  name: id
+                  required: true
+                  schema:
+                    type: integer
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/AssistantView'
+                    description: Successful response
+                "400":
+                    description: Invalid input
+                "401":
+                    description: Authentication required or credentials invalid
+                "403":
+                    description: Insufficient permissions
+                "404":
+                    description: User or token not found
+                "409":
+                    description: Username, administrator invariant, scope dependency, or token limit conflict
+            summary: A whole chat
+            tags:
+                - assistant
+    /v1/assistant/chats/{id}/access/{access}:
+        delete:
+            description: The assistant reads nothing more of it. What it has read stays in the chat.
+            operationId: removeAssistantAccess
+            parameters:
+                - description: The chat's id
+                  in: path
+                  name: id
+                  required: true
+                  schema:
+                    type: integer
+                - description: The accessId of the item
+                  in: path
+                  name: access
+                  required: true
+                  schema:
+                    type: integer
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/assistantDone'
+                    description: Successful response
+                "400":
+                    description: Invalid input
+                "401":
+                    description: Authentication required or credentials invalid
+                "403":
+                    description: Insufficient permissions
+                "404":
+                    description: User or token not found
+                "409":
+                    description: Username, administrator invariant, scope dependency, or token limit conflict
+            summary: Take an item out of a chat
+            tags:
+                - assistant
+    /v1/assistant/chats/{id}/continue:
+        post:
+            operationId: continueAssistantChat
+            parameters:
+                - description: The chat's id
+                  in: path
+                  name: id
+                  required: true
+                  schema:
+                    type: integer
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/assistantDone'
+                    description: Successful response
+                "400":
+                    description: Invalid input
+                "401":
+                    description: Authentication required or credentials invalid
+                "403":
+                    description: Insufficient permissions
+                "404":
+                    description: User or token not found
+                "409":
+                    description: Username, administrator invariant, scope dependency, or token limit conflict
+            summary: Let the assistant go on without a new message
+            tags:
+                - assistant
+    /v1/assistant/chats/{id}/domains/{domain}:
+        delete:
+            operationId: forgetAssistantDomainRule
+            parameters:
+                - description: The chat's id
+                  in: path
+                  name: id
+                  required: true
+                  schema:
+                    type: integer
+                - description: The domain
+                  in: path
+                  name: domain
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/assistantDone'
+                    description: Successful response
+                "400":
+                    description: Invalid input
+                "401":
+                    description: Authentication required or credentials invalid
+                "403":
+                    description: Insufficient permissions
+                "404":
+                    description: User or token not found
+                "409":
+                    description: Username, administrator invariant, scope dependency, or token limit conflict
+            summary: Forget what was decided for links to a domain
+            tags:
+                - assistant
+    /v1/assistant/chats/{id}/requests/{request}:
+        post:
+            description: action is allow or deny, for questions answer or skip. What is allowed is carried out with the person's own rights. goOn lets the assistant go on at once.
+            operationId: decideAssistantRequest
+            parameters:
+                - description: The chat's id
+                  in: path
+                  name: id
+                  required: true
+                  schema:
+                    type: integer
+                - description: The request's id
+                  in: path
+                  name: request
+                  required: true
+                  schema:
+                    type: integer
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/AssistantDecision'
+                required: true
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/assistantDone'
+                    description: Successful response
+                "400":
+                    description: Invalid input
+                "401":
+                    description: Authentication required or credentials invalid
+                "403":
+                    description: Insufficient permissions
+                "404":
+                    description: User or token not found
+                "409":
+                    description: Username, administrator invariant, scope dependency, or token limit conflict
+            summary: Decide about a request of the assistant
+            tags:
+                - assistant
+    /v1/assistant/chats/{id}/save:
+        post:
+            description: callId saves one table, chart or page of HTML alone; a page becomes a note app. A text with shortcodes or content from other sites is refused with the code confirm until anyway is set.
+            operationId: saveAssistantAnswer
+            parameters:
+                - description: The chat's id
+                  in: path
+                  name: id
+                  required: true
+                  schema:
+                    type: integer
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/AssistantSave'
+                required: true
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/AssistantItem'
+                    description: Successful response
+                "400":
+                    description: Invalid input
+                "401":
+                    description: Authentication required or credentials invalid
+                "403":
+                    description: Insufficient permissions
+                "404":
+                    description: User or token not found
+                "409":
+                    description: Username, administrator invariant, scope dependency, or token limit conflict
+            summary: Save an answer as a note
+            tags:
+                - assistant
+    /v1/assistant/chats/{id}/stop:
+        post:
+            description: What was written stays.
+            operationId: stopAssistantChat
+            parameters:
+                - description: The chat's id
+                  in: path
+                  name: id
+                  required: true
+                  schema:
+                    type: integer
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/assistantDone'
+                    description: Successful response
+                "400":
+                    description: Invalid input
+                "401":
+                    description: Authentication required or credentials invalid
+                "403":
+                    description: Insufficient permissions
+                "404":
+                    description: User or token not found
+                "409":
+                    description: Username, administrator invariant, scope dependency, or token limit conflict
+            summary: Stop the answer that is being written
+            tags:
+                - assistant
+    /v1/assistant/chats/{id}/updates:
+        get:
+            description: Answers when the chat is further than revision after, or after 25 seconds. html is the answer that is being written; when stored changes, read the chat again.
+            operationId: getAssistantChatUpdates
+            parameters:
+                - description: The chat's id
+                  in: path
+                  name: id
+                  required: true
+                  schema:
+                    type: integer
+                - description: The revision the page has
+                  in: query
+                  name: after
+                  schema:
+                    type: integer
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/assistantUpdate'
+                    description: Successful response
+                "400":
+                    description: Invalid input
+                "401":
+                    description: Authentication required or credentials invalid
+                "403":
+                    description: Insufficient permissions
+                "404":
+                    description: User or token not found
+                "409":
+                    description: Username, administrator invariant, scope dependency, or token limit conflict
+            summary: Wait for news of a chat
+            tags:
+                - assistant
+    /v1/assistant/files:
+        post:
+            description: Takes a picture, a PDF or a text, in the form field file. It is dropped after a day if no message takes it.
+            operationId: attachAssistantFile
+            requestBody:
+                content:
+                    multipart/form-data:
+                        schema:
+                            properties:
+                                file:
+                                    format: binary
+                                    type: string
+                            type: object
+                required: true
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/AssistantFileView'
+                    description: Successful response
+                "400":
+                    description: Invalid input
+                "401":
+                    description: Authentication required or credentials invalid
+                "403":
+                    description: Insufficient permissions
+                "404":
+                    description: User or token not found
+                "409":
+                    description: Username, administrator invariant, scope dependency, or token limit conflict
+            summary: Attach a file to a message that is being written
+            tags:
+                - assistant
+    /v1/assistant/files/{file}:
+        delete:
+            operationId: detachAssistantFile
+            parameters:
+                - description: The file's id
+                  in: path
+                  name: file
+                  required: true
+                  schema:
+                    type: integer
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/assistantDone'
+                    description: Successful response
+                "400":
+                    description: Invalid input
+                "401":
+                    description: Authentication required or credentials invalid
+                "403":
+                    description: Insufficient permissions
+                "404":
+                    description: User or token not found
+                "409":
+                    description: Username, administrator invariant, scope dependency, or token limit conflict
+            summary: Drop a file that was not sent
+            tags:
+                - assistant
+        get:
+            operationId: getAssistantFile
+            parameters:
+                - description: The file's id
+                  in: path
+                  name: file
+                  required: true
+                  schema:
+                    type: integer
+            responses:
+                "200":
+                    content:
+                        application/pdf:
+                            schema:
+                                type: string
+                        image/jpeg:
+                            schema:
+                                format: binary
+                                type: string
+                        text/plain:
+                            schema:
+                                type: string
+                    description: Successful response
+                "400":
+                    description: Invalid input
+                "401":
+                    description: Authentication required or credentials invalid
+                "403":
+                    description: Insufficient permissions
+                "404":
+                    description: User or token not found
+                "409":
+                    description: Username, administrator invariant, scope dependency, or token limit conflict
+            summary: A file as the assistant gets it
+            tags:
+                - assistant
+    /v1/assistant/messages:
+        post:
+            description: Begins a chat or adds to one, and starts the answer. access lists what the person confirmed that the assistant may read. target must be a destination as getAssistant lists it; a chat that went to another provider before needs newTarget.
+            operationId: sendAssistantMessage
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/assistantMessageBody'
+                required: true
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/assistantSent'
+                    description: Successful response
+                "400":
+                    description: Invalid input
+                "401":
+                    description: Authentication required or credentials invalid
+                "403":
+                    description: Insufficient permissions
+                "404":
+                    description: User or token not found
+                "409":
+                    description: Username, administrator invariant, scope dependency, or token limit conflict
+            summary: Send a message to the assistant
+            tags:
+                - assistant
+    /v1/assistant/viewing:
+        get:
+            description: Names a group, note, resource or tag that the person looks at, and says whether the chat can read it.
+            operationId: getAssistantViewing
+            parameters:
+                - description: group, note, resource or tag
+                  in: query
+                  name: kind
+                  required: true
+                  schema:
+                    type: string
+                - description: The item's id
+                  in: query
+                  name: id
+                  required: true
+                  schema:
+                    type: integer
+                - description: The chat's id; none for a new chat
+                  in: query
+                  name: chat
+                  schema:
+                    type: integer
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/assistantViewing'
+                    description: Successful response
+                "400":
+                    description: Invalid input
+                "401":
+                    description: Authentication required or credentials invalid
+                "403":
+                    description: Insufficient permissions
+                "404":
+                    description: User or token not found
+                "409":
+                    description: Username, administrator invariant, scope dependency, or token limit conflict
+            summary: Whether a chat can read an item already
+            tags:
+                - assistant
     /v1/auth/login:
         post:
             description: Exchanges a username/password for a session cookie and returns the account. Only meaningful when auth is enabled. When -login-max-attempts is set, refused attempts are rate limited per client and per username (429).
@@ -19033,6 +19809,8 @@ tags:
       name: account
     - description: Operations related to admin
       name: admin
+    - description: Operations related to assistant
+      name: assistant
     - description: Operations related to auth
       name: auth
     - description: Operations related to blocks

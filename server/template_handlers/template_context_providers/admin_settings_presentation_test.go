@@ -211,28 +211,42 @@ func TestAICardOwner_EveryAIKeyHasOneOwner(t *testing.T) {
 	if aiCardOwner("ai_template_privacy_mode") != "ai-models" {
 		t.Error("ai_template_privacy_mode should be explained on the models card")
 	}
-	for _, key := range []string{"ai_plugin_provider", "ai_plugin_also_offer", "ai_plugin_allow_plain_http", "ai_plugin_custom_input"} {
+	for _, key := range []string{"ai_plugin_provider", "ai_plugin_also_offer", "ai_plugin_allow_plain_http", "ai_plugin_custom_input",
+		"ai_assistant_provider", "ai_assistant_also_offer", "ai_assistant_custom_input", "ai_assistant_all_tags", "ai_assistant_tags"} {
 		if owner := aiCardOwner(key); owner != "ai-models" {
 			t.Errorf("%s: owner %q, but the models card edits it", key, owner)
 		}
 	}
 }
 
-// Plugin settings are found by the words of their controls and by their keys.
-func TestAIModelsCard_FindsThePluginSettings(t *testing.T) {
+// The settings of plugins and the assistant are found by the words of their
+// controls and by their keys.
+func TestAIModelsCard_FindsThePluginAndAssistantSettings(t *testing.T) {
 	var views []application_context.SettingView
 	for k, s := range application_context.BuildSpecsExported() {
 		views = append(views, application_context.SettingView{Key: k, Group: s.Group})
 	}
 	card := buildAICards(views).Models
-	for _, text := range []string{"requests from plugins", "what this model can read", "also let people send to", "also over plain http"} {
+	for _, text := range []string{"requests from plugins", "what this model can read", "also let people send to", "also over plain http",
+		"assistant", "tag names", "let the assistant see the names of all tags", "tags it may always see and suggest"} {
 		if !strings.Contains(card.SearchVisible, text) {
 			t.Errorf("SearchVisible lacks %q", text)
 		}
 	}
-	for _, key := range []string{"ai_plugin_provider", "ai_plugin_also_offer", "ai_plugin_allow_plain_http", "ai_plugin_openai_input"} {
+	for _, key := range []string{"ai_plugin_provider", "ai_plugin_also_offer", "ai_plugin_allow_plain_http", "ai_plugin_openai_input",
+		"ai_assistant_provider", "ai_assistant_also_offer", "ai_assistant_openai_input", "ai_assistant_all_tags", "ai_assistant_tags"} {
 		if !strings.Contains(card.SearchText, key) || !strings.Contains(" "+card.Keys+" ", " "+key+" ") {
 			t.Errorf("the models card does not carry %s", key)
+		}
+	}
+	for _, d := range card.Details {
+		if d.Label != "Setting keys" {
+			continue
+		}
+		for _, key := range []string{"ai_<feature>_also_offer", "ai_plugin_allow_plain_http", "ai_assistant_all_tags", "ai_assistant_tags"} {
+			if !strings.Contains(d.Text, key) {
+				t.Errorf("the Setting keys line lacks %s: %q", key, d.Text)
+			}
 		}
 	}
 }

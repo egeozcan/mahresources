@@ -645,6 +645,7 @@ func main() {
 	}
 	defer context.DownloadManager().Shutdown()
 	defer context.PluginAgents().Close()
+	defer context.Assistants().Close()
 
 	for _, asset := range template_context_providers.MissingBuiltAssets(".") {
 		log.Printf("Warning: %s is missing, pages will load without it; run `npm run build`", asset)
@@ -1228,6 +1229,7 @@ func main() {
 	// This allows long-lived handlers (e.g. SSE) to detect shutdown and return.
 	serverCtx, serverCancel := gocontext.WithCancel(gocontext.Background())
 	context.StartMetadataIndexer(serverCtx)
+	context.Assistants().Start()
 	sessionSweepDone := context.StartExpiredSessionSweep(serverCtx, application_context.ExpiredSessionSweepInterval)
 	// A manifest row that comes due later (a failed file step's backoff) or whose drain
 	// died is retried here, not only at the next start.
@@ -1406,7 +1408,9 @@ func migrateModels(db *gorm.DB) error {
 		&models.Resource{},          // FK to ResourceCategory, Series, Group
 		&models.User{},              // FK to Group (ScopeGroupId)
 		&models.SavedSearch{},       // personal saved list searches
-		&models.UserSetting{},       // per-user KV prefs; no FK association (like PluginKV)
+		// Chats with the assistant: personal, associationless.
+		&models.AssistantChat{}, &models.AssistantMessage{}, &models.AssistantAccess{}, &models.AssistantFile{}, &models.AssistantRequest{},
+		&models.UserSetting{}, // per-user KV prefs; no FK association (like PluginKV)
 		// Tables with FK to Resource/Group/Note
 		&models.Note{},               // FK to Group, NoteType; many2many with Resource
 		&models.ResourceVersion{},    // FK to Resource

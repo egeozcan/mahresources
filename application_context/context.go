@@ -629,6 +629,9 @@ type MahresourcesContext struct {
 	// pluginAgents carries plugins' requests to an AI provider. One for the process,
 	// so that a request prepared through one derived context is found through another.
 	pluginAgents *PluginAgents
+	// assistants runs the chats with the assistant. One for the process, shared by
+	// every request copy of the context.
+	assistants *Assistants
 	// rootAdmin caches a snapshot of the oldest enabled admin (the "root" user).
 	// It is a pointer so the shallow copies made by WithRequest/WithPrincipal/
 	// WithTransaction all share the same live cache. Read on the hot create path
@@ -1197,6 +1200,7 @@ func NewMahresourcesContext(filesystem afero.Fs, db *gorm.DB, readOnlyDB *sqlx.D
 	})
 
 	ctx.pluginAgents = newPluginAgents(ctx)
+	ctx.assistants = newAssistants(ctx)
 
 	// Initialize plugin manager unless disabled
 	if !config.PluginsDisabled {

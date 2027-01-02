@@ -85,7 +85,7 @@ func (p *generationConversationProvider) converseResponses(ctx context.Context, 
 	}
 	body := map[string]any{
 		"model": req.Model, "instructions": req.System, "input": input,
-		"store": false, "max_output_tokens": req.MaxTokens, "stream": false,
+		"store": false, "max_output_tokens": req.MaxTokens, "stream": req.OnDelta != nil,
 	}
 	if !req.NoReplay {
 		body["include"] = []string{"reasoning.encrypted_content"}
@@ -116,7 +116,7 @@ func (p *generationConversationProvider) converseResponses(ctx context.Context, 
 	if err != nil {
 		return ConversationResponse{}, newGenerationFailure("provider request encoding failed", GenerationErrorClassDecode, 0)
 	}
-	if err := p.transport.postPayload(ctx, p.Endpoint(), payload, &decoded); err != nil {
+	if err := p.transport.exchange(ctx, p.Endpoint(), payload, req.OnDelta, &responsesAssembler{}, &decoded); err != nil {
 		return ConversationResponse{}, err
 	}
 	if nonEmptyRaw(decoded.Error) || decoded.Status == "failed" || decoded.Status == "cancelled" {

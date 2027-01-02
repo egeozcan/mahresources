@@ -3,11 +3,13 @@
 package application_context
 
 import (
+	"fmt"
 	"image/color"
 	"testing"
 	"time"
 
 	"mahresources/models"
+	"mahresources/models/query_models"
 	"mahresources/models/types"
 )
 
@@ -892,5 +894,26 @@ func TestPluginDBAdapter_PatchWithoutSectionConfigKeepsInvalidStoredValue(t *tes
 		if got != legacy {
 			t.Errorf("%s SectionConfig = %q, want it untouched (%q)", name, got, legacy)
 		}
+	}
+}
+
+// A patch leaves alone what it does not name, however much of it there is.
+func TestPluginDBAdapter_PatchGroupKeepsEveryRelatedGroup(t *testing.T) {
+	ctx := createTestContext(t)
+	var ids []uint
+	for i := range 60 {
+		g := &models.Group{Name: fmt.Sprint("related ", i)}
+		mustCreate(t, ctx, g)
+		ids = append(ids, g.ID)
+	}
+	hub, err := ctx.CreateGroup(&query_models.GroupCreator{Name: "Hub", Groups: ids})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&pluginDBAdapter{ctx: ctx}).PatchGroup(hub.ID, map[string]any{"name": "Hub 2"}); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := ctx.relatedGroupIDs(hub.ID); err != nil || len(left) != len(ids) {
+		t.Errorf("%d of %d related groups are left, %v", len(left), len(ids), err)
 	}
 }

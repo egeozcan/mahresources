@@ -113,6 +113,7 @@ the code wins. For how the system is actually put together see
 - [2026-12-23-template-slot-follow-ups.md](2026-12-23-template-slot-follow-ups.md)
 - [2026-12-29-plugin-list-group-relations.md](2026-12-29-plugin-list-group-relations.md)
 - [2026-12-30-plugin-agent.md](2026-12-30-plugin-agent.md)
+- [2027-01-02-assistant.md](2027-01-02-assistant.md)
 - [2027-01-02-calendar-list-view.md](2027-01-02-calendar-list-view.md)
 - [2027-01-02-edit-forms.md](2027-01-02-edit-forms.md)
 

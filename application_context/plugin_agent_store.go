@@ -108,10 +108,10 @@ type pluginAgentRequest struct {
 
 	// destinations are those the window showed last, and tokens the hashes of the
 	// one-time send tokens it was given for them, by provider.
-	destinations []pluginAIDestination
+	destinations []aiDestination
 	tokens       map[string][32]byte
 	// chosen is who the last Send was for, which the window keeps for the next.
-	chosen pluginAIDestination
+	chosen aiDestination
 	// outcome is what the window says about the last try, and stopOther that the next
 	// Send stops the account's other running call.
 	outcome   string
@@ -132,7 +132,7 @@ type pluginAgentRequest struct {
 type pluginAgentCall struct {
 	cancel         context.CancelCauseFunc
 	started, asked time.Time
-	destination    pluginAIDestination
+	destination    aiDestination
 }
 
 func (r *pluginAgentRequest) set(state pluginAgentState, now time.Time) {

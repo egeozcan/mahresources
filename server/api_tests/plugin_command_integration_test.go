@@ -164,7 +164,7 @@ func openPersistentCommandTestContext(t *testing.T, dbPath, pluginDir string, fi
 		&models.GroupRelation{}, &models.GroupRelationType{}, &models.ImageHash{},
 		&models.ResourceSimilarity{}, &models.LogEntry{}, &models.PluginState{}, &models.PluginKV{},
 		&models.SavedMRQLQuery{}, &models.TemplatePartial{}, &models.RuntimeSetting{}, &models.User{},
-		&models.SavedSearch{}, &models.UserSetting{}, &models.Session{}, &models.ApiToken{},
+		&models.SavedSearch{}, &models.AssistantChat{}, &models.AssistantMessage{}, &models.AssistantAccess{}, &models.AssistantFile{}, &models.AssistantRequest{}, &models.UserSetting{}, &models.Session{}, &models.ApiToken{},
 		&models.DownloadHistoryEntry{}, &models.ScheduledDownload{}, &models.ResourceReduction{},
 		&models.PluginSchedule{}, &models.PluginCommandRun{}, &models.PluginCommandRunOutput{},
 		&models.PluginCommandImport{}, &models.PluginCommandImportMap{},
