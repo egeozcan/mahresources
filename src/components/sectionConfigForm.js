@@ -10,6 +10,7 @@ export function sectionConfigDefaults(type) {
         relations: { state: 'default', forwardRelations: true, reverseRelations: true },
         tags: true, timestamps: true, metaJson: true, merge: true, clone: true, treeLink: true,
         owner: true, breadcrumb: true, description: true, metaSchemaDisplay: true,
+        calendarDate: '',
     };
     const resourceDefaults = {
         technicalDetails: { state: 'default' },
@@ -17,11 +18,13 @@ export function sectionConfigDefaults(type) {
         similarResources: true, versions: true, tags: true, metaJson: true,
         previewImage: true, imageOperations: true, categoryLink: true,
         fileSize: true, owner: true, breadcrumb: true, description: true, metaSchemaDisplay: true,
+        calendarDate: '',
     };
     const noteDefaults = {
         content: true, groups: true, resources: true, timestamps: true,
         tags: true, metaJson: true, metaSchemaDisplay: true,
         owner: true, noteTypeLink: true, share: true,
+        calendarDate: '',
     };
     return JSON.parse(JSON.stringify(type === 'group' ? groupDefaults : type === 'note' ? noteDefaults : resourceDefaults));
 }
@@ -166,6 +169,15 @@ export function sectionConfigForm(initialJson, type) {
         // serializeError is the visible message, '' when there is nothing wrong.
         serializeError() {
             return this.unsendable();
+        },
+        // calendarDateIgnored: the calendar view cannot read this date, so it would
+        // open on Created (ParseCalendarDate in models/database_scopes/calendar.go).
+        calendarDateIgnored() {
+            const date = this.config.calendarDate;
+            const named = type === 'note' ? ['', 'created', 'updated', 'startDate', 'endDate'] : ['', 'created', 'updated'];
+            if (typeof date !== 'string') return date != null;
+            if (named.includes(date)) return false;
+            return !date.startsWith('meta.') || date.slice(5).split('.').some((key) => key.trim() === '' || /["\\]/.test(key));
         },
         // discardLayoutChanges restores the layout to what the form loaded with
         // (rebuilt from the stored JSON, so it works even when the edited config

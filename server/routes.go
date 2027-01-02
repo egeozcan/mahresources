@@ -139,6 +139,9 @@ var templates = map[string]templateInformation{
 	"/groups/timeline":     {adaptTemplate(template_context_providers.GroupTimelineContextProvider), "listGroupsTimeline.tpl", http.MethodGet},
 	"/tags/timeline":       {adaptTemplate(template_context_providers.TagTimelineContextProvider), "listTagsTimeline.tpl", http.MethodGet},
 	"/categories/timeline": {adaptTemplate(template_context_providers.CategoryTimelineContextProvider), "listCategoriesTimeline.tpl", http.MethodGet},
+	"/resources/calendar":  {adaptTemplate(template_context_providers.ResourceCalendarContextProvider), "listResourcesCalendar.tpl", http.MethodGet},
+	"/notes/calendar":      {adaptTemplate(template_context_providers.NoteCalendarContextProvider), "listNotesCalendar.tpl", http.MethodGet},
+	"/groups/calendar":     {adaptTemplate(template_context_providers.GroupCalendarContextProvider), "listGroupsCalendar.tpl", http.MethodGet},
 	"/queries/timeline":    {adaptTemplate(template_context_providers.QueryTimelineContextProvider), "listQueriesTimeline.tpl", http.MethodGet},
 
 	"/logs": {adaptTemplate(template_context_providers.LogListContextProvider), "listLogs.tpl", http.MethodGet},
@@ -420,6 +423,7 @@ func renderLightboxSlots(rc *models.ResourceCategory, metaCtx shortcodes.MetaSho
 	rc.CustomRelatedEntities = ""
 	rc.CustomSidebarFooter = ""
 	rc.CustomCardFooter = ""
+	rc.CustomCalendarEntry = ""
 	rc.CustomPreview = ""
 	rc.CustomDetailTitle = ""
 	rc.CustomDetailDescription = ""
@@ -563,6 +567,7 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 			r.ResourceCategory.CustomRelatedEntities = processSlot(r.ResourceCategory.CustomRelatedEntities, metaCtx)
 			r.ResourceCategory.CustomSidebarFooter = processSlot(r.ResourceCategory.CustomSidebarFooter, metaCtx)
 			r.ResourceCategory.CustomCardFooter = processSlot(r.ResourceCategory.CustomCardFooter, metaCtx)
+			r.ResourceCategory.CustomCalendarEntry = processSlot(r.ResourceCategory.CustomCalendarEntry, metaCtx)
 			r.ResourceCategory.CustomPreview = processSlot(r.ResourceCategory.CustomPreview, metaCtx)
 			r.ResourceCategory.CustomLightbox = processSlot(r.ResourceCategory.CustomLightbox, metaCtx)
 			r.ResourceCategory.CustomDetailTitle = processReplacement("CustomDetailTitle", r.ResourceCategory.CustomDetailTitle, metaCtx)
@@ -602,6 +607,7 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 			g.Category.CustomRelatedEntities = processSlot(g.Category.CustomRelatedEntities, metaCtx)
 			g.Category.CustomSidebarFooter = processSlot(g.Category.CustomSidebarFooter, metaCtx)
 			g.Category.CustomCardFooter = processSlot(g.Category.CustomCardFooter, metaCtx)
+			g.Category.CustomCalendarEntry = processSlot(g.Category.CustomCalendarEntry, metaCtx)
 			g.Category.CustomOwnEntities = processSlot(g.Category.CustomOwnEntities, metaCtx)
 			g.Category.CustomStatistics = processSlot(g.Category.CustomStatistics, metaCtx)
 			g.Category.CustomDetailTitle = processReplacement("CustomDetailTitle", g.Category.CustomDetailTitle, metaCtx)
@@ -637,6 +643,7 @@ func processShortcodesForJSON(ctx pongo2.Context, pm *plugin_system.PluginManage
 			n.NoteType.CustomRelatedEntities = processSlot(n.NoteType.CustomRelatedEntities, metaCtx)
 			n.NoteType.CustomSidebarFooter = processSlot(n.NoteType.CustomSidebarFooter, metaCtx)
 			n.NoteType.CustomCardFooter = processSlot(n.NoteType.CustomCardFooter, metaCtx)
+			n.NoteType.CustomCalendarEntry = processSlot(n.NoteType.CustomCalendarEntry, metaCtx)
 			metaCtx.MetaSchema = n.NoteType.MetaSchema
 			n.NoteType.CustomDetailTitle = processReplacement("CustomDetailTitle", n.NoteType.CustomDetailTitle, metaCtx)
 			n.NoteType.CustomDetailDescription = processReplacement("CustomDetailDescription", n.NoteType.CustomDetailDescription, metaCtx)

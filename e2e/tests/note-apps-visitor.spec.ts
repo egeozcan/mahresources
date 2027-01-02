@@ -221,7 +221,7 @@ test.describe('the host chrome', () => {
     await expect(page.getByRole('button', { name: 'Reload app' })).toBeVisible();
   });
 
-  test('Reload app hands focus to the status line, not to a button that just went away', async ({ page, appServer }) => {
+  test('Reload app hands focus to the status line, and then to the app, not to a button that just went away', async ({ page, appServer }) => {
     const app = await rsvpApp(appServer);
     await page.clock.install();
     await page.route('**/app/*/frame', (route) => route.abort());
@@ -230,11 +230,20 @@ test.describe('the host chrome', () => {
     const reload = page.getByRole('button', { name: 'Reload app' });
     await expect(reload).toBeVisible();
     await page.unroute('**/app/*/frame');
+    // The app starts only once the status line has been looked at.
+    let start!: () => void;
+    const started = new Promise<void>((resolve) => { start = resolve; });
+    await page.route('**/app/*/frame', async (route) => { await started; await route.continue(); });
     await reload.focus();
     await expect(reload).toBeFocused();
     await reload.press('Enter');
-    await expect(page.locator('[data-app-status]')).toBeFocused();
+    const status = page.locator('[data-app-status]');
+    await expect(status).toBeFocused();
+    await expect(status).toHaveText('Loading app…');
     await expect(reload).toBeHidden();
+    start();
+    await expect(status).toBeHidden();
+    await expect(page.locator('iframe[title="RSVP"]')).toBeFocused();
   });
 
   test('a host script that fails to load says the app did not start, and Reload app tries again', async ({ page, appServer }) => {

@@ -1,5 +1,6 @@
 <form class="flex gap-2 items-start flex-col w-full" aria-label="Filter resources">
     {% include "/partials/form/timelineBucketInputs.tpl" %}
+    {% include "/partials/form/calendarInputs.tpl" %}
     <div class="filter-controls-scroll">
     {# Preserve the package 5 MRQL filter bar value when refining sidebar filters. #}
     {% if parsedQuery.MRQL %}<input type="hidden" name="mrql" value="{{ parsedQuery.MRQL }}">{% endif %}

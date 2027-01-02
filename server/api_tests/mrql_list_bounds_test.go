@@ -34,10 +34,13 @@ var mrqlListPaths = []struct {
 	{"/resources.body", "resources", true},
 	{"/resources.json", "resources", true},
 	{"/resources/timeline", "resources", true},
+	{"/resources/calendar", "resources", true},
 	{"/notes", "notes", true},
 	{"/notes/timeline", "notes", true},
+	{"/notes/calendar", "notes", true},
 	{"/groups", "groups", true},
 	{"/groups/timeline", "groups", true},
+	{"/groups/calendar", "groups", true},
 }
 
 func getMRQLList(ctx context.Context, tc *TestContext, bearer, path, filter string) *httptest.ResponseRecorder {

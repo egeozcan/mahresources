@@ -159,6 +159,9 @@ func DescribeSectionConfig(entityType, raw string, hasSchema bool) []string {
 	if entityType == "resource" && !shown["previewImage"] {
 		consequences = append(consequences, "Preview Image is off, so CustomDetailPreview and CustomCardPreview are hidden. CustomPreview is the only preview on the detail page.")
 	}
+	if date, _ := sections["calendarDate"].(string); date != "" {
+		consequences = append(consequences, fmt.Sprintf("The calendar view places each %s by %q, so CustomCalendarEntry need not repeat that date.", entityType, clipSampleString(date, templateIdentityNameBytes)))
+	}
 	lines := append([]string{"Built-in sections of the " + entityType + " detail page, from the category's Section Config:"}, referenceBlock("section layout", strings.Join(body, "\n"))...)
 	return append(lines, consequences...)
 }

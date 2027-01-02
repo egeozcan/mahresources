@@ -10,7 +10,9 @@ name, optional description and presentation slots for the detail page
 and cards. You can replace titles, descriptions and preview images
 independently, and customize the lightbox and table cells.
 See `mr resource-category create --help` for the available slots.
-MetaSchema and SectionConfig shape the resource detail pages.
+MetaSchema and SectionConfig shape the resource detail pages. The
+`calendarDate` of SectionConfig sets the date the calendar view of the
+category's resources goes by.
 Resource categories are distinct from Categories, which
 label Groups.
 

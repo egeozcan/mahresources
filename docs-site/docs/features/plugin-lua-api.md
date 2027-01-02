@@ -494,7 +494,7 @@ editor role, matching the HTTP series surface.
 `custom_card_description`, `custom_detail_footer`, `custom_sidebar`, `custom_summary`, `custom_avatar`,
 `custom_hover_card`, `custom_panel_summary`, `custom_own_entities`, `custom_list_header`,
 `custom_list_footer`, `custom_detail_body`, `custom_related_entities`, `custom_sidebar_footer`,
-`custom_card_footer`, `custom_list_empty`, `custom_form_guide`, `custom_mrql_result`, `custom_css`, `meta_schema` and
+`custom_card_footer`, `custom_calendar_entry`, `custom_list_empty`, `custom_form_guide`, `custom_mrql_result`, `custom_css`, `meta_schema` and
 `section_config` (all strings; `section_config` is JSON-encoded). Section
 configuration round-trips through create, update and patch for both Category
 and Resource Category.

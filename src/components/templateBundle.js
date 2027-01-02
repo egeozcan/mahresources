@@ -82,6 +82,8 @@ const SLOT_FIELDS = {
   sidebarFooterCSS: 'CustomSidebarFooterCSS',
   cardFooter: 'CustomCardFooter',
   cardFooterCSS: 'CustomCardFooterCSS',
+  calendarEntry: 'CustomCalendarEntry',
+  calendarEntryCSS: 'CustomCalendarEntryCSS',
   listEmpty: 'CustomListEmpty',
   listEmptyCSS: 'CustomListEmptyCSS',
   formGuide: 'CustomFormGuide',

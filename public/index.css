@@ -2108,16 +2108,21 @@ html.note-editing {
 }
 
 /* View switcher (segmented control for display modes) */
+/* The lines between the options are the background showing through the gap, so
+   they are there between rows too, where a phone is too narrow for one. */
 .view-switcher {
     display: inline-flex;
+    flex-wrap: wrap;
+    gap: 1px;
     border: 1px solid #d6d3d1;
     border-radius: var(--radius-md);
     overflow: hidden;
-    background: #f5f5f4;
+    background: #d6d3d1;
 }
 
 .view-switcher-option {
     display: inline-flex;
+    flex-grow: 1;
     align-items: center;
     justify-content: center;
     padding: 0.3125rem 0.875rem;
@@ -2126,13 +2131,9 @@ html.note-editing {
     font-weight: 500;
     color: #57534e;
     text-decoration: none;
-    border-right: 1px solid #d6d3d1;
+    background: #f5f5f4;
     transition: background-color var(--transition-fast), color var(--transition-fast);
     white-space: nowrap;
-}
-
-.view-switcher-option:last-child {
-    border-right: none;
 }
 
 .view-switcher-option:hover {
@@ -5598,6 +5599,213 @@ calendar-shortcode {
 }
 calendar-shortcode.deferred-reloading {
   cursor: progress;
+}
+/* The calendar view of a list (templates/partials/calendar.tpl). It is laid out
+   by its own width, since the sidebar takes a good part of the page's: seven
+   columns where a day has room for a name, and an agenda of the days that have
+   items where it has not. */
+.calendar-view {
+  container-type: inline-size;
+  scroll-margin-top: 5rem;
+}
+.calendar-view-bar,
+.calendar-view-nav,
+.calendar-view-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+.calendar-view-bar {
+  margin-bottom: 0.75rem;
+}
+.calendar-view-title {
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: #1c1917;
+}
+.calendar-view-form {
+  margin-left: auto;
+}
+.calendar-view-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.75rem;
+  color: #57534e;
+}
+.calendar-view-form select,
+.calendar-view-form input {
+  max-width: 12rem;
+  padding-block: 0.25rem;
+  border-color: #a8a29e;
+  border-radius: var(--radius-sm);
+  font-size: 0.8125rem;
+  color: #1c1917;
+}
+.calendar-view-nav a,
+.calendar-view-form button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 1.75rem;
+  padding: 0 0.625rem;
+  border: 1px solid #d6d3d1;
+  border-radius: var(--radius-sm);
+  background: #fff;
+  font-size: 0.8125rem;
+  color: #44403c;
+  text-decoration: none;
+  cursor: pointer;
+}
+.calendar-view-nav a:hover,
+.calendar-view-form button:hover {
+  background: #f5f5f4;
+  border-color: #a8a29e;
+}
+.calendar-view-error,
+.calendar-view-empty,
+.calendar-view-total {
+  margin-bottom: 0.5rem;
+  font-size: 0.875rem;
+  color: #57534e;
+}
+.calendar-view-error {
+  color: #b91c1c;
+}
+.calendar-view-empty a {
+  display: inline-block;
+  min-height: 1.5rem;
+  margin-left: 0.5rem;
+  color: #b45309;
+  text-decoration: underline;
+}
+.calendar-view-weekdays,
+.calendar-view-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+.calendar-view-weekdays {
+  padding-bottom: 0.25rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: #57534e;
+}
+.calendar-view-weekdays span {
+  padding-left: 0.375rem;
+}
+/* The lines between days are the gaps of the grid, so that the days before the
+   first and after the last leave none behind. */
+.calendar-view-days {
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.calendar-view-day {
+  position: relative;
+  min-height: 6rem;
+  padding: 0.25rem 0.375rem;
+  background: #fff;
+  box-shadow: 0 0 0 1px #d6d3d1;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+}
+.calendar-view-day:first-child {
+  grid-column-start: var(--calendar-first-column);
+}
+.calendar-view-day--empty {
+  background: #fafaf9;
+}
+.calendar-view-day[aria-current="date"] {
+  outline: 2px solid #b45309;
+  outline-offset: -2px;
+}
+.calendar-view-day-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 0.375rem;
+  min-height: 1.5rem;
+}
+.calendar-view-number {
+  font-weight: 600;
+  color: #1c1917;
+}
+.calendar-view-day--empty .calendar-view-number {
+  font-weight: 400;
+  color: #57534e;
+}
+/* Every link is at least 24px tall (WCAG 2.2 SC 2.5.8). */
+.calendar-view-count,
+.calendar-view-more {
+  min-height: 1.5rem;
+  line-height: 1.5rem;
+  font-size: 0.75rem;
+  color: #57534e;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.calendar-view-more {
+  display: inline-block;
+}
+.calendar-view-entries {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.calendar-view-link {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  padding-block: 0.125rem;
+  color: #b45309;
+  text-decoration: none;
+}
+.calendar-view-link:hover,
+.calendar-view-count:hover,
+.calendar-view-more:hover {
+  color: #78350f;
+  text-decoration: underline;
+}
+.calendar-view a:focus-visible,
+.calendar-view-form button:focus-visible {
+  outline: 2px solid #b45309;
+  outline-offset: 1px;
+}
+@container (min-width: 44.001rem) {
+  .calendar-view-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+@container (max-width: 44rem) {
+  .calendar-view-weekdays,
+  .calendar-view-day--empty,
+  .calendar-view-number {
+    display: none;
+  }
+  .calendar-view-days {
+    display: block;
+  }
+  .calendar-view-day {
+    min-height: 0;
+    margin-bottom: 0.5rem;
+    padding: 0.5rem 0.75rem;
+  }
+  .calendar-view-name {
+    font-weight: 600;
+    color: #1c1917;
+  }
+  .calendar-view-form {
+    margin-left: 0;
+  }
 }
 /* [mrql pager="true"]: the bar of page buttons under a page of results. */
 mrql-pager {

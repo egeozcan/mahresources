@@ -893,6 +893,8 @@ func applyNoteTypeEditor(noteType *models.NoteType, query *query_models.NoteType
 	noteType.CustomSidebarFooterCSS = query.CustomSidebarFooterCSS
 	noteType.CustomCardFooter = query.CustomCardFooter
 	noteType.CustomCardFooterCSS = query.CustomCardFooterCSS
+	noteType.CustomCalendarEntry = query.CustomCalendarEntry
+	noteType.CustomCalendarEntryCSS = query.CustomCalendarEntryCSS
 	noteType.CustomListEmpty = query.CustomListEmpty
 	noteType.CustomListEmptyCSS = query.CustomListEmptyCSS
 	noteType.CustomFormGuide = query.CustomFormGuide

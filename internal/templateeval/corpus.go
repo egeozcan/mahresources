@@ -52,7 +52,7 @@ var sharedSlots = []string{
 	"CustomHeader", "CustomDetailFooter", "CustomSidebar", "CustomSummary", "CustomAvatar",
 	"CustomHoverCard", "CustomPanelSummary", "CustomListHeader", "CustomListFooter", "CustomMRQLResult", "CustomEntityPickerResult",
 	"CustomDetailTitle", "CustomDetailDescription", "CustomCardTitle", "CustomCardDescription",
-	"CustomDetailBody", "CustomRelatedEntities", "CustomSidebarFooter", "CustomCardFooter", "CustomListEmpty", "CustomFormGuide",
+	"CustomDetailBody", "CustomRelatedEntities", "CustomSidebarFooter", "CustomCardFooter", "CustomCalendarEntry", "CustomListEmpty", "CustomFormGuide",
 	"CustomCSS",
 }
 
@@ -92,7 +92,7 @@ var browserBundleFields = []string{
 	"CustomCardTitle", "CustomCardTitleCSS", "CustomCardDescription", "CustomCardDescriptionCSS",
 	"CustomDetailPreview", "CustomDetailPreviewCSS", "CustomCardPreview", "CustomCardPreviewCSS",
 	"CustomDetailBody", "CustomDetailBodyCSS", "CustomRelatedEntities", "CustomRelatedEntitiesCSS",
-	"CustomSidebarFooter", "CustomSidebarFooterCSS", "CustomCardFooter", "CustomCardFooterCSS",
+	"CustomSidebarFooter", "CustomSidebarFooterCSS", "CustomCardFooter", "CustomCardFooterCSS", "CustomCalendarEntry", "CustomCalendarEntryCSS",
 	"CustomListEmpty", "CustomListEmptyCSS", "CustomFormGuide", "CustomFormGuideCSS",
 	"CustomCellHeader", "CustomCellHeaderCSS", "CustomShareHeader", "CustomShareHeaderCSS",
 	"CustomShareFooter", "CustomShareFooterCSS",

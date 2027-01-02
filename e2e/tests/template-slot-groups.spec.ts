@@ -13,7 +13,7 @@ import { test, expect } from '../fixtures/base.fixture';
 const MEMBERS: Record<string, Record<string, string[]>> = {
   '/category/new': {
     'Detail page': ['CustomHeader', 'CustomDetailTitle', 'CustomDetailDescription', 'CustomDetailBody', 'CustomSidebar', 'CustomSidebarFooter', 'CustomStatistics', 'CustomOwnEntities', 'CustomRelatedEntities', 'CustomDetailFooter'],
-    'Cards and previews': ['CustomCardTitle', 'CustomCardDescription', 'CustomSummary', 'CustomAvatar', 'CustomHoverCard', 'CustomPanelSummary', 'CustomCardFooter'],
+    'Cards and previews': ['CustomCardTitle', 'CustomCardDescription', 'CustomSummary', 'CustomAvatar', 'CustomHoverCard', 'CustomPanelSummary', 'CustomCardFooter', 'CustomCalendarEntry'],
     'List pages': ['CustomListHeader', 'CustomListFooter', 'CustomListEmpty'],
     Forms: ['CustomFormGuide'],
     'Query results and pickers': ['CustomMRQLResult', 'CustomEntityPickerResult'],
@@ -21,7 +21,7 @@ const MEMBERS: Record<string, Record<string, string[]>> = {
   },
   '/resourceCategory/new': {
     'Detail page': ['CustomHeader', 'CustomDetailTitle', 'CustomDetailDescription', 'CustomDetailBody', 'CustomSidebar', 'CustomSidebarFooter', 'CustomPreview', 'CustomDetailPreview', 'CustomRelatedEntities', 'CustomDetailFooter'],
-    'Cards and previews': ['CustomCardTitle', 'CustomCardDescription', 'CustomSummary', 'CustomAvatar', 'CustomHoverCard', 'CustomPanelSummary', 'CustomCardFooter', 'CustomCardPreview', 'CustomLightbox', 'CustomCell', 'CustomCellHeader'],
+    'Cards and previews': ['CustomCardTitle', 'CustomCardDescription', 'CustomSummary', 'CustomAvatar', 'CustomHoverCard', 'CustomPanelSummary', 'CustomCardFooter', 'CustomCalendarEntry', 'CustomCardPreview', 'CustomLightbox', 'CustomCell', 'CustomCellHeader'],
     'List pages': ['CustomListHeader', 'CustomListFooter', 'CustomListEmpty'],
     Forms: ['CustomFormGuide'],
     'Query results and pickers': ['CustomMRQLResult', 'CustomEntityPickerResult'],
@@ -29,7 +29,7 @@ const MEMBERS: Record<string, Record<string, string[]>> = {
   },
   '/noteType/new': {
     'Detail page': ['CustomHeader', 'CustomDetailTitle', 'CustomDetailDescription', 'CustomDetailBody', 'CustomSidebar', 'CustomSidebarFooter', 'CustomRelatedEntities', 'CustomDetailFooter'],
-    'Cards and previews': ['CustomCardTitle', 'CustomCardDescription', 'CustomSummary', 'CustomAvatar', 'CustomHoverCard', 'CustomPanelSummary', 'CustomCardFooter'],
+    'Cards and previews': ['CustomCardTitle', 'CustomCardDescription', 'CustomSummary', 'CustomAvatar', 'CustomHoverCard', 'CustomPanelSummary', 'CustomCardFooter', 'CustomCalendarEntry'],
     'List pages': ['CustomListHeader', 'CustomListFooter', 'CustomListEmpty'],
     Forms: ['CustomFormGuide'],
     'Query results and pickers': ['CustomMRQLResult', 'CustomEntityPickerResult'],

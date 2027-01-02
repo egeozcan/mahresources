@@ -162,6 +162,7 @@ func NoteListContextProvider(context NotePageContext) func(request *http.Request
 			"displayOptions": getPathExtensionOptions(request.URL, &[]*SelectOption{
 				{Title: "List", Link: "/notes"},
 				{Title: "Timeline", Link: "/notes/timeline"},
+				{Title: "Calendar", Link: "/notes/calendar"},
 			}),
 		}.Update(batchConflictContext(context, models.SchemaEntityNote, noteIDs)).Update(baseContext)
 	}
@@ -251,6 +252,7 @@ func NoteTimelineContextProvider(context NotePageContext) func(request *http.Req
 			"displayOptions": getPathExtensionOptions(request.URL, &[]*SelectOption{
 				{Title: "List", Link: "/notes"},
 				{Title: "Timeline", Link: "/notes/timeline"},
+				{Title: "Calendar", Link: "/notes/calendar"},
 			}),
 		}.Update(baseContext)
 	}

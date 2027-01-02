@@ -1,5 +1,5 @@
 ---
-outputShape: Created ResourceCategory object with ID, Name, Description, MetaSchema, AutoDetectRules, sectionConfig, CustomDetailTitle/DetailDescription/DetailBody/CardTitle/CardDescription/Header/DetailFooter/Sidebar/SidebarFooter/Preview/DetailPreview/CardPreview/Lightbox/Summary/Avatar/HoverCard/PanelSummary/CardFooter/Cell/CellHeader/RelatedEntities/ListHeader/ListFooter/ListEmpty/FormGuide/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, CreatedAt, UpdatedAt
+outputShape: Created ResourceCategory object with ID, Name, Description, MetaSchema, AutoDetectRules, sectionConfig, CustomDetailTitle/DetailDescription/DetailBody/CardTitle/CardDescription/Header/DetailFooter/Sidebar/SidebarFooter/Preview/DetailPreview/CardPreview/Lightbox/Summary/Avatar/HoverCard/PanelSummary/CardFooter/CalendarEntry/Cell/CellHeader/RelatedEntities/ListHeader/ListFooter/ListEmpty/FormGuide/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, CreatedAt, UpdatedAt
 exitCodes: 0 on success; 1 on any error
 relatedCmds: resource-category get, resource-category edit-name, resource-categories list
 ---
@@ -9,7 +9,8 @@ relatedCmds: resource-category get, resource-category edit-name, resource-catego
 Create a new resource category. `--name` is required; all other flags
 are optional, including a plain `--description`, a `--custom-*` flag for
 every template slot, and structural fields (`--meta-schema`,
-`--section-config`). Resource categories also support
+`--section-config`, where `calendarDate` (`created`, `updated` or
+`meta.<key>`) sets the date the calendar view goes by). Resource categories also support
 `--custom-preview` (above the main preview),
 `--custom-lightbox` (the lightbox details panel), and `--custom-cell`
 with `--custom-cell-header` (an extra column in the resources details table and

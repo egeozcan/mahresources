@@ -48,11 +48,13 @@ test.describe('/admin/settings find, filter and navigate', () => {
 
   test('"403" finds the User-Agent and opens its More detail; focus stays in search', async ({ page }) => {
     await page.goto('/admin/settings');
-    await search(page, '403');
+    // With a second word: the startup values are searched too, and the ports in
+    // them are random, so 403 alone finds port 40312 as well.
+    await search(page, 'answer 403');
     expect(await shown(page)).toEqual(['row-remote_user_agent']);
     await expect(page.locator('#row-remote_user_agent details[data-more-detail]')).toHaveAttribute('open', '');
     await expect(page.locator('#settings-search')).toBeFocused();
-    await expect(page.locator('#settings-search-message')).toHaveText('1 result for “403”; details expanded in 1');
+    await expect(page.locator('#settings-search-message')).toHaveText('1 result for “answer 403”; details expanded in 1');
   });
 
   test('"COALESCE" finds the similarity threshold through its More detail', async ({ page }) => {

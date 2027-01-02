@@ -1,9 +1,12 @@
 package template_context_providers
 
 import (
+	"time"
+
 	"mahresources/application_context"
 	"mahresources/contracts"
 	"mahresources/models"
+	"mahresources/models/database_scopes"
 	"mahresources/models/query_models"
 	"mahresources/mrql"
 	"mahresources/plugin_commands"
@@ -123,6 +126,7 @@ type GroupPageContext interface {
 	contracts.SchemaConflictReader
 	GetGroupsCount(query *query_models.GroupQuery) (int64, error)
 	GetPopularGroupTags(query *query_models.GroupQuery) ([]application_context.PopularTag, error)
+	GetGroupCalendar(query *query_models.GroupQuery, date database_scopes.CalendarDate, month time.Time) (*application_context.CalendarMonth[models.Group], error)
 	CheckMRQLFilter(entity mrql.EntityType, expr string) *application_context.MRQLFilterError
 	selectionHydrator
 }
@@ -157,6 +161,7 @@ type NotePageContext interface {
 	GetNoteTypesCount(query *query_models.NoteTypeQuery) (int64, error)
 	GetNoteTypesWithIds(ids []uint) ([]models.NoteType, error)
 	GetPopularNoteTags(query *query_models.NoteQuery) ([]application_context.PopularTag, error)
+	GetNoteCalendar(query *query_models.NoteQuery, date database_scopes.CalendarDate, month time.Time) (*application_context.CalendarMonth[models.Note], error)
 	CheckMRQLFilter(entity mrql.EntityType, expr string) *application_context.MRQLFilterError
 	Settings() *application_context.RuntimeSettings
 	ShareEnabled() bool
@@ -241,6 +246,7 @@ type ResourcePageContext interface {
 	GetResourceCategory(id uint) (*models.ResourceCategory, error)
 	GetSimilarResources(id uint) ([]*models.Resource, error)
 	GetPopularResourceTags(query *query_models.ResourceSearchQuery) ([]application_context.PopularTag, error)
+	GetResourceCalendar(query *query_models.ResourceSearchQuery, date database_scopes.CalendarDate, month time.Time) (*application_context.CalendarMonth[models.Resource], error)
 	ProbeVideoDuration(resourceId uint) (float64, error)
 	CheckMRQLFilter(entity mrql.EntityType, expr string) *application_context.MRQLFilterError
 	AltFileSystems() map[string]string

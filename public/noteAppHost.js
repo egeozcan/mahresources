@@ -91,8 +91,12 @@
       if (ready) { return; }
       ready = true;
       clearTimers();
+      // The status line holds the focus after Reload. Empty, it is hidden, and the
+      // focus would be lost with it: it goes on to the app that was asked for.
+      var hadFocus = !!statusEl && doc.activeElement === statusEl;
       if (state !== 'unpublished') { setStatus(idleText); }
       if (reloadBtn) { reloadBtn.hidden = true; }
+      if (hadFocus && !statusEl.textContent) { iframe.focus(); }
     }
 
     // ---- Handshake: the frame posts ready on DOMContentLoaded and answers every

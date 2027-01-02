@@ -118,6 +118,7 @@ Most list endpoints support these common filtering parameters:
 | `CreatedBefore` | string | Filter items created before this date (ISO 8601) |
 | `CreatedAfter` | string | Filter items created after this date (ISO 8601) |
 | `TimelineBucket`, `TimelineBucketStart`, `TimelineBucketEnd` | string | One timeline bar: `created` or `updated`, and its start and end (RFC 3339, end excluded). Resource, note, group, tag, category and query lists only; see [Timeline View](../features/timeline-view.md) |
+| `calendarDate`, `calendarDay` | string | One day of the calendar view: the date to go by (`created`, `updated`, `startDate`, `endDate` or `meta.<key>`) and the day (`YYYY-MM-DD`). Resource, note and group lists only; see [Calendar View](../features/calendar-view.md#the-list-of-a-day) |
 | `SortBy` | string[] | Sort order (e.g., `SortBy=name`, `SortBy=created_at desc`) |
 
 ### Sorting

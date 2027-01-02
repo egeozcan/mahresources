@@ -1227,6 +1227,7 @@ POST /v1/note/noteType
 | `CustomRelatedEntities` | string | Replaces the Groups and Resources panels of the detail page |
 | `CustomSidebarFooter` | string | Template at the bottom of the detail page sidebar |
 | `CustomCardFooter` | string | Template at the bottom of cards, below the tags |
+| `CustomCalendarEntry` | string | Replaces the linked name on a day of the calendar view |
 | `CustomListEmpty` | string | Replaces the "no match" message of a filtered list (carrier-bound, like `CustomListHeader`) |
 | `CustomFormGuide` | string | Instructions above the create and edit forms (carrier-bound, like `CustomListHeader`) |
 | `CustomShareHeader` | string | Replaces `CustomHeader` on shared-note pages; used only with `ApplyTemplatesToShares` |
