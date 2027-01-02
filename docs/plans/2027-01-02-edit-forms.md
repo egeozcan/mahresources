@@ -102,12 +102,12 @@ Chosen by `x-editor` in the schema, never by pattern, so they touch no other cat
 
 ## Steps
 
-- [ ] Run all suites in both repos for a baseline
-- [ ] Copy this plan to `docs/plans/2027-01-02-edit-forms.md` in both repos (and run `generate-index.sh` in mahresources)
-- [ ] Host: SectionConfig `form`, tests first, then the editor UI
-- [ ] Host: `x-form` and `readOnly`, tests first
-- [ ] Hub: layout and schema, then controls one by one, then guide and setup
-- [ ] Docs, screenshots, review section in the plan
+- [x] Run all suites in both repos for a baseline
+- [x] Copy this plan to `docs/plans/2027-01-02-edit-forms.md` in both repos (and run `generate-index.sh` in mahresources)
+- [x] Host: SectionConfig `form`, tests first, then the editor UI
+- [x] Host: `x-form` and `readOnly`, tests first
+- [x] Hub: layout and schema, then controls one by one, then guide and setup
+- [x] Docs, screenshots, review section in the plan
 - [ ] All suites again; commit and push each repo to `claude/tender-cray-91su6d` (no pull request unless you ask)
 
 The host part must be released first for the full effect; the hub part works without it, with long forms.
@@ -125,3 +125,15 @@ The host part must be released first for the full effect; the hub part works wit
 ## Not planned
 
 Forms on the hub's own pages (they have theirs), a new control for Repeats, rows of bookings and dinners, hub fields in mass edit, free HTML templates for forms.
+
+## Review
+
+Built as planned: `form` in the section configuration, `x-form` and `readOnly` in the schema. Deviations in the hub's part:
+
+- The `day` control is on the due date of a to-do, the date of an event and the follow-up of a visit. Not on "cancel by" and "booked for":
+  Today and Tomorrow mean nothing there.
+- Institution and House Manual have no guide above the form. There was nothing useful to say.
+- "Ready made" and the other lists of the shopping list all use `lines`.
+
+Found on the way: two browser tests failed by chance and were mended. One compared a file with the number 42, which an id can contain; the other read the
+label of an export before its percentage had arrived.
