@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/net/html"
@@ -283,22 +284,31 @@ func assistantPageText(from *url.URL, source string, limit int) (title, text str
 		}
 		return target.String()
 	}
+	// space parts two words that the page parts, whatever elements stand between them.
+	space := func() {
+		if tail := out.String(); tail != "" && !strings.HasSuffix(tail, " ") && !strings.HasSuffix(tail, "\n") {
+			out.WriteByte(' ')
+		}
+	}
 	write := func(s string) {
-		words := strings.Join(strings.Fields(s), " ")
-		tail := out.String()
-		if words == "" {
-			if s != "" && tail != "" && !strings.HasSuffix(tail, " ") && !strings.HasSuffix(tail, "\n") {
+		if strings.TrimLeftFunc(s, unicode.IsSpace) != s {
+			space()
+		}
+		if words := strings.Join(strings.Fields(s), " "); words != "" {
+			out.WriteString(words)
+			if strings.TrimRightFunc(s, unicode.IsSpace) != s {
 				out.WriteByte(' ')
 			}
-			return
 		}
-		if strings.TrimLeft(s, " \t\r\n\f") != s && tail != "" && !strings.HasSuffix(tail, " ") && !strings.HasSuffix(tail, "\n") {
-			out.WriteByte(' ')
+	}
+	// begin starts a line, unless the one that is there has only its mark.
+	begin := func(mark string) {
+		tail := out.String()
+		line := tail[strings.LastIndexByte(tail, '\n')+1:]
+		if strings.Trim(line, "#-> ") != "" || mark != "" && line != "" {
+			out.WriteByte('\n')
 		}
-		out.WriteString(words)
-		if strings.TrimRight(s, " \t\r\n\f") != s {
-			out.WriteByte(' ')
-		}
+		out.WriteString(mark)
 	}
 	silent, silence, inTitle := "", 0, false
 	link, linkAt := "", 0
@@ -356,11 +366,10 @@ func assistantPageText(from *url.URL, source string, limit int) (title, text str
 			}
 		case (token.Data == "td" || token.Data == "th") && !opening:
 			out.WriteString(" | ")
+		case block && opening:
+			begin(mark)
 		case block:
-			out.WriteByte('\n')
-			if opening {
-				out.WriteString(mark)
-			}
+			begin("")
 		}
 	}
 	var lines []string
