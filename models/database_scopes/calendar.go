@@ -196,8 +196,8 @@ func (d CalendarDate) edited(db *gorm.DB) *gorm.DB {
 
 // columnFrom and columnBefore bound the bare timestamp column, so that an index
 // finds the few rows whose day has to be worked out, and the bare metadata text,
-// which is one comparison where working out the day is six. The day decides;
-// these only have to be wide enough (see calendarWindow).
+// which costs less to compare than its day does. The day decides; these only have
+// to be wide enough (see calendarWindow).
 func (d CalendarDate) columnFrom(db *gorm.DB, from time.Time) *gorm.DB {
 	return db.Where("? >= ?", d.stored(db), d.columnBound(db, from))
 }
