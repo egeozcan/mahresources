@@ -220,3 +220,51 @@ func TestCalendarViewDayBoundsMassEdit(t *testing.T) {
 	require.NoError(t, tc.DB.Model(&models.Note{}).Where("json_extract(meta, '$.seen')").Pluck("name", &seen).Error)
 	require.Equal(t, []string{"On the day"}, seen)
 }
+
+// CustomCalendarEntry replaces the whole entry of its category's entities, and
+// only theirs; blank text leaves the linked name.
+func TestCalendarViewEntryTemplate(t *testing.T) {
+	tc := SetupTestEnv(t)
+	slot := `<p class="mine">entry:[property path="Name"]:[meta path="room"]</p><span x-text="entity.Name"></span>`
+	category := &models.Category{Name: "Templated", CustomCalendarEntry: slot, CustomCalendarEntryCSS: ".mine{color:red}"}
+	blank := &models.Category{Name: "Blank", CustomCalendarEntry: " \n "}
+	require.NoError(t, tc.DB.Create(category).Error)
+	require.NoError(t, tc.DB.Create(blank).Error)
+	noteType := &models.NoteType{Name: "Templated", CustomCalendarEntry: slot}
+	require.NoError(t, tc.DB.Create(noteType).Error)
+	resourceCategory := &models.ResourceCategory{Name: "Templated", CustomCalendarEntry: slot}
+	require.NoError(t, tc.DB.Create(resourceCategory).Error)
+
+	token := "calendar-slot-token-must-not-leak"
+	meta := func(day string) types.JSON { return types.JSON(`{"room":"R2","due":"` + day + `"}`) }
+	for _, row := range []any{
+		&models.Group{Name: "Shown", CategoryId: &category.ID, Meta: meta("2026-03-04")},
+		&models.Group{Name: "Shown too", CategoryId: &category.ID, Meta: meta("2026-03-05")},
+		&models.Group{Name: "Unset", CategoryId: &blank.ID, Meta: meta("2026-03-06")},
+		&models.Group{Name: "Without", Meta: meta("2026-03-07")},
+		&models.Note{Name: "Shown", NoteTypeId: &noteType.ID, ShareToken: &token, Meta: meta("2026-03-04")},
+		&models.Note{Name: "Without", Meta: meta("2026-03-07")},
+		&models.Resource{Name: "Shown", ResourceCategoryId: resourceCategory.ID, Meta: meta("2026-03-04")},
+	} {
+		require.NoError(t, tc.DB.Create(row).Error)
+	}
+	for _, entity := range []string{"group", "note", "resource"} {
+		page := calendarPage(t, tc, "/"+entity+"s/calendar?calendarMonth=2026-03&calendarDate=meta.due", 200)
+		day := dayBlock(t, page, "2026-03-04")
+		require.Contains(t, day, "entry:Shown:", entity)
+		require.Contains(t, day, "R2", entity)
+		require.Contains(t, day, `class="custom-calendar-entry wrap-anywhere" x-data="{ entity: `, entity)
+		require.NotContains(t, day, "calendar-view-link", entity)
+		require.NotContains(t, page, token)
+		if entity != "resource" {
+			require.Contains(t, dayBlock(t, page, "2026-03-07"), ">Without</a>", entity)
+		}
+		if entity == "group" {
+			require.Contains(t, dayBlock(t, page, "2026-03-06"), ">Unset</a>")
+			require.NotContains(t, dayBlock(t, page, "2026-03-06"), "custom-calendar-entry")
+			require.Len(t, regexp.MustCompile(`<style[^>]*>[^<]*\.mine\{color:red\}`).FindAllString(page, -1), 1, "the CSS comes once")
+		}
+		// The list keeps its own cards.
+		require.NotContains(t, calendarPage(t, tc, "/"+entity+"s", 200), "custom-calendar-entry")
+	}
+}

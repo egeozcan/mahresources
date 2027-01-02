@@ -93,6 +93,8 @@ type NoteTypeEditor struct {
 	CustomSidebarFooterCSS      string
 	CustomCardFooter            string
 	CustomCardFooterCSS         string
+	CustomCalendarEntry         string
+	CustomCalendarEntryCSS      string
 	CustomListEmpty             string
 	CustomListEmptyCSS          string
 	CustomFormGuide             string

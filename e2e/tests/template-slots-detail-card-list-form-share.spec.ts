@@ -228,7 +228,7 @@ test('every new slot can be typed, previewed and saved from the note type form',
   await page.goto(`/noteType/edit?id=${type.ID}`);
   const slots: Record<string, string> = {
     CustomDetailBody: 'Custom Detail Body', CustomRelatedEntities: 'Custom Related Entities', CustomSidebarFooter: 'Custom Sidebar Footer',
-    CustomCardFooter: 'Custom Card Footer', CustomListEmpty: 'Custom List Empty', CustomFormGuide: 'Custom Form Guide',
+    CustomCardFooter: 'Custom Card Footer', CustomCalendarEntry: 'Custom Calendar Entry', CustomListEmpty: 'Custom List Empty', CustomFormGuide: 'Custom Form Guide',
     CustomShareHeader: 'Custom Share Header', CustomShareFooter: 'Custom Share Footer',
   };
   for (const [slot, label] of Object.entries(slots)) {

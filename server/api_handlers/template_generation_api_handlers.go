@@ -31,7 +31,7 @@ var templateGenerateSharedSlots = []string{
 	"CustomHeader", "CustomDetailFooter", "CustomSidebar", "CustomSummary", "CustomAvatar",
 	"CustomHoverCard", "CustomPanelSummary", "CustomListHeader", "CustomListFooter", "CustomMRQLResult", "CustomEntityPickerResult",
 	"CustomDetailTitle", "CustomDetailDescription", "CustomCardTitle", "CustomCardDescription",
-	"CustomDetailBody", "CustomRelatedEntities", "CustomSidebarFooter", "CustomCardFooter", "CustomListEmpty", "CustomFormGuide",
+	"CustomDetailBody", "CustomRelatedEntities", "CustomSidebarFooter", "CustomCardFooter", "CustomCalendarEntry", "CustomListEmpty", "CustomFormGuide",
 	"CustomCSS",
 }
 

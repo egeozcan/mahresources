@@ -363,6 +363,12 @@ func GetAddNoteTypeHandler(ctx contracts.NoteTypeWriter) func(writer http.Respon
 					if _, sent := raw["CustomCardFooterCSS"]; !sent {
 						editor.CustomCardFooterCSS = existing.CustomCardFooterCSS
 					}
+					if _, sent := raw["CustomCalendarEntry"]; !sent {
+						editor.CustomCalendarEntry = existing.CustomCalendarEntry
+					}
+					if _, sent := raw["CustomCalendarEntryCSS"]; !sent {
+						editor.CustomCalendarEntryCSS = existing.CustomCalendarEntryCSS
+					}
 					if _, sent := raw["CustomListEmpty"]; !sent {
 						editor.CustomListEmpty = existing.CustomListEmpty
 					}
@@ -524,6 +530,12 @@ func GetAddNoteTypeHandler(ctx contracts.NoteTypeWriter) func(writer http.Respon
 					}
 					if editor.CustomCardFooterCSS == "" && !formHasField(request, "CustomCardFooterCSS") {
 						editor.CustomCardFooterCSS = existing.CustomCardFooterCSS
+					}
+					if editor.CustomCalendarEntry == "" && !formHasField(request, "CustomCalendarEntry") {
+						editor.CustomCalendarEntry = existing.CustomCalendarEntry
+					}
+					if editor.CustomCalendarEntryCSS == "" && !formHasField(request, "CustomCalendarEntryCSS") {
+						editor.CustomCalendarEntryCSS = existing.CustomCalendarEntryCSS
 					}
 					if editor.CustomListEmpty == "" && !formHasField(request, "CustomListEmpty") {
 						editor.CustomListEmpty = existing.CustomListEmpty

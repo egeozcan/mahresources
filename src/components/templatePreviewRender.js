@@ -35,6 +35,8 @@ const SLOTS = [
   { name: 'CustomPanelSummaryCSS', label: 'Panel Summary CSS' },
   { name: 'CustomCardFooter', label: 'Card Footer' },
   { name: 'CustomCardFooterCSS', label: 'Card Footer CSS' },
+  { name: 'CustomCalendarEntry', label: 'Calendar Entry' },
+  { name: 'CustomCalendarEntryCSS', label: 'Calendar Entry CSS' },
   { name: 'CustomRelatedEntities', label: 'Related Entities' },
   { name: 'CustomRelatedEntitiesCSS', label: 'Related Entities CSS' },
   { name: 'CustomCell', label: 'Table Cell', only: 'resource' },

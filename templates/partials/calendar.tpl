@@ -73,7 +73,7 @@
             <ul class="calendar-view-entries">
                 {% for entry in day.Entries %}
                 <li class="calendar-view-entry wrap-anywhere">
-                    <a class="calendar-view-link" href="/{{ entity }}?id={{ entry.ID }}">{{ entry.Name }}</a>
+                    {% if entity == "note" %}{% include "/partials/calendarEntry.tpl" with slotEntity=entry carrier=entry.NoteType %}{% elif entity == "group" %}{% include "/partials/calendarEntry.tpl" with slotEntity=entry carrier=entry.Category %}{% else %}{% include "/partials/calendarEntry.tpl" with slotEntity=entry carrier=entry.ResourceCategory %}{% endif %}
                 </li>
                 {% endfor %}
             </ul>

@@ -9,9 +9,9 @@ import (
 // templatePromptSlots are the HTML slots each carrier can generate, mirroring
 // the handler's slot lists (server/api_handlers/template_generation_api_handlers.go).
 var templatePromptSlots = map[string][]string{
-	"group":    {"CustomDetailTitle", "CustomDetailDescription", "CustomCardTitle", "CustomCardDescription", "CustomHeader", "CustomDetailFooter", "CustomSidebar", "CustomSummary", "CustomAvatar", "CustomHoverCard", "CustomPanelSummary", "CustomListHeader", "CustomListFooter", "CustomMRQLResult", "CustomEntityPickerResult", "CustomOwnEntities", "CustomStatistics", "CustomDetailBody", "CustomRelatedEntities", "CustomSidebarFooter", "CustomCardFooter", "CustomListEmpty", "CustomFormGuide"},
-	"resource": {"CustomDetailTitle", "CustomDetailDescription", "CustomCardTitle", "CustomCardDescription", "CustomHeader", "CustomDetailFooter", "CustomSidebar", "CustomSummary", "CustomAvatar", "CustomHoverCard", "CustomPanelSummary", "CustomListHeader", "CustomListFooter", "CustomMRQLResult", "CustomEntityPickerResult", "CustomPreview", "CustomLightbox", "CustomCell", "CustomDetailPreview", "CustomCardPreview", "CustomDetailBody", "CustomRelatedEntities", "CustomSidebarFooter", "CustomCardFooter", "CustomListEmpty", "CustomFormGuide", "CustomCellHeader"},
-	"note":     {"CustomDetailTitle", "CustomDetailDescription", "CustomCardTitle", "CustomCardDescription", "CustomHeader", "CustomDetailFooter", "CustomSidebar", "CustomSummary", "CustomAvatar", "CustomHoverCard", "CustomPanelSummary", "CustomListHeader", "CustomListFooter", "CustomMRQLResult", "CustomEntityPickerResult", "CustomDetailBody", "CustomRelatedEntities", "CustomSidebarFooter", "CustomCardFooter", "CustomListEmpty", "CustomFormGuide", "CustomShareHeader", "CustomShareFooter"},
+	"group":    {"CustomDetailTitle", "CustomDetailDescription", "CustomCardTitle", "CustomCardDescription", "CustomHeader", "CustomDetailFooter", "CustomSidebar", "CustomSummary", "CustomAvatar", "CustomHoverCard", "CustomPanelSummary", "CustomListHeader", "CustomListFooter", "CustomMRQLResult", "CustomEntityPickerResult", "CustomOwnEntities", "CustomStatistics", "CustomDetailBody", "CustomRelatedEntities", "CustomSidebarFooter", "CustomCardFooter", "CustomCalendarEntry", "CustomListEmpty", "CustomFormGuide"},
+	"resource": {"CustomDetailTitle", "CustomDetailDescription", "CustomCardTitle", "CustomCardDescription", "CustomHeader", "CustomDetailFooter", "CustomSidebar", "CustomSummary", "CustomAvatar", "CustomHoverCard", "CustomPanelSummary", "CustomListHeader", "CustomListFooter", "CustomMRQLResult", "CustomEntityPickerResult", "CustomPreview", "CustomLightbox", "CustomCell", "CustomDetailPreview", "CustomCardPreview", "CustomDetailBody", "CustomRelatedEntities", "CustomSidebarFooter", "CustomCardFooter", "CustomCalendarEntry", "CustomListEmpty", "CustomFormGuide", "CustomCellHeader"},
+	"note":     {"CustomDetailTitle", "CustomDetailDescription", "CustomCardTitle", "CustomCardDescription", "CustomHeader", "CustomDetailFooter", "CustomSidebar", "CustomSummary", "CustomAvatar", "CustomHoverCard", "CustomPanelSummary", "CustomListHeader", "CustomListFooter", "CustomMRQLResult", "CustomEntityPickerResult", "CustomDetailBody", "CustomRelatedEntities", "CustomSidebarFooter", "CustomCardFooter", "CustomCalendarEntry", "CustomListEmpty", "CustomFormGuide", "CustomShareHeader", "CustomShareFooter"},
 }
 
 const promptSentinel = "SENTINEL-7f3a"
@@ -237,7 +237,7 @@ func TestTemplatePrefixCarriesTheMRQLReference(t *testing.T) {
 		in.Postgres = postgres
 		addTemplateReferencePrefix(&p, in)
 		got := len(sectionText(p, "mrql"))
-		if want := map[bool]int{false: 12446, true: 12648}[postgres]; got != want {
+		if want := map[bool]int{false: 12467, true: 12669}[postgres]; got != want {
 			t.Errorf("postgres=%t: the MRQL reference is %d bytes, pinned at %d", postgres, got, want)
 		}
 	}
