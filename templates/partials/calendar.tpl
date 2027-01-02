@@ -20,26 +20,26 @@
         >
             {% for p in calendar.Params %}<input type="hidden" name="{{ p.Name }}" value="{{ p.Value }}">{% endfor %}
             <input type="hidden" name="calendarDate" value="{{ calendar.Date }}" :value="value">
-            <label>Date
-                <select x-model="choice" autocomplete="off">
+            <span class="calendar-view-field"><label for="calendar-date">Date</label>
+                <select id="calendar-date" x-model="choice" autocomplete="off">
                     {% for option in calendar.Dates %}<option value="{{ option.Value }}"{% if option.Value == calendar.Date %} selected{% endif %}>{{ option.Name }}</option>{% endfor %}
                     <optgroup label="Metadata">
                         {% for option in calendar.MetaDates %}<option value="{{ option.Value }}"{% if option.Value == calendar.Date %} selected{% endif %}>{{ option.Name }}</option>{% endfor %}
                         <option value="other">Other key…</option>
                     </optgroup>
                 </select>
-            </label>
+            </span>
             <template x-if="other">
-                <label>Metadata key
-                    <input type="text" x-model="key" required autocomplete="off" autocapitalize="off" spellcheck="false" list="calendar-meta-keys">
+                <span class="calendar-view-field"><label for="calendar-meta-key">Metadata key</label>
+                    <input id="calendar-meta-key" type="text" x-model="key" required autocomplete="off" autocapitalize="off" spellcheck="false" list="calendar-meta-keys">
                     <datalist id="calendar-meta-keys">
                         <template x-for="k in keys" :key="k"><option :value="k"></option></template>
                     </datalist>
-                </label>
+                </span>
             </template>
-            <label>Month
-                <input type="month" name="calendarMonth" value="{{ calendar.Month }}" min="1000-01" max="9999-12" pattern="\d{4}-\d{2}" placeholder="YYYY-MM" required autocomplete="off">
-            </label>
+            <span class="calendar-view-field"><label for="calendar-month">Month</label>
+                <input id="calendar-month" type="month" name="calendarMonth" value="{{ calendar.Month }}" min="1000-01" max="9999-12" pattern="\d{4}-\d{2}" placeholder="YYYY-MM" required autocomplete="off">
+            </span>
             <button type="submit">Show</button>
         </form>
     </div>

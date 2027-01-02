@@ -5289,7 +5289,7 @@ calendar-shortcode.deferred-reloading {
 .calendar-view-form {
   margin-left: auto;
 }
-.calendar-view-form label {
+.calendar-view-field {
   display: inline-flex;
   align-items: center;
   gap: 0.375rem;
