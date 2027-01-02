@@ -63,6 +63,10 @@ func TestCalendarViewOfEachList(t *testing.T) {
 	for _, entity := range []string{"note", "group", "resource"} {
 		t.Run(entity, func(t *testing.T) {
 			tc := SetupTestEnv(t)
+			// A list without items says so as the other views of it do.
+			empty := calendarPage(t, tc, "/"+entity+"s/calendar", 200)
+			require.Contains(t, empty, "No "+entity+"s yet. <a href=\"/"+entity+"/new\"")
+
 			for i := range 5 {
 				createDated(t, tc, entity, fmt.Sprintf("Busy <%d>", i), fmt.Sprintf(`{"due":"2026-03-04T0%d:00"}`, 9-i))
 			}

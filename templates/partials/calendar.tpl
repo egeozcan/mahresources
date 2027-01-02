@@ -48,7 +48,7 @@
 
     {% if !mrqlError && calendar.Total == 0 %}
         {% if totalCount == 0 %}
-            {% include "/partials/listEmpty.tpl" with label=entity|add:"s" %}
+            {% include "/partials/listEmpty.tpl" with label=entity|add:"s" createUrl="/"|add:entity|add:"/new" %}
         {% else %}
             <p class="calendar-view-empty">
                 No {{ entity }}s in {{ calendar.MonthName }} by “{{ calendar.DateName }}”.

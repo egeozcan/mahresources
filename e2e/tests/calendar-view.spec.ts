@@ -170,6 +170,17 @@ test('a narrow screen lists only the days that have items, and every control is 
   await expect(day(page, '2026-03-04')).toContainText('Wednesday, 4 March');
   await expect(day(page, '2026-03-05')).toBeHidden();
   expect(await tooSmall()).toEqual([]);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  // html and body clip what is too wide, so only body.scrollWidth tells.
+  const width = () => page.evaluate(() => document.body.scrollWidth);
+  expect(await width()).toBeLessThanOrEqual(390);
   await checkA11y();
+
+  // Resources have the most views to switch between.
+  for (const entity of ['resources', 'notes', 'groups']) {
+    for (const path of [`/${entity}`, `/${entity}/timeline`, `/${entity}/calendar`]) {
+      await page.goto(path);
+      await expect(page.getByRole('link', { name: 'Calendar', exact: true })).toBeInViewport({ ratio: 1 });
+      expect(await width(), path).toBeLessThanOrEqual(390);
+    }
+  }
 });
