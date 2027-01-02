@@ -22,7 +22,9 @@ pages. Run `mr category create --help` for the full list with a one-line
 description of where each renders. `--meta-schema` and
 `--section-config` take JSON strings
 controlling structured metadata and which sections render on group
-detail pages. On success prints a confirmation line with the new ID;
+detail pages. The `form` key of `--section-config` lays out the create and
+edit form, for example
+`{"form":{"fields":{"owner":{"label":"Holder"},"url":{"state":"off"}}}}`. On success prints a confirmation line with the new ID;
 pass the global `--json` flag to emit the full record for scripting.
 
 Use `--custom-detail-title` and `--custom-detail-description` for the

@@ -499,7 +499,7 @@ describe('Bug: resource/group form preserves meta edits across category switches
     // The meta section x-data (near data-initial-schema) should have currentMeta
     const metaSectionStart = tplSource.indexOf('data-initial-schema');
     expect(metaSectionStart).toBeGreaterThan(-1);
-    const metaSection = tplSource.slice(metaSectionStart, metaSectionStart + 1000);
+    const metaSection = tplSource.slice(metaSectionStart, metaSectionStart + 1200);
     expect(metaSection).toContain('currentMeta');
   });
 

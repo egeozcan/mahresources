@@ -681,3 +681,41 @@ func TestRevision_RestoreOfIdenticalInvalidSectionConfigIsRefused(t *testing.T) 
 		t.Errorf("unrelated slot restore refused: %v", err)
 	}
 }
+
+// The form layout inside a Section Config is no section, so the resolvers do not
+// know it. A revision must still see a change to it and hand it to the editor.
+func TestRevision_SectionConfigKeepsTheFormLayout(t *testing.T) {
+	ctx := createTestContext(t)
+	cat := mustCategory(t, ctx, query_models.CategoryCreator{Name: "c", SectionConfig: `{"form":{"fields":{"url":{"state":"off"}}}}`})
+	setConfig := func(config string) int {
+		t.Helper()
+		if err := updateCategory(ctx, cat.ID, func(e *query_models.CategoryEditor) { e.SectionConfig = config }); err != nil {
+			t.Fatal(err)
+		}
+		revs, err := ctx.ListTemplateRevisions(models.TemplateCarrierCategory, cat.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(revs)
+	}
+	first := setConfig(`{"form":{"fields":{"url":{"state":"more"}}}}`)
+	if again := setConfig(`{"tags":true,"form":{"fields":{"url":{"state":"more"}}}}`); again != first {
+		t.Errorf("the same layout recorded a revision: %d, then %d", first, again)
+	}
+	if changed := setConfig(`{}`); changed != first+1 {
+		t.Errorf("dropping the form layout recorded no revision: %d, then %d", first, changed)
+	}
+
+	for config, want := range map[string]string{
+		`{"form":{"title":"Details"}}`: `{"title":"Details"}`,
+		// Always there, so that loading it takes a layout away that the form holds.
+		`{"tags":false}`: `{}`,
+		`{"form":7}`:     `{}`,
+	} {
+		var got map[string]json.RawMessage
+		text := models.ResolvedSectionConfigJSON(models.TemplateCarrierCategory, models.TemplateSnapshot{"SectionConfig": config})
+		if err := json.Unmarshal([]byte(text), &got); err != nil || string(got["form"]) != want {
+			t.Errorf("%s: form = %s, want %s (%v)", config, got["form"], want, err)
+		}
+	}
+}

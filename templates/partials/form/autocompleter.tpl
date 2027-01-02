@@ -40,7 +40,7 @@
     {# One fallback id for the static ids and the bound ones: with no id (or one the context provider dropped) both would otherwise disagree. #}
     {% with id=id|default:"autocompleter" isRequired=min|default:0 %}
     {% if title %}
-    <label class="block text-xs font-mono font-medium text-stone-600 mt-2" id="{{ id }}-label" for="{{ id }}">{{ title }}{% if isRequired %} <span class="text-red-700" aria-hidden="true">*</span>{% endif %}</label>
+    <label class="block text-xs font-mono font-medium text-stone-600 mt-2" id="{{ id }}-label" for="{{ id }}"><span data-form-label>{{ title }}</span>{% if isRequired %} <span class="text-red-700" aria-hidden="true">*</span>{% endif %}</label>
     {% endif %}
     {% if isRequired %}<span class="text-xs font-sans text-stone-500" id="{{ id }}-required">Required</span>{% endif %}
     {% include "/partials/form/formParts/errorMessage.tpl" %}

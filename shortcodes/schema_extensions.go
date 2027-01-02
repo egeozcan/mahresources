@@ -103,6 +103,7 @@ func SchemaExtensionReference() string {
 	b.WriteString("  An object value with one of these shapes is drawn that way without x-display. " + quoteJoin(DisplayOptOutValues, " or ") + " opts out of that and shows a plain key/value grid. A value that lacks the shape is drawn as a plain object.\n")
 	b.WriteString("  An x-display that is not a string is ignored. A value starting with plugin: names an enabled plugin's renderer; the request lists them when there are any.\n")
 	b.WriteString("- \"x-concrete\" (boolean) marks a schema node and its descendants as concrete (enforced on writes); setting \"x-concrete\": false on a descendant opts that branch back out to advisory. Unmarked schemas remain advisory.\n")
+	b.WriteString("- Form layout: \"x-form\" on an object schema, {\"groups\": [{\"key\", \"title\", \"open\"}], \"extra\": \"more\"}, adds folding groups and folds undeclared keys; on a property, {\"group\": key, \"width\": \"half\", \"hidden\": true}. \"readOnly\": true shows the value as text. Required properties always keep their input.\n")
 	b.WriteString("- \"format\" with its own input and display: " + strings.Join(schemaFormatsWithUI, ", ") + ". Other formats validate only.\n")
 	b.WriteString("- Labeled enum: \"oneOf\" whose every entry is {\"const\": value, \"title\": label} with an optional \"x-color\" (a hex color) and \"description\". An entry that also has any of " + strings.Join(LabeledEnumComplexKeys, ", ") + " is a plain subschema and loses its labels. Use \"enum\" for choices without labels.\n")
 	b.WriteString("- Property names are meta paths and MRQL fields: use letters, digits and underscores only (a dot means nesting).\n")
@@ -291,6 +292,7 @@ func (l *schemaLinter) walk(node any, path string, local bool, depth int) {
 		}
 	}
 	l.lintLabeledEnum(obj, path)
+	l.lintFormLayout(obj, path)
 
 	childLocal := local && !composesOthers(obj) && onlyModelledKeywords(l.w, obj)
 	if props, ok := obj["properties"].(map[string]any); ok {
@@ -378,6 +380,51 @@ func (l *schemaLinter) lintPropertyKey(key, path string) {
 		return
 	}
 	l.warn("%s: property name %q should use letters, digits and underscores only; other characters break meta paths and MRQL field names.", path, key)
+}
+
+// lintFormLayout checks an object schema's "x-form" and what its properties say
+// about their own place on the form (form-mode-helpers.ts planObjectForm).
+func (l *schemaLinter) lintFormLayout(obj map[string]any, path string) {
+	layout, isObject := obj["x-form"].(map[string]any)
+	if _, present := obj["x-form"]; present && !isObject {
+		l.warn("%s: \"x-form\" must be an object; other values are ignored.", path)
+	}
+	groups := map[string]bool{}
+	declared, _ := layout["groups"].([]any)
+	if !l.w.charge(len(declared)) {
+		return
+	}
+	for _, g := range declared {
+		group, _ := g.(map[string]any)
+		key, _ := group["key"].(string)
+		title, _ := group["title"].(string)
+		if key == "" || title == "" {
+			l.warn("%s: a group in \"x-form\" needs a \"key\" and a \"title\"; it is ignored, and its fields are shown outside of any group.", path)
+			continue
+		}
+		groups[key] = true
+	}
+	required := map[string]bool{}
+	names, _ := obj["required"].([]any)
+	if !l.w.charge(len(names)) {
+		return
+	}
+	for _, n := range names {
+		if name, ok := n.(string); ok {
+			required[name] = true
+		}
+	}
+	props, _ := obj["properties"].(map[string]any)
+	for _, key := range l.sortedKeys(props) {
+		prop, _ := props[key].(map[string]any)
+		place, _ := prop["x-form"].(map[string]any)
+		if group, ok := place["group"].(string); ok && !groups[group] {
+			l.warn("%s/properties/%s: the form group %q is not declared in \"x-form\".\"groups\" of the object; the field is shown outside of any group.", path, key, group)
+		}
+		if required[key] && (place["hidden"] == true || prop["readOnly"] == true) {
+			l.warn("%s/properties/%s: the property is required, so the form shows it with its input; \"hidden\" and \"readOnly\" are ignored.", path, key)
+		}
+	}
 }
 
 func (l *schemaLinter) lintLabeledEnum(obj map[string]any, path string) {

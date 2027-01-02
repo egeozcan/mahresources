@@ -202,4 +202,47 @@
             <p class="sv-card-caption">Follows the switches marked <span class="sv-badge">Card</span>. {% if sectionConfigType == "resource" %}A Custom Avatar shows beside the category.{% else %}A Custom Avatar replaces the avatar.{% endif %}</p>
         </div>
     </div>
+
+    {# ── Create and edit form ── (config.form, read by src/components/formLayout.js). The fields are in the order of createGroup.tpl, createNote.tpl and createResource.tpl. #}
+    <div class="sv-form" role="group" aria-labelledby="sv-form-title">
+        <p class="sv-col-caption" id="sv-form-title">Create and edit form</p>
+        <p class="text-sm text-stone-600">
+            Where each field of the form goes, and another name for it. <em>More fields</em> is a closed part at the end. A hidden field that holds a value shows there too.
+        </p>
+        <div class="sv-form-fields">
+            {% if sectionConfigType == "group" %}
+            {% include "/partials/sectionConfig/formField.tpl" with svKey="category" svLabel="Category" %}
+            {% include "/partials/sectionConfig/formField.tpl" with svKey="name" svLabel="Name" svFixed=true %}
+            {% include "/partials/sectionConfig/formField.tpl" with svKey="description" svLabel="Description" %}
+            {% include "/partials/sectionConfig/formField.tpl" with svKey="url" svLabel="URL" %}
+            {% include "/partials/sectionConfig/formField.tpl" with svKey="tags" svLabel="Tags" %}
+            {% include "/partials/sectionConfig/formField.tpl" with svKey="groups" svLabel="Groups" %}
+            {% include "/partials/sectionConfig/formField.tpl" with svKey="owner" svLabel="Owner" %}
+            {% elif sectionConfigType == "note" %}
+            {% include "/partials/sectionConfig/formField.tpl" with svKey="name" svLabel="Title" svFixed=true %}
+            {% include "/partials/sectionConfig/formField.tpl" with svKey="description" svLabel="Text" %}
+            {% include "/partials/sectionConfig/formField.tpl" with svKey="startDate" svLabel="Start Date" %}
+            {% include "/partials/sectionConfig/formField.tpl" with svKey="endDate" svLabel="End Date" %}
+            {% include "/partials/sectionConfig/formField.tpl" with svKey="tags" svLabel="Tags" %}
+            {% include "/partials/sectionConfig/formField.tpl" with svKey="groups" svLabel="Groups" %}
+            {% include "/partials/sectionConfig/formField.tpl" with svKey="owner" svLabel="Owner" %}
+            {% include "/partials/sectionConfig/formField.tpl" with svKey="category" svLabel="Note Type" %}
+            {% else %}
+            {% include "/partials/sectionConfig/formField.tpl" with svKey="name" svLabel="Name" svFixed=true %}
+            {% include "/partials/sectionConfig/formField.tpl" with svKey="description" svLabel="Description" %}
+            {% include "/partials/sectionConfig/formField.tpl" with svKey="tags" svLabel="Tags" %}
+            {% include "/partials/sectionConfig/formField.tpl" with svKey="groups" svLabel="Groups" %}
+            {% include "/partials/sectionConfig/formField.tpl" with svKey="notes" svLabel="Notes" %}
+            {% include "/partials/sectionConfig/formField.tpl" with svKey="owner" svLabel="Owner" %}
+            {% include "/partials/sectionConfig/formField.tpl" with svKey="category" svLabel="Resource Category" %}
+            {% include "/partials/sectionConfig/formField.tpl" with svKey="series" svLabel="Series" %}
+            {% endif %}
+            <div class="sv-form-field">
+                <label class="sv-form-name" for="sv-form-heading">Heading of the metadata</label>
+                <input type="text" id="sv-form-heading" form="sv-detached" autocomplete="off" placeholder="Meta Data (Schema Enforced)"
+                       :value="formTitle()" @change="setFormTitle($event.target.value)"
+                       class="sv-form-input focus:ring-amber-600 focus:border-amber-600 rounded border-stone-300 text-sm">
+            </div>
+        </div>
+    </div>
 </fieldset>

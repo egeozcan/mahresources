@@ -9,7 +9,7 @@ sidebar_label: create
 Create a new resource category. `--name` is required; all other flags
 are optional, including a plain `--description`, a `--custom-*` flag for
 every template slot, and structural fields (`--meta-schema`,
-`--section-config`). Resource categories also support
+`--section-config`, whose `form` key lays out the create and edit form). Resource categories also support
 `--custom-preview` (above the main preview),
 `--custom-lightbox` (the lightbox details panel), and `--custom-cell`
 with `--custom-cell-header` (an extra column in the resources details table and

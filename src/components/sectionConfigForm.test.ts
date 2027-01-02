@@ -498,3 +498,38 @@ describe('non-finite numbers in a layout', () => {
     expect(form.unsendable()).toBe('');
   });
 });
+
+describe('the create and edit form part', () => {
+  it('reads what is stored, and junk as not said', () => {
+    const f = sectionConfigForm('{"form":{"title":"Details","fields":{"url":{"state":"off"},"owner":{"label":"Who"},"tags":{"state":"gone","label":3}}}}', 'group');
+    expect(f.formTitle()).toBe('Details');
+    expect([f.formState('url'), f.formState('owner'), f.formState('tags')]).toEqual(['off', 'show', 'show']);
+    expect([f.formLabel('owner'), f.formLabel('tags')]).toEqual(['Who', '']);
+    for (const junk of ['{"form":null}', '{"form":[1]}', '{"form":{"fields":"x"}}', '{"form":{"fields":{"url":false}}}']) {
+      const g = sectionConfigForm(junk, 'note');
+      expect([g.formTitle(), g.formState('url'), g.formLabel('url')]).toEqual(['', 'show', '']);
+      g.setFormField('url', 'state', 'more');
+      expect(g.config.form.fields.url).toEqual({ state: 'more' });
+    }
+  });
+
+  it('an edit makes the layout dirty and is sent', () => {
+    const f = sectionConfigForm('', 'group');
+    expect(f.config.form).toBeUndefined();
+    f.setFormField('owner', 'label', 'Holder');
+    f.setFormField('url', 'state', 'off');
+    f.setFormTitle('Details');
+    expect(f.dirty).toBe(true);
+    expect(JSON.parse(f.serialized()).form).toEqual({ title: 'Details', fields: { owner: { label: 'Holder' }, url: { state: 'off' } } });
+  });
+
+  it('taking everything back leaves no trace, and keeps keys it does not know', () => {
+    const f = sectionConfigForm('{"form":{"fields":{"url":{"state":"off","label":"Link"}}}}', 'group');
+    f.setFormField('url', 'state', 'show');
+    f.setFormField('url', 'label', '  ');
+    expect('form' in f.config).toBe(false);
+    const g = sectionConfigForm('{"form":{"later":1,"fields":{"url":{"state":"off","x":2}}}}', 'group');
+    g.setFormField('url', 'state', 'show');
+    expect(g.config.form).toEqual({ later: 1, fields: { url: { x: 2 } } });
+  });
+});

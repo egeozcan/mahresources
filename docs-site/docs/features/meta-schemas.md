@@ -354,6 +354,52 @@ To force a specific plugin editor or disable automatic activation on a schema pr
 
 Use `"raw"`, `"none"`, or `"default"` to opt a field out of automatic plugin editors. Every active custom editor also provides a **Default editor** toggle (unless disabled by the plugin) so you can inspect or edit the raw value without losing unsaved changes. See [Plugin Lua API](./plugin-lua-api.md#mahmeta_editor----pattern-matched-custom-metadata-editors) for details.
 
+### Form Layout: `x-form` and `readOnly`
+
+A schema with many fields makes a long form. `x-form` says where each field goes. It changes the create and edit form only, never the detail page or what is stored.
+
+```json
+{
+  "type": "object",
+  "x-form": {
+    "groups": [
+      { "key": "repeat", "title": "More about repeating" },
+      { "key": "auto", "title": "Filled in", "open": true }
+    ],
+    "extra": "more"
+  },
+  "properties": {
+    "due": { "type": "string", "format": "date", "x-form": { "width": "half" } },
+    "time": { "type": "string", "x-form": { "width": "half" } },
+    "every": { "type": "integer", "x-form": { "group": "repeat" } },
+    "last_done": { "type": "string", "format": "date", "readOnly": true, "x-form": { "group": "auto" } },
+    "undo": { "type": "object", "x-form": { "hidden": true } }
+  }
+}
+```
+
+On an object schema (the root, or a nested object for its own fields):
+
+| Key | Effect |
+|---|---|
+| `groups` | Folding groups after the fields that are in none, in this order. Each needs a `key` and a `title`; `open: true` starts it open. The heading counts the fields that have a value. A group with nothing to draw is left out. |
+| `extra: "more"` | Keys that the schema does not declare, and **Add Field**, go into a closed part named "Other fields". |
+
+On a property:
+
+| Key | Effect |
+|---|---|
+| `x-form.group` | The `key` of the group that the field goes into. A key that no group has leaves the field where it is. |
+| `x-form.width: "half"` | Two halves share a line from a width of 640 px. |
+| `x-form.hidden: true` | The field is not drawn. A save keeps its value, and a `default` is not filled in. |
+| `readOnly: true` | The value is shown as text. Without a value the field is not drawn. A save keeps the value. |
+
+- A required property is always drawn with its input: `hidden` and `readOnly` are ignored on it, because a form that hides what it needs could not be saved.
+- When a field in a closed group blocks the save, the group opens and the field gets the focus.
+- Neither keyword protects a value: it can still be changed through the API, the CLI, a plugin or mass edit.
+
+The form's own fields (name, description, tags, owner and so on) are laid out by the [Section Config](./custom-templates.md#create-and-edit-form) of the category.
+
 ### The `x-color` Schema Annotation
 
 A labeled-enum entry (`oneOf` plus `const` plus `title`) may carry `x-color`, a CSS color, to set the color of its pill in the structured metadata panel. The visual editor writes and round-trips it through a color picker, so hand-written values should be hex.

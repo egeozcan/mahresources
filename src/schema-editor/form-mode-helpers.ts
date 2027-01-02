@@ -1,5 +1,5 @@
 import type { JSONSchema } from './schema-core';
-import { resolveRef, mergeSchemas, unescapeJsonPointer, isLabeledEnum, withinDepth, onRefPath, followingSteps, expansionStep, mergeAllOf } from './schema-core';
+import { resolveRef, ownValue, mergeSchemas, unescapeJsonPointer, isLabeledEnum, withinDepth, onRefPath, followingSteps, expansionStep, mergeAllOf } from './schema-core';
 
 /**
  * Determines whether a JSON Schema represents a "leaf" field -- one that
@@ -129,4 +129,60 @@ export function stripStaleKeys(data: any, schema: JSONSchema, rootSchema?: JSONS
       }
     }
   }
+}
+
+// ─── Form layout (x-form, readOnly) ─────────────────────────────────────────
+
+/** One property on the form. `half` shares its line with another half. */
+export interface FormRow { key: string; half: boolean; readOnly: boolean }
+
+export interface FormPlan {
+  /** The properties that are in no group, in schema order. */
+  rows: FormRow[];
+  /** The groups that have something to draw, in the order the schema declares them. */
+  groups: Array<{ key: string; title: string; open: boolean; rows: FormRow[]; filled: number }>;
+  /** Undeclared keys and Add Field go into a closed part. */
+  foldExtra: boolean;
+}
+
+/** Whether a stored value says nothing: absent, '', or an empty list or object. */
+export function isEmptyValue(value: unknown): boolean {
+  if (value === undefined || value === null || value === '') return true;
+  return typeof value === 'object' && Object.keys(value).length === 0;
+}
+
+/**
+ * Where each property of an object schema goes on the form, from the schema's
+ * "x-form" and its properties' "x-form" and "readOnly" (their own, or that of
+ * the definition a $ref names). Annotations that are not understood count as
+ * absent. A required property is always drawn with its input, whatever they
+ * say: a form that hides what it needs could not be saved.
+ */
+export function planObjectForm(schema: JSONSchema, data: any, rootSchema: JSONSchema): FormPlan {
+  const layout = ownValue(schema, 'x-form');
+  const required = new Set<string>(Array.isArray(schema.required) ? schema.required : []);
+  const declared = ownValue(layout, 'groups');
+  const plan: FormPlan = { rows: [], groups: [], foldExtra: ownValue(layout, 'extra') === 'more' };
+  const groups = new Map<string, FormPlan['groups'][number]>();
+  for (const g of Array.isArray(declared) ? declared : []) {
+    const key = ownValue(g, 'key');
+    const title = ownValue(g, 'title');
+    if (typeof key !== 'string' || typeof title !== 'string' || !key || !title || groups.has(key)) continue;
+    groups.set(key, { key, title, open: ownValue(g, 'open') === true, rows: [], filled: 0 });
+  }
+  for (const [key, prop] of Object.entries<any>(schema.properties ?? {})) {
+    const target = typeof prop?.$ref === 'string' ? resolveRef(prop.$ref, rootSchema) : null;
+    const own = (name: string) => ownValue(prop, name) ?? ownValue(target, name);
+    const place = own('x-form');
+    const empty = isEmptyValue(ownValue(data, key));
+    const readOnly = own('readOnly') === true && !required.has(key);
+    if (!required.has(key) && (ownValue(place, 'hidden') === true || (readOnly && empty))) continue;
+    const row = { key, half: ownValue(place, 'width') === 'half', readOnly };
+    const group = groups.get(ownValue(place, 'group'));
+    if (!group) { plan.rows.push(row); continue; }
+    group.rows.push(row);
+    if (!empty) group.filled++;
+  }
+  plan.groups = [...groups.values()].filter(g => g.rows.length > 0);
+  return plan;
 }

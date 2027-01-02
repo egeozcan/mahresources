@@ -856,6 +856,44 @@ The `sectionConfig` is a JSON object. Each key corresponds to a built-in section
 
 The application default opens Own Entities when the group owns notes, groups or resources or the category has a Custom Own Entities template, opens Related Entities when neither is true, opens Relations when the group has relations, and keeps Technical Details collapsed.
 
+### Create and Edit Form
+
+The `form` key lays out the create and edit form of the category's entities: what each field is called, and whether it is shown, folded away or left out. It has no effect on detail pages and cards.
+
+```json
+{
+  "form": {
+    "title": "Details",
+    "fields": {
+      "name": { "label": "What" },
+      "owner": { "label": "Who does it" },
+      "url": { "state": "off" },
+      "tags": { "state": "more" }
+    }
+  }
+}
+```
+
+| Key | Effect |
+|---|---|
+| `title` | The heading of the metadata fields, in place of "Meta Data (Schema Enforced)" |
+| `fields.<field>.label` | Another name for the field |
+| `fields.<field>.state` | `"show"` (the default), `"more"` (in a closed part named **More fields** after the metadata) or `"off"` (not shown) |
+
+| Form | Fields |
+|---|---|
+| Group | `name`, `description`, `url`, `tags`, `groups`, `owner`, `category` |
+| Note | `name`, `description`, `startDate`, `endDate`, `tags`, `groups`, `owner`, `category` (the note type) |
+| Resource | `name`, `description`, `tags`, `groups`, `notes`, `owner`, `category`, `series` |
+
+- A field that is `off` but holds a value is shown under **More fields**, so nothing is saved that the form does not show.
+- `name` can be renamed, not put away. A category field that is empty stays in its place.
+- The layout follows the category chosen in the form. The category field itself does not move while somebody chooses in it.
+- The file, URL and storage fields of a resource upload cannot be changed.
+- Values that are not understood are ignored.
+
+In the edit page of a category, the same settings are under **Section visibility**, in **Create and edit form**. The metadata fields are laid out by the schema: see [`x-form` and `readOnly`](./meta-schemas.md#form-layout-x-form-and-readonly).
+
 ### Group Sections (via Category)
 
 ```json
