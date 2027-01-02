@@ -148,7 +148,7 @@ the calendar, and calendars for tags, categories and queries.
 - [x] 5. `CustomCalendarEntry` slot end to end
 - [x] 6. `calendarDate` section setting and its form field
 - [x] 7. OpenAPI, CLI help, docs, skill
-- [ ] 8. Full verification and review section
+- [x] 8. Full verification and review section
 
 Each step starts with its failing tests and ends in its own commit on
 `claude/charming-ritchie-4dtwpl`. I will not open a pull request unless you ask.
@@ -170,3 +170,70 @@ Each step starts with its failing tests and ends in its own commit on
 - **Full suites at the end:** Go, unit, browser and accessibility, CLI, Postgres,
   `css-scan-test.sh`, OpenAPI validation, docs lint. Anything I could not run is
   named in the review section.
+
+## Review
+
+Built as planned. What came out differently, or only came out in the checks at the end:
+
+- **Dates that do not exist.** The first version left `2026-02-30` off the grid but still took it for the closest
+  entry, so an empty month could link to another empty month or to itself. Found while timing the queries. The day
+  expression now takes only real dates, on both databases (`TestCalendarImpossibleDates` and its Postgres twin).
+- **The view switcher on a phone.** Resource lists have five views now, which were wider than 390px, and Calendar was
+  cut off. The browser test had looked at notes only. The switcher wraps, and the test covers all three lists.
+- **Labels of the date picker.** They wrapped their controls, so the name of a select held all of its options. They are
+  separate `label for=` elements now.
+- **Two pins moved on purpose.** The three `list*Calendar.tpl` are exempt from `TestListTemplatesHaveAnEmptyBranch`,
+  because the empty branch is in `partials/calendar.tpl`, and the size pin of the MRQL reference in the template prompt
+  is 21 bytes higher, for the new slot's name.
+
+Fixed along the way, because they failed the browser suite now and then and did so before this work:
+
+- **Note apps lost the keyboard focus after Reload app.** It went to the status line, which is hidden once the app is
+  ready. It now goes on into the app.
+- Five tests raced with an animation, a timer, a random port or a round corner. Their causes are in the commits.
+
+### Checks
+
+| Suite | Before | After |
+|---|---|---|
+| Go, SQLite | passed | passed |
+| Go, Postgres | not run | passed |
+| Vitest | 4008 passed | 4013 passed |
+| Playwright: default, auth, cli and cli-doctest | 4243 passed, 7 skipped | 4252 passed, 7 skipped |
+
+In both Playwright runs "passed" leaves out the tests that needed a retry: three before, one after. That one is the
+round corner above. It was fixed after the full run and then passed 100 repeats, 20 of them with the panel at rest. The
+Postgres Go suite ran before the switcher, empty-list and note-app fixes, none of which touches a query.
+
+On Postgres the browser ran the calendar, timeline, saved search and template slot tests (46 passed), not the whole
+suite. The opt-in Firefox and WebKit projects were not run.
+
+Also clean: `css-scan-test.sh`, `check-gofmt.sh`, staticcheck over CI's four tag sets, `mr docs lint`, the generated
+OpenAPI file, CLI pages and CLI skill, and a build of the docs site. `go vet` reports one copied lock in
+`job_download_progress_test.go`, as it did before.
+
+### Scale
+
+SQLite, 1,000,000 resources, 200,000 of them in the month shown. Seconds for the whole page, over three requests:
+
+| Page | Seconds |
+|---|---|
+| `/resources`, for comparison | 0.04 to 0.05 |
+| `/v1/resources/timeline`, 15 months, for comparison | 1.5 to 1.7 |
+| Month of 200,000 by Created | 0.6 to 1.0 |
+| Month of 7,055 by Created | 0.06 to 0.09 |
+| Month of 186,000 by Updated | 1.6 to 2.4 |
+| Month of 200,000 by a metadata key | 1.4 |
+| Empty month by Created, with its closest months | 0.03 to 0.04 |
+| Empty month by a metadata key, with its closest months | 3.1 to 3.3 |
+| The list of one day by Created | 0.05 to 0.06 |
+| The list of one day by a metadata key | 0.5 to 0.8 |
+
+A metadata key has no index, so its time grows with the number of rows that the other filters leave. Postgres was not
+timed.
+
+### Known differences
+
+- The Timeline counts in UTC and the calendar in the server's local days, so an item created near midnight can be on
+  another day there.
+- A note with a start and an end date is on one day, not on those between.
