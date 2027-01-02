@@ -23,7 +23,9 @@ description of where each renders. `--meta-schema` and
 `--section-config` take JSON strings
 controlling structured metadata and which sections render on group
 detail pages; `calendarDate` in the section config (`created`, `updated`
-or `meta.<key>`) sets the date the calendar view goes by. On success prints a confirmation line with the new ID;
+or `meta.<key>`) sets the date the calendar view goes by, and its `form` key
+lays out the create and edit form, for example
+`{"form":{"fields":{"owner":{"label":"Holder"},"url":{"state":"off"}}}}`. On success prints a confirmation line with the new ID;
 pass the global `--json` flag to emit the full record for scripting.
 
 Use `--custom-detail-title` and `--custom-detail-description` for the

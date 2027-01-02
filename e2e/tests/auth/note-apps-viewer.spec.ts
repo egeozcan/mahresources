@@ -29,6 +29,8 @@ test.describe('auth: a note app on the note page', () => {
 
   test('a guest sees a card, with no preview, no panel and no failed request, and the page is accessible', async ({ page, authSeed }) => {
     await loginAs(page, authSeed.guest);
+    // What the page after the login still asks for is cut off here, and not counted below.
+    await page.goto('about:blank');
     const failed: string[] = [];
     const appCalls: string[] = [];
     page.on('response', (r) => {

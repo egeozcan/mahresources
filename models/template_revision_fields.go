@@ -258,7 +258,26 @@ func ResolvedSectionConfigJSON(carrierType string, snap TemplateSnapshot) string
 	if err != nil {
 		return s
 	}
-	return string(b)
+	return withFormLayout(string(b), s)
+}
+
+// withFormLayout adds the create and edit form's layout ("form") of the raw
+// Section Config to its resolved one. It is no section of a page, so the
+// resolvers do not know it. A config without one gets an empty object: the
+// editor then drops the layout it holds.
+func withFormLayout(resolved, raw string) string {
+	var layout struct {
+		Form map[string]any `json:"form"`
+	}
+	// A form that is no object is no layout, like on the form itself.
+	if err := json.Unmarshal([]byte(raw), &layout); err != nil || layout.Form == nil {
+		layout.Form = map[string]any{}
+	}
+	form, err := json.Marshal(layout.Form)
+	if err != nil {
+		return resolved
+	}
+	return strings.TrimSuffix(resolved, "}") + `,"form":` + string(form) + "}"
 }
 
 func canonicalJSONText(raw string) string {

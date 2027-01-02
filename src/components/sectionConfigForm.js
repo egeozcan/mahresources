@@ -1,4 +1,5 @@
 import { announceDiscarded } from './revisionApplied.js';
+import { parseFormLayout } from './formLayout.js';
 
 // sectionConfigDefaults returns a fresh copy of the carrier's default config
 // ('group', 'note', anything else is a resource).
@@ -141,6 +142,35 @@ export function sectionConfigForm(initialJson, type) {
         // form's merged view (defaults filled in, a bad section repaired) is for
         // display and never written back by accident.
         dirty: false,
+        // The create and edit form (config.form). It has no defaults: what it does not
+        // say stays as the form is, so these read and write it with care for what is
+        // not there, and leave nothing behind when everything is back to normal.
+        formTitle() {
+            return parseFormLayout(this.config).title;
+        },
+        formState(key) {
+            return parseFormLayout(this.config).field(key).state;
+        },
+        formLabel(key) {
+            return parseFormLayout(this.config).field(key).label;
+        },
+        setFormTitle(value) {
+            const form = isPlainObject(this.config.form) ? this.config.form : {};
+            this._writeForm(assignOrDrop(form, 'title', value.trim()));
+        },
+        // part is 'state' or 'label'.
+        setFormField(key, part, value) {
+            const form = isPlainObject(this.config.form) ? this.config.form : {};
+            const fields = isPlainObject(form.fields) ? form.fields : {};
+            const field = isPlainObject(fields[key]) ? fields[key] : {};
+            assignOrDrop(field, part, value === 'show' && part === 'state' ? '' : value.trim());
+            assignOrDrop(fields, key, field);
+            this._writeForm(assignOrDrop(form, 'fields', fields));
+        },
+        _writeForm(form) {
+            assignOrDrop(this.config, 'form', form);
+            this.dirty = true;
+        },
         // serialized is the hidden input's value: '' (the server keeps the stored
         // config) only while the layout is untouched. Once it is edited, a config
         // that cannot be stringified (JSON.stringify throws RangeError on a
@@ -206,6 +236,13 @@ export function sectionConfigForm(initialJson, type) {
             }
         },
     };
+}
+
+// assignOrDrop sets object[key], or removes it when the value is '' or an empty object.
+function assignOrDrop(object, key, value) {
+    if (value === '' || (isPlainObject(value) && Object.keys(value).length === 0)) delete object[key];
+    else object[key] = value;
+    return object;
 }
 
 // MAX_CONFIG_DEPTH is the deepest nesting of objects and arrays the server

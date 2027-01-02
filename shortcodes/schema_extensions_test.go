@@ -65,6 +65,12 @@ func TestLintMetaSchema(t *testing.T) {
 		{"external ref is not guessed", `{"type":"object","properties":{"a":{"x-display":"geo","$ref":"https://example.com/g.json"}}}`, plugin, SeverityWarning, `not local`},
 		{"unresolvable ref is not guessed", `{"type":"object","properties":{"a":{"x-display":"geo","$ref":"#/$defs/missing","properties":{"zzz":{}}}}}`, plugin, "", ""},
 		{"x-display beside ref to a non-object", `{"type":"object","$defs":{"s":{"type":"string"}},"properties":{"a":{"x-display":"geo","$ref":"#/$defs/s"}}}`, plugin, SeverityWarning, `is for an object property`},
+		{"form layout", `{"type":"object","x-form":{"groups":[{"key":"g","title":"G","open":true}],"extra":"more"},"properties":{"a":{"type":"string","x-form":{"group":"g","width":"half"}},"b":{"type":"string","readOnly":true,"x-form":{"hidden":true}}}}`, plugin, "", ""},
+		{"x-form is no object", `{"type":"object","x-form":"wide"}`, plugin, SeverityWarning, `"x-form" must be an object`},
+		{"x-form group without a title", `{"type":"object","x-form":{"groups":[{"key":"g"}]}}`, plugin, SeverityWarning, `needs a "key" and a "title"`},
+		{"x-form group nobody declares", `{"type":"object","x-form":{"groups":[{"key":"g","title":"G"}]},"properties":{"a":{"type":"string","x-form":{"group":"h"}}}}`, plugin, SeverityWarning, `"h" is not declared`},
+		{"hidden required property", `{"type":"object","required":["a"],"properties":{"a":{"type":"string","x-form":{"hidden":true}}}}`, plugin, SeverityWarning, `required, so the form shows it`},
+		{"read-only required property", `{"type":"object","required":["a"],"properties":{"a":{"type":"string","readOnly":true}}}`, plugin, SeverityWarning, `required, so the form shows it`},
 		{"not json", `{`, plugin, "", ""},
 		{"empty schema", ``, plugin, "", ""},
 	}
@@ -349,7 +355,7 @@ func TestLintMetaSchemaIsDeterministic(t *testing.T) {
 
 func TestSchemaExtensionReference(t *testing.T) {
 	ref := SchemaExtensionReference()
-	for _, want := range []string{"x-display", "geo", "daterange", "dimensions", "url", "raw", "x-color", "oneOf"} {
+	for _, want := range []string{"x-display", "geo", "daterange", "dimensions", "url", "raw", "x-color", "oneOf", "x-form", "readOnly"} {
 		if !strings.Contains(ref, want) {
 			t.Errorf("reference lacks %q", want)
 		}

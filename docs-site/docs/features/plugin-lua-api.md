@@ -497,7 +497,8 @@ editor role, matching the HTTP series surface.
 `custom_card_footer`, `custom_calendar_entry`, `custom_list_empty`, `custom_form_guide`, `custom_mrql_result`, `custom_css`, `meta_schema` and
 `section_config` (all strings; `section_config` is JSON-encoded). Section
 configuration round-trips through create, update and patch for both Category
-and Resource Category.
+and Resource Category. Its `form` key [lays out the create and edit
+form](./custom-templates.md#create-and-edit-form).
 
 #### Note Type Fields
 

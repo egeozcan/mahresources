@@ -53,7 +53,8 @@ test.describe('BH-015: progress label caps at 100%', () => {
     await expect.poll(async () => (await bytesCounter.textContent()) ?? '', {
       timeout: 5_000,
       intervals: [100, 250, 500],
-    }).toMatch(/[1-9]\d*(?:\.\d+)?\s*(?:B|KB|MB|GB|TB) written/);
+    // The bytes can arrive one update before the percentage.
+    }).toMatch(/[1-9]\d*(?:\.\d+)?\s*(?:B|KB|MB|GB|TB) written[\s\S]*\(\d+%\)/);
     const text = await bytesCounter.textContent();
     const match = text?.match(/\((\d+)%\)/);
     expect(match, `expected (N%) in "${text}"`).not.toBeNull();

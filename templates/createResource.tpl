@@ -45,8 +45,8 @@
     <div class="space-y-8 sm:space-y-5">
         <div>
             <div class="mt-6 sm:mt-5 space-y-6 sm:space-y-5">
-                <div class="sm:grid sm:grid-cols-3 sm:gap-4 sm:items-start sm:border-stone-200">
-                    <label for="name" class="block text-sm font-medium font-mono text-stone-700 sm:mt-px sm:pt-2">
+                <div class="sm:grid sm:grid-cols-3 sm:gap-4 sm:items-start sm:border-stone-200" data-form-field="name">
+                    <label for="name" class="block text-sm font-medium font-mono text-stone-700 sm:mt-px sm:pt-2" data-form-label>
                         Name
                     </label>
                     <div class="mt-1 sm:mt-0 sm:col-span-2">
@@ -64,7 +64,7 @@
                     </div>
                 </div>
 
-                {% include "/partials/form/createFormMarkdownInput.tpl" with title="Description" name="Description" id="description" value=queryValues.Description.0|default:resource.Description hint="Describe the resource." shortcodes=true previewUrl="/v1/resource/previewDescription" previewId=resource.ID %}
+                {% include "/partials/form/createFormMarkdownInput.tpl" with title="Description" name="Description" formField="description" id="description" value=queryValues.Description.0|default:resource.Description hint="Describe the resource." shortcodes=true previewUrl="/v1/resource/previewDescription" previewId=resource.ID %}
 
                 {% if !resource.ID %}
                 <div class="sm:grid sm:grid-cols-3 sm:gap-4 sm:items-center sm:border-t sm:border-stone-200 sm:pt-5">
@@ -179,27 +179,27 @@
                 {% endif %}
                 {% endif %}
 
-                <div class="sm:grid sm:grid-cols-3 sm:gap-4 sm:items-center sm:border-t sm:border-stone-200 sm:pt-5">
+                <div class="sm:grid sm:grid-cols-3 sm:gap-4 sm:items-center sm:border-t sm:border-stone-200 sm:pt-5" data-form-row>
                     <span class="block text-sm font-medium font-mono text-stone-700">
                         Relations
                     </span>
                     <div class="mt-1 sm:mt-0 sm:col-span-2">
                         <div class="flex gap-2">
-                            <div class="flex-1">
+                            <div class="flex-1" data-form-field="tags">
                                 {% include "/partials/form/autocompleter.tpl" with profile='tag' usage='resource' elName='tags' title='Tags' selectedItems=tags id=getNextId("autocompleter") %}
                             </div>
-                            <div class="flex-1">
+                            <div class="flex-1" data-form-field="groups">
                                 {% include "/partials/form/autocompleter.tpl" with profile='multi' entity='group' categoryDecoration=true elName='groups' title='Groups' selectedItems=groups id=getNextId("autocompleter") %}
                             </div>
-                            <div class="flex-1">
+                            <div class="flex-1" data-form-field="notes">
                                 {% include "/partials/form/autocompleter.tpl" with profile='multi' entity='note' elName='notes' title='Notes' selectedItems=notes id=getNextId("autocompleter") %}
                             </div>
                         </div>
                     </div>
                 </div>
 
-                <div class="sm:grid sm:grid-cols-3 sm:gap-4 sm:items-center sm:border-t sm:border-stone-200 sm:pt-5">
-                    <span class="block text-sm font-medium font-mono text-stone-700">
+                <div class="sm:grid sm:grid-cols-3 sm:gap-4 sm:items-center sm:border-t sm:border-stone-200 sm:pt-5" data-form-field="owner">
+                    <span class="block text-sm font-medium font-mono text-stone-700" data-form-label>
                         Owner
                     </span>
                     <div class="mt-1 sm:mt-0 sm:col-span-2">
@@ -211,8 +211,8 @@
                     </div>
                 </div>
 
-                <div class="sm:grid sm:grid-cols-3 sm:gap-4 sm:items-center sm:border-t sm:border-stone-200 sm:pt-5">
-                    <span class="block text-sm font-medium font-mono text-stone-700">
+                <div class="sm:grid sm:grid-cols-3 sm:gap-4 sm:items-center sm:border-t sm:border-stone-200 sm:pt-5" data-form-field="category">
+                    <span class="block text-sm font-medium font-mono text-stone-700" data-form-label>
                         Resource Category
                     </span>
                     <div class="mt-1 sm:mt-0 sm:col-span-2">
@@ -225,9 +225,9 @@
                     </div>
                 </div>
 
-                <div class="sm:grid sm:grid-cols-3 sm:gap-4 sm:items-center sm:border-t sm:border-stone-200 sm:pt-5">
+                <div class="sm:grid sm:grid-cols-3 sm:gap-4 sm:items-center sm:border-t sm:border-stone-200 sm:pt-5" data-form-field="series">
                     <div class="block text-sm font-medium font-mono text-stone-700">
-                        Series
+                        <span data-form-label>Series</span>
                         <p class="mt-2 text-sm text-stone-500 font-sans">Optional. Resources in the same series are grouped together.</p>
                     </div>
                     <div class="mt-1 sm:mt-0 sm:col-span-2">
@@ -239,7 +239,8 @@
                     </div>
                 </div>
 
-                <div data-initial-schema="{{ initialSchema }}"
+                <div data-initial-section-config="{{ resourceCategories.0.SectionConfig.String }}"
+                    data-initial-schema="{{ initialSchema }}"
                     data-initial-meta="{{ initialMeta|json }}"
                     data-entity-type="resource"
                     data-entity-id="{{ resource.ID|default:0 }}"
@@ -251,7 +252,7 @@
                     <template x-if="currentSchema">
                         <div class="border p-4 rounded-md bg-stone-50 mt-5"
                             @value-change="handleMetaChange($event)">
-                            <h2 class="text-sm font-medium font-mono text-stone-700 mb-3">Meta Data (Schema Enforced)</h2>
+                            <h2 class="text-sm font-medium font-mono text-stone-700 mb-3" x-text="metaTitle || 'Meta Data (Schema Enforced)'"></h2>
                             <schema-form-mode
                                 :schema="currentSchema"
                                 :value="JSON.stringify(currentMeta)"
@@ -268,6 +269,8 @@
                         </div>
                     </template>
                 </div>
+
+                {% include "/partials/form/moreFields.tpl" with layoutField="ResourceCategoryId" layoutCarrier=resourceCategories.0 %}
             </div>
         </div>
     </div>

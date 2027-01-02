@@ -11,7 +11,8 @@ optional. Pass a JSON Schema string to `--meta-schema` to constrain the
 metadata shape of Notes of this type, and a JSON object to
 `--section-config` to control which sections render on note detail
 pages; its `calendarDate` (`created`, `updated`, `startDate`, `endDate` or
-`meta.<key>`) sets the date the calendar view goes by. There is a `--custom-*` flag for every note type template slot --
+`meta.<key>`) sets the date the calendar view goes by, and its `form` key lays
+out the create and edit form. There is a `--custom-*` flag for every note type template slot --
 the detail page header, body, sidebar, related entities and footers, the list card summary, the
 summary on cards inside other detail pages' panels, avatar and hover card, the card footer, the calendar view entry, the list page header, footer and
 empty message, the guide above the create and edit forms, the public share page

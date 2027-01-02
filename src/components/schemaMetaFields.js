@@ -1,4 +1,5 @@
 import { observeSelectorField } from '../selector/selectorRegistry.ts';
+import { parseFormLayout, sectionConfigOf } from './formLayout.js';
 
 /**
  * Parses a MetaSchema string only if it describes an object schema. An entity whose schema is
@@ -27,6 +28,8 @@ export function schemaMetaFields({ field }) {
     return {
         currentSchema: null,
         currentMeta: {},
+        // The heading the category's Section Config gives this part, '' for the usual one.
+        metaTitle: '',
         metaEdited: false,
         entityType: '',
         entityId: 0,
@@ -36,6 +39,7 @@ export function schemaMetaFields({ field }) {
         init() {
             const ds = this.$el?.dataset || {};
             this.currentSchema = objectSchemaOrNull(ds.initialSchema);
+            this.metaTitle = parseFormLayout(ds.initialSectionConfig).title;
             this.entityType = ds.entityType || '';
             this.entityId = Number(ds.entityId) || 0;
             this.currentCategoryId = Number(ds.initialCategoryId) || 0;
@@ -51,6 +55,7 @@ export function schemaMetaFields({ field }) {
 
         applySelection(values) {
             this.currentSchema = objectSchemaOrNull(values?.[0]?.MetaSchema);
+            this.metaTitle = parseFormLayout(sectionConfigOf(values?.[0])).title;
             const nextCategoryId = Number(values?.[0]?.ID) || 0;
             if (nextCategoryId !== this.currentCategoryId) {
                 this.currentCategoryId = nextCategoryId;
