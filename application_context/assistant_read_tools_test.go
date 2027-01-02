@@ -197,7 +197,8 @@ func runAssistantReadTools(t *testing.T, newCtx func(*testing.T) *MahresourcesCo
 		{"list_entities", map[string]any{"type": "note", "type_id": recipe.ID}, []string{"child note", `"ofType":{"id":`, "Recipe"}, []string{"root note"}},
 		{"list_related", map[string]any{"type": "note", "id": e.childNote.ID, "direction": "across", "kind": "resource"}, []string{"far file"}, []string{"group of a note"}},
 		{"view_resource", map[string]any{"id": e.childFile.ID}, []string{"Read the file “child file”", "bytes of child file"}, nil},
-		{"query", map[string]any{"group_id": e.root.ID, "query": "type = note ORDER BY name"}, []string{"child note", "root note"}, []string{"far note"}},
+		{"query", map[string]any{"group_id": e.root.ID, "query": "type = note ORDER BY name"}, []string{"child note", "root note", `"metadata":{"k":1}`}, []string{"far note"}},
+		{"query", map[string]any{"group_id": e.root.ID, "query": "type = note GROUP BY name LIMIT 5"}, []string{"child note", `"metadata":{"k":1}`}, nil},
 		{"query", map[string]any{"group_id": e.root.ID, "query": "type = note COUNT()"}, []string{`"rows":[{"count":2}]`}, nil},
 		{"query", map[string]any{"group_id": e.root.ID, "query": "type = nonsense"}, []string{"error: The query is not valid"}, nil},
 		// A group that came by its tag, or through a link, shows itself and not its tree.
@@ -220,6 +221,19 @@ func runAssistantReadTools(t *testing.T, newCtx func(*testing.T) *MahresourcesCo
 				t.Errorf("%s %v: %s in %s", tc.tool, tc.arguments, not, got)
 			}
 		}
+	}
+}
+
+// Names count for more than metadata: where both do not fit, all the names are there.
+func TestAssistantQueryKeepsEveryItem(t *testing.T) {
+	e := newAssistantTest(t, newAuthTestContext)
+	for i := range 60 {
+		mustCreate(t, e.ctx, &models.Note{Name: fmt.Sprintf("bulky %d.", i), OwnerId: &e.root.ID, Meta: types.JSON(`{"long":"` + strings.Repeat("x", 2000) + `"}`)})
+	}
+	desk := e.desk(e.person, AssistantAccessItem{Kind: "group", ID: e.root.ID})
+	got := desk.ask("query", map[string]any{"group_id": e.root.ID, "query": "type = note"})
+	if !strings.Contains(got, "bulky 0.") || !strings.Contains(got, "bulky 59.") || strings.Contains(got, "xxx") || !strings.Contains(got, "LIMIT") {
+		t.Errorf("a long answer: %.3000s", got)
 	}
 }
 

@@ -51,7 +51,7 @@ type assistantHandlers struct {
 
 func registerAssistantRoutes(router *mux.Router, appCtx *application_context.MahresourcesContext) {
 	h := &assistantHandlers{appCtx: appCtx, assistants: appCtx.Assistants(), access: templateRunAccessFactory(appCtx)}
-	const chat = assistantPath + "/chats/{id:[0-9]+}"
+	const chat = assistantPath + "/chats/{id}"
 	for _, route := range []struct {
 		method, path string
 		handle       func(*assistantCall) (any, error)
@@ -61,8 +61,8 @@ func registerAssistantRoutes(router *mux.Router, appCtx *application_context.Mah
 		{http.MethodPost, assistantPath + "/access/preview", h.previewAccess},
 		{http.MethodPost, assistantPath + "/messages", h.send},
 		{http.MethodPost, assistantPath + "/files", h.attach},
-		{http.MethodGet, assistantPath + "/files/{file:[0-9]+}", h.file},
-		{http.MethodDelete, assistantPath + "/files/{file:[0-9]+}", h.detach},
+		{http.MethodGet, assistantPath + "/files/{file}", h.file},
+		{http.MethodDelete, assistantPath + "/files/{file}", h.detach},
 		{http.MethodGet, assistantPath + "/chats", h.chats},
 		{http.MethodGet, chat, h.chat},
 		{http.MethodDelete, chat, h.deleteChat},
@@ -70,8 +70,8 @@ func registerAssistantRoutes(router *mux.Router, appCtx *application_context.Mah
 		{http.MethodPost, chat + "/stop", h.stop},
 		{http.MethodPost, chat + "/continue", h.goOn},
 		{http.MethodPost, chat + "/save", h.save},
-		{http.MethodPost, chat + "/requests/{request:[0-9]+}", h.decide},
-		{http.MethodDelete, chat + "/access/{access:[0-9]+}", h.removeAccess},
+		{http.MethodPost, chat + "/requests/{request}", h.decide},
+		{http.MethodDelete, chat + "/access/{access}", h.removeAccess},
 		{http.MethodDelete, chat + "/domains/{domain}", h.forgetDomain},
 	} {
 		router.Methods(route.method).Path(route.path).HandlerFunc(h.serve(route.handle))
@@ -158,7 +158,7 @@ func sentence(err error) string {
 	return strings.ToUpper(text[:1]) + text[1:] + "."
 }
 
-// id is a number of the path, which its pattern has checked; one too large is no row.
+// id is a number of the path. What is none, or too large, is the id of no row.
 func (c *assistantCall) id(name string) uint {
 	n, _ := strconv.ParseUint(mux.Vars(c.r)[name], 10, 63)
 	return uint(n)

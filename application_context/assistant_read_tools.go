@@ -14,6 +14,7 @@ import (
 	"mahresources/auth"
 	"mahresources/constants"
 	"mahresources/models"
+	"mahresources/models/types"
 	"mahresources/mrql"
 )
 
@@ -58,7 +59,7 @@ func (d *assistantDesk) readTools() []assistantTool {
 		})}, assistantRun(d.getType)},
 	}
 	if len(d.reach.roots) > 0 {
-		tools = append(tools, assistantTool{ToolSpec{"query", "Run a query in MRQL, the library's query language, over the whole tree of one group in this chat. It can search, count, sum and group. " +
+		tools = append(tools, assistantTool{ToolSpec{"query", "Run a query in MRQL, the library's query language, over the whole tree of one group in this chat. It can search, count, sum and group, and it gives the metadata of the items it finds. " +
 			"The language:\n" + strings.Join(d.queryReference(), "\n"), assistantParameters([]string{"group_id", "query"}, map[string]any{
 			"group_id": assistantNumber("The id of a group in this chat. The query sees what is in its tree."),
 			"query":    assistantText("The query."),
@@ -86,6 +87,7 @@ type assistantEntry struct {
 	ID     uint           `json:"id"`
 	Name   string         `json:"name"`
 	OfType *assistantType `json:"ofType,omitempty"`
+	Meta   types.JSON     `json:"metadata,omitempty"`
 }
 
 type assistantType struct {
@@ -471,8 +473,10 @@ func (d *assistantDesk) query(ctx context.Context, in struct {
 		if err != nil {
 			return failed(err)
 		}
-		answer.Material = MarshalToolJSON(map[string]any{
-			"entries": assistantQueryEntries(result.Resources, result.Notes, result.Groups), "limit": result.AppliedLimit, "warnings": result.Warnings,
+		answer.Material = assistantQueryResult(func(meta bool) map[string]any {
+			return map[string]any{
+				"entries": assistantQueryEntries(result.Resources, result.Notes, result.Groups, meta), "limit": result.AppliedLimit, "warnings": result.Warnings,
+			}
 		})
 		return answer, nil
 	}
@@ -484,39 +488,58 @@ func (d *assistantDesk) query(ctx context.Context, in struct {
 	if err != nil {
 		return failed(err)
 	}
-	out := map[string]any{"limit": result.AppliedLimit, "truncated": result.Truncated, "warnings": result.Warnings}
-	if result.Mode == "bucketed" {
+	answer.Material = assistantQueryResult(func(meta bool) map[string]any {
+		out := map[string]any{"limit": result.AppliedLimit, "truncated": result.Truncated, "warnings": result.Warnings}
+		if result.Mode != "bucketed" {
+			out["columns"], out["rows"] = result.Columns, result.Rows
+			return out
+		}
 		buckets := make([]map[string]any, len(result.Groups))
 		for i, bucket := range result.Groups {
 			items := []assistantEntry{}
 			switch rows := bucket.Items.(type) {
 			case []models.Resource:
-				items = assistantQueryEntries(rows, nil, nil)
+				items = assistantQueryEntries(rows, nil, nil, meta)
 			case []models.Note:
-				items = assistantQueryEntries(nil, rows, nil)
+				items = assistantQueryEntries(nil, rows, nil, meta)
 			case []models.Group:
-				items = assistantQueryEntries(nil, nil, rows)
+				items = assistantQueryEntries(nil, nil, rows, meta)
 			}
 			buckets[i] = map[string]any{"key": bucket.Key, "entries": items}
 		}
 		out["buckets"] = buckets
-	} else {
-		out["columns"], out["rows"] = result.Columns, result.Rows
-	}
-	answer.Material = MarshalToolJSON(out)
+		return out
+	})
 	return answer, nil
 }
 
-func assistantQueryEntries(resources []models.Resource, notes []models.Note, groups []models.Group) []assistantEntry {
+// assistantQueryResult leaves the metadata out where it would push items out.
+func assistantQueryResult(out func(meta bool) map[string]any) string {
+	whole := MarshalToolJSON(out(true))
+	if len(whole) <= assistantResultBytes {
+		return whole
+	}
+	names := out(false)
+	names["note"] = "There was no room for the metadata of this many items. Use LIMIT to get fewer, with theirs."
+	return MarshalToolJSON(names)
+}
+
+func assistantQueryEntries(resources []models.Resource, notes []models.Note, groups []models.Group, meta bool) []assistantEntry {
 	entries := []assistantEntry{}
+	add := func(kind string, id uint, name string, data types.JSON) {
+		if !meta || string(data) == "{}" {
+			data = nil
+		}
+		entries = append(entries, assistantEntry{Type: kind, ID: id, Name: name, Meta: data})
+	}
 	for _, r := range resources {
-		entries = append(entries, assistantEntry{Type: "resource", ID: r.ID, Name: r.Name})
+		add("resource", r.ID, r.Name, r.Meta)
 	}
 	for _, n := range notes {
-		entries = append(entries, assistantEntry{Type: "note", ID: n.ID, Name: n.Name})
+		add("note", n.ID, n.Name, n.Meta)
 	}
 	for _, g := range groups {
-		entries = append(entries, assistantEntry{Type: "group", ID: g.ID, Name: g.Name})
+		add("group", g.ID, g.Name, g.Meta)
 	}
 	return entries
 }
