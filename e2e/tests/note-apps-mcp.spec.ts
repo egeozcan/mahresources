@@ -92,7 +92,7 @@ test('an agent builds the dashboard app, and a visitor sees the rows', async ({ 
   try {
     await client.initialize();
     const grants = example('dashboard.grants.json').replace('"scopeGroupId": 42', `"scopeGroupId": ${scope.ID}`);
-    expect(grants).not.toContain('42');
+    expect(grants).toContain(`"scopeGroupId": ${scope.ID}`);
     const title = `Dashboard ${stamp}`;
     const app = await client.json('create_app', { title, name: title, html: example('dashboard.html'), grants: JSON.parse(grants) });
     expect(app.lint.warnings ?? []).toEqual([]);
