@@ -47,6 +47,7 @@ These are stored on the category/type record itself:
 - `CustomHoverCard`
 - `CustomPanelSummary`
 - `CustomCardFooter`
+- `CustomCalendarEntry`
 - `CustomListHeader`
 - `CustomListFooter`
 - `CustomListEmpty`
@@ -76,6 +77,7 @@ More slots on all three carriers, bound to the entity:
 | `CustomSidebarFooter` | bottom of the detail page sidebar; not in the lightbox |
 | `CustomRelatedEntities` | replaces the body of the group's Related Entities section, a resource's Notes and Groups panels, or a note's Groups and Resources panels; still gated by `SectionConfig`. Start with an `<h2>` on resources and notes, and give an `[mrql]` that lists linked entities `scope="global"` |
 | `CustomCardFooter` | bottom of cards, below the tags and plugin actions |
+| `CustomCalendarEntry` | one item on a day of the calendar view (`/groups/calendar`, `/notes/calendar`, `/resources/calendar`). Replaces the whole entry, so include the link yourself: `<a href="/note?id=[property path="ID"]">[property path="Name"]</a>`. A day is about 130px wide and shows 3 entries: one or two lines, 24px targets, no queries. Blank leaves the linked name |
 
 List slots, on all three carriers, but bound to the **carrier** rather than a member entity, and rendered only when the list is filtered to exactly that one carrier:
 
@@ -107,7 +109,7 @@ Carrier-specific slots:
 For the standard rendered custom fields:
 
 - `CustomHeader` -- yes
-- `CustomDetailBody`, `CustomSidebarFooter`, `CustomRelatedEntities`, `CustomCardFooter` -- yes
+- `CustomDetailBody`, `CustomSidebarFooter`, `CustomRelatedEntities`, `CustomCardFooter`, `CustomCalendarEntry` -- yes
 - `CustomSidebar` -- yes
 - `CustomPreview` -- yes (`ResourceCategory`)
 - `CustomOwnEntities` -- yes (`Category`)
@@ -258,6 +260,8 @@ Defaults:
   "share": true
 }
 ```
+
+All three also take `calendarDate`, which is not a section: the date the calendar view goes by when the list shows only this carrier. `"created"` (the default), `"updated"`, `"meta.<key>"`, and `"startDate"` or `"endDate"` on a note type. Set it when the schema has a main date, such as `"meta.due"`; the value must be text starting with `YYYY-MM-DD`.
 
 Use cases:
 

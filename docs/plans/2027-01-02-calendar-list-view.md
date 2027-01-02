@@ -147,7 +147,7 @@ the calendar, and calendars for tags, categories and queries.
 - [x] 4. Pages, routes, switcher, notice, saved searches, styles
 - [x] 5. `CustomCalendarEntry` slot end to end
 - [x] 6. `calendarDate` section setting and its form field
-- [ ] 7. OpenAPI, CLI help, docs, skill
+- [x] 7. OpenAPI, CLI help, docs, skill
 - [ ] 8. Full verification and review section
 
 Each step starts with its failing tests and ends in its own commit on

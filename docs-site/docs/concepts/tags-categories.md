@@ -166,6 +166,7 @@ Categories define types of Groups with custom presentation and optional metadata
 | `customRelatedEntities` | HTML template replacing the body of the "Related Entities" section |
 | `customSidebarFooter` | HTML template at the bottom of the detail page sidebar |
 | `customCardFooter` | HTML template at the bottom of group cards, below the tags |
+| `customCalendarEntry` | HTML template that replaces a group's linked name on a day of the calendar view |
 | `customListHeader` | HTML template rendered above a group list filtered to this category |
 | `customListFooter` | HTML template rendered below a group list filtered to this category |
 | `customListEmpty` | HTML template shown when a list filtered to this one category matches nothing |
@@ -310,6 +311,7 @@ Resource Categories work like Categories but apply to Resources instead of Group
 | `customRelatedEntities` | HTML template replacing the Notes and Groups panels of the detail page |
 | `customSidebarFooter` | HTML template at the bottom of the detail page sidebar |
 | `customCardFooter` | HTML template at the bottom of resource cards, below the tags |
+| `customCalendarEntry` | HTML template that replaces a resource's linked name on a day of the calendar view |
 | `customListHeader` | HTML template rendered above a resource list filtered to this category |
 | `customListFooter` | HTML template rendered below a resource list filtered to this category |
 | `customListEmpty` | HTML template shown when a list filtered to this one category matches nothing |

@@ -63,6 +63,7 @@ Deleting a Note Type **sets `noteTypeId` to NULL** on all Notes of that type. Th
 | `customRelatedEntities` | HTML template replacing the Groups and Resources panels of the detail page |
 | `customSidebarFooter` | HTML template at the bottom of the detail page sidebar |
 | `customCardFooter` | HTML template at the bottom of note cards, below the tags |
+| `customCalendarEntry` | HTML template that replaces a note's linked name on a day of the calendar view |
 | `customListHeader` | HTML template rendered at the top of a Note list filtered to this one type |
 | `customListFooter` | HTML template rendered at the bottom of a Note list filtered to this one type |
 | `customListEmpty` | HTML template shown when a list filtered to this one type matches nothing |

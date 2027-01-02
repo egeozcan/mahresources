@@ -13,7 +13,7 @@ Categories, Resource Categories and Note Types are called Template Carriers here
 
 A revision stores the whole tracked set of its carrier at that moment, not one slot.
 
-Every carrier tracks `CustomDetailTitle`, `CustomDetailDescription`, `CustomCardTitle`, `CustomCardDescription`, `CustomHeader`, `CustomDetailFooter`, `CustomSidebar`, `CustomSummary`, `CustomAvatar`, `CustomHoverCard`, `CustomPanelSummary`, `CustomListHeader`, `CustomListFooter`, `CustomDetailBody`, `CustomRelatedEntities`, `CustomSidebarFooter`, `CustomCardFooter`, `CustomListEmpty`, `CustomFormGuide`, `CustomMRQLResult` and `CustomEntityPickerResult`, each with its `*CSS` sibling, plus `CustomCSS`, `MetaSchema` and `SectionConfig`. Each carrier adds its own:
+Every carrier tracks `CustomDetailTitle`, `CustomDetailDescription`, `CustomCardTitle`, `CustomCardDescription`, `CustomHeader`, `CustomDetailFooter`, `CustomSidebar`, `CustomSummary`, `CustomAvatar`, `CustomHoverCard`, `CustomPanelSummary`, `CustomListHeader`, `CustomListFooter`, `CustomDetailBody`, `CustomRelatedEntities`, `CustomSidebarFooter`, `CustomCardFooter`, `CustomCalendarEntry`, `CustomListEmpty`, `CustomFormGuide`, `CustomMRQLResult` and `CustomEntityPickerResult`, each with its `*CSS` sibling, plus `CustomCSS`, `MetaSchema` and `SectionConfig`. Each carrier adds its own:
 
 | Carrier | Also tracked |
 |---------|--------------|
