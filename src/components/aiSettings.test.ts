@@ -12,9 +12,11 @@ function settings() {
   const rows: any[] = [];
   for (const provider of providers) {
     rows.push({ ...setting(`ai_${provider}_api_key`, null), secret: true, configured: false, bootConfigured: false });
-    rows.push(setting(`ai_plugin_${provider}_input`, ['deepseek', 'custom'].includes(provider) ? 'images' : 'images_pdf'));
-    for (const feature of ['mrql', 'template', 'plugin']) {
-      rows.push(setting(`ai_${feature}_${provider}_model`, provider === 'deepseek' && feature !== 'plugin' ? 'deepseek-flash' : ''));
+    for (const feature of ['plugin', 'assistant']) {
+      rows.push(setting(`ai_${feature}_${provider}_input`, ['deepseek', 'custom'].includes(provider) ? 'images' : 'images_pdf'));
+    }
+    for (const feature of ['mrql', 'template', 'plugin', 'assistant']) {
+      rows.push(setting(`ai_${feature}_${provider}_model`, provider === 'deepseek' && ['mrql', 'template'].includes(feature) ? 'deepseek-flash' : ''));
       rows.push(setting(`ai_${feature}_${provider}_max_tokens`, 0, 'int'));
       rows.push(setting(`ai_${feature}_${provider}_timeout`, 0, 'duration'));
       if (feature === 'template') {
@@ -29,18 +31,28 @@ function settings() {
   rows.push(setting('ai_custom_base_url', ''));
   rows.push(setting('ai_mrql_provider', 'deepseek'), setting('ai_template_provider', 'deepseek'));
   rows.push(setting('ai_plugin_provider', 'off'), setting('ai_plugin_also_offer', ''), setting('ai_plugin_allow_plain_http', 0, 'int'));
+  rows.push(setting('ai_assistant_provider', 'off'), setting('ai_assistant_also_offer', ''),
+    setting('ai_assistant_all_tags', 0, 'int'), setting('ai_assistant_tags', ''));
   rows.push(setting('ai_template_generation_mode', 'harness'), setting('ai_template_max_turns', 10, 'int'),
     setting('ai_template_run_deadline', 300e9, 'duration'), setting('ai_template_run_token_budget', 400000, 'int'));
   return rows;
 }
 
-function serve(rows = settings(), plugin: any = { provider: 'off', model: '', maxTokens: 8192, timeout: '2m0s', configured: false }) {
+const off = { provider: 'off', model: '', maxTokens: 8192, timeout: '2m0s', configured: false };
+
+function serve(rows = settings(), plugin: any = off, assistant: any = off, tags: Record<number, string> = {}) {
   const fetcher = vi.fn(async (url: string, options?: RequestInit) => {
+    if (url.startsWith('/v1/entity-picker/resolve?')) {
+      const query = new URL(url, 'http://localhost').searchParams;
+      expect(query.get('entity')).toBe('tag');
+      return Response.json({ items: query.getAll('id').map(Number).filter(id => id in tags).map(ID => ({ ID, Name: tags[ID] })) });
+    }
     if (url.endsWith('/ai-profiles')) {
       return Response.json({
         mrql: { provider: 'deepseek', model: 'deepseek-flash', maxTokens: 800, timeout: '20s', configured: false },
         template: { provider: 'deepseek', model: 'deepseek-flash', configured: false, profiles: [] },
         plugin,
+        assistant,
       });
     }
     return Response.json(rows);
@@ -501,9 +513,9 @@ describe('requests from plugins', () => {
     for (const [key, value] of Object.entries(overrides)) set(key, value);
     return rows;
   }
-  const ids = (component: any) => component.offerableProviders().map((provider: any) => provider.id);
+  const ids = (component: any) => component.offerableProviders('plugin').map((provider: any) => provider.id);
 
-  test('are off by default, and only they can be off', async () => {
+  test('are off by default, which MRQL and templates cannot be', async () => {
     serve();
     const component = aiSettings();
     await component.init();
@@ -511,7 +523,7 @@ describe('requests from plugins', () => {
     expect(component.providerChoices('plugin').map(provider => provider.id)).toEqual(['off', ...providers]);
     expect(component.providerChoices('mrql').map(provider => provider.id)).toEqual(providers);
     expect(component.startupProfile('plugin')).toBe('Off');
-    expect(component.destinationsText()).toBe('Plugins can send to: nobody');
+    expect(component.destinationsText('plugin')).toBe('Plugins can send to: nobody');
     expect(component.readinessText('plugin')).toContain('until you choose a provider');
   });
 
@@ -583,10 +595,10 @@ describe('requests from plugins', () => {
     const fetcher = serve(configured({ ai_plugin_also_offer: 'anthropic, openai' }));
     const component = aiSettings();
     await component.init();
-    expect(component.pluginAccess.offer).toEqual(['anthropic', 'openai']);
+    expect(component.access.plugin.offer).toEqual(['anthropic', 'openai']);
     await component.saveProfile('plugin');
     expect(lastPayload(fetcher).values.ai_plugin_also_offer).toBe('openai');
-    component.pluginAccess.offer = [];
+    component.access.plugin.offer = [];
     await component.saveProfile('plugin');
     expect(lastPayload(fetcher).values.ai_plugin_also_offer).toBe('');
   });
@@ -595,11 +607,11 @@ describe('requests from plugins', () => {
     serve(configured());
     const component = aiSettings();
     await component.init();
-    component.pluginAccess.offer = ['openai'];
-    component.pluginAccess.allowPlainHTTP = true;
+    component.access.plugin.offer = ['openai'];
+    component.access.plugin.allowPlainHTTP = true;
     component.profiles.plugin.provider = 'anthropic';
     component.selectProvider('plugin');
-    expect(component.pluginAccess).toEqual({ offer: ['openai'], allowPlainHTTP: true });
+    expect(component.access.plugin).toEqual({ offer: ['openai'], allowPlainHTTP: true });
   });
 
   test('the line says who the server sends to, not what the form says', async () => {
@@ -609,8 +621,8 @@ describe('requests from plugins', () => {
     ] });
     const component = aiSettings();
     await component.init();
-    component.pluginAccess.offer = [];
-    expect(component.destinationsText()).toBe('Plugins can send to: your own model (nas.lan:8080), OpenAI');
+    component.access.plugin.offer = [];
+    expect(component.destinationsText('plugin')).toBe('Plugins can send to: your own model (nas.lan:8080), OpenAI');
     expect(component.readinessText('plugin')).toBe('Ready for requests from plugins.');
     await component.saveProfile('plugin');
     expect(component.profiles.plugin.flash).toBe('Saved. Plugins can send to: your own model (nas.lan:8080), OpenAI.');
@@ -622,14 +634,14 @@ describe('requests from plugins', () => {
     const component = aiSettings();
     await component.init();
     expect(component.plainHTTPAllowed()).toBe(false);
-    component.pluginAccess.allowPlainHTTP = true;
+    component.access.plugin.allowPlainHTTP = true;
     // The warning beside it follows what is saved, not the box.
     expect(component.plainHTTPAllowed()).toBe(false);
     rows.find(row => row.key === 'ai_plugin_allow_plain_http').current = 1;
     await component.saveProfile('plugin');
     expect(lastPayload(fetcher).values.ai_plugin_allow_plain_http).toBe('1');
     expect(component.plainHTTPAllowed()).toBe(true);
-    expect(component.pluginAccess.allowPlainHTTP).toBe(true);
+    expect(component.access.plugin.allowPlainHTTP).toBe(true);
   });
 
   test('Reset takes the ticks and the switch back too, and no key', async () => {
@@ -637,7 +649,7 @@ describe('requests from plugins', () => {
     const fetcher = serve(rows);
     const component = aiSettings();
     await component.init();
-    expect(component.pluginAccess).toEqual({ offer: ['openai'], allowPlainHTTP: true });
+    expect(component.access.plugin).toEqual({ offer: ['openai'], allowPlainHTTP: true });
     fetcher.mockImplementation(async (url: string) => Response.json(url.endsWith('/ai-profiles') ? {} : settings()));
     await component.resetProfile('plugin');
     const payload = lastPayload(fetcher);
@@ -646,6 +658,153 @@ describe('requests from plugins', () => {
     }
     expect(payload.reset.every((key: string) => key.startsWith('ai_plugin_'))).toBe(true);
     expect(component.profiles.plugin.provider).toBe('off');
-    expect(component.pluginAccess).toEqual({ offer: [], allowPlainHTTP: false });
+    expect(component.access.plugin).toEqual({ offer: [], allowPlainHTTP: false });
+  });
+});
+
+describe('the assistant', () => {
+  function configured(overrides: Record<string, string | number> = {}) {
+    const rows = settings();
+    const set = (key: string, value: string | number) => { rows.find(row => row.key === key).current = value; };
+    rows.find(row => row.key === 'ai_openai_api_key').configured = true;
+    rows.find(row => row.key === 'ai_anthropic_api_key').configured = true;
+    set('ai_assistant_openai_model', 'gpt-example');
+    set('ai_assistant_anthropic_model', 'claude-example');
+    set('ai_assistant_provider', 'openai');
+    for (const [key, value] of Object.entries(overrides)) set(key, value);
+    return rows;
+  }
+  const names = (component: any) => component.access.assistant.tags.map((tag: any) => tag.Name);
+  // What the tag picker reports after a choice: the whole selection.
+  const pick = (component: any, tags: any[]) => component.setAssistantTags({ current: tags.map(raw => ({ key: raw.ID, label: raw.Name, raw })) });
+
+  test('is off by default and hides the chat', async () => {
+    serve();
+    const component = aiSettings();
+    await component.init();
+    expect(component.features.at(-1)).toEqual({ id: 'assistant', label: 'Assistant' });
+    expect(component.profiles.assistant).toMatchObject({ provider: 'off', model: '' });
+    expect(component.providerChoices('assistant').map(provider => provider.id)).toEqual(['off', ...providers]);
+    expect(component.startupProfile('assistant')).toBe('Off');
+    expect(component.readinessText('assistant')).toBe('The chat is hidden until you choose a provider.');
+    expect(component.destinationsText('assistant')).toBe('Chats can go to: nobody');
+    expect(component.access.assistant).toEqual({ offer: [], allTags: false, tags: [] });
+  });
+
+  test('is saved with its ticks and tags, and with nothing of plugins', async () => {
+    const destinations = [{ provider: 'openai', label: 'OpenAI' }, { provider: 'anthropic', label: 'Anthropic' }];
+    const fetcher = serve(configured(), off, { provider: 'openai', model: 'gpt-example', configured: true, destinations });
+    const component = aiSettings();
+    await component.init();
+    expect(component.offerableProviders('assistant').map(provider => provider.id)).toEqual(['anthropic']);
+    expect(component.offerableProviders('plugin')).toEqual([]);
+    component.access.assistant.offer = ['anthropic'];
+    pick(component, [{ ID: 7, Name: 'Recipes' }, { ID: 3, Name: 'Travel' }]);
+    await component.saveProfile('assistant');
+    expect(lastPayload(fetcher).values).toEqual({
+      ai_assistant_provider: 'openai',
+      ai_assistant_openai_model: 'gpt-example',
+      ai_assistant_openai_max_tokens: '0',
+      ai_assistant_openai_timeout: '0s',
+      ai_assistant_openai_input: 'images_pdf',
+      ai_assistant_also_offer: 'anthropic',
+      ai_assistant_all_tags: '0',
+      ai_assistant_tags: '7,3',
+    });
+    expect(component.profiles.assistant.flash).toBe('Saved. Chats can go to: OpenAI, Anthropic.');
+    expect(component.readinessText('assistant')).toBe('Ready to chat.');
+  });
+
+  test('a tick of one feature is not a tick of the other', async () => {
+    serve(configured({ ai_plugin_also_offer: 'openai' }));
+    const component = aiSettings();
+    await component.init();
+    expect(component.access.plugin.offer).toEqual(['openai']);
+    expect(component.access.assistant.offer).toEqual([]);
+  });
+
+  test('all tag names can be switched on and off, and the allow list stays', async () => {
+    const rows = configured({ ai_assistant_tags: '7' });
+    const fetcher = serve(rows, off, off, { 7: 'Recipes' });
+    const component = aiSettings();
+    await component.init();
+    component.access.assistant.allTags = true;
+    rows.find(row => row.key === 'ai_assistant_all_tags').current = 1;
+    await component.saveProfile('assistant');
+    expect(lastPayload(fetcher).values).toMatchObject({ ai_assistant_all_tags: '1', ai_assistant_tags: '7' });
+    expect(component.access.assistant.allTags).toBe(true);
+    component.access.assistant.allTags = false;
+    rows.find(row => row.key === 'ai_assistant_all_tags').current = 0;
+    await component.saveProfile('assistant');
+    expect(lastPayload(fetcher).values).toMatchObject({ ai_assistant_all_tags: '0', ai_assistant_tags: '7' });
+    expect(component.access.assistant.allTags).toBe(false);
+  });
+
+  test('a saved tag that is gone is shown as deleted and can be taken out', async () => {
+    const fetcher = serve(configured({ ai_assistant_tags: '7, 12' }), off, off, { 7: 'Recipes' });
+    const component = aiSettings();
+    await component.init();
+    await vi.waitFor(() => expect(names(component)).toEqual(['Recipes', 'Tag #12 (deleted)']));
+    await component.saveProfile('assistant');
+    expect(lastPayload(fetcher).values.ai_assistant_tags).toBe('7,12');
+    pick(component, [{ ID: 7, Name: 'Recipes' }]);
+    await component.saveProfile('assistant');
+    expect(lastPayload(fetcher).values.ai_assistant_tags).toBe('7');
+  });
+
+  test('tags whose names cannot be loaded keep their numbers and are not lost', async () => {
+    const fetcher = serve(configured({ ai_assistant_tags: '7' }));
+    const answer = fetcher.getMockImplementation()!;
+    fetcher.mockImplementation(async (url: string, options?: RequestInit) => url.startsWith('/v1/entity-picker/')
+      ? new Response('', { status: 500 }) : answer(url, options));
+    const component = aiSettings();
+    await component.init();
+    await vi.waitFor(() => expect(component.tagNamesError).toBe('Could not load the names of these tags.'));
+    expect(names(component)).toEqual(['Tag #7']);
+    await component.saveProfile('assistant');
+    expect(lastPayload(fetcher).values.ai_assistant_tags).toBe('7');
+  });
+
+  test('a tag taken out while the names load stays out', async () => {
+    const fetcher = serve(configured({ ai_assistant_tags: '7,3' }), off, off, { 7: 'Recipes', 3: 'Travel' });
+    const answer = fetcher.getMockImplementation()!;
+    let sendNames!: () => void;
+    const held = new Promise<void>(resolve => { sendNames = resolve; });
+    fetcher.mockImplementation(async (url: string, options?: RequestInit) => {
+      if (url.startsWith('/v1/entity-picker/')) await held;
+      return answer(url, options);
+    });
+    const component = aiSettings();
+    await component.init();
+    expect(names(component)).toEqual(['Tag #7', 'Tag #3']);
+    pick(component, [{ ID: 3, Name: 'Tag #3' }]);
+    sendNames();
+    await vi.waitFor(() => expect(names(component)).toEqual(['Travel']));
+  });
+
+  test('Off is saved alone and says that the chat is hidden', async () => {
+    const fetcher = serve(configured());
+    const component = aiSettings();
+    await component.init();
+    component.profiles.assistant.provider = 'off';
+    component.selectProvider('assistant');
+    await component.saveProfile('assistant');
+    expect(lastPayload(fetcher).values).toEqual({ ai_assistant_provider: 'off' });
+    expect(component.profiles.assistant.flash).toBe('Saved. The chat is hidden.');
+  });
+
+  test('Reset takes the ticks and the tag settings back too', async () => {
+    const fetcher = serve(configured({ ai_assistant_also_offer: 'anthropic', ai_assistant_all_tags: 1, ai_assistant_tags: '7' }), off, off, { 7: 'Recipes' });
+    const component = aiSettings();
+    await component.init();
+    await vi.waitFor(() => expect(names(component)).toEqual(['Recipes']));
+    fetcher.mockImplementation(async (url: string) => Response.json(url.endsWith('/ai-profiles') ? {} : settings()));
+    await component.resetProfile('assistant');
+    const { reset } = lastPayload(fetcher);
+    for (const key of ['ai_assistant_provider', 'ai_assistant_also_offer', 'ai_assistant_all_tags', 'ai_assistant_tags', 'ai_assistant_openai_input']) {
+      expect(reset).toContain(key);
+    }
+    expect(reset.every((key: string) => key.startsWith('ai_assistant_'))).toBe(true);
+    expect(component.access.assistant).toEqual({ offer: [], allTags: false, tags: [] });
   });
 });

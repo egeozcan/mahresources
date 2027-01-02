@@ -61,7 +61,8 @@ The **AI generation** section at `/admin/settings` configures DeepSeek,
 OpenRouter, OpenAI, Anthropic and a custom OpenAI-compatible endpoint. Save one
 credential per provider, then select
 the provider and model separately for **MRQL generation**, **Template
-generation** and [**Requests from plugins**](#requests-from-plugins). Changes
+generation**, [**Requests from plugins**](#requests-from-plugins) and the
+[**Assistant**](#assistant). Changes
 apply to the next generation operation without a restart, even if the server
 started without a key, and survive a restart. Configuration
 is shared by the deployment and requires an administrator; generation keeps its
@@ -95,6 +96,23 @@ model is implied for any provider.
   permission. When you open the settings page over plain `http`, it says there
   that plugins cannot ask from that address.
 
+### Assistant
+
+The assistant is a chat with a model about the items people add to a chat. It
+is **off until you choose a provider** under **Assistant**, also on a server
+that has keys for the other features, and no model is implied for any provider.
+While it is off the chat is hidden.
+
+- **What this model can read** and **Also let people send to** work as they do
+  for plugins, with their own ticks and models. The line "Chats can go to: …"
+  says what the server does now.
+- **Tag names** says which tags the assistant knows by name. It always sees the
+  tags on the items that were added to a chat. The names of other tags can give
+  things away, so it does not see them unless you let it: tick **Let the
+  assistant see the names of all tags**, or leave that off and pick single tags
+  under **Tags it may always see and suggest**. A tag on that list that has been
+  deleted since is shown as deleted until you take it out.
+
 ### Custom OpenAI-compatible endpoint
 
 The **OpenAI-compatible (custom endpoint)** provider sends Chat Completions
@@ -127,7 +145,7 @@ are `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_API_KEY` and
 
 These keys also work with the existing settings API and CLI. Replace
 `<provider>` with `deepseek`, `openrouter`, `openai`, `anthropic` or `custom`, `<feature>`
-with `mrql`, `template` or `plugin`, and `<kind>` with `slot`, `pair`, `plan`,
+with `mrql`, `template`, `plugin` or `assistant`, and `<kind>` with `slot`, `pair`, `plan`,
 `bundle` or `metaschema`:
 
 | Key | Value |
@@ -139,6 +157,11 @@ with `mrql`, `template` or `plugin`, and `<kind>` with `slot`, `pair`, `plan`,
 | `ai_plugin_also_offer` | Further provider IDs on offer to plugins, separated by commas; default empty |
 | `ai_plugin_<provider>_input` | What the model reads: `text`, `images` or `images_pdf`; default `images_pdf`, for `deepseek` and `custom` `images` |
 | `ai_plugin_allow_plain_http` | `1` lets plugins ask an AI over plain HTTP; default `0` |
+| `ai_assistant_provider` | `off` (default) or one of the five provider IDs |
+| `ai_assistant_also_offer` | Further provider IDs on offer for a chat, separated by commas; default empty |
+| `ai_assistant_<provider>_input` | What the model reads, with the same values and defaults as for plugins |
+| `ai_assistant_all_tags` | `1` lets the assistant see the names of all tags; default `0` |
+| `ai_assistant_tags` | IDs of the tags it may always see and suggest, separated by commas; default empty |
 | `ai_<feature>_<provider>_model` | Model ID, at most 256 bytes, no whitespace/control characters |
 | `ai_<feature>_<provider>_max_tokens` | 1–65536 output/completion tokens; `0` inherits |
 | `ai_<feature>_<provider>_timeout` | Positive Go duration up to `10m`; `0s` inherits |
@@ -176,7 +199,8 @@ setting wins over a feature/provider setting, which wins over shipped defaults
 or DeepSeek boot configuration. OpenRouter, OpenAI and Anthropic default to
 8192 tokens and 60s per MRQL/template call, with 16384 tokens and 120s for a
 single-call bundle. Their whole-template planning/fan-out deadline is 120s.
-For plugins every provider, DeepSeek included, defaults to 8192 tokens and 120s.
+For plugins and the assistant every provider, DeepSeek included, defaults to
+8192 tokens and 120s.
 Reasoning uses the model's defaults and counts against the completion budget.
 DeepSeek keeps its existing models, thinking, budgets and timeout defaults;
 see [Template generation](./advanced.md#template-generation).
@@ -190,7 +214,8 @@ changes.
 
 **Reset** for a generation feature atomically removes its provider selection and
 all its provider-specific model/budget/timeout overrides, restoring boot defaults.
-For plugins it also takes back the further providers and the plain-HTTP switch.
+For plugins it also takes back the further providers and the plain-HTTP switch,
+for the assistant the further providers and the tag settings.
 It preserves the credentials. A single-key CLI/API reset only resets that key.
 
 `PUT /v1/admin/settings` saves an atomic batch of string values and resets:

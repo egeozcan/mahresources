@@ -26,7 +26,7 @@ func TestJobMigrationPlaintextRetirementPostgresResumesAfterCrashMidScrub(t *tes
 		&models.DownloadHistoryEntry{}, &models.ScheduledDownload{}, &models.PluginCommandRun{},
 		&models.PluginCommandRunOutput{}, &models.PluginCommandImport{}, &models.PluginCommandImportMap{},
 		&models.ResourceReduction{}, &models.Query{}, &models.SavedMRQLQuery{}, &models.SavedSearch{},
-		&models.UserSetting{}, &models.Session{}, &models.ApiToken{}, &models.TemplatePartial{},
+		&models.AssistantChat{}, &models.AssistantMessage{}, &models.AssistantAccess{}, &models.AssistantFile{}, &models.AssistantRequest{}, &models.UserSetting{}, &models.Session{}, &models.ApiToken{}, &models.TemplatePartial{},
 		&models.ResourceSimilarity{}, &models.ResourceReduction{}, &models.ReductionClusterRow{}, &models.ReductionMemberRow{}, &models.ReductionDeletedID{}, &models.ResourceCleanupManifest{}, &models.ReductionMigration{}, &models.Job{}, &models.JobResourceReceipt{}, &models.PluginSchedule{},
 		&models.Job{}, &models.JobResourceReceipt{}, &models.JobEvent{}, &models.JobEventSequence{},
 		&models.JobLink{}, &models.JobOutput{}, &models.JobReplayEnvelope{}, &models.JobClaim{},

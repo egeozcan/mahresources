@@ -165,6 +165,7 @@ func setupTestEnvOn(t *testing.T, db *gorm.DB, mutate func(*application_context.
 		&models.RuntimeSetting{},
 		&models.User{},
 		&models.SavedSearch{}, &models.UserSetting{},
+		&models.AssistantChat{}, &models.AssistantMessage{}, &models.AssistantAccess{}, &models.AssistantFile{}, &models.AssistantRequest{},
 		&models.Session{},
 		&models.ApiToken{},
 		&models.DownloadHistoryEntry{},

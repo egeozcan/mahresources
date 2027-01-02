@@ -173,6 +173,12 @@ func (r *assistantReach) sees(kind string, id uint) (bool, error) {
 	return r.ctx.entityVisibleChecked(relatedModel(kind), id)
 }
 
+// holdsTree reports whether the whole tree of a group is within the reach, and not
+// only the group itself.
+func (r *assistantReach) holdsTree(group uint) bool {
+	return scopeFromContext(r.ctx.db.Statement.Context).containsGroup(group)
+}
+
 // AssistantReachCounts is how much a reach holds.
 type AssistantReachCounts struct {
 	Groups    int64 `json:"groups"`

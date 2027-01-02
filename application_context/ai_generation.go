@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -25,26 +27,36 @@ const (
 	settingAICustomBaseURL = "ai_custom_base_url"
 )
 
-var aiFeatures = []string{"mrql", "template", aiPluginFeature}
+var aiFeatures = []string{"mrql", "template", aiPluginFeature, aiAssistantFeature}
 
-// aiPluginFeature is what plugins may ask through mah.agent. Unlike the other
-// two it is off until an administrator chooses a provider, also on a server that
-// has keys, and it implies no model.
+// aiOptInFeatures are off until an administrator chooses a provider, also on a
+// server that has keys, and they imply no model. Each can offer further providers
+// beside the chosen one, and says per provider what its model reads.
+var aiOptInFeatures = []string{aiPluginFeature, aiAssistantFeature}
+
+// aiPluginFeature is what plugins may ask through mah.agent, aiAssistantFeature
+// the chat.
 const (
 	aiPluginFeature               = "plugin"
-	aiPluginOff                   = "off"
-	settingAIPluginProvider       = "ai_plugin_provider"
-	settingAIPluginAlsoOffer      = "ai_plugin_also_offer"
+	aiAssistantFeature            = "assistant"
+	aiProviderOff                 = "off"
 	settingAIPluginAllowPlainHTTP = "ai_plugin_allow_plain_http"
-	defaultAIPluginTimeout        = 120 * time.Second
+	// Whether the assistant may see the names of all tags, and if not, the ids of
+	// those it may see beside the ones on the entities it reads.
+	settingAIAssistantAllTags = "ai_assistant_all_tags"
+	settingAIAssistantTags    = "ai_assistant_tags"
+	defaultAIOptInTimeout     = 120 * time.Second
 )
 
-// Values of ai_plugin_<provider>_input: what that model can read.
+// Values of ai_<feature>_<provider>_input: what that model can read.
 const (
-	aiPluginInputText      = "text"
-	aiPluginInputImages    = "images"
-	aiPluginInputImagesPDF = "images_pdf"
+	aiInputText      = "text"
+	aiInputImages    = "images"
+	aiInputImagesPDF = "images_pdf"
 )
+
+func aiProviderKey(feature string) string  { return "ai_" + feature + "_provider" }
+func aiAlsoOfferKey(feature string) string { return "ai_" + feature + "_also_offer" }
 
 func aiProfileKey(feature, provider, kind, field string) string {
 	if kind != "" {
@@ -61,7 +73,7 @@ func addAISettingSpecs(specs map[string]SettingSpec) {
 	}
 	specs[settingAICustomBaseURL] = SettingSpec{Key: settingAICustomBaseURL, Label: "custom provider base URL", Description: "API base of an OpenAI-compatible server, such as http://host:8080/v1; requests go to <base>/chat/completions. Empty leaves the custom provider unconfigured.", Group: GroupAI, Type: SettingTypeString, StringValidator: validateAICustomBaseURL}
 	for _, feature := range aiFeatures {
-		key := "ai_" + feature + "_provider"
+		key := aiProviderKey(feature)
 		specs[key] = SettingSpec{Key: key, Label: feature + " provider", Group: GroupAI, Type: SettingTypeString, StringValidator: validateAIProvider}
 		kinds := []string{""}
 		if feature == "template" {
@@ -91,19 +103,35 @@ func addAISettingSpecs(specs map[string]SettingSpec) {
 			}
 		}
 	}
-	addAIPluginSettingSpecs(specs)
+	addAIOptInSettingSpecs(specs)
 }
 
-// addAIPluginSettingSpecs adds what only the plugin feature has, and lets its
+// addAIOptInSettingSpecs adds what only the opt-in features have, and lets their
 // provider be off.
-func addAIPluginSettingSpecs(specs map[string]SettingSpec) {
-	specs[settingAIPluginProvider] = SettingSpec{Key: settingAIPluginProvider, Label: "plugin provider", Description: "Where requests that a person approves in a plugin's review window go. off keeps plugins from asking an AI at all.", Group: GroupAI, Type: SettingTypeString, StringValidator: validateAIPluginProvider}
-	specs[settingAIPluginAlsoOffer] = SettingSpec{Key: settingAIPluginAlsoOffer, Label: "plugin providers also on offer", Description: "Further providers a person may send a plugin's request to, by name, separated by commas. Empty: nobody but the chosen provider, whatever keys and models are saved.", Group: GroupAI, Type: SettingTypeString, StringValidator: validateAIPluginAlsoOffer}
-	specs[settingAIPluginAllowPlainHTTP] = SettingSpec{Key: settingAIPluginAllowPlainHTTP, Label: "plugin AI over plain HTTP", Description: "Set to 1 to let plugins ask an AI over plain HTTP too. A plugin written to do so could then send without anybody pressing Send, so turn it on only if you trust every plugin that has this permission. 0 = a secure connection (https) is needed.", Group: GroupAI, Type: SettingTypeInt, MinNumeric: 0, MaxNumeric: 1, AllowZero: true}
-	for _, provider := range aiProviders {
-		key := aiProfileKey(aiPluginFeature, provider, "", "input")
-		specs[key] = SettingSpec{Key: key, Label: strings.ReplaceAll(key, "_", " "), Description: "What this model can read: text, images or images_pdf.", Group: GroupAI, Type: SettingTypeString, StringValidator: validateAIPluginInput}
+func addAIOptInSettingSpecs(specs map[string]SettingSpec) {
+	what := map[string][2]string{
+		aiPluginFeature: {
+			"Where requests that a person approves in a plugin's review window go. off keeps plugins from asking an AI at all.",
+			"Further providers a person may send a plugin's request to, by name, separated by commas. Empty: nobody but the chosen provider, whatever keys and models are saved.",
+		},
+		aiAssistantFeature: {
+			"Who answers in the chat with the assistant. off hides the chat.",
+			"Further providers a person may choose for a chat, by name, separated by commas. Empty: nobody but the chosen provider, whatever keys and models are saved.",
+		},
 	}
+	for _, feature := range aiOptInFeatures {
+		key := aiProviderKey(feature)
+		specs[key] = SettingSpec{Key: key, Label: feature + " provider", Description: what[feature][0], Group: GroupAI, Type: SettingTypeString, StringValidator: validateAIOptInProvider}
+		key = aiAlsoOfferKey(feature)
+		specs[key] = SettingSpec{Key: key, Label: feature + " providers also on offer", Description: what[feature][1], Group: GroupAI, Type: SettingTypeString, StringValidator: validateAIAlsoOffer}
+		for _, provider := range aiProviders {
+			key := aiProfileKey(feature, provider, "", "input")
+			specs[key] = SettingSpec{Key: key, Label: strings.ReplaceAll(key, "_", " "), Description: "What this model can read: text, images or images_pdf.", Group: GroupAI, Type: SettingTypeString, StringValidator: validateAIInput}
+		}
+	}
+	specs[settingAIPluginAllowPlainHTTP] = SettingSpec{Key: settingAIPluginAllowPlainHTTP, Label: "plugin AI over plain HTTP", Description: "Set to 1 to let plugins ask an AI over plain HTTP too. A plugin written to do so could then send without anybody pressing Send, so turn it on only if you trust every plugin that has this permission. 0 = a secure connection (https) is needed.", Group: GroupAI, Type: SettingTypeInt, MinNumeric: 0, MaxNumeric: 1, AllowZero: true}
+	specs[settingAIAssistantAllTags] = SettingSpec{Key: settingAIAssistantAllTags, Label: "assistant sees all tag names", Description: "Set to 1 to let the assistant read the names of all tags, not only of those on what was added to a chat. 0 = it also sees the tags of the allow list, if there is one.", Group: GroupAI, Type: SettingTypeInt, MinNumeric: 0, MaxNumeric: 1, AllowZero: true}
+	specs[settingAIAssistantTags] = SettingSpec{Key: settingAIAssistantTags, Label: "tags the assistant may see", Description: "IDs of tags whose names the assistant may read and suggest in any chat, separated by commas.", Group: GroupAI, Type: SettingTypeString, StringValidator: validateAITagList}
 }
 
 // Runtime settings of template generation runs (plan section 7), in the "ai"
@@ -153,16 +181,16 @@ func validateAIProvider(value string) error {
 	return fmt.Errorf("provider must be deepseek, openrouter, openai, anthropic or custom")
 }
 
-// validateAIPluginProvider also takes off, which no other feature has.
-func validateAIPluginProvider(value string) error {
-	if value == aiPluginOff || validateAIProvider(value) == nil {
+// validateAIOptInProvider also takes off.
+func validateAIOptInProvider(value string) error {
+	if value == aiProviderOff || validateAIProvider(value) == nil {
 		return nil
 	}
 	return fmt.Errorf("provider must be off, deepseek, openrouter, openai, anthropic or custom")
 }
 
-func validateAIPluginAlsoOffer(value string) error {
-	for _, provider := range splitAIPluginAlsoOffer(value) {
+func validateAIAlsoOffer(value string) error {
+	for _, provider := range splitAIList(value) {
 		if validateAIProvider(provider) != nil {
 			return fmt.Errorf("%q is not a provider: name deepseek, openrouter, openai, anthropic or custom, separated by commas", provider)
 		}
@@ -170,7 +198,7 @@ func validateAIPluginAlsoOffer(value string) error {
 	return nil
 }
 
-func splitAIPluginAlsoOffer(value string) []string {
+func splitAIList(value string) []string {
 	if strings.TrimSpace(value) == "" {
 		return nil
 	}
@@ -181,12 +209,29 @@ func splitAIPluginAlsoOffer(value string) []string {
 	return names
 }
 
-func validateAIPluginInput(value string) error {
+func validateAIInput(value string) error {
 	switch value {
-	case aiPluginInputText, aiPluginInputImages, aiPluginInputImagesPDF:
+	case aiInputText, aiInputImages, aiInputImagesPDF:
 		return nil
 	}
 	return fmt.Errorf("input must be text, images or images_pdf")
+}
+
+func validateAITagList(value string) error {
+	_, err := parseAITagList(value)
+	return err
+}
+
+func parseAITagList(value string) ([]uint, error) {
+	var ids []uint
+	for _, text := range splitAIList(value) {
+		id, err := strconv.ParseUint(text, 10, 32)
+		if err != nil || id == 0 {
+			return nil, fmt.Errorf("%q is not the ID of a tag: give IDs, separated by commas", text)
+		}
+		ids = append(ids, uint(id))
+	}
+	return ids, nil
 }
 
 // validateAICustomBaseURL accepts an empty value or an absolute http(s) URL.
@@ -229,8 +274,8 @@ func validateAIModel(value string) error {
 }
 
 // AddAIGenerationDefaults seeds boot fallbacks before RuntimeSettings.Load.
-// Only DeepSeek has an implicit model, and not for plugins; everything else
-// requires an explicit ID.
+// Only DeepSeek has an implicit model, and not for the opt-in features; everything
+// else requires an explicit ID.
 func AddAIGenerationDefaults(values map[string]any, boot TemplateGenerationConfig, keys map[string]string) {
 	if boot.Model == "" {
 		boot.Model = DefaultDeepSeekMRQLGenerationModel
@@ -248,7 +293,7 @@ func AddAIGenerationDefaults(values map[string]any, boot TemplateGenerationConfi
 		}
 	}
 	for _, feature := range aiFeatures {
-		values["ai_"+feature+"_provider"] = "deepseek"
+		values[aiProviderKey(feature)] = "deepseek"
 		kinds := []string{""}
 		if feature == "template" {
 			kinds = append(kinds, templateKinds...)
@@ -256,7 +301,7 @@ func AddAIGenerationDefaults(values map[string]any, boot TemplateGenerationConfi
 		for _, provider := range aiProviders {
 			for _, kind := range kinds {
 				model := ""
-				if provider == "deepseek" && feature != aiPluginFeature {
+				if provider == "deepseek" && !slices.Contains(aiOptInFeatures, feature) {
 					if kind == "" {
 						model = boot.Model
 					} else {
@@ -269,16 +314,20 @@ func AddAIGenerationDefaults(values map[string]any, boot TemplateGenerationConfi
 			}
 		}
 	}
-	values[settingAIPluginProvider] = aiPluginOff
-	values[settingAIPluginAlsoOffer] = ""
-	values[settingAIPluginAllowPlainHTTP] = 0
-	for _, provider := range aiProviders {
-		input := aiPluginInputImagesPDF
-		if provider == "deepseek" || provider == aiCustomProvider {
-			input = aiPluginInputImages
+	for _, feature := range aiOptInFeatures {
+		values[aiProviderKey(feature)] = aiProviderOff
+		values[aiAlsoOfferKey(feature)] = ""
+		for _, provider := range aiProviders {
+			input := aiInputImagesPDF
+			if provider == "deepseek" || provider == aiCustomProvider {
+				input = aiInputImages
+			}
+			values[aiProfileKey(feature, provider, "", "input")] = input
 		}
-		values[aiProfileKey(aiPluginFeature, provider, "", "input")] = input
 	}
+	values[settingAIPluginAllowPlainHTTP] = 0
+	values[settingAIAssistantAllTags] = 0
+	values[settingAIAssistantTags] = ""
 }
 
 type runtimeAIGeneration struct {
@@ -352,7 +401,7 @@ type aiResolvedProfile struct {
 }
 
 func (g *runtimeAIGeneration) resolve(values map[string]any, feature string) aiResolvedProfile {
-	provider, _ := values["ai_"+feature+"_provider"].(string)
+	provider, _ := values[aiProviderKey(feature)].(string)
 	return g.resolveProvider(values, feature, provider)
 }
 
@@ -379,8 +428,8 @@ func (g *runtimeAIGeneration) resolveProvider(values map[string]any, feature, pr
 		}
 	}
 	switch {
-	case feature == aiPluginFeature:
-		p.timeout = defaultAIPluginTimeout
+	case slices.Contains(aiOptInFeatures, feature):
+		p.timeout = defaultAIOptInTimeout
 	case provider == "deepseek":
 		p.timeout = g.boot.Timeout
 		p.maxTokens = 800
@@ -574,11 +623,14 @@ func (g *runtimeAIGeneration) profiles() contracts.AIGenerationProfiles {
 		}
 		return v
 	}
-	plugin := view(aiPluginFeature)
-	for _, d := range g.destinationsIn(values) {
-		plugin.Destinations = append(plugin.Destinations, contracts.AIGenerationDestination{Provider: d.Provider, Label: d.Label, Model: d.Model, Host: d.Host})
+	optIn := func(feature string) contracts.AIGenerationProfile {
+		v := view(feature)
+		for _, d := range g.destinationsIn(values, feature) {
+			v.Destinations = append(v.Destinations, contracts.AIGenerationDestination{Provider: d.Provider, Label: d.Label, Model: d.Model, Host: d.Host})
+		}
+		return v
 	}
-	return contracts.AIGenerationProfiles{MRQL: view("mrql"), Template: view("template"), Plugin: plugin}
+	return contracts.AIGenerationProfiles{MRQL: view("mrql"), Template: view("template"), Plugin: optIn(aiPluginFeature), Assistant: optIn(aiAssistantFeature)}
 }
 
 // aiGeneration is the generator InstallAIGeneration shared, or, where something

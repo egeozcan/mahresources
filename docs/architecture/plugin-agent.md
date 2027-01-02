@@ -28,7 +28,7 @@ Every part below serves it. Keep these true:
 | Requests, conversations, tokens, memory limits | `application_context/plugin_agent_store.go` |
 | Prepare, send, stop, finish | `application_context/plugin_agent.go` |
 | Wording, wire, the call, the one repeat, the log entry | `application_context/plugin_agent_call.go` |
-| Who is on offer | `application_context/ai_plugin_destinations.go` |
+| Who is on offer | `application_context/ai_destinations.go` |
 | Routes, session and header checks | `server/plugin_agent_handlers.go` |
 | The frame | `server/plugin_agent_frame.{go,html,css,js}` |
 | Dialog, form attributes, `mahAgent` | `src/components/pluginAgent.js`, `src/components/pluginAgent/` |

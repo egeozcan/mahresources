@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { test, expect } from '../fixtures/base.fixture';
+import { expectComponentNoViolations } from '../helpers/accessibility/axe-helper';
 
 test.describe('runtime AI settings', () => {
   test.beforeEach(async ({ request }) => {
@@ -227,6 +228,73 @@ test.describe('runtime AI settings', () => {
     await expect(line).toHaveText('Plugins can send to: the model at llm.invalid');
     const saved = await (await request.get('/v1/admin/settings')).json();
     expect(saved.find((entry: any) => entry.key === 'ai_plugin_also_offer').current).toBe('');
+  });
+
+  test('the assistant is set up with a tag it may see, and a deleted tag can be taken out', async ({ page, request, apiClient }) => {
+    const suffix = Date.now();
+    const recipes = await apiClient.createTag(`Recipes ${suffix}`);
+    const gone = await apiClient.createTag(`Gone ${suffix}`);
+    const seed = await request.put('/v1/admin/settings', {
+      data: {
+        values: {
+          ai_openai_api_key: 'fake-key-for-e2e', ai_assistant_openai_model: 'openai-example',
+          ai_anthropic_api_key: 'fake-key-for-e2e', ai_assistant_anthropic_model: 'claude-example',
+          ai_assistant_tags: String(gone.ID),
+        },
+      },
+    });
+    expect(seed.ok()).toBeTruthy();
+    await apiClient.deleteTag(gone.ID);
+    const saved = async (key: string) => (await (await request.get('/v1/admin/settings')).json()).find((entry: any) => entry.key === key).current;
+
+    await page.goto('/admin/settings');
+    const profile = page.getByTestId('ai-assistant-profile');
+    const provider = profile.getByLabel('Provider', { exact: true });
+    await expect(provider).toBeEnabled();
+    await expect(provider).toHaveValue('off');
+    await expect(provider).toHaveAccessibleDescription('People can chat with this model about items they add to a chat. It reads nothing else in the library. The provider bills your key.');
+    await expect(page.getByTestId('ai-assistant-effective')).toContainText('The chat is hidden until you choose a provider.');
+    const names = profile.getByRole('group', { name: 'Tag names' });
+    await expect(names).toBeHidden();
+
+    await provider.selectOption('openai');
+    await expect(profile.getByLabel('Model ID', { exact: true })).toHaveValue('openai-example');
+    await expect(profile.getByLabel('Also over plain HTTP')).toHaveCount(0);
+    await profile.getByRole('group', { name: 'Also let people send to' }).getByRole('checkbox', { name: 'Anthropic, claude-example' }).check();
+
+    const allTags = names.getByLabel('Let the assistant see the names of all tags');
+    const picker = names.getByRole('combobox', { name: 'Tags it may always see and suggest' });
+    await expect(allTags).not.toBeChecked();
+    await names.getByRole('button', { name: `Remove Tag #${gone.ID} (deleted)` }).click();
+    await expect(names.getByRole('button', { name: 'Browse Tags it may always see and suggest' })).toBeEnabled();
+    await picker.fill(`Recipes ${suffix}`);
+    await page.getByRole('option', { name: `Recipes ${suffix}` }).click();
+    await expect(names.getByRole('button', { name: `Remove Recipes ${suffix}` })).toBeVisible();
+    await profile.getByRole('button', { name: 'Save profile' }).click();
+    await expect(profile.getByTestId('ai-assistant-destinations')).toHaveText('Chats can go to: OpenAI, Anthropic');
+    await expect(profile.getByText('Saved. Chats can go to: OpenAI, Anthropic.')).toBeVisible();
+    await expect(page.getByTestId('ai-assistant-effective')).toContainText('Ready to chat.');
+    expect(await saved('ai_assistant_tags')).toBe(String(recipes.ID));
+    expect(await saved('ai_assistant_also_offer')).toBe('anthropic');
+
+    await page.reload();
+    await expect(provider).toHaveValue('openai');
+    await expect(names.getByRole('button', { name: /^Remove / })).toHaveCount(1);
+    await expect(names.getByRole('button', { name: `Remove Recipes ${suffix}` })).toBeVisible();
+    await expectComponentNoViolations(page, '#ai-assistant');
+
+    // With all names the list is out of use, and it is still there afterwards.
+    await allTags.check();
+    await expect(picker).toBeHidden();
+    await profile.getByRole('button', { name: 'Save profile' }).click();
+    await expect(profile.getByText('Saved. Chats can go to')).toBeVisible();
+    expect(await saved('ai_assistant_all_tags')).toBe(1);
+    expect(await saved('ai_assistant_tags')).toBe(String(recipes.ID));
+    await page.reload();
+    await expect(allTags).toBeChecked();
+    await allTags.uncheck();
+    await expect(names.getByRole('button', { name: `Remove Recipes ${suffix}` })).toBeVisible();
+    await apiClient.deleteTag(recipes.ID);
   });
 
   // A browser sends no Sec-Fetch-* headers to an http address other than

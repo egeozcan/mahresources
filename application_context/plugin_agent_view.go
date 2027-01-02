@@ -88,7 +88,7 @@ func (s *PluginAgents) Review(owner PluginAgentOwner, plugin, id string, plainHT
 			v.Earlier = append(v.Earlier, PluginAgentTurnView{Message: messageSegments(turn.message, turn.code), Answer: turn.answer})
 		}
 	}
-	destinations := []pluginAIDestination{}
+	destinations := []aiDestination{}
 	switch {
 	case r.call != nil:
 		destinations = append(destinations, r.call.destination)
@@ -96,7 +96,7 @@ func (s *PluginAgents) Review(owner PluginAgentOwner, plugin, id string, plainHT
 		destinations, v.NotOffered = r.fitting(all)
 		// The first is the one that is chosen when the window opens. Whoever sent to their
 		// own model and presses Send once more must not send to somebody else.
-		isChosen := func(d pluginAIDestination) bool { return d.Provider == r.chosen.Provider }
+		isChosen := func(d aiDestination) bool { return d.Provider == r.chosen.Provider }
 		if at := slices.IndexFunc(destinations, isChosen); at > 0 {
 			chosen := destinations[at]
 			destinations = slices.Insert(slices.Delete(destinations, at, at+1), 0, chosen)
@@ -140,7 +140,7 @@ func (r *pluginAgentRequest) notes() []string {
 	return notes
 }
 
-func (r *pluginAgentRequest) destinationNotes(d pluginAIDestination) []string {
+func (r *pluginAgentRequest) destinationNotes(d aiDestination) []string {
 	var notes []string
 	if d.Unencrypted {
 		notes = append(notes, "This connection is not encrypted.")

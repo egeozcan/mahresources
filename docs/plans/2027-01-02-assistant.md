@@ -186,10 +186,10 @@ switch a chat to another provider, a popup says the whole chat so far goes there
 Each phase starts with failing tests and ends with its suites green and a commit on `claude/modest-newton-movzqt`.
 
 - [ ] **0. Baseline.** Copy this plan to `docs/plans/2027-01-02-assistant.md`, run `generate-index.sh`, run all suites, write ADR 0016 and glossary terms.
-- [ ] **1. Access core.** `scoping.go`, `assistant_access.go`, counts for the popup, the full access matrix, SQLite and Postgres.
-- [ ] **2. Settings and storage.** Feature, tag settings, tables, chat CRUD, account deletion.
-- [ ] **3. Streaming** in the three adapters, against fake servers.
-- [ ] **4. Turn engine and read tools.** `internal/arch/plugin_agent_test.go` gains the one new `Converse` caller.
+- [x] **1. Access core.** `scoping.go`, `assistant_access.go`, counts for the popup, the full access matrix, SQLite and Postgres.
+- [x] **2. Settings and storage.** Feature, tag settings, tables, chat CRUD, account deletion.
+- [x] **3. Streaming** in the three adapters, against fake servers.
+- [x] **4. Turn engine and read tools.** `internal/arch/plugin_agent_test.go` gains the one new `Converse` caller.
 - [ ] **5. HTTP API.** `server/api_handlers/assistant_handlers.go`, routes, `authz_policy.go`, `route_body_limit.go`, MCP `excluded` list, OpenAPI.
 - [ ] **6. Panel.** `templates/partials/assistantPanel.tpl`, `assistantAccessDialog.tpl`, `src/components/assistant/`, `public/index.css`, `base.tpl`, the swap with `jobPanel.js`, access popup, suggestion, files.
 - [ ] **7. Output and questions.**

@@ -40,7 +40,7 @@ func newPluginCommandStoreTestContext(t *testing.T) *MahresourcesContext {
 		&models.JobCommandRequest{}, &models.JobWriterEpoch{}, &models.JobSourceMapping{},
 		&models.PluginCommandRun{}, &models.PluginCommandRunOutput{},
 		&models.PluginCommandImport{}, &models.PluginCommandImportMap{},
-		&models.PluginState{}, &models.User{}, &models.Session{}, &models.ApiToken{}, &models.SavedSearch{}, &models.UserSetting{},
+		&models.PluginState{}, &models.User{}, &models.Session{}, &models.ApiToken{}, &models.SavedSearch{}, &models.AssistantChat{}, &models.AssistantMessage{}, &models.AssistantAccess{}, &models.AssistantFile{}, &models.AssistantRequest{}, &models.UserSetting{},
 		&models.RuntimeSetting{}, &models.LogEntry{},
 	)
 	require.NoError(t, db.AutoMigrate(modelsToMigrate...))

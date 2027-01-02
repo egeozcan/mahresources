@@ -66,11 +66,11 @@ func (s *PluginAgents) Close() {
 	s.calls.Wait()
 }
 
-func (s *PluginAgents) destinations() []pluginAIDestination {
+func (s *PluginAgents) destinations() []aiDestination {
 	if s.base.settings == nil {
 		return nil
 	}
-	return s.base.aiGeneration().pluginDestinations()
+	return s.base.aiGeneration().destinations(aiPluginFeature)
 }
 
 func (s *PluginAgents) logLimit(logger *Logger, plugin, task, limit string) {
@@ -260,20 +260,25 @@ func (s *PluginAgents) readAttachments(ctx context.Context, scoped *Mahresources
 	return nil
 }
 
-// readResource reads one resource as the person who asked, and never a file of the
-// server's private storage.
+// readResource reads one resource as the person who asked.
 func (s *PluginAgents) readResource(ctx context.Context, scoped *MahresourcesContext, info plugin_system.AgentTaskInfo, id uint) (*PluginAgentFile, error) {
 	if !info.HasDBRead {
 		log.Printf("plugin agent: %s/%s was given a resource and has no db:read", info.Plugin, info.ID)
 		return nil, &PluginAgentProblem{Code: PluginAgentAuthorError, Message: "This plugin may not read the library, so it cannot take a file from there."}
 	}
+	return scoped.prepareResourceFile(ctx, id)
+}
+
+// prepareResourceFile reads what ctx sees of a resource's file into what may go to a
+// provider, and never a file of the server's private storage.
+func (ctx *MahresourcesContext) prepareResourceFile(parent context.Context, id uint) (*PluginAgentFile, error) {
 	missing := pluginAgentRefusal("There is no such file in the library, or you may not see it.")
-	resource, err := scoped.GetResourceByID(id)
-	if err != nil || scoped.StoredLocationIsPrivate(resource.StorageLocation, resource.Location) {
+	resource, err := ctx.GetResourceByID(id)
+	if err != nil || ctx.StoredLocationIsPrivate(resource.StorageLocation, resource.Location) {
 		return nil, missing
 	}
 	name := pluginAgentName(resource.Name)
-	fs, err := scoped.GetFsForStorageLocation(resource.StorageLocation)
+	fs, err := ctx.GetFsForStorageLocation(resource.StorageLocation)
 	if err != nil {
 		return nil, pluginAgentRefusal("The storage that holds %q cannot be reached.", name)
 	}
@@ -293,14 +298,14 @@ func (s *PluginAgents) readResource(ctx context.Context, scoped *MahresourcesCon
 	if len(data) > pluginAgentMaxUploadBytes {
 		return nil, tooLarge
 	}
-	file, err := PreparePluginAgentFile(ctx, "", name, data)
+	file, err := PreparePluginAgentFile(parent, "", name, data)
 	if err != nil {
 		return nil, err
 	}
 	file.ResourceID, file.ContentType = id, resource.ContentType
 	if resource.OwnerId != nil {
 		var owner models.Group
-		if scoped.db.Select("id", "name").Where("id = ?", *resource.OwnerId).Limit(1).Find(&owner).Error == nil {
+		if ctx.db.Select("id", "name").Where("id = ?", *resource.OwnerId).Limit(1).Find(&owner).Error == nil {
 			file.Owner = owner.Name
 		}
 	}
@@ -428,7 +433,7 @@ func (r *pluginAgentRequest) newCode() string {
 
 // fitting are the destinations that read everything this request sends, and the
 // names of the others with the reason. A follow-up has the one of its conversation.
-func (r *pluginAgentRequest) fitting(all []pluginAIDestination) (fitting []pluginAIDestination, others []string) {
+func (r *pluginAgentRequest) fitting(all []aiDestination) (fitting []aiDestination, others []string) {
 	images, pdfs := r.sends(PluginAgentImage), r.sends(PluginAgentPDF)
 	for _, d := range all {
 		if r.conversation != nil && d.Provider != r.conversation.provider {
@@ -456,12 +461,12 @@ func (r *pluginAgentRequest) sends(kind string) bool {
 	return r.conversation != nil && slices.ContainsFunc(r.conversation.turns, func(t pluginAgentTurn) bool { return has(t.message) })
 }
 
-func (r *pluginAgentRequest) noneFits(all []pluginAIDestination) error {
-	if r.conversation != nil && !slices.ContainsFunc(all, func(d pluginAIDestination) bool { return d.Provider == r.conversation.provider }) {
+func (r *pluginAgentRequest) noneFits(all []aiDestination) error {
+	if r.conversation != nil && !slices.ContainsFunc(all, func(d aiDestination) bool { return d.Provider == r.conversation.provider }) {
 		return errPluginAgentConversationGone
 	}
 	what := "PDFs"
-	if r.sends(PluginAgentImage) && !slices.ContainsFunc(all, func(d pluginAIDestination) bool { return d.Images }) {
+	if r.sends(PluginAgentImage) && !slices.ContainsFunc(all, func(d aiDestination) bool { return d.Images }) {
 		what = "pictures"
 	}
 	return &PluginAgentProblem{Code: PluginAgentRefused, Message: fmt.Sprintf("No model that is set up for plugins reads %s. An administrator can change that in the settings.", what)}
@@ -551,7 +556,7 @@ func (s *PluginAgents) Send(logger *Logger, owner PluginAgentOwner, plugin, id, 
 	if provider == "" {
 		return string(r.state), nil
 	}
-	shown := slices.IndexFunc(r.destinations, func(d pluginAIDestination) bool { return d.Provider == provider })
+	shown := slices.IndexFunc(r.destinations, func(d aiDestination) bool { return d.Provider == provider })
 	if shown >= 0 {
 		r.chosen = r.destinations[shown]
 	}
@@ -570,7 +575,7 @@ func (s *PluginAgents) Send(logger *Logger, owner PluginAgentOwner, plugin, id, 
 		return "", &PluginAgentProblem{Code: PluginAgentExpired, Message: "This conversation went on somewhere else. Start again."}
 	}
 	current, _ := r.fitting(all)
-	at := slices.IndexFunc(current, func(d pluginAIDestination) bool { return d.Provider == provider })
+	at := slices.IndexFunc(current, func(d aiDestination) bool { return d.Provider == provider })
 	if at < 0 && r.conversation != nil {
 		delete(s.store.requests, id)
 		return "", errPluginAgentConversationGone
@@ -596,7 +601,7 @@ func (s *PluginAgents) Send(logger *Logger, owner PluginAgentOwner, plugin, id, 
 	if s.lifetime.Err() != nil {
 		return again("The server is about to restart. Try again in a minute.")
 	}
-	conversation, err := s.base.aiGeneration().pluginConversation(current[at])
+	conversation, err := s.base.aiGeneration().conversationTo(current[at])
 	if err != nil {
 		log.Printf("plugin agent: provider %s: %v", provider, err)
 		return again("The settings changed since this was shown. Look again, then send.")

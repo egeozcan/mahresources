@@ -68,6 +68,8 @@ components:
             type: object
         AIGenerationProfiles:
             properties:
+                assistant:
+                    $ref: '#/components/schemas/AIGenerationProfile'
                 mrql:
                     $ref: '#/components/schemas/AIGenerationProfile'
                 plugin:

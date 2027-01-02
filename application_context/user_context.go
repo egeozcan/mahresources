@@ -203,6 +203,7 @@ func (ctx *MahresourcesContext) DeleteUser(id uint) error {
 	// The audit snapshot is read under the mutation lock, so it is the row this
 	// delete removes and not one a concurrent update has since changed.
 	var before *models.User
+	var chatFiles []models.AssistantFile
 	err := ctx.db.Transaction(func(tx *gorm.DB) error {
 		before = nil
 		if lockErr := ctx.lockUserManagementMutation(tx); lockErr != nil {
@@ -258,6 +259,15 @@ func (ctx *MahresourcesContext) DeleteUser(id uint) error {
 		if uErr := tx.Where("user_id = ?", id).Delete(&models.UserSetting{}).Error; uErr != nil {
 			return uErr
 		}
+		if rErr := tx.Where("user_id = ?", id).Find(&chatFiles).Error; rErr != nil {
+			return rErr
+		}
+		if aErr := deleteAssistantChats(tx, tx.Model(&models.AssistantChat{}).Select("id").Where("user_id = ?", id)); aErr != nil {
+			return aErr
+		}
+		if fErr := tx.Where("user_id = ?", id).Delete(&models.AssistantFile{}).Error; fErr != nil {
+			return fErr
+		}
 
 		// Conditional delete: allowed unless the target is an enabled admin with no
 		// other enabled admin remaining.
@@ -284,6 +294,7 @@ func (ctx *MahresourcesContext) DeleteUser(id uint) error {
 	if err != nil {
 		return err
 	}
+	ctx.removeAssistantFiles(chatFiles)
 	// Re-warm after the commit so the resolver sees the post-delete state.
 	ctx.refreshRootAdmin()
 	ctx.auditUserDeleted(id, before)

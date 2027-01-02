@@ -34,8 +34,9 @@ test.describe('a11y: /admin/settings', () => {
     await page.goto('/admin/settings');
     const ai = page.getByTestId('ai-settings');
     await expect(ai.getByTestId('ai-mrql-profile').getByLabel('Provider', { exact: true })).toBeEnabled();
-    // While plugins are off, their form shows nothing but the provider.
+    // While these two are off, their forms show nothing but the provider.
     await ai.getByTestId('ai-plugin-profile').getByLabel('Provider', { exact: true }).selectOption('openai');
+    await ai.getByTestId('ai-assistant-profile').getByLabel('Provider', { exact: true }).selectOption('openai');
     for (const summary of await ai.locator('summary').all()) await summary.click();
     await checkA11y();
   });

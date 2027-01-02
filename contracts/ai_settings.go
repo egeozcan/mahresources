@@ -6,6 +6,8 @@ type AIGenerationProfiles struct {
 	Template AIGenerationProfile `json:"template"`
 	// Plugin's provider is "off" until an administrator chooses one.
 	Plugin AIGenerationProfile `json:"plugin"`
+	// Assistant's too.
+	Assistant AIGenerationProfile `json:"assistant"`
 }
 
 type AIGenerationProfile struct {
@@ -16,12 +18,13 @@ type AIGenerationProfile struct {
 	Timeout        string                    `json:"timeout"`
 	BundleDeadline string                    `json:"bundleDeadline,omitempty"`
 	Profiles       []AIGenerationCallProfile `json:"profiles,omitempty"`
-	// Destinations is who plugins can send to: the chosen provider first, then
-	// those also on offer, and only the ones that are set up.
+	// Destinations is who plugins, or chats with the assistant, can send to: the
+	// chosen provider first, then those also on offer, and only the ones that are
+	// set up.
 	Destinations []AIGenerationDestination `json:"destinations,omitempty"`
 }
 
-// AIGenerationDestination is one provider a person can send a plugin's request to.
+// AIGenerationDestination is one provider a person can send to.
 type AIGenerationDestination struct {
 	Provider string `json:"provider"`
 	Label    string `json:"label"`

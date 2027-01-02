@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net/http"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -52,16 +51,16 @@ const (
 
 // takesTools reports whether the answer's form is asked for as a tool call. A model
 // server at home often refuses a request with tools, so the custom provider gets none.
-func (d pluginAIDestination) takesTools() bool { return d.Provider != "custom" }
+func (d aiDestination) takesTools() bool { return d.Provider != "custom" }
 
 // name is the label at the start of a sentence.
-func (d pluginAIDestination) name() string {
+func (d aiDestination) name() string {
 	first, size := utf8.DecodeRuneInString(d.Label)
 	return string(unicode.ToUpper(first)) + d.Label[size:]
 }
 
 // same reports whether d still goes where the window said.
-func (d pluginAIDestination) same(shown pluginAIDestination) bool {
+func (d aiDestination) same(shown aiDestination) bool {
 	return d.Provider == shown.Provider && d.Model == shown.Model && d.Endpoint == shown.Endpoint
 }
 
@@ -83,7 +82,7 @@ func (r *pluginAgentRequest) instructionSegments() []PluginAgentSegment {
 }
 
 // formatSegments are the rest of the system prompt for one destination.
-func (r *pluginAgentRequest) formatSegments(d pluginAIDestination) []PluginAgentSegment {
+func (r *pluginAgentRequest) formatSegments(d aiDestination) []PluginAgentSegment {
 	switch {
 	case r.schema == nil:
 		return nil
@@ -159,7 +158,7 @@ func wireMessage(segments []PluginAgentSegment) ConversationMessage {
 // wire is the request as a destination gets it: the system prompt, the earlier
 // messages with their answers as text, and the new message. No tool history and
 // nothing opaque of a provider's goes back out.
-func (r *pluginAgentRequest) wire(d pluginAIDestination) ConversationRequest {
+func (r *pluginAgentRequest) wire(d aiDestination) ConversationRequest {
 	req := ConversationRequest{
 		System:    joinSegments(r.instructionSegments()) + joinSegments(r.formatSegments(d)),
 		Model:     d.Model,
@@ -182,7 +181,7 @@ func (r *pluginAgentRequest) wire(d pluginAIDestination) ConversationRequest {
 // pluginAgentJob is what one approved call needs, and nothing of the store.
 type pluginAgentJob struct {
 	plugin, task        string
-	destination         pluginAIDestination
+	destination         aiDestination
 	provider            TemplateConversationProvider
 	request             ConversationRequest
 	schema              json.RawMessage
@@ -274,29 +273,16 @@ func encodeAnswer(value map[string]any) string {
 // It answers the text of the reply: the arguments of the answer tool where that was
 // called.
 func (s *PluginAgents) callProvider(ctx context.Context, job *pluginAgentJob, req ConversationRequest, repeat bool) (string, error) {
-	d := job.destination
-	slots := s.base.aiGeneration().slots
-	wait := time.NewTimer(min(s.slotWait, d.Timeout))
-	defer wait.Stop()
-	select {
-	case slots <- struct{}{}:
-		defer func() { <-slots }()
-	case <-wait.C:
-		return "", pluginAgentFailure("This server is busy with other questions to an AI. Try again in a moment.")
-	case <-ctx.Done():
-		return "", context.Cause(ctx)
-	}
-	callCtx, cancel := context.WithTimeout(ctx, d.Timeout)
-	defer cancel()
-	if err := callCtx.Err(); err != nil {
-		return "", context.Cause(callCtx)
-	}
-	start := time.Now()
-	resp, err := job.provider.Converse(callCtx, req)
-	failure := job.failure(callCtx, resp, err)
-	job.record(req, resp, repeat, time.Since(start), failure, err)
-	if failure != nil {
-		return "", failure
+	var resp ConversationResponse
+	err := s.base.aiGeneration().inProviderSlot(ctx, s.slotWait, job.destination, func(callCtx context.Context) (err error) {
+		start := time.Now()
+		resp, err = job.provider.Converse(callCtx, req)
+		failure := job.failure(callCtx, resp, err)
+		job.record(req, resp, repeat, time.Since(start), failure, err)
+		return failure
+	})
+	if err != nil {
+		return "", err
 	}
 	for _, call := range resp.Calls {
 		if call.Name == pluginAgentAnswerTool {
@@ -308,97 +294,25 @@ func (s *PluginAgents) callProvider(ctx context.Context, job *pluginAgentJob, re
 
 // failure says what went wrong with a call, or nil.
 func (job *pluginAgentJob) failure(ctx context.Context, resp ConversationResponse, err error) error {
-	d, name := job.destination, job.destination.name()
-	if err == nil {
-		if resp.Finish == "length" {
-			return pluginAgentFailure(fmt.Sprintf("The answer was cut off at its limit of %d tokens. An administrator can raise it in the settings.", d.MaxTokens))
-		}
-		return nil
+	if err != nil {
+		return job.destination.failure(ctx, err, job.pictures, job.documents)
 	}
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return pluginAgentFailure(fmt.Sprintf("%s did not answer within %d seconds. Try again, or ask an administrator to allow it more time.", name, int(d.Timeout/time.Second)))
+	if resp.Finish == "length" {
+		return pluginAgentFailure(fmt.Sprintf("The answer was cut off at its limit of %d tokens. An administrator can raise it in the settings.", job.destination.MaxTokens))
 	}
-	if ctx.Err() != nil {
-		return context.Cause(ctx)
-	}
-	var typed *GenerationProviderError
-	if !errors.As(err, &typed) {
-		return pluginAgentFailure(fmt.Sprintf("%s could not be asked.", name))
-	}
-	settings := " An administrator can check it in the settings."
-	switch typed.Class {
-	case GenerationErrorClassHTTP:
-		status := typed.Status
-		switch {
-		case status == http.StatusUnauthorized || status == http.StatusForbidden:
-			return pluginAgentFailure(fmt.Sprintf("%s did not accept the key (%d).", name, status) + settings)
-		case status == http.StatusPaymentRequired:
-			return pluginAgentFailure(fmt.Sprintf("%s says that there is no credit left (402).", name))
-		case status == http.StatusNotFound:
-			return pluginAgentFailure(fmt.Sprintf("%s does not know this model or address (404).", name) + settings)
-		case status == http.StatusRequestEntityTooLarge:
-			return pluginAgentFailure(fmt.Sprintf("This is more than %s takes at once (413). Attach less.", d.Label))
-		case status == http.StatusTooManyRequests:
-			return pluginAgentFailure(fmt.Sprintf("%s takes no more requests at the moment (429). Try again later.", name))
-		case (status == 400 || status == 415 || status == 422) && (job.pictures || job.documents):
-			what := "pictures"
-			if job.documents {
-				what = "PDFs"
-			}
-			return pluginAgentFailure(fmt.Sprintf("%s refused the request (%d). Perhaps this model does not read %s; an administrator can set that in the settings.", name, status, what))
-		case status >= 500:
-			return pluginAgentFailure(fmt.Sprintf("%s has a problem of its own at the moment (%d). Try again.", name, status))
-		}
-		return pluginAgentFailure(fmt.Sprintf("%s refused the request (%d).", name, status))
-	case GenerationErrorClassTransport:
-		return pluginAgentFailure(fmt.Sprintf("%s cannot be reached.", name))
-	case GenerationErrorClassRefusal:
-		return pluginAgentFailure(fmt.Sprintf("%s declined to answer this.", name))
-	case GenerationErrorClassSize:
-		return pluginAgentFailure(fmt.Sprintf("The answer of %s was too long to take.", d.Label))
-	}
-	return pluginAgentFailure(fmt.Sprintf("%s sent an answer that cannot be read.", name))
+	return nil
 }
 
-// record writes the one log entry of a provider call: who, where and how much, and
-// nothing of what was in it.
+// record writes the one log entry of a provider call.
 func (job *pluginAgentJob) record(req ConversationRequest, resp ConversationResponse, repeat bool, took time.Duration, failure, cause error) {
-	texts, pictures, documents, bytes := len(req.System), 0, 0, 0
-	for _, m := range req.Messages {
-		texts += len(m.Text)
-		for _, p := range m.Parts {
-			texts += len(p.Text)
-			bytes += len(p.Data)
-			switch p.Type {
-			case "image":
-				pictures++
-			case "document":
-				documents++
-			}
-		}
-	}
-	details := map[string]any{
-		"task": job.task, "provider": job.destination.Provider, "model": job.destination.Model, "host": job.destination.Host,
-		"textBytes": texts, "pictures": pictures, "documents": documents, "fileBytes": bytes,
-		"seconds": took.Round(100 * time.Millisecond).Seconds(), "outcome": "answered",
-	}
+	details := job.destination.callDetails(req, resp, took, failure, cause)
+	details["task"] = job.task
 	if repeat {
 		details["repeat"] = true
-	}
-	if resp.Usage.Prompt != nil {
-		details["promptTokens"] = *resp.Usage.Prompt
-	}
-	if resp.Usage.Completion != nil {
-		details["answerTokens"] = *resp.Usage.Completion
 	}
 	if failure == nil {
 		job.log.Info(models.LogActionPlugin, "plugin", nil, job.plugin, "Asked an AI", details)
 		return
-	}
-	details["outcome"] = failure.Error()
-	var typed *GenerationProviderError
-	if errors.As(cause, &typed) {
-		details["class"], details["status"] = typed.Class, typed.Status
 	}
 	job.log.Warning(models.LogActionPlugin, "plugin", nil, job.plugin, "Asked an AI, without an answer", details)
 }
