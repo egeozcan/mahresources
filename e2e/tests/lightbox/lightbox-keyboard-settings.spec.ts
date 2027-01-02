@@ -67,8 +67,12 @@ test.describe('Lightbox single-key shortcuts setting and live region', () => {
       await box.setChecked(on, { timeout: 1000 });
       expect(await page.evaluate(() => (window as any).Alpine.store('savedSetting').localSettings.lightboxSingleKeys)).toBe(on);
     }).toPass();
-    if (await box.isVisible()) await toggle.click();
-    await expect(box).toBeHidden();
+    // The same timer runs after a click in the menu: it can close the menu between the look
+    // and the click here, which then opens it again.
+    await expect(async () => {
+      if (await box.isVisible()) await toggle.click();
+      await expect(box).toBeHidden({ timeout: 500 });
+    }).toPass();
   }
 
   async function openLightbox(page: Page) {
