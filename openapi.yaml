@@ -815,6 +815,10 @@ components:
             type: object
         GroupQuery:
             properties:
+                CalendarDate:
+                    type: string
+                CalendarDay:
+                    type: string
                 Categories:
                     items:
                         type: integer
@@ -2105,6 +2109,10 @@ components:
             type: object
         NoteQuery:
             properties:
+                CalendarDate:
+                    type: string
+                CalendarDay:
+                    type: string
                 CreatedAfter:
                     type: string
                 CreatedBefore:
@@ -3229,6 +3237,10 @@ components:
             type: object
         ResourceSearchQuery:
             properties:
+                CalendarDate:
+                    type: string
+                CalendarDay:
+                    type: string
                 ContentType:
                     type: string
                 ContentTypes:
@@ -7801,6 +7813,14 @@ paths:
                   schema:
                     type: string
                 - in: query
+                  name: CalendarDate
+                  schema:
+                    type: string
+                - in: query
+                  name: CalendarDay
+                  schema:
+                    type: string
+                - in: query
                   name: HasSchemaConflict
                   schema:
                     type: boolean
@@ -8198,6 +8218,14 @@ paths:
                     type: string
                 - in: query
                   name: TimelineBucketEnd
+                  schema:
+                    type: string
+                - in: query
+                  name: CalendarDate
+                  schema:
+                    type: string
+                - in: query
+                  name: CalendarDay
                   schema:
                     type: string
                 - in: query
@@ -12885,6 +12913,14 @@ paths:
                   schema:
                     type: string
                 - in: query
+                  name: CalendarDate
+                  schema:
+                    type: string
+                - in: query
+                  name: CalendarDay
+                  schema:
+                    type: string
+                - in: query
                   name: HasSchemaConflict
                   schema:
                     type: boolean
@@ -13187,6 +13223,14 @@ paths:
                     type: string
                 - in: query
                   name: TimelineBucketEnd
+                  schema:
+                    type: string
+                - in: query
+                  name: CalendarDate
+                  schema:
+                    type: string
+                - in: query
+                  name: CalendarDay
                   schema:
                     type: string
                 - in: query
@@ -16189,6 +16233,14 @@ paths:
                   schema:
                     type: string
                 - in: query
+                  name: CalendarDate
+                  schema:
+                    type: string
+                - in: query
+                  name: CalendarDay
+                  schema:
+                    type: string
+                - in: query
                   name: HasSchemaConflict
                   schema:
                     type: boolean
@@ -17255,6 +17307,14 @@ paths:
                   schema:
                     type: string
                 - in: query
+                  name: CalendarDate
+                  schema:
+                    type: string
+                - in: query
+                  name: CalendarDay
+                  schema:
+                    type: string
+                - in: query
                   name: HasSchemaConflict
                   schema:
                     type: boolean
@@ -17769,6 +17829,14 @@ paths:
                     type: string
                 - in: query
                   name: TimelineBucketEnd
+                  schema:
+                    type: string
+                - in: query
+                  name: CalendarDate
+                  schema:
+                    type: string
+                - in: query
+                  name: CalendarDay
                   schema:
                     type: string
                 - in: query

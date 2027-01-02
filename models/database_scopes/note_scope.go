@@ -99,6 +99,7 @@ func NoteQuery(query *query_models.NoteQuery, ignoreSort bool, originalDB *gorm.
 		dbQuery = ApplyDateRange(dbQuery, "notes.", query.CreatedBefore, query.CreatedAfter)
 		dbQuery = ApplyUpdatedDateRange(dbQuery, "notes.", query.UpdatedBefore, query.UpdatedAfter)
 		dbQuery = ApplyTimelineBucket(dbQuery, "notes.", query.TimelineBucket, query.TimelineBucketStart, query.TimelineBucketEnd)
+		dbQuery = ApplyCalendarDay(dbQuery, "notes", query.CalendarDate, query.CalendarDay)
 
 		if query.StartDateBefore != "" {
 			if !ValidateDateString(query.StartDateBefore) {
