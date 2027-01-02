@@ -628,7 +628,7 @@ export function jobPanel() {
         blockingModal() {
             if (typeof document === 'undefined') return null;
             // The chat closes as this drawer opens, unless it is asking something itself.
-            return blockingModal([this._root, this.$refs?.panel, document.querySelector('#assistant-panel:not(:has(dialog[open]))')]);
+            return blockingModal([this._root, this.$refs?.panel, document.querySelector?.('#assistant-panel:not(:has(dialog[open]))')]);
         },
 
         // `jobIds` names the Jobs whatever asked for the drawer just started (a

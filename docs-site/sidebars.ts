@@ -57,6 +57,7 @@ const sidebars: SidebarsConfig = {
       items: [
         'features/admin-overview',
         'features/authentication',
+        'features/assistant',
         'features/export-import',
         'features/versioning',
         'features/image-similarity',

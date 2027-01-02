@@ -26,7 +26,7 @@ type AssistantContent struct {
 	// Access is what the person added with the message.
 	Access []AssistantAccessNote `json:"access,omitempty"`
 	// Told is what the application tells the assistant beside the person's words: what
-	// became of earlier cards, and what was taken out of the chat.
+	// became of earlier cards.
 	Told []string `json:"told,omitempty"`
 	// Calls and Results belong to the assistant's step and its answer by the tools.
 	Calls   []ToolCall            `json:"calls,omitempty"`

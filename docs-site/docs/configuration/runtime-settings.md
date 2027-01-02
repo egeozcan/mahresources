@@ -101,7 +101,8 @@ model is implied for any provider.
 The assistant is a chat with a model about the items people add to a chat. It
 is **off until you choose a provider** under **Assistant**, also on a server
 that has keys for the other features, and no model is implied for any provider.
-While it is off the chat is hidden.
+While it is off the chat is hidden. What it does is in
+[The Assistant](../features/assistant.md).
 
 - **What this model can read** and **Also let people send to** work as they do
   for plugins, with their own ticks and models. The line "Chats can go to: …"
