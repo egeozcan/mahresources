@@ -273,7 +273,7 @@ func (cs *CompiledSchema) Validate(metaJSON []byte) ([]Violation, error) {
 			Message: verr.Error(),
 		}}, nil
 	}
-	return extractViolations(jsErr), nil
+	return Violations(jsErr), nil
 }
 
 // CompileCache caches compiled concrete schemas keyed by (rawHash / concreteHash)
@@ -368,10 +368,10 @@ func rawDigest(s string) string {
 	return hex.EncodeToString(h[:])
 }
 
-// extractViolations collects leaf validation errors from jsonschema/v6,
+// Violations collects leaf validation errors from jsonschema/v6,
 // normalizes instance paths to dot/bracket notation, deduplicates, stably sorts,
 // and caps at MaxViolationsPerRecord.
-func extractViolations(root *jsonschema.ValidationError) []Violation {
+func Violations(root *jsonschema.ValidationError) []Violation {
 	var collected []Violation
 	seen := map[string]bool{}
 	printer := message.NewPrinter(language.English)

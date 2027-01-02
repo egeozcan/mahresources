@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -118,7 +119,7 @@ func assistantRun[T any](run func(ctx context.Context, in T) (assistantAnswer, e
 
 // tools lists what the assistant may call in this step.
 func (d *assistantDesk) tools() []assistantTool {
-	return d.readTools()
+	return slices.Concat(d.readTools(), d.showTools(), []assistantTool{d.askTool()}, d.proposalTools())
 }
 
 func assistantToolSpecs(tools []assistantTool) []ToolSpec {

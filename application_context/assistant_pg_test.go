@@ -32,3 +32,11 @@ func TestAssistantToolsStayInReach_Postgres(t *testing.T) {
 func TestAssistantReadTools_Postgres(t *testing.T) {
 	runAssistantReadTools(t, newAssistantPGContext)
 }
+
+func TestAssistantSavesARecipe_Postgres(t *testing.T) {
+	runAssistantSavesARecipe(t, newAssistantPGContext)
+}
+
+func TestAssistantEdits_Postgres(t *testing.T) { runAssistantEdits(t, newAssistantPGContext) }
+
+func TestAssistantAllowsOnce_Postgres(t *testing.T) { runAssistantAllowsOnce(t, newAssistantPGContext) }

@@ -185,7 +185,7 @@ switch a chat to another provider, a popup says the whole chat so far goes there
 
 Each phase starts with failing tests and ends with its suites green and a commit on `claude/modest-newton-movzqt`.
 
-- [ ] **0. Baseline.** Copy this plan to `docs/plans/2027-01-02-assistant.md`, run `generate-index.sh`, run all suites, write ADR 0016 and glossary terms.
+- [x] **0. Baseline.** Copy this plan to `docs/plans/2027-01-02-assistant.md`, run `generate-index.sh`, run all suites, write ADR 0016 and glossary terms.
 - [x] **1. Access core.** `scoping.go`, `assistant_access.go`, counts for the popup, the full access matrix, SQLite and Postgres.
 - [x] **2. Settings and storage.** Feature, tag settings, tables, chat CRUD, account deletion.
 - [x] **3. Streaming** in the three adapters, against fake servers.

@@ -152,9 +152,10 @@ func newAssistantTest(t *testing.T, newCtx func(*testing.T) *MahresourcesContext
 		}
 		db.SetMaxOpenConns(1)
 	}
-	if err := ctx.db.AutoMigrate(&models.LogEntry{}); err != nil {
+	if err := ctx.db.AutoMigrate(&models.LogEntry{}, &models.ImageHash{}, &models.Preview{}); err != nil {
 		t.Fatal(err)
 	}
+	migrateNoteAppTables(t, ctx.db)
 	t.Cleanup(ctx.Assistants().Close)
 	ctx.SetSettings(newAITestSettings(t, TemplateGenerationConfig{}))
 	model := &scriptedModel{}

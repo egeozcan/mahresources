@@ -47,6 +47,7 @@ type Assistants struct {
 const (
 	assistantMaxSteps       = 16
 	assistantMaxTokens      = 1_500_000 // of one turn; cached ones count a quarter
+	assistantMaxCards       = 10        // of one step
 	assistantTurnsPerPerson = 2
 	assistantMaxMessage     = 100_000 // bytes the person can write at once
 )
@@ -230,7 +231,7 @@ func (a *Assistants) Send(person *MahresourcesContext, session AssistantSession,
 		}
 		content.Access = append(content.Access, AssistantAccessNote{AssistantAccessItem: item, Name: name})
 	}
-	return a.begin(person, session, in.ChatID, in.Target, func(tx *gorm.DB, chat *models.AssistantChat, told []string) error {
+	return a.begin(person, session, in.ChatID, in.Target, func(tx *gorm.DB, chat *models.AssistantChat, news assistantNews) error {
 		if chat.LastSeq > 0 && !in.NewTarget && (chat.Provider != d.Provider || chat.Host != d.Host) {
 			return assistantProblem(AssistantConfirm, "This chat went to another provider so far. From now on all of it goes to %s.", d.Label)
 		}
@@ -247,7 +248,7 @@ func (a *Assistants) Send(person *MahresourcesContext, session AssistantSession,
 				return err
 			}
 		}
-		content.Told = told
+		content.Told, content.Files = news.Lines, slices.Concat(news.Files, in.Files)
 		_, err := addAssistantMessage(tx, chat, models.AssistantRoleUser, content, nil)
 		return err
 	})
@@ -282,7 +283,7 @@ func (a *Assistants) Continue(person *MahresourcesContext, session AssistantSess
 		return err
 	}
 	target := AssistantTarget{Provider: chat.Provider, Model: chat.Model, Host: chat.Host}
-	_, err = a.begin(person, session, chatID, target, func(tx *gorm.DB, chat *models.AssistantChat, told []string) error {
+	_, err = a.begin(person, session, chatID, target, func(tx *gorm.DB, chat *models.AssistantChat, news assistantNews) error {
 		var last []models.AssistantMessage
 		if err := tx.Where("chat_id = ?", chat.ID).Order("seq DESC").Limit(1).Find(&last).Error; err != nil {
 			return err
@@ -291,13 +292,13 @@ func (a *Assistants) Continue(person *MahresourcesContext, session AssistantSess
 			return pluginAgentRefusal("There is nothing to answer yet.")
 		}
 		// A provider answers the person's side, never its own.
-		if len(told) == 0 && last[0].Role == models.AssistantRoleAssistant {
-			told = []string{"The person asks you to go on."}
+		if len(news.Lines) == 0 && last[0].Role == models.AssistantRoleAssistant {
+			news.Lines = []string{"The person asks you to go on."}
 		}
-		if len(told) == 0 {
+		if len(news.Lines) == 0 {
 			return nil
 		}
-		_, err := addAssistantMessage(tx, chat, models.AssistantRoleUser, AssistantContent{Told: told}, nil)
+		_, err := addAssistantMessage(tx, chat, models.AssistantRoleUser, AssistantContent{Told: news.Lines, Files: news.Files}, nil)
 		return err
 	})
 	return err
@@ -306,7 +307,7 @@ func (a *Assistants) Continue(person *MahresourcesContext, session AssistantSess
 // begin changes a chat in one transaction and starts its turn. change is given what
 // the assistant has to be told of decisions it has not heard of.
 func (a *Assistants) begin(person *MahresourcesContext, session AssistantSession, chatID uint, target AssistantTarget,
-	change func(tx *gorm.DB, chat *models.AssistantChat, told []string) error) (uint, error) {
+	change func(tx *gorm.DB, chat *models.AssistantChat, news assistantNews) error) (uint, error) {
 	if _, err := a.destination(target); err != nil {
 		return 0, err
 	}
@@ -352,11 +353,11 @@ func (a *Assistants) begin(person *MahresourcesContext, session AssistantSession
 				return err
 			}
 		}
-		told, err := tellAssistantOutcomes(tx, chat.ID)
+		news, err := tellAssistantOutcomes(tx, chat.ID)
 		if err != nil {
 			return err
 		}
-		if err := change(tx, chat, told); err != nil {
+		if err := change(tx, chat, news); err != nil {
 			return err
 		}
 		return tx.Model(&models.AssistantChat{}).Where("id = ?", chat.ID).Updates(map[string]any{
@@ -379,72 +380,73 @@ func (a *Assistants) begin(person *MahresourcesContext, session AssistantSession
 	return chatID, nil
 }
 
+// assistantNews is what the assistant has to be told of cards from before its last step.
+// about are all requests it hears of now.
+type assistantNews struct {
+	Lines []string
+	Files []uint
+	about []uint
+}
+
 // tellAssistantOutcomes writes into the last tools' results how their cards stand, and
 // answers what there is to tell of cards from before that.
-func tellAssistantOutcomes(tx *gorm.DB, chatID uint) ([]string, error) {
+func tellAssistantOutcomes(tx *gorm.DB, chatID uint) (news assistantNews, err error) {
 	var requests []models.AssistantRequest
-	if err := tx.Where("chat_id = ? AND told = ?", chatID, false).Order("id").Find(&requests).Error; err != nil {
-		return nil, err
+	if err := tx.Where("chat_id = ? AND told = ?", chatID, false).Order("id").Find(&requests).Error; err != nil || len(requests) == 0 {
+		return news, err
 	}
-	if len(requests) == 0 {
-		return nil, nil
-	}
-	byID := map[uint]models.AssistantRequest{}
-	for _, r := range requests {
-		byID[r.ID] = r
-	}
-	var news []uint
-	decided := func(r models.AssistantRequest) bool {
-		return r.Status != models.AssistantRequestOpen && r.Status != models.AssistantRequestWorking
+	outcome := func(r models.AssistantRequest) (text string, files []uint, decided bool) {
+		if r.Status == models.AssistantRequestOpen || r.Status == models.AssistantRequestWorking {
+			return assistantUndecided, nil, false
+		}
+		var result AssistantResult
+		if r.Result != "" {
+			if err := json.Unmarshal([]byte(r.Result), &result); err != nil {
+				log.Printf("assistant: chat %d: request %d: %v", chatID, r.ID, err)
+			}
+		}
+		return r.Outcome, result.Files, true
 	}
 
 	var last []models.AssistantMessage
 	if err := tx.Where("chat_id = ?", chatID).Order("seq DESC").Limit(1).Find(&last).Error; err != nil {
-		return nil, err
+		return news, err
 	}
+	var content AssistantContent
 	if len(last) == 1 && last[0].Role == models.AssistantRoleTool {
-		var content AssistantContent
 		if err := json.Unmarshal([]byte(last[0].Content), &content); err != nil {
-			return nil, err
-		}
-		changed := false
-		for i, result := range content.Results {
-			r, pending := byID[result.Request]
-			if !pending || result.Text != "" {
-				continue
-			}
-			content.Results[i].Text = assistantUndecided
-			if decided(r) {
-				content.Results[i].Text = r.Outcome
-				news = append(news, r.ID)
-			}
-			delete(byID, r.ID)
-			changed = true
-		}
-		if changed {
-			encoded, err := json.Marshal(content)
-			if err != nil {
-				return nil, err
-			}
-			if err := tx.Model(&models.AssistantMessage{}).Where("id = ?", last[0].ID).Update("content", string(encoded)).Error; err != nil {
-				return nil, err
-			}
+			return news, err
 		}
 	}
-
-	var told []string
+	changed := false
 	for _, r := range requests {
-		if _, left := byID[r.ID]; left && decided(r) {
-			told = append(told, fmt.Sprintf("About your request in the call %s, which was still open: %s", r.CallID, r.Outcome))
-			news = append(news, r.ID)
+		text, files, decided := outcome(r)
+		if decided {
+			news.about = append(news.about, r.ID)
+		}
+		i := slices.IndexFunc(content.Results, func(result AssistantToolResult) bool { return result.Request == r.ID && result.Text == "" })
+		switch {
+		case i >= 0:
+			content.Results[i].Text, content.Results[i].Files = text, files
+			changed = true
+		case decided:
+			news.Lines = append(news.Lines, fmt.Sprintf("About your request in the call %s, which was still open: %s", r.CallID, text))
+			news.Files = append(news.Files, files...)
 		}
 	}
-	if len(news) > 0 {
-		if err := tx.Model(&models.AssistantRequest{}).Where("id IN ?", news).Update("told", true).Error; err != nil {
-			return nil, err
+	if changed {
+		encoded, err := json.Marshal(content)
+		if err != nil {
+			return news, err
+		}
+		if err := tx.Model(&models.AssistantMessage{}).Where("id = ?", last[0].ID).Update("content", string(encoded)).Error; err != nil {
+			return news, err
 		}
 	}
-	return told, nil
+	if len(news.about) == 0 {
+		return news, nil
+	}
+	return news, tx.Model(&models.AssistantRequest{}).Where("id IN ?", news.about).Update("told", true).Error
 }
 
 // Stop ends the turn of a chat and waits until what came of it is stored.
@@ -626,7 +628,9 @@ func (a *Assistants) step(ctx context.Context, person *MahresourcesContext, turn
 			return false, used, context.Cause(ctx)
 		}
 		results[i] = result
-		if card != nil {
+		if card != nil && len(cards) == assistantMaxCards {
+			results[i] = AssistantToolResult{CallID: call.ID, IsError: true, Text: ToolErrorResult(fmt.Sprintf("This was not shown: ask for at most %d things at once.", assistantMaxCards)).Text}
+		} else if card != nil {
 			cards[i] = card
 		}
 		if result.Label != "" {
@@ -658,6 +662,7 @@ func (a *Assistants) store(keep *MahresourcesContext, turn *assistantTurn, conte
 			if card := cards[i]; card != nil {
 				now := time.Now()
 				card.CreatedAt, card.UpdatedAt, card.ChatID, card.CallID, card.Status = now, now, turn.chat, results[i].CallID, models.AssistantRequestOpen
+				card.Seq = chat.LastSeq + 1
 				if err := tx.Create(card).Error; err != nil {
 					return err
 				}

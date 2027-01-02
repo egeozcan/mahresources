@@ -131,8 +131,10 @@ type AssistantRequest struct {
 	CreatedAt time.Time `gorm:"not null"`
 	UpdatedAt time.Time `gorm:"not null"`
 	ChatID    uint      `gorm:"not null;index"`
-	CallID    string    `gorm:"not null"`
-	Kind      string    `gorm:"not null"`
+	// Seq is that of the message of role tool which holds the card.
+	Seq    uint   `gorm:"not null"`
+	CallID string `gorm:"not null"`
+	Kind   string `gorm:"not null"`
 	// Payload and Base are JSON: what is asked for, and for an edit what the touched
 	// fields held when the card was made.
 	Payload string `gorm:"type:text;not null"`
