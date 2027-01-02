@@ -83,6 +83,7 @@ const sidebars: SidebarsConfig = {
         'features/shortcodes',
         'features/mentions',
         'features/timeline-view',
+        'features/calendar-view',
         'features/mrql',
         'features/mrql-reference',
         'features/mrql-statistics',

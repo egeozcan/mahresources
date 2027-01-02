@@ -405,6 +405,12 @@ func CreateCategoryHandler(ctx contracts.CategoryCRUDReader) http.HandlerFunc {
 				if !fieldWasSent("CustomCardFooterCSS") {
 					editor.CustomCardFooterCSS = existing.CustomCardFooterCSS
 				}
+				if !fieldWasSent("CustomCalendarEntry") {
+					editor.CustomCalendarEntry = existing.CustomCalendarEntry
+				}
+				if !fieldWasSent("CustomCalendarEntryCSS") {
+					editor.CustomCalendarEntryCSS = existing.CustomCalendarEntryCSS
+				}
 				if !fieldWasSent("CustomListEmpty") {
 					editor.CustomListEmpty = existing.CustomListEmpty
 				}
@@ -630,6 +636,12 @@ func CreateResourceCategoryHandler(writer contracts.ResourceCategoryWriter) http
 				}
 				if !fieldWasSent("CustomCardFooterCSS") {
 					editor.CustomCardFooterCSS = existing.CustomCardFooterCSS
+				}
+				if !fieldWasSent("CustomCalendarEntry") {
+					editor.CustomCalendarEntry = existing.CustomCalendarEntry
+				}
+				if !fieldWasSent("CustomCalendarEntryCSS") {
+					editor.CustomCalendarEntryCSS = existing.CustomCalendarEntryCSS
 				}
 				if !fieldWasSent("CustomListEmpty") {
 					editor.CustomListEmpty = existing.CustomListEmpty

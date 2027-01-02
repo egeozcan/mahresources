@@ -127,6 +127,9 @@ export class GroupPage extends BasePage {
   async selectGroupCheckbox(groupId: number) {
     // The checkbox is inside a div with x-data="selectableItem({ itemId: <id> })"
     await this.page.locator(`[x-data*="itemId: ${groupId}"] input[type="checkbox"]`).check();
+    // The first selection opens the bulk toolbar, which moves the list while it
+    // animates: a click aimed at the next checkbox meanwhile lands beside it.
+    await this.page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))));
   }
 
   async clickSelectAll() {

@@ -10,9 +10,10 @@ Create a new note type. `--name` is required; all other fields are
 optional. Pass a JSON Schema string to `--meta-schema` to constrain the
 metadata shape of Notes of this type, and a JSON object to
 `--section-config` to control which sections render on note detail
-pages. There is a `--custom-*` flag for every note type template slot --
+pages; its `calendarDate` (`created`, `updated`, `startDate`, `endDate` or
+`meta.<key>`) sets the date the calendar view goes by. There is a `--custom-*` flag for every note type template slot --
 the detail page header, body, sidebar, related entities and footers, the list card summary, the
-summary on cards inside other detail pages' panels, avatar and hover card, the card footer, the list page header, footer and
+summary on cards inside other detail pages' panels, avatar and hover card, the card footer, the calendar view entry, the list page header, footer and
 empty message, the guide above the create and edit forms, the public share page
 header and footer, MRQL result cards, and entity
 picker results. `--custom-entity-picker-result` sets picker content and
@@ -113,6 +114,8 @@ NT=$(mr note-type create --name "Code Review" --json | jq -r .ID)
 | `--custom-sidebar-footer-css` | string | `` | Global CSS for CustomSidebarFooter |
 | `--custom-card-footer` | string | `` | Rendered at the bottom of note cards, below the tags |
 | `--custom-card-footer-css` | string | `` | Global CSS for CustomCardFooter |
+| `--custom-calendar-entry` | string | `` | Replaces the linked name of a note on a day of the calendar view |
+| `--custom-calendar-entry-css` | string | `` | Global CSS for CustomCalendarEntry |
 | `--custom-list-empty` | string | `` | Replaces the "no match" message on note list pages filtered to exactly this note type, against the note type itself |
 | `--custom-list-empty-css` | string | `` | Global CSS for CustomListEmpty |
 | `--custom-form-guide` | string | `` | Rendered above the form that creates or edits a note of this note type, against the note type itself |
@@ -133,7 +136,7 @@ NT=$(mr note-type create --name "Code Review" --json | jq -r .ID)
 | `--server` | string | `http://localhost:8181` | mahresources server URL (env: MAHRESOURCES_URL) |
 ## Output
 
-Created NoteType with ID, Name, Description, MetaSchema, SectionConfig, CustomDetailTitle/DetailDescription/DetailBody/CardTitle/CardDescription/Header/DetailFooter/Sidebar/SidebarFooter/Summary/Avatar/HoverCard/PanelSummary/CardFooter/RelatedEntities/ListHeader/ListFooter/ListEmpty/FormGuide/ShareHeader/ShareFooter/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, ApplyTemplatesToShares, CreatedAt, UpdatedAt
+Created NoteType with ID, Name, Description, MetaSchema, SectionConfig, CustomDetailTitle/DetailDescription/DetailBody/CardTitle/CardDescription/Header/DetailFooter/Sidebar/SidebarFooter/Summary/Avatar/HoverCard/PanelSummary/CardFooter/CalendarEntry/RelatedEntities/ListHeader/ListFooter/ListEmpty/FormGuide/ShareHeader/ShareFooter/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, ApplyTemplatesToShares, CreatedAt, UpdatedAt
 
 ## Exit Codes
 

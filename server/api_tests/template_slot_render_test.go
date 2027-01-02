@@ -262,9 +262,9 @@ func TestCellHeaderSlot(t *testing.T) {
 
 func TestDetailJSONExpandsEntitySlotsOnly(t *testing.T) {
 	tc := SetupTestEnv(t)
-	entitySlots := []string{"CustomDetailBody", "CustomRelatedEntities", "CustomSidebarFooter", "CustomCardFooter"}
+	entitySlots := []string{"CustomDetailBody", "CustomRelatedEntities", "CustomSidebarFooter", "CustomCardFooter", "CustomCalendarEntry"}
 	raw := "<p>" + slotName + "</p>"
-	rc := models.ResourceCategory{Name: "json", CustomDetailBody: raw, CustomRelatedEntities: raw, CustomSidebarFooter: raw, CustomCardFooter: raw, CustomListEmpty: raw, CustomFormGuide: raw, CustomCellHeader: raw}
+	rc := models.ResourceCategory{Name: "json", CustomDetailBody: raw, CustomRelatedEntities: raw, CustomSidebarFooter: raw, CustomCardFooter: raw, CustomCalendarEntry: raw, CustomListEmpty: raw, CustomFormGuide: raw, CustomCellHeader: raw}
 	mkSim(t, tc, &rc)
 	r := models.Resource{Name: "jr", ResourceCategoryId: rc.ID, Hash: "hj", Location: "j"}
 	mkSim(t, tc, &r)
@@ -278,11 +278,11 @@ func TestDetailJSONExpandsEntitySlotsOnly(t *testing.T) {
 		require.Equal(t, raw, full[slot], slot)
 	}
 
-	category := models.Category{Name: "json", CustomDetailBody: raw, CustomRelatedEntities: raw, CustomSidebarFooter: raw, CustomCardFooter: raw}
+	category := models.Category{Name: "json", CustomDetailBody: raw, CustomRelatedEntities: raw, CustomSidebarFooter: raw, CustomCardFooter: raw, CustomCalendarEntry: raw}
 	mkSim(t, tc, &category)
 	g := models.Group{Name: "jg", CategoryId: &category.ID}
 	mkSim(t, tc, &g)
-	noteType := models.NoteType{Name: "json", CustomDetailBody: raw, CustomRelatedEntities: raw, CustomSidebarFooter: raw, CustomCardFooter: raw, CustomShareHeader: raw}
+	noteType := models.NoteType{Name: "json", CustomDetailBody: raw, CustomRelatedEntities: raw, CustomSidebarFooter: raw, CustomCardFooter: raw, CustomCalendarEntry: raw, CustomShareHeader: raw}
 	mkSim(t, tc, &noteType)
 	n := models.Note{Name: "jn", NoteTypeId: &noteType.ID}
 	mkSim(t, tc, &n)

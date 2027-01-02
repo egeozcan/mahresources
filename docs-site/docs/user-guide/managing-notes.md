@@ -107,6 +107,7 @@ Note types add custom templates and styling to notes.
 | `customRelatedEntities` | HTML template replacing the Groups and Resources panels of the detail page |
 | `customSidebarFooter` | HTML template at the bottom of the detail page sidebar |
 | `customCardFooter` | HTML template at the bottom of note cards, below the tags |
+| `customCalendarEntry` | HTML template that replaces a note's linked name on a day of the calendar view |
 | `customListHeader` | HTML template rendered at the top of note list pages filtered to this one type |
 | `customListFooter` | HTML template rendered at the bottom of note list pages filtered to this one type, below the results |
 | `customListEmpty` | HTML template shown when a list filtered to this one type matches nothing |

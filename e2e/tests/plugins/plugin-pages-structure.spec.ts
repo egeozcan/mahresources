@@ -598,8 +598,9 @@ test.describe('Keyboard', () => {
         await button.click();
         await expect(panel).toBeVisible();
         const box = (await panel.boundingBox())!;
-        // The panel's own padding edge: not a link, not focusable.
-        await page.mouse.click(box.x + 1, box.y + box.height - 2);
+        // The panel's own padding: not a link, not focusable. Not at a corner, which is
+        // round: a click there goes to the page behind the panel.
+        await page.mouse.click(box.x + 3, box.y + box.height / 2);
         await expect(panel).toBeVisible();
         await page.locator('#main-content').click({ position: { x: 5, y: 5 }, force: true });
         await expect(panel).toBeHidden();

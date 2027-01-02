@@ -19,7 +19,7 @@ func TestEveryTemplateSlotRoundTripsPostgres(t *testing.T) {
 func TestTemplateSlotColumnsAreAddedToAnOldTablePostgres(t *testing.T) {
 	db := pgContainer.CreateTestDB(t)
 	added := []string{
-		"custom_detail_body", "custom_related_entities", "custom_sidebar_footer", "custom_card_footer",
+		"custom_detail_body", "custom_related_entities", "custom_sidebar_footer", "custom_card_footer", "custom_calendar_entry",
 		"custom_list_empty", "custom_form_guide", "custom_cell_header", "custom_share_header", "custom_share_footer",
 	}
 	for kind, table := range map[string]struct {

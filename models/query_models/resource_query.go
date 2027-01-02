@@ -128,6 +128,12 @@ type ResourceSearchQuery struct {
 	TimelineBucketStart string
 	TimelineBucketEnd   string
 
+	// CalendarDate (created, updated, meta.<key>) and CalendarDay
+	// (YYYY-MM-DD) name one day of the calendar view, so the list a day links to
+	// holds exactly the rows the day counts. CalendarDate alone narrows nothing.
+	CalendarDate string
+	CalendarDay  string
+
 	// HasSchemaConflict restricts results to resources currently recorded in schema_conflicts.
 	HasSchemaConflict bool
 }

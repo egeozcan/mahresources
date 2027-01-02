@@ -2882,7 +2882,7 @@ Request body fields:
     CustomSummary, CustomPanelSummary, CustomAvatar, CustomHoverCard, CustomListHeader,
     CustomListFooter, CustomMRQLResult, CustomEntityPickerResult, CustomDetailTitle,
     CustomDetailDescription, CustomCardTitle, CustomCardDescription, CustomDetailBody,
-    CustomRelatedEntities, CustomSidebarFooter, CustomCardFooter, CustomListEmpty,
+    CustomRelatedEntities, CustomSidebarFooter, CustomCardFooter, CustomCalendarEntry, CustomListEmpty,
     CustomFormGuide and CustomCSS on all three carriers, plus CustomOwnEntities and CustomStatistics on a
     category, CustomPreview, CustomDetailPreview, CustomCardPreview, CustomLightbox,
     CustomCell and CustomCellHeader on a resource category, and CustomShareHeader and

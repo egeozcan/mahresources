@@ -196,6 +196,10 @@ components:
                     type: string
                 CustomCSS:
                     type: string
+                CustomCalendarEntry:
+                    type: string
+                CustomCalendarEntryCSS:
+                    type: string
                 CustomCardDescription:
                     type: string
                 CustomCardDescriptionCSS:
@@ -321,6 +325,10 @@ components:
                 CustomAvatarCSS:
                     type: string
                 CustomCSS:
+                    type: string
+                CustomCalendarEntry:
+                    type: string
+                CustomCalendarEntryCSS:
                     type: string
                 CustomCardDescription:
                     type: string
@@ -815,6 +823,10 @@ components:
             type: object
         GroupQuery:
             properties:
+                CalendarDate:
+                    type: string
+                CalendarDay:
+                    type: string
                 Categories:
                     items:
                         type: integer
@@ -2105,6 +2117,10 @@ components:
             type: object
         NoteQuery:
             properties:
+                CalendarDate:
+                    type: string
+                CalendarDay:
+                    type: string
                 CreatedAfter:
                     type: string
                 CreatedBefore:
@@ -2189,6 +2205,10 @@ components:
                 CustomAvatarCSS:
                     type: string
                 CustomCSS:
+                    type: string
+                CustomCalendarEntry:
+                    type: string
+                CustomCalendarEntryCSS:
                     type: string
                 CustomCardDescription:
                     type: string
@@ -2317,6 +2337,10 @@ components:
                 CustomAvatarCSS:
                     type: string
                 CustomCSS:
+                    type: string
+                CustomCalendarEntry:
+                    type: string
+                CustomCalendarEntryCSS:
                     type: string
                 CustomCardDescription:
                     type: string
@@ -2739,6 +2763,10 @@ components:
                     type: string
                 CustomCSS:
                     type: string
+                CustomCalendarEntry:
+                    type: string
+                CustomCalendarEntryCSS:
+                    type: string
                 CustomCardDescription:
                     type: string
                 CustomCardDescriptionCSS:
@@ -2882,6 +2910,10 @@ components:
                 CustomAvatarCSS:
                     type: string
                 CustomCSS:
+                    type: string
+                CustomCalendarEntry:
+                    type: string
+                CustomCalendarEntryCSS:
                     type: string
                 CustomCardDescription:
                     type: string
@@ -3229,6 +3261,10 @@ components:
             type: object
         ResourceSearchQuery:
             properties:
+                CalendarDate:
+                    type: string
+                CalendarDay:
+                    type: string
                 ContentType:
                     type: string
                 ContentTypes:
@@ -5262,7 +5298,7 @@ paths:
                     CustomSummary, CustomPanelSummary, CustomAvatar, CustomHoverCard, CustomListHeader,
                     CustomListFooter, CustomMRQLResult, CustomEntityPickerResult, CustomDetailTitle,
                     CustomDetailDescription, CustomCardTitle, CustomCardDescription, CustomDetailBody,
-                    CustomRelatedEntities, CustomSidebarFooter, CustomCardFooter, CustomListEmpty,
+                    CustomRelatedEntities, CustomSidebarFooter, CustomCardFooter, CustomCalendarEntry, CustomListEmpty,
                     CustomFormGuide and CustomCSS on all three carriers, plus CustomOwnEntities and CustomStatistics on a
                     category, CustomPreview, CustomDetailPreview, CustomCardPreview, CustomLightbox,
                     CustomCell and CustomCellHeader on a resource category, and CustomShareHeader and
@@ -7801,6 +7837,14 @@ paths:
                   schema:
                     type: string
                 - in: query
+                  name: CalendarDate
+                  schema:
+                    type: string
+                - in: query
+                  name: CalendarDay
+                  schema:
+                    type: string
+                - in: query
                   name: HasSchemaConflict
                   schema:
                     type: boolean
@@ -8198,6 +8242,14 @@ paths:
                     type: string
                 - in: query
                   name: TimelineBucketEnd
+                  schema:
+                    type: string
+                - in: query
+                  name: CalendarDate
+                  schema:
+                    type: string
+                - in: query
+                  name: CalendarDay
                   schema:
                     type: string
                 - in: query
@@ -12109,7 +12161,7 @@ paths:
                     CustomSummary, CustomPanelSummary, CustomAvatar, CustomHoverCard, CustomListHeader,
                     CustomListFooter, CustomMRQLResult, CustomEntityPickerResult, CustomDetailTitle,
                     CustomDetailDescription, CustomCardTitle, CustomCardDescription, CustomDetailBody,
-                    CustomRelatedEntities, CustomSidebarFooter, CustomCardFooter, CustomListEmpty,
+                    CustomRelatedEntities, CustomSidebarFooter, CustomCardFooter, CustomCalendarEntry, CustomListEmpty,
                     CustomFormGuide and CustomCSS on all three carriers, plus CustomOwnEntities and CustomStatistics on a
                     category, CustomPreview, CustomDetailPreview, CustomCardPreview, CustomLightbox,
                     CustomCell and CustomCellHeader on a resource category, and CustomShareHeader and
@@ -12885,6 +12937,14 @@ paths:
                   schema:
                     type: string
                 - in: query
+                  name: CalendarDate
+                  schema:
+                    type: string
+                - in: query
+                  name: CalendarDay
+                  schema:
+                    type: string
+                - in: query
                   name: HasSchemaConflict
                   schema:
                     type: boolean
@@ -13187,6 +13247,14 @@ paths:
                     type: string
                 - in: query
                   name: TimelineBucketEnd
+                  schema:
+                    type: string
+                - in: query
+                  name: CalendarDate
+                  schema:
+                    type: string
+                - in: query
+                  name: CalendarDay
                   schema:
                     type: string
                 - in: query
@@ -16189,6 +16257,14 @@ paths:
                   schema:
                     type: string
                 - in: query
+                  name: CalendarDate
+                  schema:
+                    type: string
+                - in: query
+                  name: CalendarDay
+                  schema:
+                    type: string
+                - in: query
                   name: HasSchemaConflict
                   schema:
                     type: boolean
@@ -16428,7 +16504,7 @@ paths:
                     CustomSummary, CustomPanelSummary, CustomAvatar, CustomHoverCard, CustomListHeader,
                     CustomListFooter, CustomMRQLResult, CustomEntityPickerResult, CustomDetailTitle,
                     CustomDetailDescription, CustomCardTitle, CustomCardDescription, CustomDetailBody,
-                    CustomRelatedEntities, CustomSidebarFooter, CustomCardFooter, CustomListEmpty,
+                    CustomRelatedEntities, CustomSidebarFooter, CustomCardFooter, CustomCalendarEntry, CustomListEmpty,
                     CustomFormGuide and CustomCSS on all three carriers, plus CustomOwnEntities and CustomStatistics on a
                     category, CustomPreview, CustomDetailPreview, CustomCardPreview, CustomLightbox,
                     CustomCell and CustomCellHeader on a resource category, and CustomShareHeader and
@@ -17255,6 +17331,14 @@ paths:
                   schema:
                     type: string
                 - in: query
+                  name: CalendarDate
+                  schema:
+                    type: string
+                - in: query
+                  name: CalendarDay
+                  schema:
+                    type: string
+                - in: query
                   name: HasSchemaConflict
                   schema:
                     type: boolean
@@ -17769,6 +17853,14 @@ paths:
                     type: string
                 - in: query
                   name: TimelineBucketEnd
+                  schema:
+                    type: string
+                - in: query
+                  name: CalendarDate
+                  schema:
+                    type: string
+                - in: query
+                  name: CalendarDay
                   schema:
                     type: string
                 - in: query

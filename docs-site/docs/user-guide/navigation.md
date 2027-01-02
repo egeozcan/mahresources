@@ -120,16 +120,19 @@ List views offer alternative display modes. Use the selector at the top of the l
 - **Details** - Full table with all columns
 - **Simple** - Compact list with essential information
 - **Timeline** - Chronological timeline view
+- **[Calendar](../features/calendar-view.md)** - One month, each resource on the day of one of its dates
 
 **Groups:**
 - **List** (default) - Standard list view
 - **Text** - Text-focused view
 - **Tree** - Hierarchical tree visualization
 - **Timeline** - Chronological timeline view
+- **Calendar** - One month, each group on the day of one of its dates
 
 **Notes, Tags, Categories, Queries:**
 - **List** (default) - Standard list view
 - **Timeline** - Chronological timeline view
+- **Calendar** - Notes only. One month, each note on the day of one of its dates
 
 ### Sidebar Filters
 

@@ -419,3 +419,23 @@ func TestResolveNoteSectionConfig_InvalidJSON(t *testing.T) {
 	assert.True(t, cfg.NoteTypeLink)
 	assert.True(t, cfg.Share)
 }
+
+func TestResolveSectionConfig_CalendarDate(t *testing.T) {
+	for raw, want := range map[string]string{
+		`{"calendarDate":"meta.due"}`:        "meta.due",
+		`{"calendarDate":null}`:              "",
+		`{"tags":true}`:                      "",
+		`not json {"calendarDate":"created"`: "",
+	} {
+		data := types.JSON(raw)
+		for entity, got := range map[string]string{
+			"group":    ResolveGroupSectionConfig(&data).CalendarDate,
+			"resource": ResolveResourceSectionConfig(&data).CalendarDate,
+			"note":     ResolveNoteSectionConfig(&data).CalendarDate,
+		} {
+			if got != want {
+				t.Errorf("%s %s: got %q, want %q", entity, raw, got, want)
+			}
+		}
+	}
+}

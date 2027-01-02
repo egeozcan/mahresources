@@ -35,6 +35,9 @@ func (c Category) TemplateCSSParts() []string {
 	if c.CustomCardFooterCSS != "" {
 		parts = append(parts, c.CustomCardFooterCSS)
 	}
+	if c.CustomCalendarEntryCSS != "" {
+		parts = append(parts, c.CustomCalendarEntryCSS)
+	}
 	if c.CustomRelatedEntitiesCSS != "" {
 		parts = append(parts, c.CustomRelatedEntitiesCSS)
 	}
@@ -111,6 +114,9 @@ func (c ResourceCategory) TemplateCSSParts() []string {
 	if c.CustomCardFooterCSS != "" {
 		parts = append(parts, c.CustomCardFooterCSS)
 	}
+	if c.CustomCalendarEntryCSS != "" {
+		parts = append(parts, c.CustomCalendarEntryCSS)
+	}
 	if c.CustomRelatedEntitiesCSS != "" {
 		parts = append(parts, c.CustomRelatedEntitiesCSS)
 	}
@@ -186,6 +192,9 @@ func (c NoteType) TemplateCSSParts() []string {
 	}
 	if c.CustomCardFooterCSS != "" {
 		parts = append(parts, c.CustomCardFooterCSS)
+	}
+	if c.CustomCalendarEntryCSS != "" {
+		parts = append(parts, c.CustomCalendarEntryCSS)
 	}
 	if c.CustomRelatedEntitiesCSS != "" {
 		parts = append(parts, c.CustomRelatedEntitiesCSS)

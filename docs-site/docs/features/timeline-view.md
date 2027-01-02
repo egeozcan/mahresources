@@ -9,6 +9,8 @@ The timeline view shows creation and update activity over time as a bar chart. I
 
 ![Timeline view showing resource activity over time](/img/timeline-view.png)
 
+To see the items themselves on their days, or to go by a date in metadata, use the [Calendar View](./calendar-view.md).
+
 ## Accessing the Timeline
 
 Each entity list page includes a view switcher in the navigation area. Click **Timeline** (or navigate directly to the `/timeline` path variant) to switch from the default list view to the timeline chart.

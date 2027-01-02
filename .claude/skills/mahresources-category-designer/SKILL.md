@@ -1,6 +1,6 @@
 ---
 name: mahresources-category-designer
-description: Design Mahresources Categories, Resource Categories, and Note Types from a data model. Use when asked to create or update MetaSchema JSON Schema, SectionConfig, or any Custom* template slot (Header, DetailBody, Sidebar, SidebarFooter, Preview, DetailFooter, Summary, CardFooter, Avatar, HoverCard, Lightbox, Cell, CellHeader, OwnEntities, RelatedEntities, ListHeader, ListFooter, ListEmpty, FormGuide, ShareHeader, ShareFooter, MRQLResult, CSS), or when you need to understand built-in shortcodes, built-in plugin shortcodes, category template slots, or x-display behavior.
+description: Design Mahresources Categories, Resource Categories, and Note Types from a data model. Use when asked to create or update MetaSchema JSON Schema, SectionConfig, or any Custom* template slot (Header, DetailBody, Sidebar, SidebarFooter, Preview, DetailFooter, Summary, CardFooter, CalendarEntry, Avatar, HoverCard, Lightbox, Cell, CellHeader, OwnEntities, RelatedEntities, ListHeader, ListFooter, ListEmpty, FormGuide, ShareHeader, ShareFooter, MRQLResult, CSS), or when you need to understand built-in shortcodes, built-in plugin shortcodes, category template slots, or x-display behavior.
 ---
 
 # Mahresources Category Designer
@@ -26,6 +26,7 @@ That package usually includes some or all of:
 - `CustomHoverCard`
 - `CustomPanelSummary`
 - `CustomCardFooter`
+- `CustomCalendarEntry`
 - `CustomListHeader`
 - `CustomListFooter`
 - `CustomListEmpty`
@@ -50,7 +51,7 @@ Especially important:
 - Category templates are stored as raw HTML strings.
 - The current implementation expands shortcodes inside those strings, then writes the resulting HTML.
 - Do **not** assume nested Pongo2 expressions like `{{ group.Name }}` inside a stored `CustomHeader` are re-evaluated as a second template pass.
-- For every detail-page and card slot -- `CustomHeader`, `CustomDetailBody`, `CustomSidebar`, `CustomSidebarFooter`, `CustomPreview`, `CustomOwnEntities`, `CustomStatistics`, `CustomRelatedEntities`, `CustomDetailFooter`, `CustomSummary`, `CustomPanelSummary`, `CustomCardFooter`, `CustomAvatar`, `CustomHoverCard`, `CustomLightbox` -- the surrounding page template already provides Alpine `x-data` with `entity` JSON, so stored markup can use Alpine directives such as `x-text="entity.Name"`.
+- For every detail-page and card slot -- `CustomHeader`, `CustomDetailBody`, `CustomSidebar`, `CustomSidebarFooter`, `CustomPreview`, `CustomOwnEntities`, `CustomStatistics`, `CustomRelatedEntities`, `CustomDetailFooter`, `CustomSummary`, `CustomPanelSummary`, `CustomCardFooter`, `CustomCalendarEntry`, `CustomAvatar`, `CustomHoverCard`, `CustomLightbox` -- the surrounding page template already provides Alpine `x-data` with `entity` JSON, so stored markup can use Alpine directives such as `x-text="entity.Name"`.
 - `CustomMRQLResult` and `CustomCell` are different: both are processed by the shortcode engine, not by Pongo2, and neither is wrapped in an Alpine `entity` context. Build them with static HTML plus shortcodes.
 - Some slots fall back rather than rendering nothing when empty: `CustomHoverCard` and `CustomPanelSummary` fall back to `CustomSummary`, `CustomLightbox` falls back to `CustomSidebar`, `CustomShareHeader` falls back to `CustomHeader`, `CustomCellHeader` falls back to "Custom", and `CustomOwnEntities`, `CustomStatistics`, `CustomRelatedEntities` and `CustomListEmpty` fall back to the built-in content. Only set one when that surface should differ.
 - `CustomListHeader`, `CustomListFooter`, `CustomListEmpty`, `CustomFormGuide` and `CustomCellHeader` bind the **carrier**, not a member entity: `[property path="Name"]` is the category name, `[meta]` is empty, and `[mrql]` runs at global scope. The list slots and the cell header render only on a list filtered to exactly that one carrier; the form guide renders above the create and edit forms while that carrier is chosen.

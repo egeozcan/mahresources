@@ -202,4 +202,23 @@
             <p class="sv-card-caption">Follows the switches marked <span class="sv-badge">Card</span>. {% if sectionConfigType == "resource" %}A Custom Avatar shows beside the category.{% else %}A Custom Avatar replaces the avatar.{% endif %}</p>
         </div>
     </div>
+
+    {% if sectionConfigType == "note" %}{% set svOwner = "note type" %}{% elif sectionConfigType == "resource" %}{% set svOwner = "resource category" %}{% else %}{% set svOwner = "category" %}{% endif %}
+    <div class="mt-6 max-w-xl">
+        <label for="section-calendar-date" class="block text-sm font-medium font-mono text-stone-700">Calendar date</label>
+        <input id="section-calendar-date" type="text" x-model="config.calendarDate" @input="dirty = true" list="section-calendar-dates" placeholder="created"
+               autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="section-calendar-date-hint"
+               class="mt-1 block w-full shadow-sm sm:text-sm font-mono border-stone-300 rounded-md focus:ring-1 focus:ring-amber-600 focus:border-amber-600">
+        <datalist id="section-calendar-dates">
+            <option value="created"></option>
+            <option value="updated"></option>
+            {% if sectionConfigType == "note" %}<option value="startDate"></option>
+            <option value="endDate"></option>{% endif %}
+            <option value="meta."></option>
+        </datalist>
+        <p id="section-calendar-date-hint" class="mt-1 text-sm text-stone-600">
+            The date the calendar view goes by when the list shows only this {{ svOwner }}: <code>created</code>, <code>updated</code>{% if sectionConfigType == "note" %}, <code>startDate</code>, <code>endDate</code>{% endif %} or <code>meta.</code> and a metadata key, such as <code>meta.due</code>. Empty means <code>created</code>.
+        </p>
+        <p class="mt-1 text-sm text-red-700" role="status"><span x-show="calendarDateIgnored()">The calendar cannot read this date, so it goes by Created.</span></p>
+    </div>
 </fieldset>

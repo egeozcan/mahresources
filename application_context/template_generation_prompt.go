@@ -231,7 +231,7 @@ func templateMRQLRuleLines() []string {
 		"Every other $name in a query needs a literal param-name attribute on the same shortcode: [mrql query='type = note AND tags = $tag' param-tag=\"todo\"]. A $name without one, or a param- attribute the query does not use, is an error.",
 		"type takes only resource, note or group. A category, resource category or note type name is never a type: type = \"book\" is invalid. Narrow by the fields above, such as tags, name or meta.<key>.",
 		"Use meta.<key> only with a key from the metadata schema.",
-		"A query in a slot that renders once per card (CustomSummary, CustomPanelSummary, CustomAvatar, CustomHoverCard, CustomMRQLResult, CustomEntityPickerResult, CustomCell, CustomCardFooter) runs once per card; wrap it in [lazy]...[/lazy] so a list page does not run it for every card up front.",
+		"A query in a slot that renders once per card (CustomSummary, CustomPanelSummary, CustomAvatar, CustomHoverCard, CustomMRQLResult, CustomEntityPickerResult, CustomCell, CustomCardFooter, CustomCalendarEntry) runs once per card; wrap it in [lazy]...[/lazy] so a list page does not run it for every card up front.",
 	}
 }
 
@@ -319,6 +319,8 @@ func slotRoleLine(slot, entityType string) string {
 		return "CustomSidebarFooter renders at the very bottom of the sidebar of the entity's detail page, below every built-in and plugin section, against the entity itself. The sidebar is narrow."
 	case "CustomCardFooter":
 		return "CustomCardFooter renders at the bottom of entity cards in list views, detail page panels and the dashboard, below the tags; keep it to one line, such as a status or an [action] button."
+	case "CustomCalendarEntry":
+		return "CustomCalendarEntry replaces the whole entry of a " + entityType + " on a day of the calendar view, which otherwise is its linked name. Nothing else links to the entity there, so include a link with readable text: <a href=\"/" + entityType + "?id=[property path=\"ID\"]\">[property path=\"Name\"]</a>. A day is about 130 pixels wide and shows three entries, so keep it to one or two short lines. The day itself is already shown above the entry."
 	case "CustomListEmpty":
 		return "CustomListEmpty replaces the message on a list page filtered to exactly this one category/type when nothing matches, against the category itself, the same binding as CustomListHeader. Say in visible text that nothing was found and what to do next. The app adds the Clear filters link. Empty output restores the built-in message."
 	case "CustomFormGuide":
@@ -344,6 +346,7 @@ func slotRoleLine(slot, entityType string) string {
 // request for a whole template leaves them empty unless it names their surface.
 var askedOnlySlots = map[string]string{
 	"CustomStatistics":      "the statistics section",
+	"CustomCalendarEntry":   "the calendar view",
 	"CustomRelatedEntities": "the related entities",
 	"CustomListEmpty":       "the empty list",
 	"CustomFormGuide":       "the create or edit form",
@@ -383,7 +386,7 @@ func modeRuleLine(mode string) string {
 // contract. The edit form and user guide explain these to a human, but the
 // generation provider sees neither of them.
 func carrierRuntimeLines(entityType string) []string {
-	alpineSlots := []string{"CustomHeader", "CustomSidebar", "CustomSummary", "CustomPanelSummary", "CustomAvatar", "CustomDetailFooter", "CustomHoverCard", "CustomDetailDescription", "CustomCardDescription", "CustomDetailBody", "CustomRelatedEntities", "CustomSidebarFooter", "CustomCardFooter"}
+	alpineSlots := []string{"CustomHeader", "CustomSidebar", "CustomSummary", "CustomPanelSummary", "CustomAvatar", "CustomDetailFooter", "CustomHoverCard", "CustomDetailDescription", "CustomCardDescription", "CustomDetailBody", "CustomRelatedEntities", "CustomSidebarFooter", "CustomCardFooter", "CustomCalendarEntry"}
 	serverOnlySlots := []string{"CustomMRQLResult", "CustomEntityPickerResult"}
 	switch entityType {
 	case "resource":
