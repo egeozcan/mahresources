@@ -105,9 +105,12 @@ func hideOutOfScopeGroupOwners(v reflect.Value, sf *scopeFilter, visited map[uin
 	case reflect.Struct:
 		if v.Type() == groupModelType && v.CanAddr() {
 			g := v.Addr().Interface().(*models.Group)
-			if g.OwnerId != nil && !sf.containsGroup(*g.OwnerId) {
+			if g.OwnerId != nil && !sf.seesGroup(*g.OwnerId) {
 				g.OwnerId, g.Owner = nil, nil
 			}
+		}
+		if sf.reach != nil && v.CanAddr() {
+			hideOwnerOutsideReach(v.Addr().Interface(), sf)
 		}
 		t := v.Type()
 		for i := 0; i < t.NumField(); i++ {
@@ -116,6 +119,22 @@ func hideOutOfScopeGroupOwners(v reflect.Value, sf *scopeFilter, visited map[uin
 				continue
 			}
 			hideOutOfScopeGroupOwners(v.Field(i), sf, visited)
+		}
+	}
+}
+
+// hideOwnerOutsideReach does for a note and a resource what the walk does for a
+// group. A group-limited principal sees neither without its owner, but a reach
+// can hold a single one of them.
+func hideOwnerOutsideReach(row any, sf *scopeFilter) {
+	switch e := row.(type) {
+	case *models.Note:
+		if e.OwnerId != nil && !sf.seesGroup(*e.OwnerId) {
+			e.OwnerId, e.Owner = nil, nil
+		}
+	case *models.Resource:
+		if e.OwnerId != nil && !sf.seesGroup(*e.OwnerId) {
+			e.OwnerId, e.Owner = nil, nil
 		}
 	}
 }

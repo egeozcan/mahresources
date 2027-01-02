@@ -103,3 +103,25 @@ _Avoid_: consent dialog, Disclosure (that is the statement before a Generation r
 **Destination**:
 One provider with its model and address that a Request could go to. The person chooses among those the administrator put on offer.
 _Avoid_: backend, endpoint
+
+### Assistant
+
+**Chat**:
+One conversation between a person and the assistant, kept until they delete it. It belongs to one account.
+_Avoid_: session (that is a sign-in), thread, conversation, Generation run
+
+**Access**:
+An item a person added to a Chat so that the assistant may read it: a group, a note, a resource or a tag, each with or without its relations and references.
+_Avoid_: attachment (that is a file the person sent along), context, permission, Envelope
+
+**Reach**:
+Everything the Access of a Chat resolves to right now: the trees of added groups, added single entities, everything with an added tag, and what those link to where the person asked for it. The assistant can read nothing else.
+_Avoid_: scope (that is the account's subtree permission, which bounds the Reach), Envelope, snapshot
+
+**Card**:
+Something the assistant asks of the person and waits for: questions, a Proposal, or a link it wants to load.
+_Avoid_: Request (that is what a plugin sends to an AI), approval, popup
+
+**Proposal**:
+A Card that would change the library if the person allows it. It shows exactly what would be stored.
+_Avoid_: Draft (that is the result of a Generation run), suggestion, edit
