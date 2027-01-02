@@ -47,6 +47,11 @@ var nonFilterParams = map[string]bool{
 	"timelineMode":        true,
 	"timelineGranularity": true,
 	"timelineAnchor":      true,
+	// What the calendar view shows. calendarDay, one day of it, is a filter.
+	"calendarMonth": true,
+	"CalendarMonth": true,
+	"calendarDate":  true,
+	"CalendarDate":  true,
 }
 
 // hasActiveFilter reports whether the request narrows its list at all. An empty
@@ -74,7 +79,9 @@ func clearFiltersURL(request *http.Request) string {
 	cleared := url.Values{}
 	for key, values := range request.URL.Query() {
 		if key == "SortBy" || key == "sortBy" || (strings.HasSuffix(request.URL.Path, "/timeline") &&
-			(key == "timelineMode" || key == "timelineGranularity" || key == "timelineAnchor")) {
+			(key == "timelineMode" || key == "timelineGranularity" || key == "timelineAnchor")) ||
+			(strings.HasSuffix(request.URL.Path, "/calendar") &&
+				(strings.EqualFold(key, "calendarMonth") || strings.EqualFold(key, "calendarDate"))) {
 			cleared[key] = values
 		}
 	}

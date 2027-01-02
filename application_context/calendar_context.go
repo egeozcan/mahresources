@@ -1,6 +1,10 @@
 package application_context
 
 import (
+	"encoding/json"
+	"maps"
+	"slices"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -167,4 +171,55 @@ func readCalendarMonth[T any](
 		}
 		return result, nil
 	})
+}
+
+// SchemaDateKey is a date that a MetaSchema declares, as the calendar's date
+// picker offers it.
+type SchemaDateKey struct {
+	Path, Title string
+}
+
+// SchemaDateKeys lists the date and date-time properties of a MetaSchema, by
+// path. A name that holds a dot is left out: as a path it would mean a nested key.
+func SchemaDateKeys(schema string) []SchemaDateKey {
+	var root map[string]any
+	if json.Unmarshal([]byte(schema), &root) != nil {
+		return nil
+	}
+	var out []SchemaDateKey
+	var walk func(nodes []map[string]any, prefix string, depth int)
+	walk = func(nodes []map[string]any, prefix string, depth int) {
+		names := map[string]bool{}
+		for _, node := range nodes {
+			properties, _ := node["properties"].(map[string]any)
+			for name := range properties {
+				names[name] = true
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(names)) {
+			if strings.Contains(name, ".") {
+				continue
+			}
+			children := schemaChildNodes(root, nodes, name)
+			key := SchemaDateKey{Path: prefix + name}
+			date, object := false, false
+			for _, child := range children {
+				date = date || child["format"] == "date" || child["format"] == "date-time"
+				if _, ok := child["properties"]; ok {
+					object = true
+				}
+				if title, ok := child["title"].(string); ok && key.Title == "" {
+					key.Title = title
+				}
+			}
+			if date {
+				out = append(out, key)
+			}
+			if object && depth < mrqlMetaMaxDepth {
+				walk(children, key.Path+".", depth+1)
+			}
+		}
+	}
+	walk(expandSchemaNode(root, root), "", 1)
+	return out
 }

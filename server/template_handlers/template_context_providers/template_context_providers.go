@@ -73,7 +73,8 @@ func addErrContext(err error, ctx pongo2.Context) pongo2.Context {
 		}
 	} else if errors.Is(err, query_models.ErrConflictingQueryParam) ||
 		errors.Is(err, query_models.ErrInvalidQueryString) ||
-		errors.Is(err, http_utils.ErrInvalidSortColumn) {
+		errors.Is(err, http_utils.ErrInvalidSortColumn) ||
+		http_utils.IsDateFilterError(err) {
 		statusCode = http.StatusBadRequest
 	} else if strings.Contains(errMsg, "schema: error converting value") ||
 		strings.Contains(errMsg, "schema: invalid path") {

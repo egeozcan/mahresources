@@ -144,7 +144,7 @@ the calendar, and calendars for tags, categories and queries.
       suites as a baseline
 - [x] 2. Date sources, range and day scopes, and the two list filters
 - [x] 3. Month read with limits, nearest month and subtree scope
-- [ ] 4. Pages, routes, switcher, notice, saved searches, styles
+- [x] 4. Pages, routes, switcher, notice, saved searches, styles
 - [ ] 5. `CustomCalendarEntry` slot end to end
 - [ ] 6. `calendarDate` section setting and its form field
 - [ ] 7. OpenAPI, CLI help, docs, skill

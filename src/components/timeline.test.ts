@@ -637,7 +637,7 @@ describe('timeline component', () => {
         });
 
         it('does not narrow the chart to a bucket the page URL carries', async () => {
-            window.history.replaceState(null, '', '/resources/timeline?Name=x&TimelineBucket=updated&TimelineBucketStart=2025-01-01T00:00:00Z&TimelineBucketEnd=2025-02-01T00:00:00Z');
+            window.history.replaceState(null, '', '/resources/timeline?Name=x&TimelineBucket=updated&TimelineBucketStart=2025-01-01T00:00:00Z&TimelineBucketEnd=2025-02-01T00:00:00Z&calendarDate=created&calendarDay=2025-01-02');
             const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
                 new Response(JSON.stringify({ buckets: [], hasMore: { left: false, right: false } }), { status: 200 }),
             );
@@ -648,6 +648,7 @@ describe('timeline component', () => {
             expect(requested.searchParams.has('TimelineBucket')).toBe(false);
             expect(requested.searchParams.has('TimelineBucketStart')).toBe(false);
             expect(requested.searchParams.has('TimelineBucketEnd')).toBe(false);
+            expect(requested.searchParams.has('calendarDay')).toBe(false); // a day of the calendar view
             fetchSpy.mockRestore();
         });
     });

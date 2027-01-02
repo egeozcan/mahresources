@@ -217,3 +217,21 @@ func TestCalendarOfEveryEntity(t *testing.T) { runCalendarOfEveryEntity(t, creat
 func TestCalendarScope(t *testing.T) { runCalendarScope(t, createTestContext(t)) }
 
 func TestCalendarFilterErrors(t *testing.T) { runCalendarFilterErrors(t, createTestContext(t)) }
+
+func TestSchemaDateKeys(t *testing.T) {
+	require.Equal(t, []SchemaDateKey{{"due", "Due date"}, {"event.at", ""}, {"venue.opened", ""}}, SchemaDateKeys(`{
+		"type": "object",
+		"properties": {
+			"name": {"type": "string"},
+			"due": {"type": "string", "format": "date", "title": "Due date"},
+			"opens": {"type": "string", "format": "time"},
+			"v1.0": {"type": "string", "format": "date"},
+			"event": {"type": "object", "properties": {"at": {"type": "string", "format": "date-time"}, "room": {"type": "string"}}},
+			"venue": {"$ref": "#/$defs/venue"}
+		},
+		"$defs": {"venue": {"type": "object", "properties": {"opened": {"type": "string", "format": "date"}}}}
+	}`))
+	require.Empty(t, SchemaDateKeys(""))
+	require.Empty(t, SchemaDateKeys("[1]"))
+	require.Empty(t, SchemaDateKeys("{"))
+}

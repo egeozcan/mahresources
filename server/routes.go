@@ -139,6 +139,9 @@ var templates = map[string]templateInformation{
 	"/groups/timeline":     {adaptTemplate(template_context_providers.GroupTimelineContextProvider), "listGroupsTimeline.tpl", http.MethodGet},
 	"/tags/timeline":       {adaptTemplate(template_context_providers.TagTimelineContextProvider), "listTagsTimeline.tpl", http.MethodGet},
 	"/categories/timeline": {adaptTemplate(template_context_providers.CategoryTimelineContextProvider), "listCategoriesTimeline.tpl", http.MethodGet},
+	"/resources/calendar":  {adaptTemplate(template_context_providers.ResourceCalendarContextProvider), "listResourcesCalendar.tpl", http.MethodGet},
+	"/notes/calendar":      {adaptTemplate(template_context_providers.NoteCalendarContextProvider), "listNotesCalendar.tpl", http.MethodGet},
+	"/groups/calendar":     {adaptTemplate(template_context_providers.GroupCalendarContextProvider), "listGroupsCalendar.tpl", http.MethodGet},
 	"/queries/timeline":    {adaptTemplate(template_context_providers.QueryTimelineContextProvider), "listQueriesTimeline.tpl", http.MethodGet},
 
 	"/logs": {adaptTemplate(template_context_providers.LogListContextProvider), "listLogs.tpl", http.MethodGet},
