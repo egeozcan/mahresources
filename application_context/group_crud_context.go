@@ -604,8 +604,9 @@ func (ctx *MahresourcesContext) GetGroup(id uint) (*models.Group, error) {
 	return &group, err
 }
 
-// relatedGroupIDs answers every group a group is related to that this account can see.
-func (ctx *MahresourcesContext) relatedGroupIDs(id uint) ([]uint, error) {
+// RelatedGroupIDs answers every group a group is related to that this account can see.
+// GetGroup reads only the first of them, and UpdateGroup takes its list as all of them.
+func (ctx *MahresourcesContext) RelatedGroupIDs(id uint) ([]uint, error) {
 	var ids []uint
 	return ids, ctx.db.Model(&models.Group{}).Where("id IN (SELECT related_group_id FROM group_related_groups WHERE group_id = ?)", id).Order("id").Pluck("id", &ids).Error
 }

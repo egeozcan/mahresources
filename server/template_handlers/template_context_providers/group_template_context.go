@@ -334,10 +334,19 @@ func GroupCreateContextProvider(context GroupPageContext) func(request *http.Req
 			return addErrContext(err, tplContext)
 		}
 
+		relatedIDs, err := context.RelatedGroupIDs(group.ID)
+		if err != nil {
+			return addErrContext(err, tplContext)
+		}
+		related, err := context.GetGroupsWithIds(&relatedIDs)
+		if err != nil {
+			return addErrContext(err, tplContext)
+		}
+
 		tplContext["group"] = group
 		tplContext["pageTitle"] = "Edit Group"
 		tplContext["tags"] = &group.Tags
-		tplContext["groups"] = &group.RelatedGroups
+		tplContext["groups"] = related
 		tplContext["entitySchemaConflict"] = entityConflictRecord(context, models.SchemaEntityGroup, group.ID)
 
 		initialSchema := ""

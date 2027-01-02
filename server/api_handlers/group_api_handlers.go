@@ -189,10 +189,11 @@ func GetAddGroupHandler(ctx contracts.GroupCRUDReader) func(writer http.Response
 							editor.Tags[i] = t.ID
 						}
 					}
-					if editor.Groups == nil && len(existing.RelatedGroups) > 0 {
-						editor.Groups = make([]uint, len(existing.RelatedGroups))
-						for i, g := range existing.RelatedGroups {
-							editor.Groups[i] = g.ID
+					if editor.Groups == nil {
+						editor.Groups, getErr = effectiveCtx.RelatedGroupIDs(editor.ID)
+						if getErr != nil {
+							http_utils.HandleError(getErr, writer, request, statusCodeForError(getErr, http.StatusBadRequest))
+							return
 						}
 					}
 				}

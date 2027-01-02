@@ -125,6 +125,7 @@ type GroupPageContext interface {
 	contracts.GroupTreeReader
 	contracts.SchemaConflictReader
 	GetGroupsCount(query *query_models.GroupQuery) (int64, error)
+	RelatedGroupIDs(id uint) ([]uint, error)
 	GetPopularGroupTags(query *query_models.GroupQuery) ([]application_context.PopularTag, error)
 	GetGroupCalendar(query *query_models.GroupQuery, date database_scopes.CalendarDate, month time.Time) (*application_context.CalendarMonth[models.Group], error)
 	CheckMRQLFilter(entity mrql.EntityType, expr string) *application_context.MRQLFilterError

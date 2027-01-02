@@ -65,6 +65,7 @@ type GroupCRUD interface {
 type GroupCRUDReader interface {
 	GroupCRUD
 	GetGroup(id uint) (*models.Group, error)
+	RelatedGroupIDs(id uint) ([]uint, error)
 }
 
 // --- Composite Interface (backward compatibility) ---

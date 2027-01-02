@@ -1580,8 +1580,7 @@ func (a *pluginDBAdapter) PatchGroup(id uint, opts map[string]any) (map[string]a
 	if err != nil {
 		return nil, err
 	}
-	// GetGroup reads only the first of them, and the editor takes its list as all.
-	related, err := a.ctx.relatedGroupIDs(id)
+	related, err := a.ctx.RelatedGroupIDs(id)
 	if err != nil {
 		return nil, err
 	}

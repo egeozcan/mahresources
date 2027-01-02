@@ -913,7 +913,7 @@ func TestPluginDBAdapter_PatchGroupKeepsEveryRelatedGroup(t *testing.T) {
 	if _, err := (&pluginDBAdapter{ctx: ctx}).PatchGroup(hub.ID, map[string]any{"name": "Hub 2"}); err != nil {
 		t.Fatal(err)
 	}
-	if left, err := ctx.relatedGroupIDs(hub.ID); err != nil || len(left) != len(ids) {
+	if left, err := ctx.RelatedGroupIDs(hub.ID); err != nil || len(left) != len(ids) {
 		t.Errorf("%d of %d related groups are left, %v", len(left), len(ids), err)
 	}
 }

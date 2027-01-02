@@ -28,6 +28,10 @@ func (ownerLookupContext) GetGroup(id uint) (*models.Group, error) {
 	return nil, gorm.ErrRecordNotFound
 }
 
+func (ownerLookupContext) RelatedGroupIDs(uint) ([]uint, error) { return nil, nil }
+
+func (ownerLookupContext) GetGroupsWithIds(*[]uint) ([]*models.Group, error) { return nil, nil }
+
 func TestGroupEditOwnerPickerWhenOwnerUnreadable(t *testing.T) {
 	scope := uint(1)
 	cases := []struct {

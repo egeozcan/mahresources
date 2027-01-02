@@ -300,7 +300,7 @@ func (ctx *MahresourcesContext) applyAssistantEdit(p AssistantProposal, base str
 			options["category_id"] = float64(*p.TypeID)
 		}
 		setTags(group.Tags)
-		related, err := ctx.relatedGroupIDs(p.ID)
+		related, err := ctx.RelatedGroupIDs(p.ID)
 		if err != nil {
 			return done, err
 		}
