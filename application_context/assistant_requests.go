@@ -268,6 +268,12 @@ func (a *Assistants) carryOut(person *MahresourcesContext, r models.AssistantReq
 			p.OwnerID = *in.OwnerID
 		}
 		return person.applyAssistantCreate(r.ChatID, p)
+	case models.AssistantRequestDefinition:
+		var p AssistantDefinition
+		if err := json.Unmarshal([]byte(r.Payload), &p); err != nil {
+			return assistantDone{}, err
+		}
+		return person.applyAssistantDefinition(p, r.Base)
 	}
 	return assistantDone{}, fmt.Errorf("unknown kind of request %q", r.Kind)
 }

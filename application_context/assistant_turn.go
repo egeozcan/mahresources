@@ -84,6 +84,8 @@ type AssistantSession struct {
 	// when it is not what it was. It is asked before every step.
 	Access func(ctx context.Context) (*MahresourcesContext, error)
 	Log    *Logger
+	// Templates is the workshop for templates. Without it, types cannot be proposed.
+	Templates AssistantTemplates
 }
 
 // AssistantTarget is who a chat is sent to.
@@ -572,7 +574,7 @@ func (a *Assistants) step(ctx context.Context, person *MahresourcesContext, turn
 	if err != nil {
 		return false, 0, err
 	}
-	desk := &assistantDesk{person: person, reach: reach, transcript: t, destination: d, settings: a.base.settings}
+	desk := &assistantDesk{person: person, reach: reach, transcript: t, destination: d, settings: a.base.settings, templates: turn.session.Templates}
 	tools := desk.tools()
 	req, err := person.assistantRequest(t, d, assistantToolSpecs(tools))
 	if err != nil {

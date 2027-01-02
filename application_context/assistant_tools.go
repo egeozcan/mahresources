@@ -27,6 +27,7 @@ type assistantDesk struct {
 	transcript  *AssistantTranscript
 	destination aiDestination
 	settings    *RuntimeSettings
+	templates   AssistantTemplates
 }
 
 // assistantTool is one tool. run answers what the assistant is told.
@@ -119,7 +120,7 @@ func assistantRun[T any](run func(ctx context.Context, in T) (assistantAnswer, e
 
 // tools lists what the assistant may call in this step.
 func (d *assistantDesk) tools() []assistantTool {
-	return slices.Concat(d.readTools(), d.showTools(), []assistantTool{d.askTool()}, d.proposalTools())
+	return slices.Concat(d.readTools(), d.showTools(), []assistantTool{d.askTool()}, d.proposalTools(), d.definitionTools())
 }
 
 func assistantToolSpecs(tools []assistantTool) []ToolSpec {

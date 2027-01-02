@@ -40,3 +40,7 @@ func TestAssistantSavesARecipe_Postgres(t *testing.T) {
 func TestAssistantEdits_Postgres(t *testing.T) { runAssistantEdits(t, newAssistantPGContext) }
 
 func TestAssistantAllowsOnce_Postgres(t *testing.T) { runAssistantAllowsOnce(t, newAssistantPGContext) }
+
+func TestAssistantChangesTypes_Postgres(t *testing.T) {
+	runAssistantChangesTypes(t, newAssistantPGContext)
+}

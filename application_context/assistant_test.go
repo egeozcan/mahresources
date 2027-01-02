@@ -136,6 +136,8 @@ type assistantTest struct {
 	account *models.User
 	person  *MahresourcesContext
 	target  AssistantTarget
+	// templates is the workshop of the session.
+	templates AssistantTemplates
 	// access answers what the turn is given of the person; nil: as they are.
 	access func(ctx context.Context) (*MahresourcesContext, error)
 }
@@ -193,7 +195,7 @@ func (e *assistantTest) as(user *models.User) *MahresourcesContext {
 }
 
 func (e *assistantTest) session(person *MahresourcesContext) AssistantSession {
-	return AssistantSession{Log: person.Logger(), Access: func(ctx context.Context) (*MahresourcesContext, error) {
+	return AssistantSession{Log: person.Logger(), Templates: e.templates, Access: func(ctx context.Context) (*MahresourcesContext, error) {
 		if e.access != nil {
 			return e.access(ctx)
 		}

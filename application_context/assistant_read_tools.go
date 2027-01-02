@@ -53,6 +53,8 @@ func (d *assistantDesk) readTools() []assistantTool {
 		})}, assistantRun(d.listTypes)},
 		{ToolSpec{"get_type", "Read the definition of a category, resource category or note type: what it is for, the JSON Schema of its items' metadata, and which templates it has.", assistantParameters([]string{"kind", "id"}, map[string]any{
 			"kind": types, "id": assistantNumber("Its id."),
+			"templates": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Names of templates to read in full, e.g. CustomHeader, CustomHeaderCSS or SectionConfig."},
+			"part":      assistantNumber("Which part of a long answer, from 1."),
 		})}, assistantRun(d.getType)},
 	}
 	if len(d.reach.roots) > 0 {
@@ -553,18 +555,15 @@ func (d *assistantDesk) listTypes(_ context.Context, in struct {
 }
 
 func (d *assistantDesk) getType(_ context.Context, in struct {
-	Kind string `json:"kind"`
-	ID   uint   `json:"id"`
+	Kind      string   `json:"kind"`
+	ID        uint     `json:"id"`
+	Templates []string `json:"templates"`
+	Part      int      `json:"part"`
 }) (assistantAnswer, error) {
-	kind, known := assistantCarriers[in.Kind]
-	if !known {
-		return assistantAnswer{}, refuseAssistant("kind must be category, resource_category or note_type.")
-	}
-	carrier := newTemplateCarrier(kind.carrier)
-	if found := d.reach.ctx.db.Where("id = ?", in.ID).Limit(1).Find(carrier); found.Error != nil {
-		return assistantAnswer{}, found.Error
-	} else if found.RowsAffected == 0 {
-		return assistantAnswer{}, refuseAssistant("There is no %s with the id %d.", kind.one, in.ID)
+	kind := assistantCarriers[in.Kind]
+	carrier, err := d.carrier(in.Kind, in.ID)
+	if err != nil {
+		return assistantAnswer{}, err
 	}
 	value := reflect.ValueOf(carrier).Elem()
 	name := value.FieldByName("Name").String()
@@ -585,7 +584,18 @@ func (d *assistantDesk) getType(_ context.Context, in struct {
 		}
 	}
 	out["filledTemplates"] = filled
-	return assistantAnswer{Label: fmt.Sprintf("Read the %s “%s”", kind.one, name), Material: MarshalToolJSON(out)}, nil
+	templates := map[string]any{}
+	for _, wanted := range in.Templates {
+		content, known := snapshot[wanted]
+		if !known {
+			return assistantAnswer{}, refuseAssistant("A %s has no template %q.", kind.one, wanted)
+		}
+		templates[wanted] = content
+	}
+	if len(templates) > 0 {
+		out["templates"] = templates
+	}
+	return assistantAnswer{Label: fmt.Sprintf("Read the %s “%s”", kind.one, name), Material: MarshalToolJSON(out), Part: in.Part}, nil
 }
 
 func (d *assistantDesk) listTags(_ context.Context, in struct {
