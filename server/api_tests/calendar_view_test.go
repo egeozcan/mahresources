@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"mahresources/application_context"
 	"mahresources/models"
 	"mahresources/models/types"
 )
@@ -156,7 +157,7 @@ func TestCalendarViewOffersTheSchemasDates(t *testing.T) {
 		"born":{"type":"string","format":"date","title":"Date of birth"},"name":{"type":"string"}}}`}
 	require.NoError(t, tc.DB.Create(category).Error)
 	picker := func(page string) string {
-		_, rest, _ := strings.Cut(page, `<select x-model="choice"`)
+		_, rest, _ := strings.Cut(page, `<select id="calendar-date"`)
 		options, _, _ := strings.Cut(rest, "</select>")
 		return options
 	}
@@ -307,5 +308,53 @@ func TestCalendarViewDefaultDate(t *testing.T) {
 		fmt.Sprintf("/groups/calendar?categories=%d", unreadable.ID), // groups have no start date
 	} {
 		require.Contains(t, calendarPage(t, tc, target, 200), `<option value="created" selected>`, target)
+	}
+}
+
+// A user confined to one group sees no entry, count or month link that comes
+// from outside it, while an admin sees both sides of the same page.
+func TestCalendarViewOfAConfinedUser(t *testing.T) {
+	tc := setupAuthEnv(t)
+	f := buildListFilterLeakFixture(t, tc)
+	guest, err := tc.AppCtx.CreateUser(&application_context.UserInput{
+		Username: "cal-guest", Password: "password1", Role: models.RoleGuest, ScopeGroupId: &f.root,
+	})
+	require.NoError(t, err)
+	raw, _, err := tc.AppCtx.CreateApiToken(guest.ID, "t", nil)
+	require.NoError(t, err)
+	due := func(model any, id uint, day string) {
+		require.NoError(t, tc.DB.Model(model).Where("id = ?", id).Update("meta", types.JSON(`{"due":"`+day+`"}`)).Error)
+	}
+	outsideLater := &models.Resource{Name: "OUTSIDE-later", OwnerId: &f.outside, Hash: "cal-later", Location: "cal-later"}
+	require.NoError(t, tc.DB.Create(outsideLater).Error)
+	outsideLaterNote := &models.Note{Name: "OUTSIDE-later", OwnerId: &f.outside}
+	require.NoError(t, tc.DB.Create(outsideLaterNote).Error)
+	due(&models.Group{}, f.root, "2026-03-04")
+	due(&models.Group{}, f.outside, "2026-03-04")
+	due(&models.Group{}, f.ancestor, "2026-05-01")
+	due(&models.Note{}, f.insideNote, "2026-03-04")
+	due(&models.Note{}, f.outsideNote, "2026-03-04")
+	due(&models.Note{}, outsideLaterNote.ID, "2026-05-01")
+	due(&models.Resource{}, f.insideRes, "2026-03-04")
+	due(&models.Resource{}, f.outsideRes, "2026-03-04")
+	due(&models.Resource{}, outsideLater.ID, "2026-05-01")
+
+	guestBearer, adminBearer := "Bearer "+raw, unscopedAdminBearer(t, tc)
+	for _, entity := range []string{"group", "note", "resource"} {
+		get := func(bearer, month string) string {
+			path := "/" + entity + "s/calendar?calendarDate=meta.due&calendarMonth=" + month
+			rr := doReq(tc, http.MethodGet, path, map[string]string{"Accept": "text/html", "Authorization": bearer}, nil, nil)
+			require.Equal(t, 200, rr.Code, path)
+			return rr.Body.String()
+		}
+		page := get(guestBearer, "2026-03")
+		require.Contains(t, dayBlock(t, page, "2026-03-04"), "inside-", entity)
+		require.Contains(t, dayBlock(t, page, "2026-03-04"), ">1 "+entity+"<", entity)
+		require.NotContains(t, page, "OUTSIDE", entity)
+		require.Contains(t, dayBlock(t, get(adminBearer, "2026-03"), "2026-03-04"), ">2 "+entity+"s<", entity)
+
+		require.NotContains(t, get(guestBearer, "2026-04"), "Later: ", entity)
+		require.Contains(t, get(guestBearer, "2026-04"), "Earlier: March 2026", entity)
+		require.Contains(t, get(adminBearer, "2026-04"), "Later: May 2026", entity)
 	}
 }

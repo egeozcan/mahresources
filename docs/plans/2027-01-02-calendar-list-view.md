@@ -139,7 +139,7 @@ the calendar, and calendars for tags, categories and queries.
 
 ## Steps
 
-- [ ] 1. Copy this plan to `docs/plans/2027-01-02-calendar-list-view.md`,
+- [x] 1. Copy this plan to `docs/plans/2027-01-02-calendar-list-view.md`,
       regenerate the index, install dependencies, run the Go, unit and browser
       suites as a baseline
 - [x] 2. Date sources, range and day scopes, and the two list filters
