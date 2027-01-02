@@ -9,6 +9,7 @@
 
 {% block body %}
     {% include "/partials/timelineBucketNotice.tpl" %}
+    {% include "/partials/calendarDayNotice.tpl" %}
     {% include "/partials/customListHeader.tpl" %}
     {% include "/partials/mrqlBar.tpl" with entity="note" %}
     {% plugin_slot "note_list_before" %}
@@ -26,6 +27,7 @@
 {% block sidebar %}
     <form class="flex gap-2 items-start flex-col w-full" aria-label="Filter notes">
         {% include "/partials/form/timelineBucketInputs.tpl" %}
+        {% include "/partials/form/calendarInputs.tpl" %}
         <div class="filter-controls-scroll">
         {% if parsedQuery.MRQL %}<input type="hidden" name="mrql" value="{{ parsedQuery.MRQL }}">{% endif %}
         {% if popularTags %}

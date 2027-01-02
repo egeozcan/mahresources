@@ -49,6 +49,7 @@ Each Category (for Groups), Resource Category (for Resources), and Note Type (fo
 | **CustomHoverCard** | The hover card for a link to the entity. Falls back to `CustomSummary` when empty (see [CustomHoverCard](#customhovercard)) |
 | **CustomPanelSummary** | Entity cards inside another entity's detail page panels, in place of `CustomSummary`. Falls back to `CustomSummary` when empty (see [CustomPanelSummary](#custompanelsummary)) |
 | **CustomCardFooter** | Bottom of the same cards, below the tags and plugin actions (see [CustomCardFooter](#customcardfooter)) |
+| **CustomCalendarEntry** | Replaces the linked name on a day of the [calendar view](./calendar-view.md) (see [CustomCalendarEntry](#customcalendarentry)) |
 | **CustomLightbox** | *Resource Categories only.* The lightbox details panel. Falls back to `CustomSidebar` when empty (see [CustomLightbox](#customlightbox)) |
 | **CustomCell** | *Resource Categories only.* One extra cell per row in the resources details table (see [CustomCell](#customcell)) |
 | **CustomCellHeader** | *Resource Categories only.* The heading of that column. "Custom" when empty |
@@ -130,7 +131,7 @@ The app keeps the link that opens the lightbox or original file. To add an inter
 Custom template content is processed in two ways:
 
 - **Shortcodes** (`[meta]`, `[property]`, `[mrql]`, `[conditional]`, `[link]`, `[each]`, `[partial]`, `[using]`, and plugin shortcodes) are expanded server-side.
-- **Alpine.js directives** (`x-text`, `x-if`, `:class`, `@click`, etc.) work in the slots the outer page template wraps in an `x-data` scope, including CustomDetailDescription, CustomCardDescription, CustomHeader, CustomDetailBody, CustomSidebar, CustomSidebarFooter, CustomPreview, CustomOwnEntities, CustomStatistics, CustomRelatedEntities, CustomDetailFooter, CustomSummary, CustomPanelSummary, CustomCardFooter, CustomAvatar, CustomHoverCard and CustomLightbox. The full entity is available there as `entity`. Title and preview replacements accept static markup only. Alpine directives also do **not** work in `CustomMRQLResult`, `CustomEntityPickerResult`, `CustomCell`, the share page slots, or the slots that bind the carrier: `CustomListHeader`, `CustomListFooter`, `CustomListEmpty` and `CustomCellHeader`. The first three the shortcode engine renders server-side into a table cell or card, and a share page has no `entity` object. The carrier slots have no `x-data` wrapper and bind the category or type rather than a member entity, so there is no `entity` to read either. `CustomFormGuide` binds the category or type too, but Alpine directives do work in it, without an `entity`. Use shortcodes instead: `[meta]`, `[property]` and `[conditional]` in the first three and on share pages, `[property]` and `[conditional]` in the carrier slots, where `[meta]` renders its empty state.
+- **Alpine.js directives** (`x-text`, `x-if`, `:class`, `@click`, etc.) work in the slots the outer page template wraps in an `x-data` scope, including CustomDetailDescription, CustomCardDescription, CustomHeader, CustomDetailBody, CustomSidebar, CustomSidebarFooter, CustomPreview, CustomOwnEntities, CustomStatistics, CustomRelatedEntities, CustomDetailFooter, CustomSummary, CustomPanelSummary, CustomCardFooter, CustomCalendarEntry, CustomAvatar, CustomHoverCard and CustomLightbox. The full entity is available there as `entity`. Title and preview replacements accept static markup only. Alpine directives also do **not** work in `CustomMRQLResult`, `CustomEntityPickerResult`, `CustomCell`, the share page slots, or the slots that bind the carrier: `CustomListHeader`, `CustomListFooter`, `CustomListEmpty` and `CustomCellHeader`. The first three the shortcode engine renders server-side into a table cell or card, and a share page has no `entity` object. The carrier slots have no `x-data` wrapper and bind the category or type rather than a member entity, so there is no `entity` to read either. `CustomFormGuide` binds the category or type too, but Alpine directives do work in it, without an `entity`. Use shortcodes instead: `[meta]`, `[property]` and `[conditional]` in the first three and on share pages, `[property]` and `[conditional]` in the carrier slots, where `[meta]` renders its empty state.
 
 :::caution Pongo2 expressions do not work
 
@@ -493,6 +494,34 @@ It suits what belongs at the end of a card, such as a status line or an [`[actio
 
 It runs once per card, like `CustomSummary`, so keep it short and avoid queries.
 
+## CustomCalendarEntry
+
+`CustomCalendarEntry` is one item on a day of the [calendar view](./calendar-view.md). It replaces the **whole entry, including its link**. Without a link of your own, the reader cannot open the item from there. Start from this, which is what the built-in entry does:
+
+```html
+<a href="/note?id=[property path="ID"]">[property path="Name"]</a>
+```
+
+Use `/group` or `/resource` instead of `/note` on a category or resource category. An appointment that shows its time and status:
+
+```html
+<a class="appointment" href="/note?id=[property path="ID"]">
+  <b>[datetime path="start" layout="15:04"]</b> [property path="Name"]
+</a>
+[pills path="status"]
+```
+
+Put its styles in the CSS field next to it:
+
+```css
+.appointment { display: block; min-height: 24px; border-left: 3px solid #b45309; padding-left: 6px; }
+```
+
+- A day is about 130 pixels wide and shows at most 3 entries. Keep an entry to a line or two, and links and buttons at least 24 pixels high.
+- It runs once per entry, up to 93 times in a month, so avoid queries.
+- Shortcodes run against the item, and Alpine directives have `entity`. A template that is empty or only spaces leaves the linked name.
+- It changes the calendar view only, not [`[calendar]`](./shortcodes.md#calendar----month-grid-of-dated-entities).
+
 ## CustomPreview
 
 *Resource Categories only.* `CustomPreview` renders in the resource detail sidebar, directly **above** the built-in preview image. It exists for file types the built-in preview cannot show: a PDF or 3D model viewer, an audio waveform, an embed for a resource whose real content lives elsewhere.
@@ -574,7 +603,7 @@ When a list filtered to exactly this one category/type matches nothing, the page
 <p>No books yet. <a href="/group/new?categoryId=[property path='ID']">Add the first one</a>.</p>
 ```
 
-The built-in sentence returns when the slot renders nothing a reader can see: no text, and no image with alternative text. Timeline views do not use it.
+The built-in sentence returns when the slot renders nothing a reader can see: no text, and no image with alternative text. Timeline and calendar views do not use it.
 
 ## CustomFormGuide
 
@@ -622,7 +651,8 @@ A category's `CustomCSS` is emitted on every page that renders one of its slots:
 - `[mrql]` result cards,
 - the hover card,
 - the lightbox details panel,
-- `CustomListHeader` and `CustomListFooter`, including on timeline views and on a filtered list with no results, and `CustomListEmpty`, and
+- an entry of the calendar view, with `CustomCalendarEntry`,
+- `CustomListHeader` and `CustomListFooter`, including on timeline and calendar views and on a filtered list with no results, and `CustomListEmpty`, and
 - the create and edit forms, with `CustomFormGuide`.
 
 Each distinct category emits its block at most once per page render, so a page with many cards gets one `<style>` block per category rather than one per card. In the browser each block is moved into the page head as soon as it arrives, so it stays when the content it came with is replaced: a card list refreshed in the background, a `[reload]` region, an `[autorefresh]` body, a note text block or the hover card. The lightbox details panel always carries its own copy of its category's CSS.
@@ -650,6 +680,7 @@ Shortcodes (`[meta]`, `[property]`, `[mrql]`) inside `CustomCSS` are processed s
    - **Custom Hover Card** - the hover card for a group link; falls back to Custom Summary
    - **Custom Panel Summary** - group cards inside another entity's detail page panels; falls back to Custom Summary
    - **Custom Card Footer** - bottom of group cards
+   - **Custom Calendar Entry** - a group on a day of the calendar view
    - **Custom Own Entities** / **Custom Related Entities** - replace the bodies of those two sections
    - **Custom List Header** / **Custom List Footer** - above and below a list filtered to exactly this category
    - **Custom List Empty** - what that list says when nothing matches
@@ -680,6 +711,7 @@ Every field has a **Generate** button (natural-language drafting) and a live **P
    - **Custom Hover Card** - the hover card for a resource link; falls back to Custom Summary
    - **Custom Panel Summary** - resource cards inside another entity's detail page panels; falls back to Custom Summary
    - **Custom Card Footer** - bottom of resource cards
+   - **Custom Calendar Entry** - a resource on a day of the calendar view
    - **Custom Related Entities** - replaces the Notes and Groups panels
    - **Custom Lightbox** - the lightbox details panel; falls back to Custom Sidebar
    - **Custom Table Cell** / **Custom Table Cell Header** - one extra column in the resources details table, and its heading
@@ -709,6 +741,7 @@ Every field has a **Generate** button (natural-language drafting) and a live **P
    - **Custom Hover Card** - the hover card for a note link; falls back to Custom Summary
    - **Custom Panel Summary** - note cards inside another entity's detail page panels; falls back to Custom Summary
    - **Custom Card Footer** - bottom of note cards
+   - **Custom Calendar Entry** - a note on a day of the calendar view
    - **Custom Related Entities** - replaces the Groups and Resources panels
    - **Custom List Header** / **Custom List Footer** - above and below a list filtered to exactly this note type
    - **Custom List Empty** - what that list says when nothing matches
@@ -855,6 +888,14 @@ The `sectionConfig` is a JSON object. Each key corresponds to a built-in section
 | `"off"` | Hidden entirely (**Hidden** in the form) |
 
 The application default opens Own Entities when the group owns notes, groups or resources or the category has a Custom Own Entities template, opens Related Entities when neither is true, opens Relations when the group has relations, and keeps Technical Details collapsed.
+
+### Calendar Date
+
+`calendarDate` is not a section. It is the date the [calendar view](./calendar-view.md) goes by when the list shows only this category: `"created"`, `"updated"`, `"startDate"` or `"endDate"` (note types only), or `"meta.<key>"`. Empty, absent, or a value the calendar cannot read means `"created"`. In the form it is the **Calendar date** field below the map.
+
+```json
+{ "calendarDate": "meta.due" }
+```
 
 ### Create and Edit Form
 

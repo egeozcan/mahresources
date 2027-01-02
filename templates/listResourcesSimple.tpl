@@ -8,6 +8,7 @@
 {% block top %}
     <div class="my-4">{% include "/partials/boxSelect.tpl" with options=displayOptions %}</div>
     {% include "/partials/timelineBucketNotice.tpl" %}
+    {% include "/partials/calendarDayNotice.tpl" %}
     {% include "/partials/customListHeader.tpl" %}
     {% if !isBodyFragment %}{% include "/partials/mrqlBar.tpl" with entity="resource" %}{% endif %}
     {% include "/partials/namePrefixBar.tpl" %}

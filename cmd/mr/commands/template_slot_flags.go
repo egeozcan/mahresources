@@ -67,6 +67,8 @@ var sharedCustomSlots = []customSlotFlag{
 	{"custom-sidebar-footer-css", "CustomSidebarFooterCSS", "Global CSS for CustomSidebarFooter"},
 	{"custom-card-footer", "CustomCardFooter", "Rendered at the bottom of {member} cards, below the tags"},
 	{"custom-card-footer-css", "CustomCardFooterCSS", "Global CSS for CustomCardFooter"},
+	{"custom-calendar-entry", "CustomCalendarEntry", "Replaces the linked name of a {member} on a day of the calendar view"},
+	{"custom-calendar-entry-css", "CustomCalendarEntryCSS", "Global CSS for CustomCalendarEntry"},
 	{"custom-list-empty", "CustomListEmpty", `Replaces the "no match" message on {member} list pages filtered to exactly this {carrier}, against the {carrier} itself`},
 	{"custom-list-empty-css", "CustomListEmptyCSS", "Global CSS for CustomListEmpty"},
 	{"custom-form-guide", "CustomFormGuide", "Rendered above the form that creates or edits a {member} of this {carrier}, against the {carrier} itself"},

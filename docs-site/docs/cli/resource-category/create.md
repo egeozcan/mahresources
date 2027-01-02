@@ -9,7 +9,9 @@ sidebar_label: create
 Create a new resource category. `--name` is required; all other flags
 are optional, including a plain `--description`, a `--custom-*` flag for
 every template slot, and structural fields (`--meta-schema`,
-`--section-config`, whose `form` key lays out the create and edit form). Resource categories also support
+`--section-config`, where `calendarDate` (`created`, `updated` or
+`meta.<key>`) sets the date the calendar view goes by and `form` lays out the
+create and edit form). Resource categories also support
 `--custom-preview` (above the main preview),
 `--custom-lightbox` (the lightbox details panel), and `--custom-cell`
 with `--custom-cell-header` (an extra column in the resources details table and
@@ -105,6 +107,8 @@ ID=$(mr resource-category create --name "Scans" --description "scanned documents
 | `--custom-sidebar-footer-css` | string | `` | Global CSS for CustomSidebarFooter |
 | `--custom-card-footer` | string | `` | Rendered at the bottom of resource cards, below the tags |
 | `--custom-card-footer-css` | string | `` | Global CSS for CustomCardFooter |
+| `--custom-calendar-entry` | string | `` | Replaces the linked name of a resource on a day of the calendar view |
+| `--custom-calendar-entry-css` | string | `` | Global CSS for CustomCalendarEntry |
 | `--custom-list-empty` | string | `` | Replaces the "no match" message on resource list pages filtered to exactly this resource category, against the resource category itself |
 | `--custom-list-empty-css` | string | `` | Global CSS for CustomListEmpty |
 | `--custom-form-guide` | string | `` | Rendered above the form that creates or edits a resource of this resource category, against the resource category itself |
@@ -133,7 +137,7 @@ ID=$(mr resource-category create --name "Scans" --description "scanned documents
 | `--server` | string | `http://localhost:8181` | mahresources server URL (env: MAHRESOURCES_URL) |
 ## Output
 
-Created ResourceCategory object with ID, Name, Description, MetaSchema, AutoDetectRules, sectionConfig, CustomDetailTitle/DetailDescription/DetailBody/CardTitle/CardDescription/Header/DetailFooter/Sidebar/SidebarFooter/Preview/DetailPreview/CardPreview/Lightbox/Summary/Avatar/HoverCard/PanelSummary/CardFooter/Cell/CellHeader/RelatedEntities/ListHeader/ListFooter/ListEmpty/FormGuide/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, CreatedAt, UpdatedAt
+Created ResourceCategory object with ID, Name, Description, MetaSchema, AutoDetectRules, sectionConfig, CustomDetailTitle/DetailDescription/DetailBody/CardTitle/CardDescription/Header/DetailFooter/Sidebar/SidebarFooter/Preview/DetailPreview/CardPreview/Lightbox/Summary/Avatar/HoverCard/PanelSummary/CardFooter/CalendarEntry/Cell/CellHeader/RelatedEntities/ListHeader/ListFooter/ListEmpty/FormGuide/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, CreatedAt, UpdatedAt
 
 ## Exit Codes
 

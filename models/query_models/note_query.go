@@ -53,6 +53,12 @@ type NoteQuery struct {
 	TimelineBucketStart string
 	TimelineBucketEnd   string
 
+	// CalendarDate (created, updated, startDate, endDate, meta.<key>) and CalendarDay
+	// (YYYY-MM-DD) name one day of the calendar view, so the list a day links to
+	// holds exactly the rows the day counts. CalendarDate alone narrows nothing.
+	CalendarDate string
+	CalendarDay  string
+
 	// HasSchemaConflict restricts results to notes currently recorded in schema_conflicts.
 	HasSchemaConflict bool
 }
@@ -87,6 +93,8 @@ type NoteTypeEditor struct {
 	CustomSidebarFooterCSS      string
 	CustomCardFooter            string
 	CustomCardFooterCSS         string
+	CustomCalendarEntry         string
+	CustomCalendarEntryCSS      string
 	CustomListEmpty             string
 	CustomListEmptyCSS          string
 	CustomFormGuide             string

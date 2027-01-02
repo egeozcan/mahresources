@@ -11,9 +11,11 @@ Five ways to find content: global search for quick lookups, list view filters fo
 
 On any filterable list, apply your filters and choose **Saved searches → Save current search** above the results. Enter a name and save. Unsubmitted filter edits are not included.
 
-Each saved search remembers filters, sort order, and layout. Searches are available across layouts of the same list: a search saved in Resources' details view also appears in its cards, contact-sheet, and timeline views. Opening it restores the saved layout and starts on page one. Results reflect current data; relative MRQL dates such as `-7d` remain relative.
+Each saved search remembers filters, sort order, and layout. Searches are available across layouts of the same list: a search saved in Resources' details view also appears in its cards, contact-sheet, timeline, and calendar views. Opening it restores the saved layout and starts on page one. Results reflect current data; relative MRQL dates such as `-7d` remain relative.
 
 Timeline searches also remember Created/Updated mode, week/month/year grouping, and the date anchor. The number of columns adapts to your screen; chart selections and preview panels are not saved.
+
+Calendar searches also remember the date the calendar goes by, and the month when the address names one.
 
 The menu offers **Rename**, **Replace with current search**, and **Delete** for each entry. Replacement and deletion ask for confirmation. Duplicate names are allowed and do not overwrite existing searches.
 

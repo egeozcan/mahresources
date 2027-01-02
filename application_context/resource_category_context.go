@@ -103,6 +103,8 @@ func (ctx *MahresourcesContext) CreateResourceCategory(query *query_models.Resou
 		CustomSidebarFooterCSS:      query.CustomSidebarFooterCSS,
 		CustomCardFooter:            query.CustomCardFooter,
 		CustomCardFooterCSS:         query.CustomCardFooterCSS,
+		CustomCalendarEntry:         query.CustomCalendarEntry,
+		CustomCalendarEntryCSS:      query.CustomCalendarEntryCSS,
 		CustomListEmpty:             query.CustomListEmpty,
 		CustomListEmptyCSS:          query.CustomListEmptyCSS,
 		CustomFormGuide:             query.CustomFormGuide,
@@ -245,6 +247,8 @@ func applyResourceCategoryEditor(resourceCategory *models.ResourceCategory, quer
 	resourceCategory.CustomSidebarFooterCSS = query.CustomSidebarFooterCSS
 	resourceCategory.CustomCardFooter = query.CustomCardFooter
 	resourceCategory.CustomCardFooterCSS = query.CustomCardFooterCSS
+	resourceCategory.CustomCalendarEntry = query.CustomCalendarEntry
+	resourceCategory.CustomCalendarEntryCSS = query.CustomCalendarEntryCSS
 	resourceCategory.CustomListEmpty = query.CustomListEmpty
 	resourceCategory.CustomListEmptyCSS = query.CustomListEmptyCSS
 	resourceCategory.CustomFormGuide = query.CustomFormGuide

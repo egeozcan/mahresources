@@ -105,6 +105,8 @@ mr note-types list --json | jq '.[] | select(.ID == 1).CustomSummary'
 | `--custom-sidebar-footer-css` | string | `` | Global CSS for CustomSidebarFooter |
 | `--custom-card-footer` | string | `` | Rendered at the bottom of note cards, below the tags |
 | `--custom-card-footer-css` | string | `` | Global CSS for CustomCardFooter |
+| `--custom-calendar-entry` | string | `` | Replaces the linked name of a note on a day of the calendar view |
+| `--custom-calendar-entry-css` | string | `` | Global CSS for CustomCalendarEntry |
 | `--custom-list-empty` | string | `` | Replaces the "no match" message on note list pages filtered to exactly this note type, against the note type itself |
 | `--custom-list-empty-css` | string | `` | Global CSS for CustomListEmpty |
 | `--custom-form-guide` | string | `` | Rendered above the form that creates or edits a note of this note type, against the note type itself |
@@ -125,7 +127,7 @@ mr note-types list --json | jq '.[] | select(.ID == 1).CustomSummary'
 | `--server` | string | `http://localhost:8181` | mahresources server URL (env: MAHRESOURCES_URL) |
 ## Output
 
-Updated NoteType with ID, Name, Description, MetaSchema, SectionConfig, CustomDetailTitle/DetailDescription/DetailBody/CardTitle/CardDescription/Header/DetailFooter/Sidebar/SidebarFooter/Summary/Avatar/HoverCard/PanelSummary/CardFooter/RelatedEntities/ListHeader/ListFooter/ListEmpty/FormGuide/ShareHeader/ShareFooter/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, ApplyTemplatesToShares, CreatedAt, UpdatedAt
+Updated NoteType with ID, Name, Description, MetaSchema, SectionConfig, CustomDetailTitle/DetailDescription/DetailBody/CardTitle/CardDescription/Header/DetailFooter/Sidebar/SidebarFooter/Summary/Avatar/HoverCard/PanelSummary/CardFooter/CalendarEntry/RelatedEntities/ListHeader/ListFooter/ListEmpty/FormGuide/ShareHeader/ShareFooter/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, ApplyTemplatesToShares, CreatedAt, UpdatedAt
 
 ## Exit Codes
 

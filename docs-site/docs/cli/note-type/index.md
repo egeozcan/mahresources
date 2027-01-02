@@ -13,9 +13,10 @@ templates for detail pages and cards. These include `CustomDetailTitle`,
 `CustomHeader`, `CustomDetailFooter`, `CustomSidebar`,
 `CustomSummary`, `CustomPanelSummary`, `CustomAvatar`, `CustomHoverCard`, `CustomListHeader`,
 `CustomListFooter`, `CustomListEmpty`, `CustomDetailBody`, `CustomRelatedEntities`,
-`CustomSidebarFooter`, `CustomCardFooter`, `CustomFormGuide`, `CustomShareHeader`,
+`CustomSidebarFooter`, `CustomCardFooter`, `CustomCalendarEntry`, `CustomFormGuide`, `CustomShareHeader`,
 `CustomShareFooter`, `CustomMRQLResult`, `CustomEntityPickerResult` and `CustomCSS`. It also has a `SectionConfig`
-JSON toggle for which sections appear on note detail pages. Typical examples are
+JSON toggle for which sections appear on note detail pages, whose `calendarDate`
+sets the date the calendar view of its notes goes by. Typical examples are
 "Meeting Minutes", "Code Review", or "Bug Report".
 
 Use the `note-type` subcommands to operate on a single note type by ID:

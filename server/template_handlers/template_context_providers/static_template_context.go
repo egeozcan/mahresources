@@ -342,6 +342,10 @@ var StaticTemplateCtx = func(request *http.Request) pongo2.Context {
 		// #242: the timeline bar a list was drilled down from, for
 		// partials/timelineBucketNotice.tpl.
 		"timelineBucket": timelineBucketNotice(request),
+		// The same for a day of the calendar view, for partials/calendarDayNotice.tpl
+		// and partials/form/calendarInputs.tpl.
+		"calendarDay":    calendarDayNotice(request),
+		"calendarParams": calendarSidebarParams(request),
 		// WS10 findings 116/121: which nav entry the current URL belongs to. See
 		// activeNavURL — a detail page has to keep its section lit, so this is a
 		// section match and not `path`.
@@ -550,11 +554,12 @@ func getPathExtensionOptions(url *url.URL, options *[]*SelectOption) *[]*SelectO
 		}
 		// A timeline view draws every bar, so a drill-down's bar (#242) does
 		// not follow the reader there to come back when they return to a list.
-		if strings.HasSuffix(option.Link, "/timeline") {
+		// The same goes for a day of the calendar, and for either in the other.
+		if strings.HasSuffix(option.Link, "/timeline") || strings.HasSuffix(option.Link, "/calendar") {
 			q := urlWithNewPath.Query()
 			for key := range q {
 				switch strings.ToLower(key) {
-				case "timelinebucket", "timelinebucketstart", "timelinebucketend":
+				case "timelinebucket", "timelinebucketstart", "timelinebucketend", "calendarday":
 					q.Del(key)
 				}
 			}

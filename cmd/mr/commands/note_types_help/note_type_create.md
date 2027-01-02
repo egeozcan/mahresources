@@ -1,5 +1,5 @@
 ---
-outputShape: Created NoteType with ID, Name, Description, MetaSchema, SectionConfig, CustomDetailTitle/DetailDescription/DetailBody/CardTitle/CardDescription/Header/DetailFooter/Sidebar/SidebarFooter/Summary/Avatar/HoverCard/PanelSummary/CardFooter/RelatedEntities/ListHeader/ListFooter/ListEmpty/FormGuide/ShareHeader/ShareFooter/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, ApplyTemplatesToShares, CreatedAt, UpdatedAt
+outputShape: Created NoteType with ID, Name, Description, MetaSchema, SectionConfig, CustomDetailTitle/DetailDescription/DetailBody/CardTitle/CardDescription/Header/DetailFooter/Sidebar/SidebarFooter/Summary/Avatar/HoverCard/PanelSummary/CardFooter/CalendarEntry/RelatedEntities/ListHeader/ListFooter/ListEmpty/FormGuide/ShareHeader/ShareFooter/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, ApplyTemplatesToShares, CreatedAt, UpdatedAt
 exitCodes: 0 on success; 1 on any error
 relatedCmds: note-type get, note-type edit, note-types list
 ---
@@ -10,9 +10,11 @@ Create a new note type. `--name` is required; all other fields are
 optional. Pass a JSON Schema string to `--meta-schema` to constrain the
 metadata shape of Notes of this type, and a JSON object to
 `--section-config` to control which sections render on note detail
-pages and, under its `form` key, how the create and edit form is laid out. There is a `--custom-*` flag for every note type template slot --
+pages; its `calendarDate` (`created`, `updated`, `startDate`, `endDate` or
+`meta.<key>`) sets the date the calendar view goes by, and its `form` key lays
+out the create and edit form. There is a `--custom-*` flag for every note type template slot --
 the detail page header, body, sidebar, related entities and footers, the list card summary, the
-summary on cards inside other detail pages' panels, avatar and hover card, the card footer, the list page header, footer and
+summary on cards inside other detail pages' panels, avatar and hover card, the card footer, the calendar view entry, the list page header, footer and
 empty message, the guide above the create and edit forms, the public share page
 header and footer, MRQL result cards, and entity
 picker results. `--custom-entity-picker-result` sets picker content and

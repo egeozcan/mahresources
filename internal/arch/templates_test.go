@@ -132,6 +132,12 @@ func TestNoMultiLinePongoComment(t *testing.T) {
 // an empty chart is the correct rendering of no data. Their only `{% for %}` is
 // the popular-tags list in the sidebar, which the sweep already excludes.
 var listTemplatesWithoutAServerSideLoop = map[string]string{
+	// The days loop over their entries in partials/calendar.tpl, which says when
+	// the month or the whole list is empty (TestCalendarViewOfEachList).
+	"templates/listGroupsCalendar.tpl":    "days rendered by partials/calendar.tpl",
+	"templates/listNotesCalendar.tpl":     "days rendered by partials/calendar.tpl",
+	"templates/listResourcesCalendar.tpl": "days rendered by partials/calendar.tpl",
+
 	"templates/listCategoriesTimeline.tpl": "chart rendered client-side from /v1/categories/timeline",
 	"templates/listGroupsTimeline.tpl":     "chart rendered client-side from /v1/groups/timeline",
 	"templates/listNotesTimeline.tpl":      "chart rendered client-side from /v1/notes/timeline",

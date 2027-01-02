@@ -84,6 +84,11 @@ type ResourceCategory struct {
 	// an Alpine entity variable is available.
 	CustomCardFooter    string `gorm:"type:text"`
 	CustomCardFooterCSS string `gorm:"type:text"`
+	// CustomCalendarEntry replaces the whole entry of a resource on a day of the calendar view,
+	// its link included. Shortcodes are processed server-side; an Alpine entity variable is
+	// available. When empty the entry is the linked name.
+	CustomCalendarEntry    string `gorm:"type:text"`
+	CustomCalendarEntryCSS string `gorm:"type:text"`
 	// CustomRelatedEntities replaces the Notes and Groups panels of the resource detail page,
 	// once, where the first of them would render. When empty the built-in panels render.
 	// SectionConfig still governs them: with both toggles off this renders nothing. Shortcodes

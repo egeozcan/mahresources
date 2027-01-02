@@ -286,6 +286,7 @@ func ResourceQueryWithIDFilter(query *query_models.ResourceSearchQuery, ignoreSo
 		dbQuery = ApplyDateRange(dbQuery, "resources.", query.CreatedBefore, query.CreatedAfter)
 		dbQuery = ApplyUpdatedDateRange(dbQuery, "resources.", query.UpdatedBefore, query.UpdatedAfter)
 		dbQuery = ApplyTimelineBucket(dbQuery, "resources.", query.TimelineBucket, query.TimelineBucketStart, query.TimelineBucketEnd)
+		dbQuery = ApplyCalendarDay(dbQuery, "resources", query.CalendarDate, query.CalendarDay)
 
 		if query.ShowWithoutOwner {
 			dbQuery = dbQuery.Where("resources.owner_id IS NULL")

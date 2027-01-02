@@ -318,6 +318,7 @@ POST /v1/category
 | `CustomRelatedEntities` | string | Replaces the body of the group detail page's Related Entities section |
 | `CustomSidebarFooter` | string | Template at the bottom of the detail page sidebar |
 | `CustomCardFooter` | string | Template at the bottom of cards, below the tags |
+| `CustomCalendarEntry` | string | Replaces the linked name on a day of the calendar view |
 | `CustomListEmpty` | string | Replaces the "no match" message of a filtered list (carrier-bound, like `CustomListHeader`) |
 | `CustomFormGuide` | string | Instructions above the create and edit forms (carrier-bound, like `CustomListHeader`) |
 | `CustomMRQLResult` | string | Custom MRQL result-card template |
@@ -431,6 +432,7 @@ POST /v1/resourceCategory
 | `CustomRelatedEntities` | string | Replaces the Notes and Groups panels of the detail page |
 | `CustomSidebarFooter` | string | Template at the bottom of the detail page sidebar |
 | `CustomCardFooter` | string | Template at the bottom of cards, below the tags |
+| `CustomCalendarEntry` | string | Replaces the linked name on a day of the calendar view |
 | `CustomListEmpty` | string | Replaces the "no match" message of a filtered list (carrier-bound, like `CustomListHeader`) |
 | `CustomFormGuide` | string | Instructions above the create and edit forms (carrier-bound, like `CustomListHeader`) |
 | `CustomMRQLResult` | string | Custom MRQL result-card template |

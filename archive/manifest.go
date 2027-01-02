@@ -365,6 +365,8 @@ type CategoryDef struct {
 	CustomSidebarFooterCSS      string         `json:"custom_sidebar_footer_css,omitempty"`
 	CustomCardFooter            string         `json:"custom_card_footer,omitempty"`
 	CustomCardFooterCSS         string         `json:"custom_card_footer_css,omitempty"`
+	CustomCalendarEntry         string         `json:"custom_calendar_entry,omitempty"`
+	CustomCalendarEntryCSS      string         `json:"custom_calendar_entry_css,omitempty"`
 	CustomListEmpty             string         `json:"custom_list_empty,omitempty"`
 	CustomListEmptyCSS          string         `json:"custom_list_empty_css,omitempty"`
 	CustomFormGuide             string         `json:"custom_form_guide,omitempty"`

@@ -78,6 +78,8 @@ mr category edit
 | `--custom-sidebar-footer-css` | string | `` | Global CSS for CustomSidebarFooter |
 | `--custom-card-footer` | string | `` | Rendered at the bottom of group cards, below the tags |
 | `--custom-card-footer-css` | string | `` | Global CSS for CustomCardFooter |
+| `--custom-calendar-entry` | string | `` | Replaces the linked name of a group on a day of the calendar view |
+| `--custom-calendar-entry-css` | string | `` | Global CSS for CustomCalendarEntry |
 | `--custom-list-empty` | string | `` | Replaces the "no match" message on group list pages filtered to exactly this category, against the category itself |
 | `--custom-list-empty-css` | string | `` | Global CSS for CustomListEmpty |
 | `--custom-form-guide` | string | `` | Rendered above the form that creates or edits a group of this category, against the category itself |

@@ -9,6 +9,7 @@
 
 {% block body %}
     {% include "/partials/timelineBucketNotice.tpl" %}
+    {% include "/partials/calendarDayNotice.tpl" %}
     {% include "/partials/customListHeader.tpl" %}
     {% include "/partials/mrqlBar.tpl" with entity="group" %}
     <div class="flex flex-col gap-4 items-container">
@@ -25,6 +26,7 @@
 {% block sidebar %}
     <form class="flex gap-2 items-start flex-col w-full" aria-label="Filter groups">
         {% include "/partials/form/timelineBucketInputs.tpl" %}
+        {% include "/partials/form/calendarInputs.tpl" %}
         <div class="filter-controls-scroll">
         {% if parsedQuery.MRQL %}<input type="hidden" name="mrql" value="{{ parsedQuery.MRQL }}">{% endif %}
         {% include "/partials/sideTitle.tpl" with title="Sort" %}

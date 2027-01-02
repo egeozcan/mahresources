@@ -20,15 +20,19 @@ test.describe('the header keeps its controls on screen', () => {
         expect(box.x + box.width, `${await control.getAttribute('aria-label')} at ${width} px`).toBeLessThanOrEqual(width);
       }
       // The links show when they fit; when they do not, the menu button stands in.
+      // The header decides again when a control changes its width, which can come
+      // between two of these looks, so they have to agree with each other.
       const links = header.locator('.navbar-links');
       const toggle = header.getByRole('button', { name: 'Toggle menu' });
-      if (await links.isVisible()) {
-        const box = (await links.boundingBox())!;
-        const search = (await header.locator('.navbar ~ div').first().boundingBox())!;
-        expect(box.x + box.width).toBeLessThanOrEqual(search.x);
-        await expect(toggle).toBeHidden();
-      } else {
-        await expect(toggle).toBeVisible();
+      await expect(async () => {
+        const box = await links.boundingBox();
+        expect(await toggle.isVisible()).toBe(box === null);
+        if (box) {
+          const search = (await header.locator('.navbar ~ div').first().boundingBox())!;
+          expect(box.x + box.width).toBeLessThanOrEqual(search.x);
+        }
+      }).toPass({ timeout: 5000 });
+      if (await toggle.isVisible()) {
         await toggle.click();
         await expect(page.getByRole('group', { name: 'Site navigation' })).toBeVisible();
       }

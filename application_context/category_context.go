@@ -118,6 +118,8 @@ func (ctx *MahresourcesContext) CreateCategory(categoryQuery *query_models.Categ
 		CustomSidebarFooterCSS:      categoryQuery.CustomSidebarFooterCSS,
 		CustomCardFooter:            categoryQuery.CustomCardFooter,
 		CustomCardFooterCSS:         categoryQuery.CustomCardFooterCSS,
+		CustomCalendarEntry:         categoryQuery.CustomCalendarEntry,
+		CustomCalendarEntryCSS:      categoryQuery.CustomCalendarEntryCSS,
 		CustomListEmpty:             categoryQuery.CustomListEmpty,
 		CustomListEmptyCSS:          categoryQuery.CustomListEmptyCSS,
 		CustomFormGuide:             categoryQuery.CustomFormGuide,
@@ -280,6 +282,8 @@ func applyCategoryEditor(category *models.Category, categoryQuery *query_models.
 	category.CustomSidebarFooterCSS = categoryQuery.CustomSidebarFooterCSS
 	category.CustomCardFooter = categoryQuery.CustomCardFooter
 	category.CustomCardFooterCSS = categoryQuery.CustomCardFooterCSS
+	category.CustomCalendarEntry = categoryQuery.CustomCalendarEntry
+	category.CustomCalendarEntryCSS = categoryQuery.CustomCalendarEntryCSS
 	category.CustomListEmpty = categoryQuery.CustomListEmpty
 	category.CustomListEmptyCSS = categoryQuery.CustomListEmptyCSS
 	category.CustomFormGuide = categoryQuery.CustomFormGuide

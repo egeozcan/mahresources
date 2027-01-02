@@ -64,7 +64,7 @@ func loneSlot(name string, kind TemplateFieldKind) TemplateSlot {
 var (
 	categoryTemplateSlots = []TemplateSlot{
 		templateSlot("CustomHeader"), templateSlot("CustomDetailBody"), templateSlot("CustomDetailFooter"), templateSlot("CustomSidebar"), templateSlot("CustomSidebarFooter"),
-		templateSlot("CustomSummary"), templateSlot("CustomAvatar"), templateSlot("CustomHoverCard"), templateSlot("CustomPanelSummary"), templateSlot("CustomCardFooter"),
+		templateSlot("CustomSummary"), templateSlot("CustomAvatar"), templateSlot("CustomHoverCard"), templateSlot("CustomPanelSummary"), templateSlot("CustomCardFooter"), templateSlot("CustomCalendarEntry"),
 		templateSlot("CustomOwnEntities"), templateSlot("CustomStatistics"), templateSlot("CustomRelatedEntities"), templateSlot("CustomListHeader"), templateSlot("CustomListFooter"), templateSlot("CustomListEmpty"), templateSlot("CustomFormGuide"),
 		templateSlot("CustomMRQLResult"), templateSlot("CustomEntityPickerResult"),
 		templateSlot("CustomDetailTitle"), templateSlot("CustomDetailDescription"),
@@ -76,7 +76,7 @@ var (
 	resourceCategoryTemplateSlots = []TemplateSlot{
 		templateSlot("CustomHeader"), templateSlot("CustomDetailBody"), templateSlot("CustomDetailFooter"), templateSlot("CustomSidebar"), templateSlot("CustomSidebarFooter"),
 		templateSlot("CustomPreview"), templateSlot("CustomLightbox"), templateSlot("CustomSummary"),
-		templateSlot("CustomAvatar"), templateSlot("CustomHoverCard"), templateSlot("CustomPanelSummary"), templateSlot("CustomCardFooter"),
+		templateSlot("CustomAvatar"), templateSlot("CustomHoverCard"), templateSlot("CustomPanelSummary"), templateSlot("CustomCardFooter"), templateSlot("CustomCalendarEntry"),
 		templateSlot("CustomCell"), templateSlot("CustomCellHeader"), templateSlot("CustomRelatedEntities"),
 		templateSlot("CustomListHeader"), templateSlot("CustomListFooter"), templateSlot("CustomListEmpty"), templateSlot("CustomFormGuide"),
 		templateSlot("CustomMRQLResult"), templateSlot("CustomEntityPickerResult"),
@@ -90,7 +90,7 @@ var (
 	}
 	noteTypeTemplateSlots = []TemplateSlot{
 		templateSlot("CustomHeader"), templateSlot("CustomDetailBody"), templateSlot("CustomDetailFooter"), templateSlot("CustomSidebar"), templateSlot("CustomSidebarFooter"),
-		templateSlot("CustomSummary"), templateSlot("CustomAvatar"), templateSlot("CustomHoverCard"), templateSlot("CustomPanelSummary"), templateSlot("CustomCardFooter"),
+		templateSlot("CustomSummary"), templateSlot("CustomAvatar"), templateSlot("CustomHoverCard"), templateSlot("CustomPanelSummary"), templateSlot("CustomCardFooter"), templateSlot("CustomCalendarEntry"),
 		templateSlot("CustomRelatedEntities"), templateSlot("CustomListHeader"), templateSlot("CustomListFooter"), templateSlot("CustomListEmpty"), templateSlot("CustomFormGuide"),
 		loneSlot("ApplyTemplatesToShares", TemplateFieldBool),
 		templateSlot("CustomShareHeader"), templateSlot("CustomShareFooter"),

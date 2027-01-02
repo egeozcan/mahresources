@@ -80,6 +80,8 @@ mr resource-category edit
 | `--custom-sidebar-footer-css` | string | `` | Global CSS for CustomSidebarFooter |
 | `--custom-card-footer` | string | `` | Rendered at the bottom of resource cards, below the tags |
 | `--custom-card-footer-css` | string | `` | Global CSS for CustomCardFooter |
+| `--custom-calendar-entry` | string | `` | Replaces the linked name of a resource on a day of the calendar view |
+| `--custom-calendar-entry-css` | string | `` | Global CSS for CustomCalendarEntry |
 | `--custom-list-empty` | string | `` | Replaces the "no match" message on resource list pages filtered to exactly this resource category, against the resource category itself |
 | `--custom-list-empty-css` | string | `` | Global CSS for CustomListEmpty |
 | `--custom-form-guide` | string | `` | Rendered above the form that creates or edits a resource of this resource category, against the resource category itself |

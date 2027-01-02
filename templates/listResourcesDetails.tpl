@@ -9,6 +9,7 @@
 
 {% block body %}
     {% include "/partials/timelineBucketNotice.tpl" %}
+    {% include "/partials/calendarDayNotice.tpl" %}
     {% include "/partials/customListHeader.tpl" %}
     {% if !isBodyFragment %}{% include "/partials/mrqlBar.tpl" with entity="resource" %}{% endif %}
     {% include "/partials/namePrefixBar.tpl" %}

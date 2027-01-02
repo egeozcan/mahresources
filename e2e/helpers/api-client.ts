@@ -11,7 +11,7 @@ export type Tag = Entity;
 
 /** Slots every carrier has, beyond the ones the interfaces below list one by one. */
 const EXTRA_SLOTS = [
-  'CustomDetailBody', 'CustomRelatedEntities', 'CustomSidebarFooter', 'CustomCardFooter', 'CustomListEmpty', 'CustomFormGuide',
+  'CustomDetailBody', 'CustomRelatedEntities', 'CustomSidebarFooter', 'CustomCardFooter', 'CustomCalendarEntry', 'CustomListEmpty', 'CustomFormGuide',
   'CustomCellHeader', 'CustomShareHeader', 'CustomShareFooter',
 ] as const;
 type ExtraSlots = Partial<Record<(typeof EXTRA_SLOTS)[number] | `${(typeof EXTRA_SLOTS)[number]}CSS`, string>>;

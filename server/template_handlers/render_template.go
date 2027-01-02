@@ -83,6 +83,8 @@ func RenderTemplate(templateName string, templateContextGenerator func(request *
 				"assetVersion":        true,
 				"queryValues":         true,
 				"timelineBucket":      true, // the drill-down notice; the bucket is in the request
+				"calendarDay":         true, // likewise for a day of the calendar
+				"calendarParams":      true,
 				"savedSearchView":     true,
 				"url":                 true,
 				"hasPluginManager":    true,

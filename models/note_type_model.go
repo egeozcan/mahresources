@@ -70,6 +70,11 @@ type NoteType struct {
 	// an Alpine entity variable is available.
 	CustomCardFooter    string `gorm:"type:text"`
 	CustomCardFooterCSS string `gorm:"type:text"`
+	// CustomCalendarEntry replaces the whole entry of a note on a day of the calendar view,
+	// its link included. Shortcodes are processed server-side; an Alpine entity variable is
+	// available. When empty the entry is the linked name.
+	CustomCalendarEntry    string `gorm:"type:text"`
+	CustomCalendarEntryCSS string `gorm:"type:text"`
 	// CustomRelatedEntities replaces the Groups and Resources panels of the note detail page,
 	// once, where the first of them would render. When empty the built-in panels render.
 	// SectionConfig still governs them: with both toggles off this renders nothing. The wide

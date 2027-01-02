@@ -9,7 +9,7 @@ sidebar_label: create
 Create a new Category. `--name` is required; `--description` is optional
 free-form text. A `--custom-*` flag exists for every category template
 slot -- the detail page header, body, sidebar and footers, the list card summary
-and footer,
+and footer, the calendar view entry,
 the summary on cards inside other detail pages' panels, avatar and hover card, the list page header, footer and empty message, the guide
 above the create and edit forms, the Own Entities and Related Entities
 section bodies, MRQL result cards, entity picker results, and the CSS that styles them.
@@ -22,8 +22,9 @@ pages. Run `mr category create --help` for the full list with a one-line
 description of where each renders. `--meta-schema` and
 `--section-config` take JSON strings
 controlling structured metadata and which sections render on group
-detail pages. The `form` key of `--section-config` lays out the create and
-edit form, for example
+detail pages; `calendarDate` in the section config (`created`, `updated`
+or `meta.<key>`) sets the date the calendar view goes by, and its `form` key
+lays out the create and edit form, for example
 `{"form":{"fields":{"owner":{"label":"Holder"},"url":{"state":"off"}}}}`. On success prints a confirmation line with the new ID;
 pass the global `--json` flag to emit the full record for scripting.
 
@@ -107,6 +108,8 @@ ID=$(mr category create --name "Location" --description "Places you know about" 
 | `--custom-sidebar-footer-css` | string | `` | Global CSS for CustomSidebarFooter |
 | `--custom-card-footer` | string | `` | Rendered at the bottom of group cards, below the tags |
 | `--custom-card-footer-css` | string | `` | Global CSS for CustomCardFooter |
+| `--custom-calendar-entry` | string | `` | Replaces the linked name of a group on a day of the calendar view |
+| `--custom-calendar-entry-css` | string | `` | Global CSS for CustomCalendarEntry |
 | `--custom-list-empty` | string | `` | Replaces the "no match" message on group list pages filtered to exactly this category, against the category itself |
 | `--custom-list-empty-css` | string | `` | Global CSS for CustomListEmpty |
 | `--custom-form-guide` | string | `` | Rendered above the form that creates or edits a group of this category, against the category itself |
@@ -127,7 +130,7 @@ ID=$(mr category create --name "Location" --description "Places you know about" 
 | `--server` | string | `http://localhost:8181` | mahresources server URL (env: MAHRESOURCES_URL) |
 ## Output
 
-Created Category object with ID (uint), Name (string), Description (string), MetaSchema, sectionConfig, CustomDetailTitle/DetailDescription/DetailBody/CardTitle/CardDescription/Header/DetailFooter/Sidebar/SidebarFooter/Summary/Avatar/HoverCard/PanelSummary/CardFooter/OwnEntities/RelatedEntities/ListHeader/ListFooter/ListEmpty/FormGuide/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, CreatedAt, UpdatedAt
+Created Category object with ID (uint), Name (string), Description (string), MetaSchema, sectionConfig, CustomDetailTitle/DetailDescription/DetailBody/CardTitle/CardDescription/Header/DetailFooter/Sidebar/SidebarFooter/Summary/Avatar/HoverCard/PanelSummary/CardFooter/CalendarEntry/OwnEntities/RelatedEntities/ListHeader/ListFooter/ListEmpty/FormGuide/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, CreatedAt, UpdatedAt
 
 ## Exit Codes
 

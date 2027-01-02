@@ -9,7 +9,8 @@ import {
 const TIMELINE_API_PARAMS = ['granularity', 'anchor', 'columns'];
 // The params naming one bar's drill-down (#242). The server applies the bar's
 // own predicate for them, so the chart and the drill-down cannot disagree.
-const TIMELINE_BUCKET_PARAMS = ['TimelineBucket', 'TimelineBucketStart', 'TimelineBucketEnd'];
+// calendarDay is the calendar view's own drill-down, to one day.
+const TIMELINE_BUCKET_PARAMS = ['TimelineBucket', 'TimelineBucketStart', 'TimelineBucketEnd', 'calendarDay'];
 
 export default function timeline({ apiUrl, entityType, defaultView }) {
     return {

@@ -70,6 +70,18 @@ func TestDescribeSectionConfig(t *testing.T) {
 	}
 }
 
+func TestDescribeSectionConfigNamesTheCalendarDate(t *testing.T) {
+	for _, entityType := range []string{"group", "resource", "note"} {
+		set := strings.Join(DescribeSectionConfig(entityType, `{"calendarDate":"meta.due"}`, false), "\n")
+		if !strings.Contains(set, `The calendar view places each `+entityType+` by "meta.due"`) {
+			t.Errorf("%s: %s", entityType, set)
+		}
+		if unset := strings.Join(DescribeSectionConfig(entityType, "", false), "\n"); strings.Contains(unset, "alendar") {
+			t.Errorf("%s: %s", entityType, unset)
+		}
+	}
+}
+
 func TestDescribeSectionConfigSaysWhenRelatedEntitiesNeverRender(t *testing.T) {
 	const never = "CustomRelatedEntities never renders"
 	for _, c := range []struct {

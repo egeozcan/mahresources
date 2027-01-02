@@ -162,6 +162,7 @@ func ResourceListContextProvider(context ResourcePageContext) func(request *http
 				{Title: "Details", Link: "/resources/details"},
 				{Title: "Simple", Link: "/resources/simple"},
 				{Title: "Timeline", Link: "/resources/timeline"},
+				{Title: "Calendar", Link: "/resources/calendar"},
 			}),
 		}.Update(batchConflictContext(context, models.SchemaEntityResource, resIDs)).Update(baseContext)
 	}
@@ -436,6 +437,7 @@ func ResourceTimelineContextProvider(context ResourcePageContext) func(request *
 				{Title: "Details", Link: "/resources/details"},
 				{Title: "Simple", Link: "/resources/simple"},
 				{Title: "Timeline", Link: "/resources/timeline"},
+				{Title: "Calendar", Link: "/resources/calendar"},
 			}),
 		}.Update(baseContext)
 	}

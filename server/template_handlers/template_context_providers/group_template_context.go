@@ -171,6 +171,7 @@ func GroupsListContextProvider(context GroupPageContext) func(request *http.Requ
 				{Title: "Text", Link: "/groups/text"},
 				{Title: "Tree", Link: "/group/tree"},
 				{Title: "Timeline", Link: "/groups/timeline"},
+				{Title: "Calendar", Link: "/groups/calendar"},
 			}),
 		}.Update(batchConflictContext(context, models.SchemaEntityGroup, groupIDs)).Update(baseContext)
 	}
@@ -278,6 +279,7 @@ func GroupTimelineContextProvider(context GroupPageContext) func(request *http.R
 				{Title: "Text", Link: "/groups/text"},
 				{Title: "Tree", Link: "/group/tree"},
 				{Title: "Timeline", Link: "/groups/timeline"},
+				{Title: "Calendar", Link: "/groups/calendar"},
 			}),
 		}.Update(baseContext)
 	}

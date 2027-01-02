@@ -533,3 +533,28 @@ describe('the create and edit form part', () => {
     expect(g.config.form).toEqual({ later: 1, fields: { url: { x: 2 } } });
   });
 });
+
+describe('sectionConfigForm: the calendar date', () => {
+  it('starts empty, keeps a stored one and saves an edit', () => {
+    for (const type of ['group', 'resource', 'note']) expect(sectionConfigForm('{}', type).config.calendarDate).toBe('');
+    const form = sectionConfigForm('{"calendarDate":"meta.due"}', 'group');
+    expect(form.config.calendarDate).toBe('meta.due');
+    form.config.calendarDate = 'updated';
+    form.dirty = true;
+    expect(JSON.parse(form.serialized()).calendarDate).toBe('updated');
+  });
+
+  it('says when the calendar would ignore it', () => {
+    const ignored = (value: unknown, type: string) => {
+      const form = sectionConfigForm('{}', type);
+      form.config.calendarDate = value;
+      return form.calendarDateIgnored();
+    };
+    for (const ok of ['', 'created', 'updated', 'meta.due', 'meta.event.date']) expect(ignored(ok, 'group')).toBe(false);
+    for (const bad of ['due', 'Created', 'meta.', 'meta.a..b', 'meta. ', 'meta.a"b', 5]) expect(ignored(bad, 'group')).toBe(true);
+    for (const typed of ['startDate', 'endDate']) {
+      expect(ignored(typed, 'note')).toBe(false);
+      expect(ignored(typed, 'resource')).toBe(true);
+    }
+  });
+});

@@ -46,7 +46,7 @@ describe('templateBundle.entityToBundle', () => {
   });
 
   it('keeps the detail, card, list, form, cell and share slots in an exported bundle', () => {
-    const keys = ['detailBody', 'relatedEntities', 'sidebarFooter', 'cardFooter', 'listEmpty', 'formGuide', 'cellHeader', 'shareHeader', 'shareFooter'];
+    const keys = ['detailBody', 'relatedEntities', 'sidebarFooter', 'cardFooter', 'calendarEntry', 'listEmpty', 'formGuide', 'cellHeader', 'shareHeader', 'shareFooter'];
     const entity: Record<string, unknown> = { ID: 7, Name: 'All' };
     for (const key of keys) {
       const field = 'Custom' + key[0].toUpperCase() + key.slice(1);

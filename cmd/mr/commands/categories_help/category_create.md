@@ -1,5 +1,5 @@
 ---
-outputShape: Created Category object with ID (uint), Name (string), Description (string), MetaSchema, sectionConfig, CustomDetailTitle/DetailDescription/DetailBody/CardTitle/CardDescription/Header/DetailFooter/Sidebar/SidebarFooter/Summary/Avatar/HoverCard/PanelSummary/CardFooter/OwnEntities/RelatedEntities/ListHeader/ListFooter/ListEmpty/FormGuide/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, CreatedAt, UpdatedAt
+outputShape: Created Category object with ID (uint), Name (string), Description (string), MetaSchema, sectionConfig, CustomDetailTitle/DetailDescription/DetailBody/CardTitle/CardDescription/Header/DetailFooter/Sidebar/SidebarFooter/Summary/Avatar/HoverCard/PanelSummary/CardFooter/CalendarEntry/OwnEntities/RelatedEntities/ListHeader/ListFooter/ListEmpty/FormGuide/MRQLResult/EntityPickerResult/EntityPickerResultCSS/CSS, CreatedAt, UpdatedAt
 exitCodes: 0 on success; 1 on any error
 relatedCmds: category get, category edit-name, categories list
 ---
@@ -9,7 +9,7 @@ relatedCmds: category get, category edit-name, categories list
 Create a new Category. `--name` is required; `--description` is optional
 free-form text. A `--custom-*` flag exists for every category template
 slot -- the detail page header, body, sidebar and footers, the list card summary
-and footer,
+and footer, the calendar view entry,
 the summary on cards inside other detail pages' panels, avatar and hover card, the list page header, footer and empty message, the guide
 above the create and edit forms, the Own Entities and Related Entities
 section bodies, MRQL result cards, entity picker results, and the CSS that styles them.
@@ -22,8 +22,9 @@ pages. Run `mr category create --help` for the full list with a one-line
 description of where each renders. `--meta-schema` and
 `--section-config` take JSON strings
 controlling structured metadata and which sections render on group
-detail pages. The `form` key of `--section-config` lays out the create and
-edit form, for example
+detail pages; `calendarDate` in the section config (`created`, `updated`
+or `meta.<key>`) sets the date the calendar view goes by, and its `form` key
+lays out the create and edit form, for example
 `{"form":{"fields":{"owner":{"label":"Holder"},"url":{"state":"off"}}}}`. On success prints a confirmation line with the new ID;
 pass the global `--json` flag to emit the full record for scripting.
 

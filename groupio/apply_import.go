@@ -697,6 +697,8 @@ func (s *applyState) applySchemaDefDecisions() error {
 				cat.CustomSidebarFooterCSS = def.CustomSidebarFooterCSS
 				cat.CustomCardFooter = def.CustomCardFooter
 				cat.CustomCardFooterCSS = def.CustomCardFooterCSS
+				cat.CustomCalendarEntry = def.CustomCalendarEntry
+				cat.CustomCalendarEntryCSS = def.CustomCalendarEntryCSS
 				cat.CustomListEmpty = def.CustomListEmpty
 				cat.CustomListEmptyCSS = def.CustomListEmptyCSS
 				cat.CustomFormGuide = def.CustomFormGuide
@@ -821,6 +823,8 @@ func (s *applyState) applySchemaDefDecisions() error {
 				nt.CustomSidebarFooterCSS = def.CustomSidebarFooterCSS
 				nt.CustomCardFooter = def.CustomCardFooter
 				nt.CustomCardFooterCSS = def.CustomCardFooterCSS
+				nt.CustomCalendarEntry = def.CustomCalendarEntry
+				nt.CustomCalendarEntryCSS = def.CustomCalendarEntryCSS
 				nt.CustomListEmpty = def.CustomListEmpty
 				nt.CustomListEmptyCSS = def.CustomListEmptyCSS
 				nt.CustomFormGuide = def.CustomFormGuide
@@ -942,6 +946,8 @@ func (s *applyState) applySchemaDefDecisions() error {
 				rc.CustomSidebarFooterCSS = def.CustomSidebarFooterCSS
 				rc.CustomCardFooter = def.CustomCardFooter
 				rc.CustomCardFooterCSS = def.CustomCardFooterCSS
+				rc.CustomCalendarEntry = def.CustomCalendarEntry
+				rc.CustomCalendarEntryCSS = def.CustomCalendarEntryCSS
 				rc.CustomListEmpty = def.CustomListEmpty
 				rc.CustomListEmptyCSS = def.CustomListEmptyCSS
 				rc.CustomFormGuide = def.CustomFormGuide
