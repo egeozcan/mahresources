@@ -23,6 +23,10 @@ func TestCalendarOfEveryEntity_Postgres(t *testing.T) {
 
 func TestCalendarScope_Postgres(t *testing.T) { runCalendarScope(t, newMassEditPGContext(t)) }
 
+func TestCalendarImpossibleDates_Postgres(t *testing.T) {
+	runCalendarImpossibleDates(t, newMassEditPGContext(t))
+}
+
 func TestCalendarFilterErrors_Postgres(t *testing.T) {
 	runCalendarFilterErrors(t, newMassEditPGContext(t))
 }

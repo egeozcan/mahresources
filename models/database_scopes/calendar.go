@@ -88,6 +88,13 @@ func ParseCalendarDay(raw string) (time.Time, bool) {
 	return day, true
 }
 
+// postgresDate matches text that starts with a date that exists. Casting would
+// fail the whole statement on one that does not.
+const postgresDate = "^([0-9]{4}-(0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])" +
+	"|[0-9]{4}-(0[469]|11)-(0[1-9]|[12][0-9]|30)" +
+	"|[0-9]{4}-02-(0[1-9]|1[0-9]|2[0-8])" +
+	"|([0-9]{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)([T ]|$)"
+
 // Day is the SQL expression of the entity's day, YYYY-MM-DD, and NULL when it
 // has none. first and last say which days must be exact: further than a day
 // outside them an instant's day may be off by a clock change, which cannot
@@ -95,20 +102,15 @@ func ParseCalendarDay(raw string) (time.Time, bool) {
 func (d CalendarDate) Day(db *gorm.DB, first, last time.Time) clause.Expr {
 	postgres := db.Config.Dialector.Name() == "postgres"
 	if d.IsMeta() {
+		// Text that starts with a date, alone or followed by a time. Anything else
+		// in the key, a number, free text or the 30th of February, names no day.
 		text := d.metaText(postgres)
-		var vars []any
-		for range 5 { // the text stands five times below
-			vars = append(vars, text.Vars...)
-		}
-		// Text that starts with a date, alone or followed by a time. Anything
-		// else in the key, a number or free text, names no day.
-		isDate := "substr(%[1]s, 1, 10) GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'"
 		if postgres {
-			isDate = "substr(%[1]s, 1, 10) ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'"
+			return gorm.Expr("CASE WHEN ? ~ ? THEN substr(?, 1, 10) END", text, postgresDate, text)
 		}
-		return gorm.Expr(fmt.Sprintf("CASE WHEN "+isDate+
-			" AND substr(%[1]s, 6, 2) BETWEEN '01' AND '12' AND substr(%[1]s, 9, 2) BETWEEN '01' AND '31'"+
-			" AND substr(%[1]s, 11, 1) IN ('', 'T', ' ') THEN substr(%[1]s, 1, 10) END", text.SQL), vars...)
+		// date() turns a day that does not exist into one that does.
+		return gorm.Expr("CASE WHEN date(substr(?, 1, 10)) = substr(?, 1, 10) AND substr(?, 11, 1) IN ('', 'T', ' ') THEN substr(?, 1, 10) END",
+			text, text, text, text)
 	}
 
 	from, to := calendarWindow(first, last)
@@ -163,8 +165,7 @@ func (d CalendarDate) Nearest(db *gorm.DB, day time.Time, after bool) (found tim
 		direction = " ASC"
 		db = d.columnFrom(db, from).Where("? > ?", expr, day.Format(dateOnlyFormat))
 	} else {
-		db = d.columnBefore(d.columnFrom(db, CalendarFirstDay), to).
-			Where("? < ? AND ? >= ?", expr, day.Format(dateOnlyFormat), expr, CalendarFirstDay.Format(dateOnlyFormat))
+		db = d.columnBefore(d.columnFrom(db, CalendarFirstDay), to).Where("? < ?", expr, day.Format(dateOnlyFormat))
 	}
 	if d.IsMeta() {
 		var rows []struct{ Day string }
@@ -172,8 +173,7 @@ func (d CalendarDate) Nearest(db *gorm.DB, day time.Time, after bool) (found tim
 		if err != nil || len(rows) == 0 {
 			return time.Time{}, false, err
 		}
-		// Only the month is exact: text can name the 30th of February.
-		found, err = time.Parse("2006-01", rows[0].Day[:7])
+		found, err = time.Parse(dateOnlyFormat, rows[0].Day)
 		return found, err == nil, err
 	}
 	// The expression is exact only around day, so read the instant itself.
@@ -195,25 +195,28 @@ func (d CalendarDate) edited(db *gorm.DB) *gorm.DB {
 }
 
 // columnFrom and columnBefore bound the bare timestamp column, so that an index
-// finds the few rows whose day has to be worked out. The day decides; these
-// only have to be wide enough (see calendarWindow).
+// finds the few rows whose day has to be worked out, and the bare metadata text,
+// which is one comparison where working out the day is six. The day decides;
+// these only have to be wide enough (see calendarWindow).
 func (d CalendarDate) columnFrom(db *gorm.DB, from time.Time) *gorm.DB {
-	if d.IsMeta() {
-		return db
-	}
-	return db.Where(d.column+" >= ?", d.columnBound(db, from))
+	return db.Where("? >= ?", d.stored(db), d.columnBound(db, from))
 }
 
 func (d CalendarDate) columnBefore(db *gorm.DB, to time.Time) *gorm.DB {
+	return db.Where("? < ?", d.stored(db), d.columnBound(db, to))
+}
+
+// stored is the value as it is stored: the column, or the metadata text.
+func (d CalendarDate) stored(db *gorm.DB) clause.Expr {
 	if d.IsMeta() {
-		return db
+		return d.metaText(db.Config.Dialector.Name() == "postgres")
 	}
-	return db.Where(d.column+" < ?", d.columnBound(db, to))
+	return gorm.Expr(d.column)
 }
 
 func (d CalendarDate) columnBound(db *gorm.DB, day time.Time) any {
 	switch {
-	case db.Config.Dialector.Name() == "postgres":
+	case db.Config.Dialector.Name() == "postgres" && !d.IsMeta():
 		return day
 	case day.Year() > 9999:
 		return "9999-12-32" // a year of five digits would sort below every date

@@ -303,7 +303,7 @@ func TestCalendarNearestDay(t *testing.T) {
 	for _, tc := range []struct{ source, before, after string }{
 		{"created", "2019-08-01", "2032-01-01"},
 		{"updated", "2018-01-16", ""},
-		{"meta.due", "2019-02-01", "2030-01-01"},
+		{"meta.due", "2018-05-01", "2030-01-02"}, // there is no 30 February 2019
 		{"meta.none", "", ""},
 		{"startDate", "", ""},
 	} {

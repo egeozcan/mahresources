@@ -207,6 +207,39 @@ func runCalendarFilterErrors(t *testing.T, ctx *MahresourcesContext) {
 	require.ErrorIs(t, err, database_scopes.ErrInvalidDateFilter)
 }
 
+// runCalendarImpossibleDates: text that looks like a date and is none is on no
+// day, and no month link leads to it.
+func runCalendarImpossibleDates(t *testing.T, ctx *MahresourcesContext) {
+	t.Helper()
+	read := func(year int, month time.Month) *CalendarMonth[models.Note] {
+		t.Helper()
+		result, err := ctx.GetNoteCalendar(&query_models.NoteQuery{}, calendarDate(t, "notes", "meta.due"), time.Date(year, month, 1, 0, 0, 0, 0, time.UTC))
+		require.NoError(t, err)
+		return result
+	}
+	now := time.Now()
+	for _, due := range []string{"2026-02-30", "2026-04-31", "2026-06-31T10:00", "2026-09-31", "2026-11-31", "2026-02-31", "2026-12-32",
+		"2026-13-01", "2026-00-10", "2026-03-00", "2025-02-29", "1900-02-29", "2100-02-29", "2026-3-4", "20260304", "2026-03-04x", "now"} {
+		mkCalendarNote(t, ctx, due, nil, now, now, nil, `{"due":"`+due+`"}`)
+	}
+	for _, month := range []time.Month{time.January, time.February, time.March, time.April, time.December} {
+		result := read(2026, month)
+		require.Zero(t, result.Total, month)
+		require.Zero(t, result.Earlier, month)
+		require.Zero(t, result.Later, month)
+	}
+	for _, due := range []string{"2000-02-29", "2024-02-29T08:00", "2028-02-29 09:00", "2026-04-30"} {
+		mkCalendarNote(t, ctx, due, nil, now, now, nil, `{"due":"`+due+`"}`)
+	}
+	for _, year := range []int{2000, 2024, 2028} {
+		require.EqualValues(t, 1, read(year, time.February).Days[28].Count, year)
+	}
+	require.EqualValues(t, 1, read(2026, time.April).Days[29].Count)
+	february := read(2026, time.February)
+	require.Equal(t, "2024-02-29", february.Earlier.Format(time.DateOnly))
+	require.Equal(t, "2026-04-30", february.Later.Format(time.DateOnly))
+}
+
 func TestCalendarCountsMatchDayLists(t *testing.T) {
 	useLocalZone(t, "Europe/Berlin")
 	runCalendarCountsMatchDayLists(t, createTestContext(t))
@@ -215,6 +248,10 @@ func TestCalendarCountsMatchDayLists(t *testing.T) {
 func TestCalendarOfEveryEntity(t *testing.T) { runCalendarOfEveryEntity(t, createTestContext(t)) }
 
 func TestCalendarScope(t *testing.T) { runCalendarScope(t, createTestContext(t)) }
+
+func TestCalendarImpossibleDates(t *testing.T) {
+	runCalendarImpossibleDates(t, createTestContext(t))
+}
 
 func TestCalendarFilterErrors(t *testing.T) { runCalendarFilterErrors(t, createTestContext(t)) }
 
