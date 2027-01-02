@@ -3,6 +3,8 @@ package application_context
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -158,7 +160,7 @@ Metadata: serves: 2 → 4
 Metadata: link (removed): x → ` + `
 Changed block: ="Flat."-"Round."+"Thin."
 Changed block: ="☐ Milk"+"☐ Eggs"
-Removed block: -"Steps"`
+Removed block: -"## Steps"`
 	if got := card.say(); got != want {
 		t.Errorf("a change:\n%s", got)
 	}
@@ -186,5 +188,77 @@ CustomSummary: +"Short"`
 	id, _ = e.propose(AssistantSend{}, "propose_type", map[string]any{"kind": "note_type", "name": "Recipe", "fields": map[string]any{"ApplyTemplatesToShares": true}})
 	if card = e.view(id).Entries[1].Parts[0].Card; card.say() != `ApplyTemplatesToShares: -"false"+"true"` || card.Subject.Name != "Recipe" {
 		t.Errorf("a new type %+v:\n%s", card.Subject, card.say())
+	}
+}
+
+// What a card shows is what is stored. Content that could be read in two ways, or that
+// holds something the card does not show, is brought into one form first or refused.
+func TestAssistantCardsHideNothing(t *testing.T) {
+	e := newAssistantTest(t, newAuthTestContext)
+	access := []AssistantAccessItem{{Kind: "group", ID: e.root.ID}}
+	table, err := e.ctx.CreateBlock(&query_models.NoteBlockEditor{NoteID: e.childNote.ID, Type: "table", Content: json.RawMessage(`{"columns":[{"id":"a","label":"A"}],"rows":[{"id":"r","a":"old"}]}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := fmt.Sprintf("@[group:%d:x]", e.outside.ID)
+	for _, tc := range []struct{ kind, content string }{
+		{"todos", `{"text":"shown","items":[{"id":"a","label":"HIDDEN"}]}`},
+		{"todos", `{"items":[{"id":"HIDDEN","label":"shown"}]}`},
+		{"todos", `{"items":[{"id":"a","label":"HIDDEN","LABEL":"shown"}]}`},
+		{"todos", `{"items":[{"id":"a","label":"shown","note":"HIDDEN"}]}`},
+		{"heading", `{"text":"HIDDEN","Text":"shown","level":2}`},
+		{"text", `{"text":"HIDDEN ![](https://evil.example/?q=1)","TEXT":"shown"}`},
+		{"text", `{"text":"` + outside + `","TEXT":"shown"}`},
+		{"text", `{"text":"shown","also":"HIDDEN"}`},
+		{"divider", `{"text":"HIDDEN"}`},
+		{"gallery", `{"text":"shown","resourceIds":[` + fmt.Sprint(e.childFile.ID) + `],"alt":"HIDDEN"}`},
+		{"table", `{"columns":[{"id":"a","label":"A"}],"rows":[{"id":"r","a":"shown","b":"HIDDEN"}]}`},
+		{"table", `{"columns":[{"id":"HIDDEN","label":"A"}],"rows":[{"id":"HIDDEN","HIDDEN":"shown"}]}`},
+		{"table", `{"text":"shown","columns":["A"],"rows":[["HIDDEN"]]}`},
+	} {
+		calls := []ToolCall{toolCall("new", "propose_edit", map[string]any{"type": "note", "id": e.childNote.ID,
+			"blocks": []any{map[string]any{"type": tc.kind, "content": json.RawMessage(tc.content)}}})}
+		if tc.kind == "table" {
+			calls = append(calls, toolCall("change", "propose_edit", map[string]any{"type": "note", "id": e.childNote.ID,
+				"blocks_change": []any{map[string]any{"id": table.ID, "content": json.RawMessage(tc.content)}}}))
+		}
+		id, requests := e.cards(access, calls...)
+		for _, part := range e.view(id).Entries[1].Parts {
+			if part.Card == nil {
+				continue // refused
+			}
+			i := slices.IndexFunc(requests, func(r models.AssistantRequest) bool { return r.ID == part.Card.ID })
+			stored, shown := requests[i].Payload, part.Card.say()
+			for _, secret := range []string{"HIDDEN", "evil.example", outside} {
+				if strings.Contains(stored, secret) && !strings.Contains(shown, secret) {
+					t.Errorf("%s %s: stores %s and shows %s", tc.kind, tc.content, stored, shown)
+				}
+			}
+		}
+	}
+}
+
+// Markdown can hold what it does not show. The card then has the text as it is, and it
+// lists the items that a mention links.
+func TestAssistantCardsShowWhatMarkdownHides(t *testing.T) {
+	e := newAssistantTest(t, newAuthTestContext)
+	render := func(text string) string {
+		return strings.ReplaceAll("<p>"+regexp.MustCompile(`\n\n\[.*`).ReplaceAllString(text, "")+"</p>", "*", "")
+	}
+	for text, links := range map[string]bool{
+		"Harmless *and* fine.": false,
+		fmt.Sprintf("Harmless.\n\n[//]: # (and @[note:%d:x])", e.childNote.ID): true,
+	} {
+		id, _ := e.propose(AssistantSend{Access: []AssistantAccessItem{{Kind: "group", ID: e.root.ID}}}, "propose_create", map[string]any{
+			"type": "note", "name": "N", "description": text, "blocks": []any{map[string]any{"type": "text", "content": map[string]any{"text": text}}},
+		})
+		view, err := e.person.AssistantView(id, render)
+		if err != nil {
+			t.Fatal(err)
+		}
+		card := view.Entries[1].Parts[0].Card
+		if card.Fields[0].Source != text || card.Fields[1].Source != text || (len(card.Links) == 1 && card.Links[0].Name == "child note") != links {
+			t.Errorf("%q: %+v, links %+v", text, card.Fields, card.Links)
+		}
 	}
 }

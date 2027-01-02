@@ -48,7 +48,8 @@ const (
 	assistantMaxTextBytes  = 400_000
 	assistantMaxFiles      = 20
 	assistantMaxFileBytes  = 16 << 20
-	assistantKeptResult    = 400 // a result this short is not worth leaving out
+	assistantMaxFileWords  = 256 << 10 // bytes of text files, which are words like the rest
+	assistantKeptResult    = 400       // a result this short is not worth leaving out
 	assistantUndecided     = "The person has not decided about this yet. The card stays open, and you are told when they do. Go by what they write."
 	assistantResultDropped = "[This result was left out to save space. Call the tool again if you need it.]"
 )
@@ -72,8 +73,8 @@ func assistantAccessLine(item AssistantAccessNote) string {
 // assistantWire turns a chat into the messages for d. files reads what a provider gets
 // of a file, and is asked only for those that go along.
 func assistantWire(messages []AssistantMessage, files map[uint]models.AssistantFile, d aiDestination, read func(location string) ([]byte, error)) ([]ConversationMessage, error) {
-	dropped, trimmed := assistantDropped(messages)
-	sent := assistantSentFiles(messages, files)
+	sent, words := assistantSentFiles(messages, files)
+	dropped, trimmed := assistantDropped(messages, words)
 	out := make([]ConversationMessage, 0, len(messages)+1)
 	// Some model servers want the two sides to take turns, so what the person's side
 	// says in a row is one message.
@@ -107,7 +108,7 @@ func assistantWire(messages []AssistantMessage, files map[uint]models.AssistantF
 			image, document := file.Kind == PluginAgentImage, file.Kind == PluginAgentPDF
 			switch {
 			case !sent[id]:
-				parts = append(parts, text(what+" is no longer sent along, to save space."))
+				parts = append(parts, text(what+" is not sent along, because there is no room for it."))
 				continue
 			case image && !d.Images || document && !d.PDF:
 				parts = append(parts, text(what+" is of a kind you cannot read."))
@@ -183,9 +184,9 @@ func assistantWire(messages []AssistantMessage, files map[uint]models.AssistantF
 
 // assistantDropped picks the tool messages whose results are left out: the oldest, in
 // strides of a quarter of the room there is, so that the same ones stay out for a
-// while and the provider's cache holds.
-func assistantDropped(messages []AssistantMessage) (dropped map[int]bool, any bool) {
-	total, last := 0, len(messages)-1
+// while and the provider's cache holds. words is what the files that go along take of it.
+func assistantDropped(messages []AssistantMessage, words int) (dropped map[int]bool, any bool) {
+	total, last := words, len(messages)-1
 	size := func(m AssistantMessage) (kept, results int) {
 		kept = len(m.Content.Text)
 		for _, call := range m.Content.Calls {
@@ -223,8 +224,9 @@ func assistantDropped(messages []AssistantMessage) (dropped map[int]bool, any bo
 	return dropped, len(dropped) > 0
 }
 
-// assistantSentFiles picks the files that go along: the latest ones.
-func assistantSentFiles(messages []AssistantMessage, files map[uint]models.AssistantFile) map[uint]bool {
+// assistantSentFiles picks the files that go along: the latest ones. words is how many
+// bytes of text there are among them.
+func assistantSentFiles(messages []AssistantMessage, files map[uint]models.AssistantFile) (sent map[uint]bool, words int) {
 	sent, bytes := map[uint]bool{}, int64(0)
 	take := func(ids []uint) {
 		for i := len(ids) - 1; i >= 0; i-- {
@@ -234,6 +236,12 @@ func assistantSentFiles(messages []AssistantMessage, files map[uint]models.Assis
 			}
 			if len(sent) >= assistantMaxFiles || bytes+file.SentSize > assistantMaxFileBytes {
 				return
+			}
+			if file.Kind == PluginAgentText {
+				if words+int(file.SentSize) > assistantMaxFileWords {
+					continue
+				}
+				words += int(file.SentSize)
 			}
 			sent[file.ID] = true
 			bytes += file.SentSize
@@ -246,7 +254,7 @@ func assistantSentFiles(messages []AssistantMessage, files map[uint]models.Assis
 		}
 		take(messages[i].Content.Files)
 	}
-	return sent
+	return sent, words
 }
 
 // assistantFileMap indexes a chat's files by id.

@@ -1,6 +1,7 @@
 package application_context
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -78,10 +79,41 @@ func TestAssistantWarnings(t *testing.T) {
 		`<p style="background:url(//w.example/a)">`:    "w.example",
 		`[conditional path="a" eq="b"]x[/conditional]`: "[conditional]",
 		"[ ] todo, [1] and [metadata]":                 "",
+		"![a](https://a@evil.example/x)":               "evil.example",
+		"![a](https:&#47;&#47;evil.example/x)":         "another site",
+		"![a](http://[2001:db8::1]/x)":                 "another site",
+		"![a](https:evil.example/x)":                   "another site",
+		`![a](https:/\evil.example/x)`:                 "another site",
+		`![a](/\evil.example/x)`:                       "another site",
+		"![a](/\t/evil.example/x)":                     "another site",
+		"![a](http://intranet/x)":                      "another site",
+		"![a](https://bücher.example/x)":               "another site",
+		"![a][b]":                                      "another site",
+		`<img src="/v1/resource/view?id=1">`:           "another site",
+		`<div background="x">`:                         "another site",
+		"<b>bold</b> and <br> 1 < 2 > 0":               "",
 	} {
 		got := strings.Join(assistantWarnings(text), " ")
 		if (want == "") != (got == "") || !strings.Contains(got, want) {
 			t.Errorf("%q: %q", text, got)
 		}
+	}
+}
+
+// A mention becomes a link when it is saved. In an answer it may stand where nobody sees
+// it, so only those of the chat's own items stay.
+func TestAssistantSavesNoMentionOfAnythingElse(t *testing.T) {
+	e := newAssistantTest(t, newAuthTestContext)
+	e.model.steps = func(n int, sent scriptedRequest) modelStep {
+		return modelStep{text: fmt.Sprintf("Fine: @[note:%d:mine].\n\n[//]: # (@[group:%d:other] @[tag:%d:hidden])", e.childNote.ID, e.outside.ID, e.tag.ID)}
+	}
+	id := e.send(AssistantSend{Text: "Hi", Access: []AssistantAccessItem{{Kind: "group", ID: e.root.ID}}})
+	item, err := e.person.SaveAssistantAnswer(id, AssistantSave{MessageID: e.transcript(id).Messages[1].ID, OwnerID: e.child.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	note := e.note(item.ID)
+	if text := string(note.Blocks[0].Content); len(note.Groups) != 0 || len(note.Tags) != 0 || !strings.Contains(text, "@[note:") || strings.Contains(text, "@[group:") || strings.Contains(text, "@[tag:") || !strings.Contains(text, "(other hidden)") {
+		t.Errorf("groups %+v, tags %+v, text %s", note.Groups, note.Tags, text)
 	}
 }

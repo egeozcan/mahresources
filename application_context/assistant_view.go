@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"mahresources/mentions"
 	"mahresources/models"
 	"mahresources/mrql"
 )
@@ -142,12 +143,14 @@ type AssistantCard struct {
 }
 
 // AssistantCardField is one field. A new one has only Text, or the HTML or the table it
-// will look like; a change has Diff, or for one short line Before and Text.
+// will look like; a change has Diff, or for one short line Before and Text. Source is the
+// Markdown behind HTML, which can hold what is not to be seen in it.
 type AssistantCardField struct {
 	Label   string            `json:"label"`
 	Before  *string           `json:"before,omitempty"`
 	Text    string            `json:"text,omitempty"`
 	HTML    string            `json:"html,omitempty"`
+	Source  string            `json:"source,omitempty"`
 	Code    bool              `json:"code,omitempty"`
 	Diff    []models.DiffHunk `json:"diff,omitempty"`
 	Columns []string          `json:"columns,omitempty"`
@@ -402,7 +405,7 @@ func (v *assistantViewer) field(label string, before *string, after string, mark
 	f := AssistantCardField{Label: label, Before: before, Text: after}
 	switch {
 	case before == nil && markdown:
-		f.HTML, f.Text = v.render(after), ""
+		f.HTML, f.Source, f.Text = v.render(after), after, ""
 	case before != nil && (markdown || strings.Contains(*before+after, "\n") || len(*before)+len(after) > 200):
 		f.Diff, f.Before, f.Text = models.DiffLines(*before, after), nil, ""
 	}
@@ -502,15 +505,33 @@ func (v *assistantViewer) proposal(card *AssistantCard, r models.AssistantReques
 	for _, name := range p.TagsRemove {
 		card.Tags = append(card.Tags, AssistantCardTag{Name: name, Removed: true})
 	}
-	links := make([]AssistantNamed, 0, len(p.Links)+len(p.LinksRemove))
-	for _, link := range slices.Concat(p.Links, p.LinksRemove) {
+	// To save a text links the items that it mentions.
+	texts := append(draftTexts(p.Blocks), orZero(p.Description))
+	for _, change := range p.BlocksChange {
+		texts = append(texts, assistantBlockText("text", change.Content))
+	}
+	before := []string{orZero(base.Description)}
+	for _, content := range base.Blocks {
+		before = append(before, assistantBlockText("text", content))
+	}
+	there := mentions.Parse(strings.Join(before, "\n"))
+	added := slices.Clone(p.Links)
+	for _, m := range mentions.Parse(strings.Join(texts, "\n")) {
+		item := AssistantItem{Type: m.Type, ID: m.ID}
+		if assistantPlurals[m.Type] != "" && !slices.Contains(added, item) &&
+			!slices.ContainsFunc(there, func(t mentions.Mention) bool { return t.Type == m.Type && t.ID == m.ID }) {
+			added = append(added, item)
+		}
+	}
+	links := make([]AssistantNamed, 0, len(added)+len(p.LinksRemove))
+	for _, link := range slices.Concat(added, p.LinksRemove) {
 		links = append(links, AssistantNamed{Type: link.Type, ID: link.ID})
 	}
 	if err := v.person.nameAssistantItems(links); err != nil {
 		return err
 	}
 	for i, link := range links {
-		card.Links = append(card.Links, AssistantCardLink{AssistantNamed: link, Removed: i >= len(p.Links)})
+		card.Links = append(card.Links, AssistantCardLink{AssistantNamed: link, Removed: i >= len(added)})
 	}
 	for _, id := range p.Files {
 		if f, known := v.files[id]; known {
@@ -526,10 +547,6 @@ func (v *assistantViewer) proposal(card *AssistantCard, r models.AssistantReques
 	}
 	card.OwnerNeeded = !edit && v.person.isScopedPrincipal()
 	if open {
-		texts := append(draftTexts(p.Blocks), orZero(p.Description))
-		for _, change := range p.BlocksChange {
-			texts = append(texts, assistantBlockText("text", change.Content))
-		}
 		card.Warnings = assistantWarnings(texts...)
 	}
 	return nil
@@ -542,7 +559,8 @@ func (v *assistantViewer) blocks(card *AssistantCard, p AssistantProposal, base 
 		field := AssistantCardField{Label: assistantBlockLabel(b.Type)}
 		switch b.Type {
 		case "text":
-			field.HTML = v.render(assistantBlockText(b.Type, b.Content))
+			field.Source = assistantBlockText(b.Type, b.Content)
+			field.HTML = v.render(field.Source)
 		case "table":
 			columns, rows, err := assistantTableOf(b.Content)
 			if err != nil {
@@ -602,6 +620,7 @@ func (v *assistantViewer) blockLines(content json.RawMessage) (string, error) {
 	}
 	var c struct {
 		Text  *string `json:"text"`
+		Level int     `json:"level"`
 		Items []struct {
 			Label string `json:"label"`
 		} `json:"items"`
@@ -630,6 +649,8 @@ func (v *assistantViewer) blockLines(content json.RawMessage) (string, error) {
 		return nil
 	}
 	switch {
+	case c.Text != nil && c.Level > 0:
+		return strings.Repeat("#", min(c.Level, 6)) + " " + *c.Text, nil
 	case c.Text != nil:
 		return *c.Text, nil
 	case c.Items != nil:

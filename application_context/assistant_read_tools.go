@@ -135,6 +135,14 @@ func (d *assistantDesk) listEntities(_ context.Context, in struct {
 	if err := knownAssistantKind(in.Type); err != nil {
 		return assistantAnswer{}, err
 	}
+	if in.OwnerID != 0 {
+		// Which group a linked or tagged item lies in is not said either.
+		if seen, err := d.reach.sees(models.AssistantAccessGroup, in.OwnerID); err != nil {
+			return assistantAnswer{}, err
+		} else if !seen {
+			return assistantAnswer{}, errAssistantUnavailable
+		}
+	}
 	joins := map[string]struct{ tags, column, typeColumn string }{
 		"group":    {"group_tags", "group_id", "category_id"},
 		"note":     {"note_tags", "note_id", "note_type_id"},

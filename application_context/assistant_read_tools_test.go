@@ -208,6 +208,8 @@ func runAssistantReadTools(t *testing.T, newCtx func(*testing.T) *MahresourcesCo
 		{"get_type", map[string]any{"kind": "note_type", "id": recipe.ID}, []string{`"time":{"type":"integer"}`, `"filledTemplates":["CustomHeader"]`}, []string{"<b>"}},
 		{"get_type", map[string]any{"kind": "note_type", "id": 99999}, []string{"error: There is no note type"}, nil},
 		{"get_entity", map[string]any{"type": "user", "id": 1}, []string{"error: type must be"}, nil},
+		{"list_entities", map[string]any{"type": "note", "owner_id": e.root.ID}, []string{"root note"}, []string{"child note"}},
+		{"list_entities", map[string]any{"type": "note", "owner_id": e.outside.ID}, []string{"error: Not in this chat."}, nil},
 		{"list_tags", nil, []string{"error: There is no tool"}, []string{"nature"}},
 	} {
 		got := desk.ask(tc.tool, tc.arguments)

@@ -128,14 +128,29 @@ func (a *Assistants) decide(person *MahresourcesContext, r models.AssistantReque
 		set["status"], set["outcome"] = models.AssistantRequestSkipped, "The person skipped these questions. Go on with what seems best, or say what you cannot do without an answer."
 	case !questions && in.Action == AssistantDeny:
 		set["status"], set["outcome"] = models.AssistantRequestDenied, assistantDenied(r, in)
-		set["domain_wide"] = in.Domain && r.Kind == models.AssistantRequestURL
 	case !questions && in.Action == AssistantAllow:
 		return a.allow(person, r, in)
 	default:
 		return pluginAgentRefusal("This cannot be done with this card.")
 	}
 	set["problem"] = ""
-	return moveAssistantRequest(person.db, r, models.AssistantRequestOpen, set)
+	return takeAssistantDecision(person.db, r, in, set)
+}
+
+// takeAssistantDecision moves an open card as the person decided. What they say about a
+// whole domain stands on this card alone: whatever was said before on another one, and
+// even if that one is still being carried out, the last word holds.
+func takeAssistantDecision(db *gorm.DB, r models.AssistantRequest, in AssistantDecision, set map[string]any) error {
+	if !in.Domain || r.Kind != models.AssistantRequestURL {
+		return moveAssistantRequest(db, r, models.AssistantRequestOpen, set)
+	}
+	set["domain_wide"] = true
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := forgetAssistantDomain(tx, r.ChatID, r.Domain); err != nil {
+			return err
+		}
+		return moveAssistantRequest(tx, r, models.AssistantRequestOpen, set)
+	})
 }
 
 // moveAssistantRequest changes a card that is still in the state from. Two tabs, or two
@@ -153,13 +168,13 @@ func assistantDenied(r models.AssistantRequest, in AssistantDecision) string {
 	if r.Kind == models.AssistantRequestURL && in.Domain {
 		return fmt.Sprintf("The person did not allow this, and allows no link to %s in this chat.", r.Domain)
 	}
-	return "The person did not allow this. Nothing was changed. Do not ask for the same thing again unless they want it."
+	return "The person did not allow this. Do not ask for the same thing again unless they want it."
 }
 
 // allow carries a request out. While that lasts the card is working, and a failure opens
 // it again with the reason on it.
 func (a *Assistants) allow(person *MahresourcesContext, r models.AssistantRequest, in AssistantDecision) (err error) {
-	if err := moveAssistantRequest(person.db, r, models.AssistantRequestOpen, map[string]any{"status": models.AssistantRequestWorking, "problem": ""}); err != nil {
+	if err := takeAssistantDecision(person.db, r, in, map[string]any{"status": models.AssistantRequestWorking, "problem": ""}); err != nil {
 		return err
 	}
 	a.Changed(r.ChatID)
@@ -167,7 +182,7 @@ func (a *Assistants) allow(person *MahresourcesContext, r models.AssistantReques
 	keep := person.WithParentContext(a.lifetime)
 	settled := false
 	reopen := func(set map[string]any) {
-		set["status"] = models.AssistantRequestOpen
+		set["status"], set["domain_wide"] = models.AssistantRequestOpen, false
 		if err := moveAssistantRequest(keep.db, r, models.AssistantRequestWorking, set); err != nil && !errors.Is(err, errAssistantDecided) {
 			log.Printf("assistant: chat %d: request %d: %v", r.ChatID, r.ID, err)
 		}
@@ -199,20 +214,31 @@ func (a *Assistants) allow(person *MahresourcesContext, r models.AssistantReques
 		log.Printf("assistant: chat %d: request %d: %v", r.ChatID, r.ID, err)
 		added = done.Access
 	}
-	err = keep.db.Transaction(func(tx *gorm.DB) error {
-		if _, err := keep.lockAssistantChat(tx, r.ChatID); err != nil {
-			return err
-		}
-		if len(added) > 0 {
-			if err := addAssistantAccess(tx, r.ChatID, added); err != nil {
+	settle := func(added []AssistantAccessNote) error {
+		return keep.db.Transaction(func(tx *gorm.DB) error {
+			if _, err := keep.lockAssistantChat(tx, r.ChatID); err != nil {
 				return err
 			}
-		}
-		return moveAssistantRequest(tx, r, models.AssistantRequestWorking, map[string]any{
-			"status": models.AssistantRequestAllowed, "outcome": done.Outcome, "result": MarshalToolJSON(done.AssistantResult),
-			"domain_wide": in.Domain && r.Kind == models.AssistantRequestURL,
+			if len(added) > 0 {
+				if err := addAssistantAccess(tx, r.ChatID, added); err != nil {
+					return err
+				}
+			}
+			return moveAssistantRequest(tx, r, models.AssistantRequestWorking, map[string]any{
+				"status": models.AssistantRequestAllowed, "outcome": done.Outcome, "result": MarshalToolJSON(done.AssistantResult),
+			})
 		})
-	})
+	}
+	told := done.Outcome
+	if len(done.Access) > 0 {
+		done.Outcome = told + " What was made belongs to this chat."
+	}
+	if err = settle(added); errors.Is(err, ErrAssistantReachTooLarge) {
+		// It is made all the same. To open the card again would have it made twice.
+		done.Notice = strings.TrimSpace(done.Notice + " There is no room in this chat for it, so the assistant cannot read it.")
+		done.Outcome = told + " There is no room in this chat for it, so you cannot read it."
+		err = settle(nil)
+	}
 	// From here on a panic is not about this request. A failure leaves it open, although
 	// what was asked for is done; the problem on the card says so.
 	settled = true

@@ -558,11 +558,11 @@ func (d *assistantDesk) checkProposalLinks(links []AssistantItem) error {
 }
 
 func (d *assistantDesk) checkProposalBlocks(p *AssistantProposal, state *assistantState) error {
-	check := func(kind string, content json.RawMessage) (json.RawMessage, error) {
+	check := func(kind string, content, now json.RawMessage) (json.RawMessage, error) {
 		if !slices.Contains(assistantBlockTypes, kind) {
 			return nil, refuseAssistant("You cannot write a block of the type %q.", kind)
 		}
-		content, err := assistantBlockContent(kind, content)
+		content, err := assistantBlockContent(kind, content, now)
 		if err == nil {
 			err = block_types.GetBlockType(kind).ValidateContent(content)
 		}
@@ -572,9 +572,6 @@ func (d *assistantDesk) checkProposalBlocks(p *AssistantProposal, state *assista
 		refs, err := block_types.ExtractBlockReferences(kind, content)
 		if err != nil {
 			return nil, refuseAssistant("The content of a %s block is wrong: %v", kind, err)
-		}
-		if refs.QueryID != nil {
-			return nil, refuseAssistant("A table can hold its own rows, not a saved query.")
 		}
 		var links []AssistantItem
 		for _, id := range refs.GroupIDs {
@@ -587,7 +584,7 @@ func (d *assistantDesk) checkProposalBlocks(p *AssistantProposal, state *assista
 	}
 	var err error
 	for i := range p.Blocks {
-		if p.Blocks[i].Content, err = check(p.Blocks[i].Type, p.Blocks[i].Content); err != nil {
+		if p.Blocks[i].Content, err = check(p.Blocks[i].Type, p.Blocks[i].Content, nil); err != nil {
 			return err
 		}
 	}
@@ -605,7 +602,7 @@ func (d *assistantDesk) checkProposalBlocks(p *AssistantProposal, state *assista
 		if err != nil {
 			return err
 		}
-		if change.Content, err = check(b.Type, change.Content); err != nil {
+		if change.Content, err = check(b.Type, change.Content, json.RawMessage(b.Content)); err != nil {
 			return err
 		}
 		touched = append(touched, change.ID)
@@ -627,36 +624,134 @@ func (d *assistantDesk) checkProposalBlocks(p *AssistantProposal, state *assista
 	return nil
 }
 
-// assistantBlockContent turns the short forms the assistant writes for tables and todos
-// into what those blocks hold.
-func assistantBlockContent(kind string, content json.RawMessage) (json.RawMessage, error) {
+// assistantBlockContent writes a block's content in the form that is stored, from the
+// short forms the assistant writes or from what such a block holds. It keeps what the
+// card shows and no more: a key it does not know, or that is there twice, could be read
+// in another way later. now is what the block holds if it is changed.
+func assistantBlockContent(kind string, content, now json.RawMessage) (json.RawMessage, error) {
 	if len(bytes.TrimSpace(content)) == 0 || string(content) == "null" {
 		content = block_types.GetBlockType(kind).DefaultContent()
 	}
+	if err := block_types.RejectAmbiguousKeys(content); err != nil {
+		return nil, err
+	}
+	read := func(raw json.RawMessage, into any) error {
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.DisallowUnknownFields()
+		return decoder.Decode(into)
+	}
+	// Todos and columns come as their label alone, or as the block holds them.
+	type labelled struct {
+		ID    string `json:"id"`
+		Label string `json:"label"`
+	}
+	label := func(raw json.RawMessage) (item labelled, err error) {
+		if json.Unmarshal(raw, &item.Label) != nil {
+			err = read(raw, &item)
+		}
+		return item, err
+	}
 	switch kind {
+	case "text":
+		var c struct {
+			Text string `json:"text"`
+		}
+		if err := read(content, &c); err != nil {
+			return nil, err
+		}
+		return json.Marshal(c)
+	case "heading":
+		var c struct {
+			Text  string `json:"text"`
+			Level int    `json:"level"`
+		}
+		if err := read(content, &c); err != nil {
+			return nil, err
+		}
+		return json.Marshal(c)
+	case "gallery":
+		c := struct {
+			ResourceIDs []uint `json:"resourceIds"`
+		}{[]uint{}}
+		if err := read(content, &c); err != nil {
+			return nil, err
+		}
+		return json.Marshal(c)
+	case "references":
+		c := struct {
+			GroupIDs []uint `json:"groupIds"`
+		}{[]uint{}}
+		if err := read(content, &c); err != nil {
+			return nil, err
+		}
+		return json.Marshal(c)
 	case "todos":
-		var short struct {
-			Items []string `json:"items"`
+		var c struct {
+			Items []json.RawMessage `json:"items"`
 		}
-		if json.Unmarshal(content, &short) != nil {
-			return content, nil // as the block holds it
+		var before struct {
+			Items []labelled `json:"items"`
 		}
-		items := make([]map[string]string, len(short.Items))
-		for i, label := range short.Items {
-			items[i] = map[string]string{"id": newPluginAgentID(), "label": label}
+		if err := read(content, &c); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal(now, &before) // a new block has none
+		items := make([]labelled, len(c.Items))
+		for i, raw := range c.Items {
+			item, err := label(raw)
+			if err != nil {
+				return nil, err
+			}
+			// What was ticked is known by its id, so an item that stays keeps its own.
+			at := slices.IndexFunc(before.Items, func(b labelled) bool { return b.ID == item.ID })
+			if at < 0 {
+				at = slices.IndexFunc(before.Items, func(b labelled) bool { return b.Label == item.Label })
+			}
+			if item.ID = newPluginAgentID(); at >= 0 {
+				item.ID = before.Items[at].ID
+				before.Items = slices.Delete(before.Items, at, at+1)
+			}
+			items[i] = item
 		}
 		return json.Marshal(map[string]any{"items": items})
 	case "table":
-		var short struct {
-			Columns []string `json:"columns"`
-			Rows    [][]any  `json:"rows"`
+		var c struct {
+			Columns []json.RawMessage `json:"columns"`
+			Rows    []json.RawMessage `json:"rows"`
 		}
-		if json.Unmarshal(content, &short) != nil || len(short.Columns) == 0 {
-			return content, nil
+		if err := read(content, &c); err != nil {
+			return nil, err
 		}
-		return assistantTableBlock(short.Columns, short.Rows)
+		heads := make([]string, len(c.Columns))
+		at := make(map[string]int, len(c.Columns))
+		for i, raw := range c.Columns {
+			column, err := label(raw)
+			if err != nil {
+				return nil, err
+			}
+			heads[i], at[column.ID] = column.Label, i
+		}
+		rows := make([][]any, len(c.Rows))
+		for i, raw := range c.Rows {
+			if json.Unmarshal(raw, &rows[i]) == nil {
+				continue
+			}
+			var byColumn map[string]any
+			if err := json.Unmarshal(raw, &byColumn); err != nil {
+				return nil, err
+			}
+			rows[i] = make([]any, len(heads))
+			for id, cell := range byColumn {
+				if column, known := at[id]; known {
+					rows[i][column] = cell
+				} else if id != "id" {
+					return nil, refuseAssistant("Row %d has a cell in a column %q, which the table does not have.", i+1, id)
+				}
+			}
+		}
+		return assistantTableBlock(heads, rows)
 	}
-	return content, nil
+	return json.RawMessage("{}"), read(content, &struct{}{})
 }
 
 // assistantTableBlock is the content of a table block with these cells.

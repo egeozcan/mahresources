@@ -197,3 +197,21 @@ func TestAssistantLoadsALink(t *testing.T) {
 		t.Errorf("somebody else takes the rule back: %v", err)
 	}
 }
+
+// Two cards of one domain: what the person decided last holds, whichever card came first.
+func TestAssistantLastWordAboutADomain(t *testing.T) {
+	for _, last := range []string{AssistantAllow, AssistantDeny} {
+		e := newAssistantTest(t, newAuthTestContext)
+		here, _, _ := e.web()
+		id, cards := e.cards(nil, toolCall("a", "load_url", AssistantLink{URL: here + "/recipe"}), toolCall("b", "load_url", AssistantLink{URL: here + "/picture"}))
+		first := map[string]string{AssistantAllow: AssistantDeny, AssistantDeny: AssistantAllow}[last]
+		for i, action := range []string{first, last} {
+			if err := e.decide(id, cards[1-i].ID, AssistantDecision{Action: action, Domain: true}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if allowed, decided := assistantDomainRules(e.transcript(id).Requests)["127.0.0.1"]; !decided || allowed != (last == AssistantAllow) {
+			t.Errorf("after %s and then %s the domain is allowed: %v, decided: %v", first, last, allowed, decided)
+		}
+	}
+}

@@ -195,6 +195,21 @@ func TestStreamedCallCutOffIsIncomplete(t *testing.T) {
 	}
 }
 
+// Some servers number every call 0. Others repeat the id, or send a new one with every
+// piece of the same call.
+func TestStreamedCallsUnderOneIndex(t *testing.T) {
+	piece := func(call string) string {
+		return `{"choices":[{"delta":{"role":"assistant","tool_calls":[{"index":0,"type":"function",` + call + `}]}}]}`
+	}
+	resp, _, err := converseStreamed(t, "deepseek", streamClient(
+		piece(`"id":"a","function":{"name":"get_entity","arguments":"{\"id\""}`), piece(`"id":"a","function":{"name":"get_entity","arguments":":1"}`), piece(`"id":"x","function":{"arguments":"}"}`),
+		piece(`"id":"b","function":{"name":"submit","arguments":"{\"id\":2"}`), piece(`"function":{"arguments":"}"}`),
+		`{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`))
+	if err != nil || len(resp.Calls) != 2 || resp.Calls[0].Name != "get_entity" || resp.Calls[0].Arguments != `{"id":1}` || resp.Calls[1].Name != "submit" || resp.Calls[1].Arguments != `{"id":2}` {
+		t.Errorf("%v, %+v", err, resp.Calls)
+	}
+}
+
 func TestStreamSizeIsCapped(t *testing.T) {
 	endless := &http.Client{Transport: generationRoundTripFunc(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(endlessReader{})}, nil

@@ -361,7 +361,10 @@ func (a *chatAssembler) addCalls(value any) {
 				a.callIndex = map[int]int{}
 			}
 			known, seen := a.callIndex[int(index)]
-			if !seen {
+			// Some servers give every call the index 0. One that comes with a name and
+			// another id than the call before is the next one.
+			name, _ := function["name"].(string)
+			if !seen || id != "" && name != "" && a.calls[known]["id"] != "" && a.calls[known]["id"] != id {
 				known = len(a.calls)
 				a.callIndex[int(index)] = known
 			}

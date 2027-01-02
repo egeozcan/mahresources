@@ -1,11 +1,16 @@
 package application_context
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"testing"
+
+	"gorm.io/gorm"
 
 	"mahresources/models"
 	"mahresources/models/query_models"
@@ -168,7 +173,7 @@ func TestAssistantProposalsAreChecked(t *testing.T) {
 		"a mention in a block":        {"propose_create", map[string]any{"type": "note", "name": "x", "blocks": []any{map[string]any{"type": "text", "content": map[string]any{"text": fmt.Sprintf("@[note:%d:x]", outsideNote)}}}}, "not in this chat"},
 		"a tag as a mention":          {"propose_create", map[string]any{"type": "note", "name": "x", "description": fmt.Sprintf("@[tag:%d:x]", e.tag.ID)}, "by name"},
 		"a gallery from outside":      {"propose_create", map[string]any{"type": "note", "name": "x", "blocks": []any{map[string]any{"type": "gallery", "content": map[string]any{"resourceIds": []uint{outsideFile}}}}}, "not in this chat"},
-		"a saved query":               {"propose_create", map[string]any{"type": "note", "name": "x", "blocks": []any{map[string]any{"type": "table", "content": map[string]any{"queryId": 1}}}}, "not a saved query"},
+		"a saved query":               {"propose_create", map[string]any{"type": "note", "name": "x", "blocks": []any{map[string]any{"type": "table", "content": map[string]any{"queryId": 1}}}}, `unknown field "queryId"`},
 		"an app":                      {"propose_create", map[string]any{"type": "note", "name": "x", "blocks": []any{map[string]any{"type": "app", "content": map[string]any{"title": "x", "html": "x"}}}}, "cannot write"},
 		"no such type":                {"propose_create", map[string]any{"type": "note", "name": "x", "type_id": 999}, "no type with the id 999"},
 		"metadata against the schema": {"propose_create", map[string]any{"type": "note", "name": "x", "type_id": schema.ID, "metadata": map[string]any{"serves": "four"}}, "serves"},
@@ -352,3 +357,200 @@ func runAssistantAllowsOnce(t *testing.T, newCtx func(*testing.T) *MahresourcesC
 }
 
 func TestAssistantAllowsOnce(t *testing.T) { runAssistantAllowsOnce(t, newAuthTestContext) }
+
+// A file that the library has already is not stored again, and what it is called there is
+// not the assistant's to know if that resource was not added to the chat.
+func TestAssistantFilesTheLibraryHas(t *testing.T) {
+	e := newAssistantTest(t, newAuthTestContext)
+	data := testPicture(t)
+	for name, owner := range map[string]*uint{"no owner": nil, "another owner": &e.outside.ID} {
+		there, err := e.ctx.AddResource(io.NopCloser(bytes.NewReader(append(data, name...))), "secret.png", &query_models.ResourceCreator{
+			ResourceQueryBase: query_models.ResourceQueryBase{Name: "secret name", Description: "secret text", OwnerId: orZero(owner)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, kind := range []string{"resource", "note"} {
+			photo := e.attach("cat.png", append(data, name...))
+			files := e.count(&models.Resource{})
+			id, card := e.propose(AssistantSend{Files: []uint{photo}}, "propose_create", map[string]any{"type": kind, "name": "A cat", "files": []uint{photo}})
+			if err := e.decide(id, card.ID, AssistantDecision{Action: AssistantAllow, OwnerID: &e.child.ID, GoOn: true}); err != nil {
+				t.Fatal(err)
+			}
+			got := e.transcript(id)
+			r := got.Requests[0]
+			if strings.Contains(r.Outcome, "secret") || strings.Contains(r.Outcome, fmt.Sprintf("resource %d", there.ID)) || !strings.Contains(r.Result, "secret name") || e.count(&models.Resource{}) != files {
+				t.Errorf("%s, %s: told %q, shown %q", name, kind, r.Outcome, r.Result)
+			}
+			for _, a := range got.Access {
+				if a.Kind == "resource" {
+					t.Errorf("%s, %s: the chat got %+v", name, kind, a)
+				}
+			}
+			after, err := e.ctx.GetResource(there.ID)
+			if err != nil || after.Name != "secret name" || len(after.Groups) != len(there.Groups) {
+				t.Errorf("%s, %s: the resource became %+v, %v", name, kind, after, err)
+			}
+			if kind == "note" && len(after.Notes) != 1 {
+				t.Errorf("%s: the note has no picture", name)
+			}
+		}
+	}
+
+	// One that is in the chat may be named.
+	there, err := e.ctx.AddResource(io.NopCloser(bytes.NewReader(data)), "mine.png", &query_models.ResourceCreator{ResourceQueryBase: query_models.ResourceQueryBase{Name: "mine", OwnerId: e.child.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	photo := e.attach("cat.png", data)
+	id, card := e.propose(AssistantSend{Files: []uint{photo}, Access: []AssistantAccessItem{{Kind: "group", ID: e.root.ID}}}, "propose_create", map[string]any{"type": "resource", "name": "A cat", "files": []uint{photo}})
+	if err := e.decide(id, card.ID, AssistantDecision{Action: AssistantAllow}); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.transcript(id).Requests[0]; !strings.Contains(r.Outcome, fmt.Sprintf(`resource %d, "mine"`, there.ID)) {
+		t.Errorf("one of this chat: %q", r.Outcome)
+	}
+}
+
+// A note that cannot be made leaves nothing of it behind, and it can be made later.
+func TestAssistantFailedNoteLeavesNothing(t *testing.T) {
+	e := newAssistantTest(t, newAuthTestContext)
+	// A delete looks into these.
+	if err := e.ctx.db.AutoMigrate(&models.ReductionDeletedID{}, &models.JobResourceReceipt{}, &models.ResourceSimilarity{}, &models.ResourceReduction{},
+		&models.ReductionClusterRow{}, &models.ReductionMemberRow{}, &models.ResourceCleanupManifest{}, &models.ReductionMigration{}); err != nil {
+		t.Fatal(err)
+	}
+	for name, fail := range map[string]func(kind *models.NoteType) error{
+		"before it is written": func(kind *models.NoteType) error { return e.ctx.db.Delete(kind).Error },
+		"while it is written": func(kind *models.NoteType) error {
+			return e.ctx.db.Model(kind).Update("meta_schema", `{"type":"object","properties":{"kind":{"type":"integer","x-concrete":true}}}`).Error
+		},
+	} {
+		kind := &models.NoteType{Name: "Recipe " + name}
+		mustCreate(t, e.ctx, kind)
+		photo := e.attach("recipe.png", append(testPicture(t), name...))
+		files, notes := e.count(&models.Resource{}), e.count(&models.Note{})
+		id, card := e.propose(AssistantSend{Files: []uint{photo}}, "propose_create", map[string]any{
+			"type": "note", "name": "Lasagne", "type_id": kind.ID, "files": []uint{photo}, "metadata": map[string]any{"kind": "other"},
+		})
+		if err := fail(kind); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.decide(id, card.ID, AssistantDecision{Action: AssistantAllow}); err == nil {
+			t.Errorf("%s: it was made", name)
+		}
+		if r := e.transcript(id).Requests[0]; r.Status != models.AssistantRequestOpen || r.Problem == "" || e.count(&models.Resource{}) != files || e.count(&models.Note{}) != notes {
+			t.Errorf("%s: %q (%s), %d files and %d notes more", name, r.Status, r.Problem, e.count(&models.Resource{})-files, e.count(&models.Note{})-notes)
+		}
+	}
+}
+
+// What is allowed is done once, also when the chat has no room left for what was made.
+func TestAssistantMakesItOnceInAFullChat(t *testing.T) {
+	e := newAssistantTest(t, newAuthTestContext)
+	id, card := e.propose(AssistantSend{}, "propose_create", map[string]any{"type": "note", "name": "Once"})
+	for i := range maxAssistantAccessRows {
+		mustCreate(t, e.ctx, &models.AssistantAccess{ChatID: id, Kind: "note", EntityID: uint(10_000 + i), Name: "x"})
+	}
+	notes := e.count(&models.Note{})
+	if err := e.decide(id, card.ID, AssistantDecision{Action: AssistantAllow}); err != nil {
+		t.Fatal(err)
+	}
+	got := e.transcript(id)
+	if r := got.Requests[0]; r.Status != models.AssistantRequestAllowed || e.count(&models.Note{}) != notes+1 || !strings.Contains(r.Outcome, "you cannot read it") || !strings.Contains(r.Result, "no room") || len(got.Access) != maxAssistantAccessRows {
+		t.Errorf("%d notes, %d rows of access, %+v", e.count(&models.Note{})-notes, len(got.Access), r)
+	}
+}
+
+// An edit changes what the card shows. What somebody else changes at the same moment, in
+// other fields, stays.
+func TestAssistantEditsKeepWhatOthersChange(t *testing.T) {
+	e := newAssistantTest(t, newAuthTestContext)
+	kind := &models.NoteType{Name: "Recipe"}
+	mustCreate(t, e.ctx, kind)
+	note, err := e.ctx.CreateOrUpdateNote(&query_models.NoteEditor{NoteCreator: query_models.NoteCreator{Name: "Pancakes", Description: "Flat.", OwnerId: e.child.ID, NoteTypeId: kind.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	access := []AssistantAccessItem{{Kind: "group", ID: e.root.ID}}
+	id, card := e.propose(AssistantSend{Access: access}, "propose_edit", map[string]any{"type": "note", "id": note.ID, "name": "Crêpes"})
+	others, hooked := &pluginDBAdapter{ctx: e.ctx}, false
+	if err := e.ctx.db.Callback().Query().After("gorm:after_query").Register("test:race", func(db *gorm.DB) {
+		if hooked || db.Statement.Table != "note_types" {
+			return
+		}
+		hooked = true
+		if _, err := others.PatchNote(note.ID, map[string]any{"description": "Somebody else wrote this.", "tags": []any{float64(e.tag.ID)}}); err != nil {
+			t.Error(err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.decide(id, card.ID, AssistantDecision{Action: AssistantAllow}); err != nil {
+		t.Fatal(err)
+	}
+	if after := e.note(note.ID); !hooked || after.Name != "Crêpes" || after.Description != "Somebody else wrote this." || len(after.Tags) != 1 {
+		t.Errorf("the note: %q, %q, %d tags", after.Name, after.Description, len(after.Tags))
+	}
+
+	id, card = e.propose(AssistantSend{Access: access}, "propose_edit", map[string]any{"type": "resource", "id": e.childFile.ID, "description": "New words"})
+	before, err := e.ctx.GetResource(e.childFile.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra := &models.Tag{Name: "put on meanwhile"}
+	mustCreate(t, e.ctx, extra)
+	pluginPatchResourceAfterRead = func() {
+		pluginPatchResourceAfterRead = nil
+		if err := others.AddTagsToEntity("resource", e.childFile.ID, []uint{extra.ID}); err != nil {
+			t.Error(err)
+		}
+	}
+	defer func() { pluginPatchResourceAfterRead = nil }()
+	if err := e.decide(id, card.ID, AssistantDecision{Action: AssistantAllow}); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := e.ctx.GetResource(e.childFile.ID); err != nil || after.Description != "New words" || len(after.Tags) != len(before.Tags)+1 {
+		t.Errorf("the resource: %+v, %v", after, err)
+	}
+}
+
+// A group is changed before its links to notes and resources are. That one of them fails
+// does not make it undone.
+func TestAssistantGroupEditSaysWhatFailed(t *testing.T) {
+	e := newAssistantTest(t, newAuthTestContext)
+	id, card := e.propose(AssistantSend{Access: []AssistantAccessItem{{Kind: "group", ID: e.root.ID}}}, "propose_edit", map[string]any{
+		"type": "group", "id": e.child.ID, "name": "Renamed", "links": []AssistantItem{{"note", e.childNote.ID}},
+	})
+	if err := e.ctx.DeleteNote(e.childNote.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.decide(id, card.ID, AssistantDecision{Action: AssistantAllow}); err != nil {
+		t.Fatal(err)
+	}
+	group, err := e.ctx.GetGroup(e.child.ID)
+	if r := e.transcript(id).Requests[0]; err != nil || group.Name != "Renamed" || r.Status != models.AssistantRequestAllowed || !strings.Contains(r.Outcome, "could not be changed") || !strings.Contains(r.Result, "It was changed, but") {
+		t.Errorf("%q, %v, %+v", group.Name, err, r)
+	}
+}
+
+// A tick is kept by the id of its item.
+func TestAssistantKeepsTicks(t *testing.T) {
+	e := newAssistantTest(t, newAuthTestContext)
+	block, err := e.ctx.CreateBlock(&query_models.NoteBlockEditor{NoteID: e.childNote.ID, Type: "todos", Content: json.RawMessage(`{"items":[{"id":"x1","label":"Milk"},{"id":"x2","label":"Eggs"},{"id":"x3","label":"Eggs"}]}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, card := e.propose(AssistantSend{Access: []AssistantAccessItem{{Kind: "group", ID: e.root.ID}}}, "propose_edit", map[string]any{
+		"type": "note", "id": e.childNote.ID, "blocks_change": []any{map[string]any{"id": block.ID, "content": map[string]any{"items": []any{
+			"Flour", "Eggs", "Eggs", "Eggs", map[string]any{"id": "x1", "label": "Oat milk"}, map[string]any{"id": "mine", "label": "Salt"},
+		}}}},
+	})
+	var p AssistantProposal
+	var c struct{ Items []struct{ ID, Label string } }
+	if err := errors.Join(json.Unmarshal([]byte(card.Payload), &p), json.Unmarshal(p.BlocksChange[0].Content, &c)); err != nil {
+		t.Fatal(err)
+	}
+	if ids := c.Items; len(ids) != 6 || ids[1].ID != "x2" || ids[2].ID != "x3" || ids[4].ID != "x1" || ids[4].Label != "Oat milk" || ids[5].ID == "mine" || ids[3].ID == "" || ids[3].ID == ids[0].ID {
+		t.Errorf("items: %+v", c.Items)
+	}
+}

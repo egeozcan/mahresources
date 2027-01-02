@@ -17,6 +17,7 @@ import (
 	"golang.org/x/net/html/charset"
 	"golang.org/x/net/idna"
 	"golang.org/x/net/publicsuffix"
+	"gorm.io/gorm"
 
 	"mahresources/models"
 	"mahresources/plugin_system"
@@ -107,8 +108,8 @@ func assistantAddressOf(raw string) (address, domain string, err error) {
 	return address, domain, nil
 }
 
-// assistantDomainRules are the decisions that hold for a whole domain in this chat, the
-// latest about each: true allows it.
+// assistantDomainRules are the decisions that hold for a whole domain in this chat: true
+// allows it. takeAssistantDecision keeps it at one of each.
 func assistantDomainRules(requests []models.AssistantRequest) map[string]bool {
 	rules := map[string]bool{}
 	for _, r := range requests {
@@ -129,7 +130,11 @@ func (ctx *MahresourcesContext) ForgetAssistantDomain(chatID uint, domain string
 	if _, err := ctx.AssistantChat(chatID); err != nil {
 		return err
 	}
-	return ctx.db.Model(&models.AssistantRequest{}).Where("chat_id = ? AND domain = ?", chatID, domain).Update("domain_wide", false).Error
+	return forgetAssistantDomain(ctx.db, chatID, domain)
+}
+
+func forgetAssistantDomain(db *gorm.DB, chatID uint, domain string) error {
+	return db.Model(&models.AssistantRequest{}).Where("chat_id = ? AND domain = ? AND domain_wide", chatID, domain).Update("domain_wide", false).Error
 }
 
 // applyAssistantLink loads a link that the person allowed. That it cannot be loaded is

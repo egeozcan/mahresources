@@ -52,6 +52,12 @@
                         <dt class="text-xs font-semibold text-stone-600" x-text="field.label"></dt>
                         <dd>
                             <template x-if="field.html"><div class="assistant-text assistant-clip" tabindex="0" role="group" :aria-label="field.label" x-effect="setHTML($el, field.html)"></div></template>
+                            <template x-if="field.source">
+                                <details class="mt-1 text-xs text-stone-600">
+                                    <summary class="cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-amber-700">As it is stored</summary>
+                                    <p class="assistant-clip whitespace-pre-wrap font-mono text-stone-900" tabindex="0" role="group" :aria-label="field.label + ', as it is stored'" x-text="field.source"></p>
+                                </details>
+                            </template>
                             <template x-if="field.diff">
                                 <div class="assistant-diff assistant-clip" tabindex="0" role="group" :aria-label="'Changes of ' + field.label">
                                     <template x-for="(hunk, h) in field.diff" :key="h"><div :data-op="hunk.op"><span class="sr-only" x-text="{ insert: 'Added: ', delete: 'Removed: ' }[hunk.op] || ''"></span><span x-text="hunk.lines.join('\n')"></span></div></template>
@@ -96,7 +102,7 @@
     <p x-show="card.problem" x-text="card.problem" class="assistant-problem"></p>
     <p x-show="refused" x-text="refused" role="alert" class="assistant-problem"></p>
     <p x-show="card.notice" x-text="card.notice" class="text-sm text-amber-900"></p>
-    <template x-if="card.item"><p class="text-sm">Saved: <a :href="pageOf(card.item)" class="text-amber-800 underline" x-text="card.item.name" data-testid="assistant-card-item"></a></p></template>
+    <template x-if="card.item"><p class="text-sm"><span x-text="card.notice ? 'See ' : 'Saved: '"></span><a :href="pageOf(card.item)" class="text-amber-800 underline" x-text="card.item.name" data-testid="assistant-card-item"></a></p></template>
 
     <div x-show="isOpenCard" class="flex flex-wrap gap-2">
         <template x-if="card.kind === 'questions'">

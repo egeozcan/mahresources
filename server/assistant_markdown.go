@@ -4,6 +4,7 @@ import (
 	"log"
 	"net/url"
 	"strings"
+	"unicode"
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
@@ -160,12 +161,23 @@ func guardAssistantLink(link *html.Node) {
 		return
 	}
 	link.Attr = append(link.Attr, html.Attribute{Key: "target", Val: "_blank"}, html.Attribute{Key: "rel", Val: "noopener noreferrer"})
-	if strings.Contains(strings.ToLower(textOf(link)), host) {
+	if saysAssistantHost(textOf(link), host) {
 		return
 	}
 	where := &html.Node{Type: html.ElementNode, Data: "span", DataAtom: atom.Span, Attr: []html.Attribute{{Key: "class", Val: "assistant-link-host"}}}
 	where.AppendChild(&html.Node{Type: html.TextNode, Data: " (" + host + ")"})
 	link.AppendChild(where)
+}
+
+// saysAssistantHost reports whether the text of a link is an address on that very host. A
+// text that merely has the host somewhere in it may be meant to show another one.
+func saysAssistantHost(text, host string) bool {
+	text = strings.ToLower(strings.TrimSpace(text))
+	if !strings.Contains(text, "://") {
+		text = "https://" + text
+	}
+	_, said, ok := assistantHref(text)
+	return ok && said == host && strings.Contains(text, host) && !strings.ContainsFunc(text, unicode.IsSpace)
 }
 
 func textOf(node *html.Node) string {

@@ -11,9 +11,10 @@ Every part below serves it. Keep these true:
 - **One way to read.** `bindAssistantReach` (`application_context/assistant_access.go`) is the only place that makes the context the tools read through. `internal/arch/assistant_reach_test.go` pins that. The context has two locks: a `scopeFilter` with `reach` set, so the GORM callbacks confine every statement and refuse every write, and the principal "a guest without a group", which whatever reads around the callbacks (MRQL, search, tree queries) answers with nothing. A reader that knows neither shows nothing.
 - **Never more than the person sees.** Every id of a reach is resolved through the person's own scoped context.
 - **A tagged or linked group gives itself, not its contents.** Such ids go in the reach's single rows and never among its trees. Links count one step out from a whole tree, both ways.
-- **The reach is made anew before every step** of a turn, together with the account. Removed access, a moved group, a changed role or an ended session therefore count in the middle of a turn.
+- **The reach is made anew before every step** of a turn and again before every call of a tool, together with the account (`Assistants.desk`). The model can take minutes for an answer, and what was taken back meanwhile is taken back. Removed access, a moved group, a changed role or an ended session therefore count in the middle of a turn.
 - **Missing and not added are one answer** (`errAssistantUnavailable`). Counts, owners and links say only that something was not added, never how much or what.
-- **A proposal names only what is in reach.** That holds for owners, links, blocks and `@` mentions, which become links when saved. Otherwise allowing an edit would widen what is read.
+- **A proposal names only what is in reach.** That holds for owners, links, blocks and `@` mentions, which become links when saved. Otherwise allowing an edit would widen what is read. Saving an answer leaves the plain name of every other mention, for the same reason.
+- **A file that the library has already stays what it is.** `AddResource` would answer with the resource that is there, and by that the chat would come to read something nobody added. The person is told its name on the card; the assistant hears only that there is one.
 - **Allow runs in the person's own request**, with their role and groups, through the functions every other page uses (`assistant_requests.go`, `assistant_write.go`). A turn has no way to write.
 - **The card is what is stored.** Cards are made from the stored proposal (`assistant_view.go`). Something new in a proposal has to appear on the card, and a test compares the two.
 - **Tag names are not given away.** The model sees tags on what it reads. `list_tags` exists only where `ai_assistant_all_tags` is on or `ai_assistant_tags` names some. A proposal gives tags by name, and the model is not told which existed. The card tells the person.
@@ -61,6 +62,9 @@ The page asks `GET /v1/assistant/chats/{id}/updates?after=` and is answered when
 
 `open` → `working` → `allowed`, `denied`, `answered` or `skipped`. The step to `working` is a conditional update, so a second press or a second tab finds the card decided. A card that failed goes back to `open` with its reason. One that was `working` when the server ended goes back with a warning to check first.
 
+- A card shows all that is stored. A block is written in one canonical form from what the card shows (`assistantBlockContent`): an unknown key, a second spelling of a key or a cell without a column is refused. Markdown can hide text, so its source stands under the rendered text, and the items it mentions stand under the links.
+- An edit changes only what its card shows. A note is written as a whole, so it is read again if anything of it changed between reading and writing.
+- What is done is done once. If a link or the room in the chat fails after the item was made, the card says so and stays allowed. A note that cannot be made takes the files saved for it back with it.
 - A card keeps the values its changes start from. If one of them has changed by the time of Allow, nothing is saved, and the card shows the new state and asks again.
 - With "Tell the assistant" ticked, the last decision of an answer begins the next turn. Without it nothing is sent, and what became of the cards goes along with the next message (`AssistantContent.Told`). An open card is told as undecided.
 - What was created under Allow joins the access of the chat. The card says so.
@@ -68,7 +72,7 @@ The page asks `GET /v1/assistant/chats/{id}/updates?after=` and is answered when
 
 ## Links
 
-Every address is shown whole, because it can carry out what was read. A rule for a domain holds in one chat. "Domain" is what somebody registered (`publicsuffix`), a bare host for addresses and single names. A redirect to another domain ends the load. The request goes through the host's own fetch policy (`host-fetch.md`), carries the User-Agent of the other remote fetches, no cookie and no referrer, and its answer becomes a file of the chat.
+Every address is shown whole, because it can carry out what was read. A rule for a domain holds in one chat, and the last one decided holds: it stands on one card, whichever was decided before or is still being carried out (`takeAssistantDecision`). "Domain" is what somebody registered (`publicsuffix`), a bare host for addresses and single names. A redirect to another domain ends the load. The request goes through the host's own fetch policy (`host-fetch.md`), carries the User-Agent of the other remote fetches, no cookie and no referrer, and its answer becomes a file of the chat.
 
 ## Output
 

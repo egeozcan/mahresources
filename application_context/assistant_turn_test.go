@@ -83,7 +83,7 @@ func TestAssistantWithoutAccessReadsNothing(t *testing.T) {
 	}
 }
 
-func TestAssistantAccessIsReadAgainBeforeEveryStep(t *testing.T) {
+func TestAssistantAccessIsReadAgainBeforeEveryCall(t *testing.T) {
 	e := newAssistantTest(t, newAuthTestContext)
 	read := func(id string) modelStep {
 		return modelStep{calls: []ToolCall{toolCall(id, "get_entity", map[string]any{"type": "note", "id": e.childNote.ID})}}
@@ -106,12 +106,14 @@ func TestAssistantAccessIsReadAgainBeforeEveryStep(t *testing.T) {
 		return modelStep{text: "Done."}
 	}
 	got := e.transcript(e.send(AssistantSend{Text: "Read it.", Access: []AssistantAccessItem{{Kind: "group", ID: e.root.ID}}}))
-	// The step that was under way ends as it began; the next one reads nothing.
 	if text := got.Messages[2].Content.Results[0].Text; !strings.Contains(text, "child note") {
 		t.Errorf("before: %s", text)
 	}
-	if text := got.Messages[6].Content.Results[0].Text; text != "error: Not in this chat." {
-		t.Errorf("after the item was taken out: %s", text)
+	// It was taken out while the model wrote the second step, which counts already.
+	for _, i := range []int{4, 6} {
+		if text := got.Messages[i].Content.Results[0].Text; text != "error: Not in this chat." {
+			t.Errorf("after the item was taken out: %s", text)
+		}
 	}
 }
 
@@ -372,6 +374,42 @@ func TestAssistantWireTrimsOldResultsFirst(t *testing.T) {
 	}
 }
 
+// Text files are words too: they share the room of a request with everything else.
+func TestAssistantWireCountsTextFiles(t *testing.T) {
+	files := map[uint]models.AssistantFile{}
+	var messages []AssistantMessage
+	words := strings.Repeat("word ", 30_000)
+	for i := range 4 {
+		m := AssistantMessage{AssistantMessage: models.AssistantMessage{Role: "user"}}
+		for range 3 {
+			id := uint(len(files) + 1)
+			files[id] = models.AssistantFile{ID: id, Name: fmt.Sprint("t", id), Kind: PluginAgentText, SentSize: int64(len(words))}
+			m.Content.Files = append(m.Content.Files, id)
+		}
+		call := fmt.Sprint("c", i)
+		messages = append(messages, m,
+			AssistantMessage{AssistantMessage: models.AssistantMessage{Role: "assistant"}, Content: AssistantContent{Calls: []ToolCall{{ID: call, Name: "t", Arguments: "{}"}}}},
+			AssistantMessage{AssistantMessage: models.AssistantMessage{Role: "tool"}, Content: AssistantContent{Results: []AssistantToolResult{{CallID: call, Text: words[:40_000]}}}})
+	}
+	out, err := assistantWire(messages, files, aiDestination{}, func(string) ([]byte, error) { return []byte(words), nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	total, last := 0, ""
+	for _, m := range out {
+		for _, p := range m.Parts {
+			total += len(p.Text)
+			last = p.Text
+		}
+		for _, r := range m.Results {
+			total += len(r.Text)
+		}
+	}
+	if total > assistantMaxTextBytes+10_000 || !strings.Contains(last, words[:100_000]) {
+		t.Errorf("%d bytes go out, at the end %q", total, last[:min(len(last), 80)])
+	}
+}
+
 func TestAssistantWireSendsTheLatestFiles(t *testing.T) {
 	files := map[uint]models.AssistantFile{}
 	var ids []uint
@@ -399,7 +437,7 @@ func TestAssistantWireSendsTheLatestFiles(t *testing.T) {
 			text += p.Text + "\n"
 		}
 	}
-	if len(pictures) != assistantMaxFiles-1 || pictures[0] != "4" || !strings.Contains(text, `"p1" the person attached, file 1 is no longer sent along`) || !strings.Contains(text, `"d" the person attached, file 100 is of a kind you cannot read`) {
+	if len(pictures) != assistantMaxFiles-1 || pictures[0] != "4" || !strings.Contains(text, `"p1" the person attached, file 1 is not sent along`) || !strings.Contains(text, `"d" the person attached, file 100 is of a kind you cannot read`) {
 		t.Errorf("sent the pictures %v and %s", pictures, text)
 	}
 }

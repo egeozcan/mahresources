@@ -66,6 +66,10 @@ It can work on categories, resource categories, note types and their templates f
 
 Under the cards stands **Tell the assistant when I have decided, and let it go on**. Untick it to decide quietly: nothing is sent, and the assistant hears of it with your next message. You can also leave a card open and write on.
 
+The card shows a text as it will look. **As it is stored** below it opens the Markdown behind it, which can hold notes that are not to be seen in the finished text.
+
+If the library has an attached file already, it is not saved twice. The card then links to the resource that is there, and the assistant is told only that there is one.
+
 What you let it create can be read in that chat. If something was changed elsewhere in the meantime, the card shows the new state and asks again.
 
 ## Links

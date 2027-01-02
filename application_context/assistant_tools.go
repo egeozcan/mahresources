@@ -18,7 +18,7 @@ import (
 // reach (assistant_access.go), and nothing here changes it: what the assistant wants to
 // have changed is a card (models.AssistantRequest).
 
-// assistantDesk is what the tools of one step work with. person is the account the chat
+// assistantDesk is what the tools work with for one call. person is the account the chat
 // belongs to. It is for the person's chat and for resolving the reach, and never for
 // answering the assistant.
 type assistantDesk struct {

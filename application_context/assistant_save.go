@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"mahresources/mentions"
 	"mahresources/models"
 	"mahresources/models/query_models"
 	"mahresources/shortcodes"
@@ -102,6 +103,9 @@ func (ctx *MahresourcesContext) SaveAssistantAnswer(chatID uint, in AssistantSav
 	if len(blocks) == 0 {
 		return none, pluginAgentRefusal("There is nothing to save in this answer.")
 	}
+	if err := ctx.dropForeignMentions(t, blocks); err != nil {
+		return none, err
+	}
 	if warnings := assistantWarnings(draftTexts(blocks)...); len(warnings) > 0 && !in.Anyway {
 		return none, assistantProblem(AssistantConfirm, "%s", strings.Join(warnings, " "))
 	}
@@ -114,7 +118,7 @@ func (ctx *MahresourcesContext) SaveAssistantAnswer(chatID uint, in AssistantSav
 			name = t.Chat.Title
 		}
 	}
-	note, err := ctx.writeAssistantNote(&query_models.NoteEditor{NoteCreator: query_models.NoteCreator{Name: name, OwnerId: in.OwnerID}}, AssistantProposal{Blocks: blocks}, nil)
+	note, err := ctx.writeAssistantNote(&query_models.NoteEditor{NoteCreator: query_models.NoteCreator{Name: name, OwnerId: in.OwnerID}}, AssistantProposal{Blocks: blocks}, nil, nil)
 	if err != nil {
 		return none, pluginAgentRefusal("%v", err)
 	}
@@ -127,6 +131,37 @@ func (ctx *MahresourcesContext) saveAssistantPage(out *AssistantOutput, in Assis
 		return AssistantItem{}, pluginAgentRefusal("%s", err.Error())
 	}
 	return AssistantItem{models.AssistantAccessNote, made.NoteID}, nil
+}
+
+// dropForeignMentions leaves the plain name of every mention of what the chat cannot read.
+// A mention becomes a link when it is saved, by which the chat could come to read more, and
+// Markdown has places for it where the person does not see it.
+func (ctx *MahresourcesContext) dropForeignMentions(t *AssistantTranscript, blocks []AssistantDraftBlock) error {
+	reach, err := ctx.bindAssistantReach(ctx.callerContext(), assistantItems(t.Access))
+	if err != nil {
+		return err
+	}
+	for i, b := range blocks {
+		if b.Type != "text" {
+			continue
+		}
+		text := mentions.ReplaceAll(assistantBlockText(b.Type, b.Content), func(m mentions.Mention) string {
+			seen, readErr := false, error(nil)
+			if assistantPlurals[m.Type] != "" {
+				seen, readErr = reach.sees(m.Type, m.ID)
+			}
+			if err = errors.Join(err, readErr); seen {
+				return m.OriginalMatch
+			}
+			return m.Name
+		})
+		encoded, encodeErr := json.Marshal(map[string]string{"text": text})
+		if err = errors.Join(err, encodeErr); err != nil {
+			return err
+		}
+		blocks[i].Content = encoded
+	}
+	return nil
 }
 
 // assistantMentions is a list of items in the form that a note shows and links.
@@ -154,9 +189,15 @@ func draftTexts(blocks []AssistantDraftBlock) []string {
 	return texts
 }
 
+// What loads nothing when a text is shown, whoever wrote it: a picture of this application,
+// an address in angle brackets, and elements without attributes. Whatever else looks like a
+// picture or like HTML may load something.
+var assistantHarmless = regexp.MustCompile(`(?i)!\[[^\[\]]*\]\(/[a-z0-9_][^\s()<>\\]*(?:\s+"[^"]*")?\)|<https?://[^\s<>]*>|` +
+	`</?(?:b|i|u|s|em|strong|del|ins|mark|small|sub|sup|kbd|code|pre|br|hr|p|blockquote|ul|ol|li|h[1-6]|table|thead|tbody|tr|td|th|details|summary)\s*/?>`)
+
 var (
-	assistantPicture = regexp.MustCompile(`(?i)!\[|<\s*(img|iframe|video|audio|source|embed|object|picture|image|input|link|style|svg|script)\b|url\(`)
-	assistantAddress = regexp.MustCompile(`(?i)(?:https?:)?//([a-z0-9][a-z0-9.-]*\.[a-z0-9-]+)`)
+	assistantPicture = regexp.MustCompile(`!\[|<[a-zA-Z/!?]`)
+	assistantAddress = regexp.MustCompile(`(?i)(?:https?:)?//(?:[^\s/@()<>]*@)?([a-z0-9][a-z0-9.-]*\.[a-z0-9-]+)`)
 )
 
 // assistantWarnings says what a text would do beside being read, once it is stored: in
@@ -164,6 +205,7 @@ var (
 // both happen.
 func assistantWarnings(texts ...string) []string {
 	var names, hosts []string
+	loads := false
 	once := func(list []string, s string) []string {
 		if slices.Contains(list, s) {
 			return list
@@ -174,7 +216,8 @@ func assistantWarnings(texts ...string) []string {
 		for _, code := range shortcodes.Parse(text) {
 			names = once(names, "["+code.Name+"]")
 		}
-		if assistantPicture.MatchString(text) {
+		if assistantPicture.MatchString(assistantHarmless.ReplaceAllString(text, " ")) {
+			loads = true
 			for _, match := range assistantAddress.FindAllStringSubmatch(text, -1) {
 				hosts = once(hosts, strings.ToLower(match[1]))
 			}
@@ -184,8 +227,12 @@ func assistantWarnings(texts ...string) []string {
 	if len(names) > 0 {
 		warnings = append(warnings, fmt.Sprintf("The text has shortcodes, which run when it is shown: %s.", strings.Join(names, ", ")))
 	}
-	if len(hosts) > 0 {
-		warnings = append(warnings, fmt.Sprintf("The text may load something from another site when it is shown: %s.", strings.Join(hosts[:min(len(hosts), 10)], ", ")))
+	if loads {
+		where := ""
+		if len(hosts) > 0 {
+			where = " The sites named in it: " + strings.Join(hosts[:min(len(hosts), 10)], ", ") + "."
+		}
+		warnings = append(warnings, "The text has a picture or HTML that may load something from another site when it is shown."+where)
 	}
 	return warnings
 }

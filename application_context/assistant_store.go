@@ -260,8 +260,8 @@ func addAssistantAccess(tx *gorm.DB, chatID uint, items []AssistantAccessNote) e
 	return nil
 }
 
-// RemoveAssistantAccess takes an item out of a chat. Nothing of it is read from the
-// next step on; what was read before stays in the chat.
+// RemoveAssistantAccess takes an item out of a chat. Nothing of it is read any more, in a
+// turn that is under way either; what was read before stays in the chat.
 func (ctx *MahresourcesContext) RemoveAssistantAccess(chatID, accessID uint) error {
 	return ctx.db.Transaction(func(tx *gorm.DB) error {
 		if _, err := ctx.lockAssistantChat(tx, chatID); err != nil {
@@ -277,7 +277,7 @@ func (ctx *MahresourcesContext) InterruptAssistantTurns() error {
 	return ctx.db.Transaction(func(tx *gorm.DB) error {
 		return errors.Join(
 			tx.Model(&models.AssistantRequest{}).Where("status = ?", models.AssistantRequestWorking).
-				Updates(map[string]any{"status": models.AssistantRequestOpen, "updated_at": time.Now(), "problem": assistantWorkInterrupted}).Error,
+				Updates(map[string]any{"status": models.AssistantRequestOpen, "domain_wide": false, "updated_at": time.Now(), "problem": assistantWorkInterrupted}).Error,
 			tx.Model(&models.AssistantChat{}).Where("turn_state = ?", models.AssistantTurnRunning).
 				Update("turn_state", models.AssistantTurnInterrupted).Error,
 		)

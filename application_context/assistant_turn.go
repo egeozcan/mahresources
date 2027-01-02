@@ -546,11 +546,7 @@ func (a *Assistants) finish(turn *assistantTurn, state, problem string) {
 func (a *Assistants) steps(ctx context.Context, turn *assistantTurn) error {
 	tokens := 0
 	for range assistantMaxSteps {
-		person, err := turn.session.Access(ctx)
-		if err != nil {
-			return err
-		}
-		over, used, err := a.step(ctx, person, turn)
+		over, used, err := a.step(ctx, turn)
 		if over || err != nil {
 			return err
 		}
@@ -561,22 +557,35 @@ func (a *Assistants) steps(ctx context.Context, turn *assistantTurn) error {
 	return pluginAgentFailure(fmt.Sprintf("The assistant took %d steps without coming to an end. It can go on from here.", assistantMaxSteps))
 }
 
-func (a *Assistants) step(ctx context.Context, person *MahresourcesContext, turn *assistantTurn) (over bool, used int, err error) {
+// desk makes the tools as the account and the chat are at this moment. The model can take
+// minutes for an answer, and what the person took back meanwhile is taken back.
+func (a *Assistants) desk(ctx context.Context, turn *assistantTurn) (*assistantDesk, error) {
+	person, err := turn.session.Access(ctx)
+	if err != nil {
+		return nil, err
+	}
 	d, err := a.destination(turn.target)
 	if err != nil {
-		return false, 0, err
+		return nil, err
 	}
 	t, err := person.AssistantTranscript(turn.chat)
 	if err != nil {
-		return false, 0, err
+		return nil, err
 	}
 	reach, err := person.bindAssistantReach(ctx, assistantItems(t.Access))
 	if err != nil {
+		return nil, err
+	}
+	return &assistantDesk{person: person, reach: reach, transcript: t, destination: d, settings: a.base.settings, templates: turn.session.Templates}, nil
+}
+
+func (a *Assistants) step(ctx context.Context, turn *assistantTurn) (over bool, used int, err error) {
+	desk, err := a.desk(ctx, turn)
+	if err != nil {
 		return false, 0, err
 	}
-	desk := &assistantDesk{person: person, reach: reach, transcript: t, destination: d, settings: a.base.settings, templates: turn.session.Templates}
-	tools := desk.tools()
-	req, err := person.assistantRequest(t, d, assistantToolSpecs(tools))
+	person, d := desk.person, desk.destination
+	req, err := person.assistantRequest(desk.transcript, d, assistantToolSpecs(desk.tools()))
 	if err != nil {
 		return false, 0, err
 	}
@@ -623,11 +632,19 @@ func (a *Assistants) step(ctx context.Context, person *MahresourcesContext, turn
 	results := make([]AssistantToolResult, len(resp.Calls))
 	cards := map[int]*models.AssistantRequest{}
 	for i, call := range resp.Calls {
-		result, card := desk.call(ctx, tools, call)
+		desk, err := a.desk(ctx, turn)
+		var result AssistantToolResult
+		var card *models.AssistantRequest
+		if err == nil {
+			result, card = desk.call(ctx, desk.tools(), call)
+		}
 		if ctx.Err() != nil {
+			err = context.Cause(ctx)
+		}
+		if err != nil {
 			resp.Replay = nil // it holds the calls, which are not stored
 			keepPart(resp.Text)
-			return false, used, context.Cause(ctx)
+			return false, used, err
 		}
 		results[i] = result
 		if card != nil && len(cards) == assistantMaxCards {
