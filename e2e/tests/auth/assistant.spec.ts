@@ -37,6 +37,15 @@ test('a guest has no chat', async ({ page, authSeed }) => {
   expect((await page.request.get('/v1/assistant/chats')).status()).toBe(403);
 });
 
+test('leaves the account menu its place on a narrow screen', async ({ page, authSeed }) => {
+  await page.setViewportSize({ width: 320, height: 600 });
+  await loginAs(page, authSeed.admin);
+  await page.goto('/notes');
+  await expect(trigger(page)).toHaveAccessibleName('Chat');
+  const menu = (await page.getByRole('button', { name: 'Account menu' }).boundingBox())!;
+  expect(menu.x + menu.width).toBeLessThanOrEqual(320);
+});
+
 test('a person limited to a group chooses a place in it, and keeps the chat to themselves', async ({ page, authSeed, browser, baseURL }) => {
   const name = `Lasagne ${Date.now()}`;
   script(ai, { text: 'I can keep it.', calls: [['propose_create', { type: 'note', name }]] }, { text: 'Kept.' });

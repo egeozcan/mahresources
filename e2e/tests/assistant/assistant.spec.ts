@@ -200,6 +200,12 @@ test('questions are answered by choosing and in words', async ({ page }) => {
   await which.getByRole('checkbox', { name: 'Lasagne' }).check();
   await which.getByRole('checkbox', { name: 'Pie' }).check();
   await which.getByLabel('In your own words').fill('And a salad');
+  // Half an answer is still there after the list of chats, and after another page.
+  await panel(page).getByRole('button', { name: 'Chats' }).click();
+  await panel(page).getByRole('button', { name: 'Back' }).click();
+  await expect(which.getByRole('checkbox', { name: 'Pie' })).toBeChecked();
+  await page.goto('/groups');
+  await expect(which.getByLabel('In your own words')).toHaveValue('And a salad');
   await card.getByRole('group', { name: 'For how many?' }).getByRole('radio', { name: 'Four' }).check();
   await press(card, 'Answer');
   await expect(log(page)).toContainText('Then four it is.');
@@ -403,6 +409,122 @@ test.describe('the window', () => {
     await expect(panel(page)).toHaveCount(0);
   });
 
+  test('leaves the page as it was where it covers it, after Jobs took its place as well', async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 500 });
+    await page.goto('/notes');
+    const scrolls = async () => {
+      await page.mouse.move(300, 300);
+      await page.mouse.wheel(0, 200);
+      await page.waitForTimeout(200);
+      const y = await page.evaluate(() => scrollY);
+      await page.evaluate(() => scrollTo(0, 0));
+      return y > 0;
+    };
+    await page.evaluate(() => { document.querySelector('main')!.style.minHeight = '3000px'; });
+    await openChat(page);
+    expect(await scrolls()).toBe(false);
+    await page.keyboard.press('Control+Shift+KeyD');
+    await expect(panel(page)).toHaveCount(0);
+    await expect(page.getByTestId('job-panel-drawer').locator(':focus')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('job-panel-drawer')).toBeHidden();
+    await expect.poll(scrolls).toBe(true);
+  });
+
+  test('lies under what opens from the header', async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 700 });
+    await page.goto('/notes');
+    await openChat(page);
+    /** Whether all of it is on top, at its corners too. */
+    const onTop = (selector: string) => page.locator(selector).first().evaluate((el) => {
+      const { left, right, top, bottom } = el.getBoundingClientRect();
+      return [[left + 5, top + 5], [right - 5, top + 5], [(left + right) / 2, (top + bottom) / 2]]
+        .every(([x, y]) => el.contains(document.elementFromPoint(x, y)));
+    });
+    await page.keyboard.press('Control+k');
+    await expect(page.locator('.global-search [role="dialog"] input')).toBeFocused();
+    expect(await onTop('.global-search [role="dialog"]')).toBe(true);
+    await page.keyboard.press('Escape');
+    await page.locator('.navbar-toggle').click();
+    await expect(page.locator('.navbar-mobile-close')).toBeFocused();
+    expect(await onTop('.navbar-mobile-close')).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(panel(page)).toBeVisible();
+  });
+
+  test('keeps the focus in the message when what had it goes away', async ({ page, apiClient }) => {
+    const note = await apiClient.createNote({ name: unique('Soup') });
+    let finish!: () => void;
+    script(ai, { text: 'It begins', until: new Promise<void>((resolve) => { finish = resolve; }) }, { text: 'Done.' });
+    await page.goto('/notes');
+    await openNewChat(page);
+    await say(page, 'Write');
+    await expect(page.getByTestId('assistant-live')).toContainText('It begins');
+    await panel(page).getByRole('button', { name: 'Stop' }).focus();
+    finish();
+    await answered(page);
+    await expect(box(page)).toBeFocused();
+
+    const add = async (name: string) => {
+      await panel(page).getByRole('button', { name: 'Add…' }).click();
+      await panel(page).getByRole('button', { name, exact: true }).click();
+    };
+    await add('Note');
+    const picker = page.locator('[aria-labelledby="entity-picker-title"]');
+    await picker.getByRole('textbox', { name: 'Name', exact: true }).fill(note.Name);
+    await picker.getByRole('checkbox', { name: `Select ${note.Name}` }).check();
+    await picker.getByRole('button', { name: /^(Confirm|Add|Select)/ }).last().click();
+    await expect(page.getByTestId('assistant-attached')).toContainText(note.Name);
+    await expect(picker).toBeHidden();
+    await page.waitForTimeout(100);
+    await expect(box(page)).toBeFocused();
+
+    const choosing = page.waitForEvent('filechooser');
+    await add('File or picture');
+    await (await choosing).setFiles(photo('soup.png'));
+    await expect(page.getByTestId('assistant-attached')).toContainText('soup.png');
+    await expect(box(page)).toBeFocused();
+
+    // What the person does meanwhile is left alone.
+    await page.route('**/v1/assistant/messages', async (route) => { await new Promise((resolve) => setTimeout(resolve, 500)); await route.continue(); });
+    await sayWithAccess(page, 'Go on');
+    const name = page.locator('aside.sidebar').getByRole('searchbox', { name: 'Name', exact: true });
+    await name.click();
+    await expect(log(page)).toContainText('Done.');
+    await expect(name).toBeFocused();
+  });
+
+  test('takes only the files that are meant for it', async ({ page }) => {
+    await page.goto('/tags');
+    await openNewChat(page);
+    const paste = (selector: string) => page.evaluate((to) => {
+      const data = new DataTransfer();
+      data.items.add(new File(['x'], 'pasted.txt', { type: 'text/plain' }));
+      (document.activeElement as HTMLElement).blur();
+      document.querySelector(to)!.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    }, selector);
+    await paste('main');
+    await page.waitForTimeout(300);
+    await expect(page.getByTestId('assistant-attached')).toBeHidden();
+    await page.keyboard.press('Escape');
+    await paste('#assistant-text');
+    await expect(page.getByTestId('assistant-attached')).toContainText('pasted.txt');
+  });
+
+  test('a sent message does not come back with the Back button', async ({ page }) => {
+    script(ai, { text: 'Hello.' });
+    await page.goto('/notes');
+    await openNewChat(page);
+    await box(page).fill('Hi there');
+    await page.goto('/groups');
+    await expect(box(page)).toHaveValue('Hi there');
+    await box(page).press('Enter');
+    await answered(page);
+    await page.goBack();
+    await expect(log(page)).toContainText('Hello.');
+    await expect(box(page)).toHaveValue('');
+  });
+
   test('covers the page on a phone, holds the focus, and leaves with Escape', async ({ page, apiClient }) => {
     const { group, name } = await kitchen(apiClient);
     await page.setViewportSize({ width: 390, height: 780 });
@@ -435,6 +557,31 @@ test.describe('the window', () => {
     await page.keyboard.press('Escape');
     await expect(picker).toBeHidden();
     await expect(dialog).toBeVisible();
+    await expect(panel(page).getByRole('button', { name: 'Add…' })).toBeFocused();
+  });
+
+  test('fits a narrow and short window, with long names', async ({ page, apiClient }) => {
+    const category = await apiClient.createCategory(unique('Long'));
+    const group = await apiClient.createGroup({ name: unique('L'.repeat(150)), categoryId: category.ID });
+    script(ai,
+      { text: `See ${'x'.repeat(200)}`, calls: [['propose_edit', { type: 'group', id: group.ID, description: 'y'.repeat(300) }]] });
+    await page.setViewportSize({ width: 320, height: 256 });
+    await page.goto(`/group?id=${group.ID}`);
+    await openNewChat(page);
+    await addViewed(page);
+    await say(page, 'Look');
+    const window = access(page);
+    await expect(window).toBeVisible();
+    const wider = (el: Element) => [el, ...el.querySelectorAll('*')]
+      .filter((e) => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).overflowX !== 'hidden' && !e.matches('.sr-only, .sr-only *, input'))
+      .map((e) => `${e.tagName}.${e.className}`);
+    expect(await window.evaluate(wider)).toEqual([]);
+    const rows = window.getByTestId('assistant-access-row').first();
+    expect((await window.getByRole('region').boundingBox())!.height).toBeGreaterThanOrEqual((await rows.boundingBox())!.height);
+    await window.getByRole('button', { name: 'Add and send' }).click();
+    await answered(page);
+    await expect(cards(page)).toBeVisible();
+    expect(await panel(page).evaluate(wider)).toEqual([]);
   });
 
   test('lists the chats, goes on in one and deletes one', async ({ page }) => {

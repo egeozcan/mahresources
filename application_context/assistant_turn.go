@@ -108,7 +108,7 @@ type AssistantDestination struct {
 func newAssistants(base *MahresourcesContext) *Assistants {
 	lifetime, end := context.WithCancelCause(context.Background())
 	return &Assistants{
-		base: base, sends: NewMRQLGenerationRateLimiter(30, time.Minute), lifetime: lifetime, end: end,
+		base: base, sends: NewMRQLGenerationRateLimiter(60, time.Minute), lifetime: lifetime, end: end,
 		turns: map[uint]*assistantTurn{}, changes: map[uint]*assistantChange{},
 		// Revisions go on from where the last run of the server can have been.
 		counter: uint64(time.Now().UnixMicro()), slotWait: time.Minute, limit: 10 * time.Minute,

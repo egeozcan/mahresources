@@ -196,12 +196,13 @@ html {
     }
 }
 
-/* The chat with the assistant. From 1200px on the page makes room for it; below, it covers
-   the page as the Jobs drawer does, which opens in the same place. */
+/* The chat with the assistant. From 1200px on the page makes room for it, and what opens from
+   the header (40) lies over it; below, it covers the page as the Jobs drawer does, which opens
+   in the same place. It stands after the header in the document, so 40 is over it. */
 .assistant-panel {
     position: fixed;
     inset: 0 0 0 auto;
-    z-index: 30;
+    z-index: 40;
     display: flex;
     flex-direction: column;
     width: 100%;
@@ -215,13 +216,29 @@ html {
         --assistant-room: 26rem;
     }
     .assistant-open .assistant-panel {
+        z-index: 30;
         width: var(--assistant-room);
     }
     .assistant-open .site {
         padding-right: calc(var(--assistant-room) + 1rem);
     }
-    .assistant-open .content:not(.content--no-sidebar) {
+    .assistant-open .site:not(.simple) .content:not(.content--no-sidebar) {
         grid-template-columns: minmax(0, 1fr) clamp(15rem, 20vw, 400px);
+    }
+}
+
+/* The page behind it does not scroll. By a rule and not x-trap.noscroll, which puts back what
+   it found: with Jobs, which opens before the chat closes, that was the other's lock. */
+html:has(#assistant-panel[aria-modal="true"]) {
+    overflow: hidden;
+}
+
+@media print {
+    .assistant-panel {
+        display: none;
+    }
+    .assistant-open .site {
+        padding-right: 0;
     }
 }
 
@@ -250,6 +267,14 @@ html {
         flex: none;
         overflow: visible;
     }
+    .assistant-dialog .assistant-dialog__page {
+        max-height: none;
+    }
+}
+
+.assistant-panel,
+.assistant-dialog {
+    overflow-wrap: anywhere;
 }
 
 .assistant-scroll:focus,
@@ -385,6 +410,7 @@ html {
 }
 
 .assistant-table {
+    overflow-wrap: normal;
     min-width: 100%;
     border-collapse: collapse;
     font-size: 0.8125rem;
@@ -472,6 +498,7 @@ html {
 }
 
 .assistant-text table {
+    overflow-wrap: normal;
     display: block;
     max-width: 100%;
     overflow-x: auto;
@@ -494,6 +521,12 @@ html {
     padding: 0;
     border-radius: 0.75rem;
     box-shadow: 0 20px 40px rgb(0 0 0 / 0.3);
+}
+
+.assistant-dialog__page {
+    display: flex;
+    flex-direction: column;
+    max-height: 85dvh;
 }
 
 .assistant-dialog::backdrop {

@@ -4,18 +4,19 @@
     <button type="button" class="inline-flex items-center gap-2 rounded border border-stone-300 bg-white px-2 py-1.5 text-sm font-medium text-stone-800 hover:bg-stone-50 focus:outline-hidden focus:ring-2 focus:ring-amber-700"
             @click="toggle($event)" :aria-expanded="isOpen.toString()" :aria-controls="isOpen ? 'assistant-panel' : null" title="Chat with the assistant" data-testid="assistant-trigger">
         <svg aria-hidden="true" class="h-5 w-5 text-stone-700" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" d="M4 5h16v11H10l-5 4v-4H4z" /></svg>
-        <span>Chat</span>
+        <span class="sr-only sm:not-sr-only">Chat</span>
     </button>
 
     <template x-if="isOpen">
-        <template x-teleport=".overlays">
+        {# Not in .overlays: beside the page, what opens from the header (search, menu) lies over it (index.css .assistant-panel). #}
+        <template x-teleport="body">
             {# Over the page it is a dialog that holds focus, as Jobs is; beside the page it is a region of it. #}
-            <div>
-            <div x-show="!wide" class="fixed inset-0 z-30 bg-black/20" aria-hidden="true" @click="close()"></div>
+            <div class="contents">
+            <div x-show="!wide" class="fixed inset-0 z-40 bg-black/20" aria-hidden="true" @click="close()"></div>
             <section id="assistant-panel" class="assistant-panel" data-testid="assistant-panel" aria-labelledby="assistant-heading"
-                     :role="wide ? 'region' : 'dialog'" :aria-modal="wide ? null : 'true'" x-trap.noscroll.noreturn="isOpen && !wide"
-                     @keydown.escape="if (!wide) close()" @scroll.self="stick = atEnd()"
-                     @dragover.prevent="dropping = [...$event.dataTransfer.types].includes('Files')" @dragleave.self="dropping = false" @drop.prevent="dropped($event)">
+                     :role="wide ? 'region' : 'dialog'" :aria-modal="wide ? null : 'true'" x-trap.noreturn="isOpen && !wide && !review"
+                     @keydown.escape="if (!wide) close()" @scroll.self="scrolled($el)"
+                     @dragenter="dragged($event)" @dragover="dragged($event)" @drop="dragged($event)" @dragleave="if (!$el.contains($event.relatedTarget)) dropping = false">
                 <div class="sr-only" role="status" aria-live="polite" x-text="said" data-testid="assistant-status"></div>
 
                 <div class="assistant-bar">
@@ -56,7 +57,7 @@
                         {% include "/partials/assistantAccess.tpl" %}
 
                         <div id="assistant-log" class="assistant-scroll" tabindex="0" role="region" aria-label="Conversation" :aria-busy="(running || sending).toString()" data-testid="assistant-log"
-                             @scroll="stick = atEnd()" @pointerdown="stick = false" @keydown="stick = false">
+                             @scroll="scrolled($el)" @pointerdown="stick = false" @keydown="stick = false">
                             <div class="space-y-4 p-3" x-init="watchLog($el)">
                             <p x-show="loading && !chat" class="text-sm text-stone-600">Loading…</p>
                             <div x-show="!loading && !chat" class="space-y-2 text-sm text-stone-700" data-testid="assistant-empty">
@@ -93,7 +94,7 @@
 
                             <div x-show="running" class="space-y-2" data-testid="assistant-live">
                                 <ul x-show="live.steps.length" class="list-none text-xs text-stone-600">
-                                    <template x-for="(step, i) in live.steps" :key="i"><li x-text="step"></li></template>
+                                    <template x-for="(step, i) in live.steps" :key="i"><li x-text="step" class="break-words"></li></template>
                                 </ul>
                                 <div class="assistant-text" x-effect="setHTML($el, live.html)"></div>
                                 <p class="flex items-center gap-2 text-xs text-stone-600"><span aria-hidden="true" class="h-2 w-2 rounded-full bg-amber-600 motion-safe:animate-pulse"></span><span x-text="connection || 'Working…'"></span></p>

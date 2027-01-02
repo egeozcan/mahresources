@@ -154,6 +154,15 @@ export function restoreFocus(trigger, fallback = null) {
 }
 
 /**
+ * Move focus to `element` once what the reader started at `from` is done, unless they
+ * have gone somewhere else since.
+ */
+export function focusAfter(from, element) {
+  const now = visibleFocus();
+  return (!now || now === from) && focusOn(element);
+}
+
+/**
  * Move focus into a container that has just been revealed: its first focusable
  * descendant, or the container itself if it has none.
  */

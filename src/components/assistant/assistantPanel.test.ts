@@ -103,6 +103,26 @@ describe('which chat it shows', () => {
         expect(api.routes()).toEqual(['GET ']);
     });
 
+    it('stays with a new chat that was begun while the last one was read', async () => {
+        panel = mount(assistantPanel());
+        panel.toggle();
+        panel.newChat();
+        await settle();
+        expect(panel.chat).toBeNull();
+        expect(panel.loading).toBe(false);
+        expect(kept().chat).toBe(0);
+    });
+
+    it('opens with the chat after it was closed in the list', async () => {
+        await opened();
+        api.answer('GET /chats', { body: [] });
+        await panel.openChats();
+        panel.close();
+        panel.toggle();
+        await settle();
+        expect(panel.page).toBe('chat');
+    });
+
     it('gives way to Jobs', async () => {
         await opened();
         window.dispatchEvent(new Event('jobs-panel-opened'));
@@ -120,7 +140,9 @@ describe('what the page shows', () => {
         panel.removeItem(panel.items[0]);
         expect(panel.suggestion).not.toBeNull();
         api.answer('GET /viewing', { body: { type: 'group', id: 12, name: 'Recipes', readable: true } });
-        await panel.look();
+        const looking = panel.look();
+        expect(panel.suggestion).not.toBeNull(); // its button may have the focus
+        await looking;
         expect(panel.suggestion).toBeNull();
     });
 });
@@ -141,6 +163,56 @@ describe('sending', () => {
             chatId: 7, text: 'Hello', files: [], access: [], target: { provider: 'custom', model: 'm', host: 'here.example' }, newTarget: false,
         });
         expect(panel.text).toBe('');
+    });
+
+    it('leaves what was written and attached while it was sent', async () => {
+        await opened();
+        panel.addViewed();
+        panel.text = 'Hello';
+        void panel.send();
+        await settle();
+        panel.confirmReview();
+        while (!api.last('POST /messages')) await Promise.resolve();
+        panel.text = 'Hello again';
+        panel.items.push({ kind: 'note', id: 3, name: 'Soup' });
+        await settle();
+        expect(api.last('POST /messages')!.body.text).toBe('Hello');
+        expect(panel.text).toBe('again');
+        expect(panel.items.map((item: any) => item.name)).toEqual(['Soup']);
+    });
+
+    it('takes back nothing once it was sent, and reads the chat as soon as it can', async () => {
+        api.answer('GET ', { body: { destinations: [HERE], lastChat: 0 } });
+        api.answer('GET /chats/7', 'offline', { body: chat({ state: 'running', entries: [{ role: 'user' }] }) });
+        api.answer('GET /chats/7/updates', { body: { revision: 1, stored: 2, running: true } }, { body: { revision: 1, stored: 2, running: true } }, 'silent');
+        await opened();
+        expect(panel.chat).toBeNull();
+        panel.text = 'Hello';
+        await Promise.all([panel.send(), settle()]);
+        expect(panel.text).toBe('');
+        expect(kept()).toMatchObject({ chat: 7, text: '' });
+        expect(panel.problem).toBe('');
+        expect(panel.connection).not.toBe('');
+        await vi.advanceTimersByTimeAsync(3200);
+        expect(panel.chat.entries).toHaveLength(1);
+    });
+
+    it('sends nothing once the window was closed or shows another chat, and is ready again', async () => {
+        await opened();
+        panel.addViewed();
+        panel.text = 'Which ones?';
+        for (const leave of [() => panel.close(), () => panel.newChat()]) {
+            const sending = panel.send();
+            leave();
+            await Promise.all([sending, settle()]);
+            expect(panel.review).toBeNull();
+            expect(panel.sending).toBe(false);
+            expect(panel.text).toBe('Which ones?');
+            if (!panel.isOpen) panel.toggle();
+            await settle();
+            expect(panel.canSend).toBe(true);
+        }
+        expect(api.last('POST /messages')).toBeUndefined();
     });
 
     it('sends nothing before the access window was confirmed, and then what it showed', async () => {
@@ -199,6 +271,21 @@ describe('sending', () => {
         expect(api.last('POST /messages')!.body).toMatchObject({ target: { provider: 'openai', host: 'there.example' }, newTarget: true });
     });
 
+    it('remembers the provider that was chosen for a message not sent yet', async () => {
+        await opened();
+        panel.newChat();
+        panel.destination = 1;
+        panel.chooseTarget();
+        panel.text = 'Half a thought';
+        panel.changed();
+        panel.destroy();
+        panel = mount(assistantPanel());
+        await settle();
+        expect(panel.target.label).toBe('There');
+        await panel.pick(7);
+        expect(panel.target.label).toBe('Here');
+    });
+
     it('keeps the message and reads the destinations again when they have changed', async () => {
         await opened();
         panel.text = 'Hello';
@@ -237,6 +324,9 @@ describe('sending', () => {
         api.answer('POST /files', { body: { id: 5, name: 'a.txt', kind: 'text', size: 3 } });
         const adding = panel.addFiles([new File(['abc'], 'a.txt', { type: 'text/plain' })]);
         expect(panel.canSend).toBe(false);
+        void panel.send();
+        vi.advanceTimersByTime(50);
+        expect(panel.said).toBe('Your files are still on their way.');
         await Promise.all([adding, settle()]);
         expect(panel.canSend).toBe(true);
         panel.changed();
@@ -248,6 +338,39 @@ describe('sending', () => {
         panel.removeFile(panel.files[1]);
         expect(panel.canSend).toBe(true);
     });
+});
+
+it('takes files that are dragged over it, and leaves text to the message box', async () => {
+    await opened();
+    panel.addFiles = vi.fn();
+    const drag = (type: string, types: string[]) => {
+        const event: any = Object.assign(new Event(type, { cancelable: true }), { dataTransfer: { types, files: ['a file'] } });
+        panel.dragged(event);
+        return event.defaultPrevented;
+    };
+    expect(drag('dragover', ['text/plain'])).toBe(false);
+    expect(panel.dropping).toBe(false);
+    expect(drag('dragenter', ['Files'])).toBe(true);
+    expect(panel.dropping).toBe(true);
+    window.dispatchEvent(new Event('dragend'));
+    expect(panel.dropping).toBe(false);
+    expect(drag('drop', ['Files'])).toBe(true);
+    expect(panel.addFiles).toHaveBeenCalledWith(['a file']);
+});
+
+it('leaves the end only when one scrolls up', async () => {
+    await opened();
+    const box = { scrollTop: 100 };
+    panel.stick = true;
+    panel.atEnd = () => false; // the answer has grown since
+    panel.scrolled(box);
+    expect(panel.stick).toBe(true);
+    box.scrollTop = 40;
+    panel.scrolled(box);
+    expect(panel.stick).toBe(false);
+    panel.atEnd = () => true;
+    panel.scrolled(box);
+    expect(panel.stick).toBe(true);
 });
 
 describe('following an answer', () => {
@@ -295,6 +418,44 @@ describe('following an answer', () => {
         expect(api.routes().filter((route) => route.includes('/updates'))).toHaveLength(1);
         expect(panel.signedOut).toBe(true);
         expect(panel.signIn).toMatch(/^\/login\?next=/);
+    });
+
+    it('says how an answer ended that was there before it could be followed', async () => {
+        await opened();
+        api.answer('GET /chats/7', { body: chat({ revision: 3, entries: [{ parts: [] }] }) });
+        await Promise.all([panel.refresh(), settle()]);
+        expect(panel.said).toBe('The assistant has answered.');
+        panel.said = '';
+        await Promise.all([panel.refresh(), settle()]);
+        expect(panel.said).toBe('');
+        api.answer('POST /chats/7/continue', { body: {} });
+        api.answer('GET /chats/7/updates', { body: { revision: 4, stored: 4, running: false } });
+        api.answer('GET /chats/7', { body: chat({ revision: 4, state: 'failed' }) });
+        await Promise.all([panel.carryOn(), settle()]);
+        expect(panel.said).toBe('The assistant could not finish.');
+    });
+
+    it('goes on by itself when a tab is looked at again without a connection', async () => {
+        api.answer('GET /chats/7', { body: running });
+        api.answer('GET /chats/7/updates', 'silent');
+        await opened();
+        const state = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+        document.dispatchEvent(new Event('visibilitychange'));
+        api.answer('GET /chats/7', 'offline', { body: chat({ revision: 2 }) });
+        api.answer('GET /chats/7/updates', 'offline', { body: { revision: 9, stored: 2, running: false } });
+        state.mockReturnValue('visible');
+        document.dispatchEvent(new Event('visibilitychange'));
+        await vi.advanceTimersByTimeAsync(6200);
+        expect(panel.running).toBe(false);
+        expect(panel.chat.revision).toBe(2);
+        expect(panel.problem).toBe('');
+        // The chat is read again once there is a connection, and the problem goes.
+        api.answer('GET /chats/7', 'offline', { body: chat({ revision: 3 }) });
+        await Promise.all([panel.refresh(), settle()]);
+        expect(panel.problem).not.toBe('');
+        window.dispatchEvent(new Event('online'));
+        await settle();
+        expect(panel.problem).toBe('');
     });
 
     it('holds no connection in a tab nobody sees', async () => {

@@ -1,6 +1,6 @@
 // A card: something the assistant asks for, which a person decides. What it shows is what the
 // server stored; nothing is carried out before the person's own request says so.
-import { focusOn } from '../../utils/focus.js';
+import { focusAfter, focusedElement, focusOn } from '../../utils/focus.js';
 import { ask } from './api.js';
 import { kindOf } from './words.js';
 
@@ -21,7 +21,10 @@ export function assistantCard() {
         init() {
             // $root is looked up from the pressed button, which may be gone by then.
             this._root = this.$root;
-            this.answers = (this.card.questions || []).map(() => ({ options: [], text: '' }));
+            if (this.card.kind !== 'questions' || ['answered', 'skipped'].includes(this.card.status)) return;
+            // With the window's own things, which outlast this card on the page.
+            this.drafts[this.card.id] ||= this.card.questions.map(() => ({ options: [], text: '' }));
+            this.answers = this.drafts[this.card.id];
         },
 
         get card() {
@@ -49,7 +52,11 @@ export function assistantCard() {
         },
 
         get ready() {
-            return !this.deciding && !this.running && !(this.card.ownerNeeded && !this.group);
+            return !this.deciding && !this.running;
+        },
+
+        get allowable() {
+            return this.ready && !(this.card.ownerNeeded && !this.group);
         },
 
         setOption(question, option, chosen) {
@@ -94,16 +101,21 @@ export function assistantCard() {
             this.ownerChosen = true;
         },
 
+        // The buttons stay where focus is when they cannot be used: each of these looks itself.
+
         answer() {
+            if (!this.answered) return undefined;
             return this.decide('answer', { answers: this.answers });
         },
 
         allow(domain = false) {
+            if (!this.allowable) return undefined;
             return this.decide('allow', { domain, ...(this.ownerChosen ? { ownerId: this.owner?.id || 0 } : {}) });
         },
 
         async decide(action, more = {}) {
-            if (this.deciding) return;
+            if (!this.ready) return;
+            const from = focusedElement();
             this.deciding = true;
             this.refused = '';
             try {
@@ -114,8 +126,9 @@ export function assistantCard() {
             await this.refresh();
             this.deciding = false;
             if (this.refused && this.refused === this.card.problem) this.refused = '';
+            if (!this.isOpenCard) delete this.drafts[this.card.id];
             // The buttons are gone, or the card shows something new.
-            this.$nextTick(() => focusOn(this._root.querySelector('[data-card-title]')));
+            this.$nextTick(() => focusAfter(from, this._root.querySelector('[data-card-title]')));
         },
     };
 }

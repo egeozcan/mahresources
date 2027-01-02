@@ -49,7 +49,7 @@ People who may write (admin, editor, user), from a browser session. Guests, API 
 
 A turn begins when the person sends a message, decides about the last open card of an answer, or presses Go on. It belongs to the server, not to the request that began it, and carries on when the page is left.
 
-- One turn in a chat, two in an account, 16 steps, 10 minutes, and a budget of 1.5 million tokens in which cached ones count a quarter. An account may begin 30 turns a minute.
+- One turn in a chat, two in an account, 16 steps, 10 minutes, and a budget of 1.5 million tokens in which cached ones count a quarter. An account may begin 60 turns a minute.
 - Plain text without a tool call ends a turn. So does a step with a card.
 - A message is stored when it is whole. What is written in between lives in memory (`assistantTurn.text`) and is lost with the server; the chat then reads `interrupted`, and Try again goes on from the last whole step.
 - The provider's calls go through `callProvider`'s slots and failure texts, as those of plugins do. `internal/arch/plugin_agent_test.go` lists who may call `Converse`.
@@ -83,12 +83,17 @@ Every address is shown whole, because it can carry out what was read. A rule for
 ## The window
 
 - From 1200 pixels on it is a region beside the page, which makes room (`.assistant-open`). Below, it is a modal dialog over the page. `base.tpl` sets the class before the first paint when the tab had the chat open.
+- It stands in `body` and not in `.overlays`: beside the page, the search and the menu of the header lie over it. Over the page, a rule in `index.css` keeps the page from scrolling, not `x-trap.noscroll`.
 - It shares its place with Jobs. Each closes when the other opens (`jobs-panel-opened`, `blockingModal`).
-- The tab keeps which chat is shown and what was not sent (`sessionStorage`, by account). The server keeps the rest.
+- The tab keeps which chat is shown and what was not sent, half-answered questions too (`sessionStorage`, by account). The server keeps the rest.
+- A message leaves the box once the server has it, and only what was sent of it. From then on the page follows the answer (`follow`), which also reads the chat and tries again until it gets through.
+- What was begun for one chat ends when another one is shown (`_load`): a message goes only to the chat it was written in.
+- Focus moves after something is done only if the person is still where they began it (`focusAfter`).
 - What becomes readable is shown in a native dialog between Send and sending. Nothing is sent before.
 
 ## Traps
 
+- The entity picker gives focus back to what opened it, a moment after `onClose`. Hide that button before the picker opens if focus is to go elsewhere.
 - Alpine puts a field that no component declares on the outermost one. The window's components declare each of theirs, `_root` included; a card once overwrote the window's.
 - `x-show` shows an element only a frame later. What takes focus as it appears uses `x-if`.
 - axe cannot run in a frame without scripts and waits for it for ever. The spec leaves the frame out.

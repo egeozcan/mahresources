@@ -268,7 +268,8 @@ export function setupPasteListener() {
     // while a bulk upload is running, and a disabled control should not receive
     // a paste — files merged into it there look selected but belong to no batch,
     // and the run that is already in flight navigates away without them.
-    const fileInput = document.querySelector("input[type='file']:not([disabled])");
+    // Nor the one of the chat beside the page (assistantComposer.tpl), which belongs to a message.
+    const fileInput = document.querySelector("input[type='file']:not([disabled]):not([data-chat-file])");
     if (!hasPasteContext && fileInput && e.clipboardData?.files && e.clipboardData.files.length > 0) {
       e.preventDefault();
       const dt = new DataTransfer();
@@ -374,8 +375,11 @@ export function setupDropListener() {
     depth++;
     // A local drop zone claimed this drag (the resource form's picker, say):
     // an overlay naming another destination would contradict it.
-    if (e.defaultPrevented) return;
     const store = getStore();
+    if (e.defaultPrevented) {
+      if (store) store.dragActive = false;
+      return;
+    }
     if (!store || store.state === 'uploading' || otherModal()) return;
     let name = '';
     try {

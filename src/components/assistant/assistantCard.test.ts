@@ -14,7 +14,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 const ROUTE = 'POST /chats/7/requests/3';
 const card = (card: any, more: any = {}) => mount(assistantCard(), {
-    part: { card: { id: 3, status: 'open', ...card } }, chat: chat(), goOn: true, running: false, refresh: vi.fn(async () => {}), ...more,
+    part: { card: { id: 3, status: 'open', ...card } }, chat: chat(), goOn: true, running: false, drafts: {}, refresh: vi.fn(async () => {}), ...more,
 });
 
 describe('questions', () => {
@@ -37,6 +37,17 @@ describe('questions', () => {
         });
     });
 
+    it('keeps what was typed while the list of chats is shown, until it is answered', async () => {
+        const drafts = {};
+        card({ kind: 'questions', questions }, { drafts }).answers[2].text = 'Because';
+        const again = card({ kind: 'questions', questions }, { drafts });
+        expect(again.answers[2].text).toBe('Because');
+        api.answer(ROUTE, { body: {} });
+        again.refresh.mockImplementation(async () => { again.card.status = 'answered'; });
+        await again.answer();
+        expect(drafts).toEqual({});
+    });
+
     it('shows an answer that was given in words', () => {
         const it = card({ kind: 'questions', status: 'answered', questions, answers: [{ options: [0, 2], text: 'and D' }, {}, {}] });
         expect([it.reply(0), it.reply(1)]).toEqual(['A, C, and D', 'Not answered']);
@@ -57,15 +68,38 @@ describe('a change', () => {
 
     it('waits for a group where the account needs one, and sends the one chosen', async () => {
         const it = card({ ...create, ownerNeeded: true });
-        expect(it.ready).toBe(false);
+        expect(it.allowable).toBe(false);
+        await it.allow();
+        expect(api.calls).toHaveLength(0);
         api.answer('GET /viewing', { body: { name: 'Mine' } });
         api.answer(ROUTE, { body: {} });
         it.chooseOwner({ currentTarget: document.querySelector('button') });
         await it.$store.entityPicker.open.mock.calls[0][0].onConfirm(['21']);
         expect(it.group.name).toBe('Mine');
-        expect(it.ready).toBe(true);
+        expect(it.allowable).toBe(true);
         await it.allow();
         expect(api.last(ROUTE)!.body).toMatchObject({ action: 'allow', ownerId: 21 });
+    });
+
+    it('can be denied without choosing a group', async () => {
+        const it = card({ ...create, ownerNeeded: true });
+        api.answer(ROUTE, { body: {} });
+        await it.decide('deny');
+        expect(api.last(ROUTE)!.body).toMatchObject({ action: 'deny' });
+    });
+
+    it('leaves the focus where the person has gone while it was carried out', async () => {
+        const it = card(create);
+        const [allow, elsewhere] = [document.querySelector('button')!, document.body.appendChild(document.createElement('input'))];
+        api.answer(ROUTE, { body: {} });
+        allow.focus();
+        const deciding = it.allow();
+        elsewhere.focus();
+        await deciding;
+        expect(document.activeElement).toBe(elsewhere);
+        allow.focus();
+        await it.allow();
+        expect(document.activeElement!.textContent).toBe('Title');
     });
 
     it('takes the proposed group away', async () => {
@@ -80,7 +114,8 @@ describe('a change', () => {
     });
 
     it('is pressed once, not while an answer is written, and says what was refused', async () => {
-        expect(card(create, { running: true }).ready).toBe(false);
+        await card(create, { running: true }).allow();
+        expect(api.calls).toHaveLength(0);
         const it = card(create);
         api.answer(ROUTE, { status: 409, body: { code: 'decided', error: 'This was decided already.' } });
         await Promise.all([it.allow(), it.allow()]);

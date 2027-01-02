@@ -1,13 +1,13 @@
 {# The access window: what the assistant can read in addition once the message is sent. #}
 <dialog id="assistant-access" class="assistant-dialog" aria-modal="true" aria-labelledby="assistant-access-heading" @cancel.prevent="closeReview(null)" @keydown.escape.stop.prevent="closeReview(null)" data-testid="assistant-access">
     <template x-if="review">
-        <div class="flex max-h-[85dvh] flex-col">
+        <div class="assistant-dialog__page">
             <div class="border-b border-stone-200 px-4 py-3">
                 <h2 id="assistant-access-heading" class="text-lg font-semibold text-stone-900">Let the assistant read this?</h2>
                 <p class="mt-1 text-sm text-stone-700">It goes to <span class="font-medium" x-text="target.label + ', ' + target.model"></span> at <span class="font-mono text-xs" x-text="target.host"></span>.
                     <span x-show="target.unencrypted" class="font-medium text-red-800">The connection is not encrypted: what is sent can be read on the way.</span></p>
             </div>
-            <div class="min-h-0 flex-1 overflow-y-auto px-4 py-3" tabindex="0" role="region" aria-label="What is added">
+            <div class="assistant-scroll px-4 py-3" tabindex="0" role="region" aria-label="What is added">
                 <ul class="space-y-3">
                     <template x-for="row in review.items" :key="row.kind + row.id">
                         <li data-testid="assistant-access-row">

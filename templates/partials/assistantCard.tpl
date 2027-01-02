@@ -107,22 +107,22 @@
     <div x-show="isOpenCard" class="flex flex-wrap gap-2">
         <template x-if="card.kind === 'questions'">
             <div class="contents">
-                <button type="button" class="assistant-button assistant-button--primary" @click="answer()" :disabled="!ready || !answered">Answer</button>
-                <button type="button" class="assistant-button" @click="decide('skip')" :disabled="!ready">Skip</button>
+                <button type="button" class="assistant-button assistant-button--primary" @click="answer()" :aria-disabled="(!ready || !answered).toString()">Answer</button>
+                <button type="button" class="assistant-button" @click="decide('skip')" :aria-disabled="(!ready).toString()">Skip</button>
             </div>
         </template>
         <template x-if="card.kind === 'url'">
             <div class="contents">
-                <button type="button" class="assistant-button assistant-button--primary" @click="allow()" :disabled="!ready">Allow once</button>
-                <button type="button" class="assistant-button" @click="allow(true)" :disabled="!ready" x-text="'Allow all of ' + card.domain + ' in this chat'"></button>
-                <button type="button" class="assistant-button" @click="decide('deny')" :disabled="!ready">Deny</button>
-                <button type="button" class="assistant-button" @click="decide('deny', { domain: true })" :disabled="!ready" x-text="'Deny all of ' + card.domain + ' in this chat'"></button>
+                <button type="button" class="assistant-button assistant-button--primary" @click="allow()" :aria-disabled="(!allowable).toString()">Allow once</button>
+                <button type="button" class="assistant-button" @click="allow(true)" :aria-disabled="(!allowable).toString()" x-text="'Allow all of ' + card.domain + ' in this chat'"></button>
+                <button type="button" class="assistant-button" @click="decide('deny')" :aria-disabled="(!ready).toString()">Deny</button>
+                <button type="button" class="assistant-button" @click="decide('deny', { domain: true })" :aria-disabled="(!ready).toString()" x-text="'Deny all of ' + card.domain + ' in this chat'"></button>
             </div>
         </template>
         <template x-if="card.subject">
             <div class="contents">
-                <button type="button" class="assistant-button assistant-button--primary" @click="allow()" :disabled="!ready">Allow</button>
-                <button type="button" class="assistant-button" @click="decide('deny')" :disabled="!ready">Deny</button>
+                <button type="button" class="assistant-button assistant-button--primary" @click="allow()" :aria-disabled="(!allowable).toString()">Allow</button>
+                <button type="button" class="assistant-button" @click="decide('deny')" :aria-disabled="(!ready).toString()">Deny</button>
             </div>
         </template>
     </div>

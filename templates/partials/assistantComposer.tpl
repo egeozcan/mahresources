@@ -27,30 +27,30 @@
     </ul>
 
     <label for="assistant-text" class="sr-only">Message to the assistant</label>
-    <textarea id="assistant-text" x-model="text" rows="3" placeholder="Write a message" aria-describedby="assistant-goes-to"
+    <textarea id="assistant-text" x-model="text" rows="3" autocomplete="off" placeholder="Write a message" aria-describedby="assistant-goes-to"
               @keydown.enter="keySend($event)" @paste="pasted($event)"
               class="block max-h-60 w-full resize-y rounded border-stone-400 text-sm focus:border-amber-700 focus:ring-amber-700"></textarea>
 
     <div class="mt-2 flex flex-wrap items-center gap-2">
-        <button type="button" class="assistant-button" @click="adding = !adding" :aria-expanded="adding.toString()" aria-controls="assistant-adding">Add…</button>
+        <button type="button" class="assistant-button" @click="adding = !adding" data-assistant-add :aria-expanded="adding.toString()" aria-controls="assistant-adding">Add…</button>
         <span x-show="blocked" x-text="blocked" class="text-xs text-stone-700"></span>
         <span class="ml-auto"></span>
-        <button type="button" x-show="running" class="assistant-button" @click="stop()">Stop</button>
+        <button type="button" x-show="running" class="assistant-button" @click="stop()" data-assistant-stop>Stop</button>
         <button type="button" x-show="!running" class="assistant-button assistant-button--primary" @click="send()" :disabled="!canSend">Send</button>
     </div>
     <div id="assistant-adding" x-show="adding" role="group" aria-label="Add to the chat" class="mt-2 flex flex-wrap gap-1">
-        <button type="button" class="assistant-button" @click="choose('group', $event)">Group</button>
-        <button type="button" class="assistant-button" @click="choose('note', $event)">Note</button>
-        <button type="button" class="assistant-button" @click="choose('resource', $event)">Resource</button>
-        <button type="button" class="assistant-button" @click="choose('tag', $event)">All with a tag</button>
+        <button type="button" class="assistant-button" @click="choose('group')">Group</button>
+        <button type="button" class="assistant-button" @click="choose('note')">Note</button>
+        <button type="button" class="assistant-button" @click="choose('resource')">Resource</button>
+        <button type="button" class="assistant-button" @click="choose('tag')">All with a tag</button>
         <button type="button" class="assistant-button" @click="$refs.file.click()">File or picture</button>
-        <input type="file" multiple x-ref="file" class="hidden" tabindex="-1" aria-hidden="true" @change="addFiles($event.target.files); $event.target.value = ''" data-testid="assistant-file">
+        <input type="file" multiple x-ref="file" class="hidden" tabindex="-1" aria-hidden="true" @change="addFiles($event.target.files); $event.target.value = ''" data-chat-file data-testid="assistant-file">
     </div>
 
     <div id="assistant-goes-to" class="mt-1 text-xs text-stone-600" data-testid="assistant-goes-to">
         <template x-if="destinations.length > 1">
             <label>Goes to
-                <select x-model.number="destination" class="rounded border-stone-400 py-0.5 pl-1 pr-7 text-xs focus:border-amber-700 focus:ring-amber-700">
+                <select x-model.number="destination" @change="chooseTarget()" class="rounded border-stone-400 py-0.5 pl-1 pr-7 text-xs focus:border-amber-700 focus:ring-amber-700">
                     <template x-for="(d, i) in destinations" :key="i"><option :value="i" :selected="i === destination" x-text="d.label + ', ' + d.model"></option></template>
                 </select>
             </label>
