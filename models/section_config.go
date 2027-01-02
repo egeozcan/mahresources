@@ -31,6 +31,11 @@ type GroupSectionConfig struct {
 	Breadcrumb        bool                       `json:"breadcrumb"`
 	Description       bool                       `json:"description"`
 	MetaSchemaDisplay bool                       `json:"metaSchemaDisplay"`
+
+	// CalendarDate is the date the calendar view of a list of only this category
+	// goes by until the reader picks another: created, updated or meta.<key>, and
+	// startDate or endDate for a note type. Empty means created.
+	CalendarDate string `json:"calendarDate"`
 }
 
 type GroupStatisticsConfig struct {
@@ -77,6 +82,8 @@ type ResourceSectionConfig struct {
 	Breadcrumb        bool                           `json:"breadcrumb"`
 	Description       bool                           `json:"description"`
 	MetaSchemaDisplay bool                           `json:"metaSchemaDisplay"`
+
+	CalendarDate string `json:"calendarDate"` // see GroupSectionConfig
 }
 
 type ResourceTechnicalDetailsConfig struct {
@@ -100,6 +107,7 @@ type rawGroupSectionConfig struct {
 	Breadcrumb        *bool                    `json:"breadcrumb"`
 	Description       *bool                    `json:"description"`
 	MetaSchemaDisplay *bool                    `json:"metaSchemaDisplay"`
+	CalendarDate      string                   `json:"calendarDate"`
 }
 
 type rawGroupStatistics struct {
@@ -145,6 +153,7 @@ type rawResourceSectionConfig struct {
 	Breadcrumb        *bool                        `json:"breadcrumb"`
 	Description       *bool                        `json:"description"`
 	MetaSchemaDisplay *bool                        `json:"metaSchemaDisplay"`
+	CalendarDate      string                       `json:"calendarDate"`
 }
 
 type rawResourceTechnicalDetails struct {
@@ -209,6 +218,7 @@ func ResolveGroupSectionConfig(data *types.JSON) GroupSectionConfig {
 		Breadcrumb:        boolDefault(raw.Breadcrumb, true),
 		Description:       boolDefault(raw.Description, true),
 		MetaSchemaDisplay: boolDefault(raw.MetaSchemaDisplay, true),
+		CalendarDate:      raw.CalendarDate,
 	}
 
 	if raw.Statistics != nil {
@@ -305,6 +315,7 @@ func ResolveResourceSectionConfig(data *types.JSON) ResourceSectionConfig {
 		Breadcrumb:        boolDefault(raw.Breadcrumb, true),
 		Description:       boolDefault(raw.Description, true),
 		MetaSchemaDisplay: boolDefault(raw.MetaSchemaDisplay, true),
+		CalendarDate:      raw.CalendarDate,
 	}
 
 	if raw.TechnicalDetails != nil {
@@ -330,6 +341,8 @@ type NoteSectionConfig struct {
 	Owner             bool `json:"owner"`
 	NoteTypeLink      bool `json:"noteTypeLink"`
 	Share             bool `json:"share"`
+
+	CalendarDate string `json:"calendarDate"` // see GroupSectionConfig
 }
 
 type rawNoteSectionConfig struct {
@@ -343,6 +356,8 @@ type rawNoteSectionConfig struct {
 	Owner             *bool `json:"owner"`
 	NoteTypeLink      *bool `json:"noteTypeLink"`
 	Share             *bool `json:"share"`
+
+	CalendarDate string `json:"calendarDate"`
 }
 
 // ResolveNoteSectionConfig parses JSON into a NoteSectionConfig, filling
@@ -374,5 +389,6 @@ func ResolveNoteSectionConfig(data *types.JSON) NoteSectionConfig {
 		Owner:             boolDefault(raw.Owner, true),
 		NoteTypeLink:      boolDefault(raw.NoteTypeLink, true),
 		Share:             boolDefault(raw.Share, true),
+		CalendarDate:      raw.CalendarDate,
 	}
 }

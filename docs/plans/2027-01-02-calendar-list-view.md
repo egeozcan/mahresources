@@ -146,7 +146,7 @@ the calendar, and calendars for tags, categories and queries.
 - [x] 3. Month read with limits, nearest month and subtree scope
 - [x] 4. Pages, routes, switcher, notice, saved searches, styles
 - [x] 5. `CustomCalendarEntry` slot end to end
-- [ ] 6. `calendarDate` section setting and its form field
+- [x] 6. `calendarDate` section setting and its form field
 - [ ] 7. OpenAPI, CLI help, docs, skill
 - [ ] 8. Full verification and review section
 

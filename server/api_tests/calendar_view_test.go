@@ -268,3 +268,44 @@ func TestCalendarViewEntryTemplate(t *testing.T) {
 		require.NotContains(t, calendarPage(t, tc, "/"+entity+"s", 200), "custom-calendar-entry")
 	}
 }
+
+// A category's Section Config names the date its calendar opens on. The address
+// wins over it, a list of more than one category does not use it, and a name the
+// calendar cannot read means created.
+func TestCalendarViewDefaultDate(t *testing.T) {
+	tc := SetupTestEnv(t)
+	config := types.JSON(`{"calendarDate":"meta.due"}`)
+	category := &models.Category{Name: "Dated", SectionConfig: config}
+	unreadable := &models.Category{Name: "Unreadable", SectionConfig: types.JSON(`{"calendarDate":"startDate"}`)}
+	noteType := &models.NoteType{Name: "Dated", SectionConfig: types.JSON(`{"calendarDate":"startDate"}`)}
+	resourceCategory := &models.ResourceCategory{Name: "Dated", SectionConfig: config}
+	for _, row := range []any{category, unreadable, noteType, resourceCategory} {
+		require.NoError(t, tc.DB.Create(row).Error)
+	}
+	due := types.JSON(`{"due":"2026-03-04"}`)
+	start := time.Date(2026, 3, 4, 9, 0, 0, 0, time.UTC)
+	require.NoError(t, tc.DB.Create(&models.Group{Name: "Row", CategoryId: &category.ID, Meta: due}).Error)
+	require.NoError(t, tc.DB.Create(&models.Note{Name: "Row", NoteTypeId: &noteType.ID, StartDate: &start}).Error)
+	require.NoError(t, tc.DB.Create(&models.Resource{Name: "Row", ResourceCategoryId: resourceCategory.ID, Meta: due}).Error)
+
+	for _, c := range []struct{ target, selected string }{
+		{fmt.Sprintf("/groups/calendar?categories=%d", category.ID), "meta.due"},
+		{fmt.Sprintf("/notes/calendar?NoteTypeId=%d", noteType.ID), "startDate"},
+		{fmt.Sprintf("/resources/calendar?ResourceCategoryId=%d", resourceCategory.ID), "meta.due"},
+	} {
+		page := calendarPage(t, tc, c.target+"&calendarMonth=2026-03", 200)
+		require.Contains(t, page, `<option value="`+c.selected+`" selected>`, c.target)
+		require.Contains(t, dayBlock(t, page, "2026-03-04"), ">Row</a>", c.target)
+		require.Contains(t, page, "calendarDate="+c.selected+"&amp;calendarDay=2026-03-04", "the day's list names the date it goes by")
+
+		page = calendarPage(t, tc, c.target+"&calendarMonth=2026-03&calendarDate=created", 200)
+		require.Contains(t, page, `<option value="created" selected>`, c.target)
+	}
+	for _, target := range []string{
+		"/groups/calendar",
+		fmt.Sprintf("/groups/calendar?categories=%d&categories=%d", category.ID, unreadable.ID),
+		fmt.Sprintf("/groups/calendar?categories=%d", unreadable.ID), // groups have no start date
+	} {
+		require.Contains(t, calendarPage(t, tc, target, 200), `<option value="created" selected>`, target)
+	}
+}

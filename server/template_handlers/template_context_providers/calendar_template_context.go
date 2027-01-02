@@ -280,7 +280,7 @@ func ResourceCalendarContextProvider(context ResourcePageContext) func(request *
 		}
 		defaultDate, metaSchema := "", ""
 		if carrier, _ := page["listHeaderCarrier"].(*models.ResourceCategory); carrier != nil {
-			metaSchema = carrier.MetaSchema
+			defaultDate, metaSchema = models.ResolveResourceSectionConfig(&carrier.SectionConfig).CalendarDate, carrier.MetaSchema
 		}
 		return calendarPage(request, page, "Resources - Calendar", "resources", defaultDate, metaSchema,
 			func(date database_scopes.CalendarDate, month time.Time) (*application_context.CalendarMonth[models.Resource], error) {
@@ -299,7 +299,7 @@ func NoteCalendarContextProvider(context NotePageContext) func(request *http.Req
 		}
 		defaultDate, metaSchema := "", ""
 		if carrier, _ := page["listHeaderCarrier"].(*models.NoteType); carrier != nil {
-			metaSchema = carrier.MetaSchema
+			defaultDate, metaSchema = models.ResolveNoteSectionConfig(&carrier.SectionConfig).CalendarDate, carrier.MetaSchema
 		}
 		return calendarPage(request, page, "Notes - Calendar", "notes", defaultDate, metaSchema,
 			func(date database_scopes.CalendarDate, month time.Time) (*application_context.CalendarMonth[models.Note], error) {
@@ -328,7 +328,7 @@ func GroupCalendarContextProvider(context GroupPageContext) func(request *http.R
 		}
 		defaultDate, metaSchema := "", ""
 		if carrier, _ := page["listHeaderCarrier"].(*models.Category); carrier != nil {
-			metaSchema = carrier.MetaSchema
+			defaultDate, metaSchema = models.ResolveGroupSectionConfig(&carrier.SectionConfig).CalendarDate, carrier.MetaSchema
 		}
 		return calendarPage(request, page, "Groups - Calendar", "groups", defaultDate, metaSchema,
 			func(date database_scopes.CalendarDate, month time.Time) (*application_context.CalendarMonth[models.Group], error) {
