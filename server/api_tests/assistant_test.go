@@ -337,7 +337,7 @@ func TestAssistantCardsOverHTTP(t *testing.T) {
 		t.Error("what was added is suggested again")
 	}
 	card := ann.chat(chat).Entries[1].Parts[0].Card
-	if card == nil || card.Owner.Name != "Kitchen" || !strings.Contains(card.Fields[0].HTML, "<h1>Hi</h1>") || strings.Contains(card.Fields[0].HTML, "<img") || !strings.Contains(strings.Join(card.Warnings, ""), "evil.example") {
+	if card == nil || card.Owner.Name != "Kitchen" || !strings.Contains(card.Fields[0].HTML, "<h5>Hi</h5>") || strings.Contains(card.Fields[0].HTML, "<img") || !strings.Contains(strings.Join(card.Warnings, ""), "evil.example") {
 		t.Fatalf("the card: %+v", card)
 	}
 	decide := fmt.Sprintf("/chats/%d/requests/%d", chat, card.ID)

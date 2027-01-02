@@ -196,6 +196,310 @@ html {
     }
 }
 
+/* The chat with the assistant. From 1200px on the page makes room for it; below, it covers
+   the page as the Jobs drawer does, which opens in the same place. */
+.assistant-panel {
+    position: fixed;
+    inset: 0 0 0 auto;
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: 28rem;
+    border-left: 1px solid #d6d3d1;
+    background: #fff;
+}
+
+@media (min-width: 1200px) {
+    .assistant-open {
+        --assistant-room: 26rem;
+    }
+    .assistant-open .assistant-panel {
+        width: var(--assistant-room);
+    }
+    .assistant-open .site {
+        padding-right: calc(var(--assistant-room) + 1rem);
+    }
+    .assistant-open .content:not(.content--no-sidebar) {
+        grid-template-columns: minmax(0, 1fr) clamp(15rem, 20vw, 400px);
+    }
+}
+
+.assistant-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    border-bottom: 1px solid #e7e5e4;
+    background: #fafaf9;
+}
+
+.assistant-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+/* On a short window the whole chat scrolls: its parts would leave the conversation a sliver. */
+@media (max-height: 30rem) {
+    .assistant-panel {
+        overflow-y: auto;
+    }
+    .assistant-scroll {
+        flex: none;
+        overflow: visible;
+    }
+}
+
+.assistant-scroll:focus,
+.assistant-clip:focus {
+    outline: 2px solid transparent;
+}
+
+.assistant-scroll:focus-visible,
+.assistant-clip:focus-visible {
+    outline: 2px solid #b45309;
+    outline-offset: -2px;
+}
+
+.assistant-button {
+    display: inline-flex;
+    align-items: center;
+    min-height: 1.75rem;
+    padding: 0.125rem 0.625rem;
+    border: 1px solid #a8a29e;
+    border-radius: 0.25rem;
+    background: #fff;
+    color: #292524;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+}
+
+.assistant-button:hover {
+    background: #f5f5f4;
+}
+
+.assistant-button:focus-visible {
+    outline: 2px solid #b45309;
+    outline-offset: 2px;
+}
+
+.assistant-button--primary {
+    border-color: #b45309;
+    background: #b45309;
+    color: #fff;
+}
+
+.assistant-button--primary:hover {
+    background: #92400e;
+}
+
+.assistant-button:disabled,
+.assistant-button[aria-disabled="true"] {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.assistant-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    max-width: 100%;
+    padding: 0.125rem 0.25rem 0.125rem 0.5rem;
+    border: 1px solid #d6d3d1;
+    border-radius: 0.25rem;
+    background: #fff;
+    font-size: 0.75rem;
+}
+
+.assistant-chip--failed {
+    flex-wrap: wrap;
+    border-color: #b91c1c;
+    color: #991b1b;
+}
+
+.assistant-chip-remove {
+    min-width: 1.5rem;
+    min-height: 1.5rem;
+    border-radius: 0.25rem;
+}
+
+.assistant-chip-remove:focus-visible {
+    outline: 2px solid #b45309;
+}
+
+.assistant-problem {
+    margin-bottom: 0.5rem;
+    color: #991b1b;
+    font-size: 0.875rem;
+    overflow-wrap: anywhere;
+}
+
+.assistant-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.625rem 0.75rem;
+    border: 1px solid #d6d3d1;
+    border-radius: 0.5rem;
+    background: #fff;
+}
+
+.assistant-card--open {
+    border-color: #b45309;
+    background: #fffdf7;
+}
+
+/* A field as long as a whole note stays on its card. */
+.assistant-clip {
+    max-height: 20rem;
+    overflow: auto;
+}
+
+.assistant-diff {
+    border: 1px solid #e7e5e4;
+    border-radius: 0.25rem;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.75rem;
+    overflow-wrap: anywhere;
+}
+
+.assistant-diff > * {
+    white-space: pre-wrap;
+    padding: 0 0.5rem;
+    border-left: 3px solid transparent;
+}
+
+.assistant-diff > [data-op="insert"] {
+    border-left-color: #15803d;
+    background: #f0fdf4;
+}
+
+.assistant-diff > [data-op="delete"] {
+    border-left-color: #b91c1c;
+    background: #fef2f2;
+    text-decoration: line-through;
+}
+
+.assistant-table {
+    min-width: 100%;
+    border-collapse: collapse;
+    font-size: 0.8125rem;
+}
+
+.assistant-table caption {
+    padding-bottom: 0.25rem;
+    color: #1c1917;
+    font-weight: 600;
+    text-align: left;
+}
+
+.assistant-table :is(th, td),
+.assistant-text :is(th, td) {
+    padding: 0.25rem 0.5rem;
+    border: 1px solid #e7e5e4;
+    text-align: left;
+    vertical-align: top;
+}
+
+.assistant-table th button {
+    min-height: 1.5rem;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.assistant-table th button:focus-visible {
+    outline: 2px solid #b45309;
+}
+
+.assistant-table th,
+.assistant-text th {
+    background: #f5f5f4;
+    font-weight: 600;
+}
+
+/* The text of an answer: HTML the server made of Markdown. */
+.assistant-text {
+    overflow-wrap: anywhere;
+    color: #1c1917;
+    font-size: 0.875rem;
+    line-height: 1.5;
+}
+
+.assistant-text > * + * {
+    margin-top: 0.5rem;
+}
+
+.assistant-text :is(h5, h6) {
+    font-weight: 600;
+}
+
+.assistant-text h5 {
+    font-size: 1rem;
+}
+
+.assistant-text ul {
+    padding-left: 1.25rem;
+    list-style: disc;
+}
+
+.assistant-text ol {
+    padding-left: 1.5rem;
+    list-style: decimal;
+}
+
+.assistant-text blockquote {
+    padding-left: 0.75rem;
+    border-left: 3px solid #d6d3d1;
+    color: #44403c;
+}
+
+.assistant-text pre {
+    padding: 0.5rem;
+    border-radius: 0.25rem;
+    background: #f5f5f4;
+    overflow-x: auto;
+    overflow-wrap: normal;
+}
+
+.assistant-text :is(code, pre) {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.8125rem;
+}
+
+.assistant-text table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+.assistant-text a {
+    color: #92400e;
+    text-decoration: underline;
+}
+
+.assistant-link-host {
+    color: #57534e;
+    font-size: 0.75rem;
+}
+
+.assistant-dialog {
+    width: calc(100vw - 2rem);
+    max-width: 32rem;
+    margin: auto;
+    padding: 0;
+    border-radius: 0.75rem;
+    box-shadow: 0 20px 40px rgb(0 0 0 / 0.3);
+}
+
+.assistant-dialog::backdrop {
+    background: rgb(0 0 0 / 0.5);
+}
+
 /* A shortcut's refusal, inside the dialog it would not open over
    (src/utils/modality.js refuseOverModal). It is fixed to the bottom of the
    viewport, so it is seen wherever the dialog is scrolled to and however little

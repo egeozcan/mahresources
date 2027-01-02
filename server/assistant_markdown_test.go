@@ -46,3 +46,12 @@ func TestAssistantHTML(t *testing.T) {
 		}
 	}
 }
+
+func TestAssistantHeadingsStandBelowTheWindowsOwn(t *testing.T) {
+	got := assistantHTML("# One\n\n## Two\n\nSetext\n===\n\n#### Four")
+	for _, want := range []string{"<h5>One</h5>", "<h6>Two</h6>", "<h5>Setext</h5>", "<h6>Four</h6>"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%s is missing from %s", want, got)
+		}
+	}
+}
