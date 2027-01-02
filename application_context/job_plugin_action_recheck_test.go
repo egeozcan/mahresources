@@ -1076,6 +1076,8 @@ func TestACancelWhileTheChecksCannotAnswerEndsTheJob(t *testing.T) {
 		if got := jobStateForTest(t, ctx, accepted.ID); got != jobs.StateCancelled {
 			t.Fatalf("a Job cancelled while its checks could not answer ended %s, want cancelled", got)
 		}
+		// The Job's end is in the database a moment before the admission knows of it.
+		waitFor(t, "the claim to be back", func() bool { return !admission.stillReturning() })
 		if got := admission.Admit(time.Time{}); got != plugin_system.AdmitWithdrawn {
 			t.Fatalf("the admission of a Job it ended said %v, want withdrawn", got)
 		}
