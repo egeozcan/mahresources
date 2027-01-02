@@ -190,13 +190,13 @@ Each phase starts with failing tests and ends with its suites green and a commit
 - [x] **2. Settings and storage.** Feature, tag settings, tables, chat CRUD, account deletion.
 - [x] **3. Streaming** in the three adapters, against fake servers.
 - [x] **4. Turn engine and read tools.** `internal/arch/plugin_agent_test.go` gains the one new `Converse` caller.
-- [ ] **5. HTTP API.** `server/api_handlers/assistant_handlers.go`, routes, `authz_policy.go`, `route_body_limit.go`, MCP `excluded` list, OpenAPI.
-- [ ] **6. Panel.** `templates/partials/assistantPanel.tpl`, `assistantAccessDialog.tpl`, `src/components/assistant/`, `public/index.css`, `base.tpl`, the swap with `jobPanel.js`, access popup, suggestion, files.
-- [ ] **7. Output and questions.**
-- [ ] **8. Proposals** for notes, groups, resources and blocks; *Save as note*.
-- [ ] **9. Categories, types and templates.**
-- [ ] **10. Links.**
-- [ ] **11. Docs and review.** `docs/architecture/assistant.md`, updates to configuration, ai-generation and authentication, a docs-site page, security review of the diff, review section here.
+- [x] **5. HTTP API.** `server/api_handlers/assistant_handlers.go`, routes, `authz_policy.go`, `route_body_limit.go`, MCP `excluded` list, OpenAPI.
+- [x] **6. Panel.** `templates/partials/assistantPanel.tpl`, `assistantAccessDialog.tpl`, `src/components/assistant/`, `public/index.css`, `base.tpl`, the swap with `jobPanel.js`, access popup, suggestion, files.
+- [x] **7. Output and questions.**
+- [x] **8. Proposals** for notes, groups, resources and blocks; *Save as note*.
+- [x] **9. Categories, types and templates.**
+- [x] **10. Links.**
+- [x] **11. Docs and review.** `docs/architecture/assistant.md`, updates to configuration, ai-generation and authentication, a docs-site page, security review of the diff, review section here.
 
 ## Verification
 
@@ -214,3 +214,38 @@ Each phase starts with failing tests and ends with its suites green and a commit
 - **By hand:** drive the real app, take screenshots at wide and phone width. One short run against the live OpenAI API, which is
   connected here, to check streaming with a real provider. That costs a small amount on your account; tell me to skip it
   if you would rather not.
+
+## Review
+
+Done as planned. Smaller than planned: a link to another domain does not ask in the middle of a load. The load ends, the
+assistant hears where it led, and may ask for that address in a card of its own. Also added: each text on a card can be
+read as it is stored, a question card keeps half an answer, and the limit is 60 messages a minute.
+
+Three reviews of the finished branch, by agents that had not seen it before, found 44 faults. All are fixed, each with a
+test that fails on the old code where a test could show it. The ones that say something about the design:
+
+- **A card has to show all that is stored.** A block could carry a key the card did not know, Markdown can hide text, and
+  a mention in a text becomes a link. Blocks are now written in one canonical form from what the card shows, the source
+  of a text stands under it, and its mentions stand among the links.
+- **The library answers as well.** `AddResource` returns the resource that is there when a file is known already. By that
+  the chat would have come to read something nobody added. The person hears its name now, the assistant only that it exists.
+- **Before every step was not often enough.** An answer can take minutes. The reach is made again before every call of a tool.
+- **Two cards for one domain** could be decided against each other at the same moment. The last word holds.
+- **A message belongs to the chat it was written in**, also if another one is shown while it is being sent.
+
+`PatchGroup`, which plugins use too, kept only the first 50 related groups of a group. That was so before, and is fixed.
+
+Seen and left as it is: the form for editing a group is filled from the same list of 50. Saving it drops the others; a group
+with 60 related groups had 50 afterwards.
+
+Checked:
+
+- Everything passes: Go, 54 packages; the tests for Postgres; 4,069 JavaScript tests; staticcheck, gofmt, CSS scan, OpenAPI,
+  CLI docs, docs site. End to end with sign-in off and on, 3,841 passed and 7 skipped, as many as before. Two tests of other
+  pages passed only when run again (`ws7-mobile-and-layout.spec.ts:486`, `resource-reduction.spec.ts:296`); before the work it
+  was four, others each time.
+- A real provider: OpenAI with two models, over made-up content. The answer streamed, a note that was not added stayed
+  unknown, and a photo of a recipe became a card and then a note. The two other wire formats are checked against their
+  documentation and fake servers only.
+
+Accepted limits are in ADR 0016.
