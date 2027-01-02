@@ -1346,6 +1346,7 @@ func registerRoutes(router *mux.Router, appContext *application_context.Mahresou
 
 	// A plugin's requests to an AI provider (must be before the catch-all)
 	registerPluginAgentRoutes(router, appContext)
+	registerAssistantRoutes(router, appContext)
 
 	// Plugin JSON API endpoints (handler validates methods and returns JSON errors)
 	router.PathPrefix("/v1/plugins/").HandlerFunc(api_handlers.PluginAPIHandler(appContext))

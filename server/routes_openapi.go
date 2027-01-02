@@ -26,6 +26,7 @@ func RegisterAPIRoutesWithOpenAPI(registry *openapi.Registry) {
 	// Users & account management
 	registerUserAccountRoutes(registry)
 	registerSavedSearchRoutes(registry)
+	registerAssistantOpenAPI(registry)
 
 	// Notes
 	registerNoteRoutes(registry)

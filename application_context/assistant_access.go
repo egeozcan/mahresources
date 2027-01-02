@@ -33,6 +33,9 @@ type AssistantAccessItem struct {
 	Related bool   `json:"related"`
 }
 
+// KnownAssistantAccess reports whether kind is one of models.AssistantAccess….
+func KnownAssistantAccess(kind string) bool { return assistantKindWords[kind] != "" }
+
 // maxAssistantRows is the most single rows (added, tagged or linked entities) a
 // reach may hold beside its trees.
 var maxAssistantRows = 200_000
@@ -253,6 +256,42 @@ func (ctx *MahresourcesContext) PreviewAssistantAccess(parent context.Context, c
 		return nil, none, err
 	}
 	return previews, after.minus(before), nil
+}
+
+// AssistantSees names an item that the person looks at, and says whether a chat (0: a new
+// one) can read it already.
+func (ctx *MahresourcesContext) AssistantSees(parent context.Context, chatID uint, item AssistantAccessItem) (name string, readable bool, err error) {
+	if name, err = ctx.assistantAccessName(item); err != nil || chatID == 0 {
+		return name, false, err
+	}
+	rows, err := ctx.AssistantAccess(chatID)
+	if err != nil {
+		return "", false, err
+	}
+	if slices.ContainsFunc(rows, func(row AssistantAccessItem) bool { return row.Kind == item.Kind && row.ID == item.ID }) {
+		return name, true, nil
+	}
+	if item.Kind == models.AssistantAccessTag {
+		return name, false, nil
+	}
+	reach, err := ctx.bindAssistantReach(parent, rows)
+	if err != nil {
+		return "", false, err
+	}
+	readable, err = reach.sees(item.Kind, item.ID)
+	return name, readable, err
+}
+
+// AssistantAccess is what was added to one of the person's chats.
+func (ctx *MahresourcesContext) AssistantAccess(chatID uint) ([]AssistantAccessItem, error) {
+	if chatID == 0 {
+		return nil, nil
+	}
+	if _, err := ctx.AssistantChat(chatID); err != nil {
+		return nil, err
+	}
+	rows, err := assistantAccess(ctx.db, chatID)
+	return assistantItems(rows), err
 }
 
 // assistantAccessName is the name of an item the person can see, or

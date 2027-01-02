@@ -90,6 +90,11 @@ func requiredCapability(method, rawPath string) capability {
 	case path == "/mcp":
 		return capRead
 
+	// The assistant's chats are for those who may write, its reads too: a guest
+	// has none. What a chat may do is decided per card, by the account's role.
+	case path == assistantPath || strings.HasPrefix(path, assistantPath+"/"):
+		return capWrite
+
 	// Note apps' owner routes: reads need capRead and everything else capWrite,
 	// the level of sharing a note. capRead alone is not enough for the GETs (the
 	// entries view shows private fields, the frame carries draft code), so the
