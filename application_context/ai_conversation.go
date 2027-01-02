@@ -25,6 +25,10 @@ type ConversationRequest struct {
 	// what is needed for that alone is not asked for. OpenAI's models without
 	// reasoning refuse to be asked for it.
 	NoReplay bool
+	// OnDelta asks for a streamed reply. It is called for every event of the stream,
+	// with the text the event adds to the answer, which is often empty. The reply
+	// Converse returns is the same either way.
+	OnDelta func(text string)
 }
 
 // ConversationMessage is one message. Role is user, assistant or tool.

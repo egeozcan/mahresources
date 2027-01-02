@@ -90,7 +90,7 @@ func (p *generationConversationProvider) converseAnthropic(ctx context.Context, 
 	// default, and a disabled or manual form is a 400. It is constant for the
 	// run because the field is never sent.
 	body := map[string]any{
-		"model": req.Model, "max_tokens": req.MaxTokens, "stream": false, "system": req.System,
+		"model": req.Model, "max_tokens": req.MaxTokens, "stream": req.OnDelta != nil, "system": req.System,
 		"messages": messages, "cache_control": map[string]string{"type": "ephemeral"},
 	}
 	if len(tools) > 0 {
@@ -116,7 +116,7 @@ func (p *generationConversationProvider) converseAnthropic(ctx context.Context, 
 	if err != nil {
 		return ConversationResponse{}, newGenerationFailure("provider request encoding failed", GenerationErrorClassDecode, 0)
 	}
-	if err := p.transport.postPayload(ctx, p.transport.endpoint, payload, &decoded); err != nil {
+	if err := p.transport.exchange(ctx, p.transport.endpoint, payload, req.OnDelta, &anthropicAssembler{}, &decoded); err != nil {
 		return ConversationResponse{}, err
 	}
 	if nonEmptyRaw(decoded.Error) {

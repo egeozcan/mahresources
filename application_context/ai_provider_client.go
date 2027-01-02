@@ -376,20 +376,29 @@ func (p *generationProviderClient) post(ctx context.Context, endpoint string, bo
 
 // postPayload sends an already-encoded body (see rawSplicer).
 func (p *generationProviderClient) postPayload(ctx context.Context, endpoint string, payload []byte, out any) error {
+	req, err := p.newPost(ctx, endpoint, payload)
+	if err != nil {
+		return err
+	}
+	return p.finish(ctx, req, out)
+}
+
+// newPost is the one place that makes a request with content for a provider.
+func (p *generationProviderClient) newPost(ctx context.Context, endpoint string, payload []byte) (*http.Request, error) {
 	// Privacy mode's guard: a body that carries an Entity value is never sent.
 	// Every wrap between here and the handler uses %w, so the error keeps its
 	// identity.
 	if privacy := TemplatePrivacyFrom(ctx); privacy != nil {
 		if err := privacy.CheckOutbound(ctx, payload); err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				return &TemplatePrivacyGuardInterrupted{Err: err}
+				return nil, &TemplatePrivacyGuardInterrupted{Err: err}
 			}
-			return err
+			return nil, err
 		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return newGenerationFailure("provider request is invalid", GenerationErrorClassTransport, 0)
+		return nil, newGenerationFailure("provider request is invalid", GenerationErrorClassTransport, 0)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if p.apiKey != "" {
@@ -398,7 +407,7 @@ func (p *generationProviderClient) postPayload(ctx context.Context, endpoint str
 	if p.provider == "anthropic" {
 		req.Header.Set("Anthropic-Version", AnthropicGenerationAPIVersion)
 	}
-	return p.finish(ctx, req, out)
+	return req, nil
 }
 
 // Neither arbitrary transport error strings nor JSON parse errors are safe to
@@ -436,6 +445,11 @@ func (p *generationProviderClient) get(ctx context.Context, url string, out any)
 // finish sends req and decodes the reply under the shared limits: redirects are
 // refused, the body is capped, and every failure is typed and sanitized.
 func (p *generationProviderClient) finish(ctx context.Context, req *http.Request, out any) error {
+	return p.do(ctx, req, func(resp *http.Response) error { return decodeWholeReply(ctx, resp.Body, out) })
+}
+
+// do sends req and hands a successful response to read.
+func (p *generationProviderClient) do(ctx context.Context, req *http.Request, read func(*http.Response) error) error {
 	resp, err := p.client.Do(req)
 	if err != nil {
 		return generationTransportError(ctx, err)
@@ -444,7 +458,11 @@ func (p *generationProviderClient) finish(ctx context.Context, req *http.Request
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return newGenerationFailure(fmt.Sprintf("provider returned HTTP %d", resp.StatusCode), GenerationErrorClassHTTP, resp.StatusCode)
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxGenerationProviderResponseBytes+1))
+	return read(resp)
+}
+
+func decodeWholeReply(ctx context.Context, body io.Reader, out any) error {
+	data, err := io.ReadAll(io.LimitReader(body, maxGenerationProviderResponseBytes+1))
 	if err != nil {
 		return generationTransportError(ctx, err)
 	}
